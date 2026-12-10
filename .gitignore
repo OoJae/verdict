@@ -23,3 +23,12 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Secrets and local tooling (never commit)
+keys/
+*.mnemonic
+*.skey
+*.key
+.env.*.local
+frontend/.env
+.claude/
