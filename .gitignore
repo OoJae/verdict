@@ -32,3 +32,8 @@ keys/
 .env.*.local
 frontend/.env
 .claude/
+
+# Devnet runtime artifacts
+.yaci-devnet.log
+yaci-cli.history
+logs/
