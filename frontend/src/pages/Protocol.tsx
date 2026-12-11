@@ -11,6 +11,7 @@ import {
   formatAda,
   formatBps,
   formatCollateral,
+  formatCount,
   formatDateTime,
   formatWindow,
   parseUnits,
@@ -40,6 +41,133 @@ const FIELDS: Field[] = [
   { label: "Guardian", get: (c) => cred(c.guardian) },
   { label: "Fee address", get: (c) => shortAddress(c.feeAddress) },
 ];
+
+/** The DAO that resolves DAO markets (L2), when this build has one. */
+function DaoSection() {
+  const { client, version } = useClient();
+  const q = useQuery(() => client.daoInfo(), [client, version]);
+  const dao = q.data;
+  if (dao === undefined) {
+    return (
+      <div className="card">
+        <h2>DAO</h2>
+        {q.error ? <p className="err">{q.error}</p> : <p className="muted">Loading…</p>}
+      </div>
+    );
+  }
+  if (dao === null) {
+    return (
+      <div className="card">
+        <h2>DAO</h2>
+        <p className="muted small">
+          No DAO record for {NETWORK} is bundled in this build (deployments/{NETWORK}.dao.json), so no market is shown as
+          DAO-resolved.
+        </p>
+      </div>
+    );
+  }
+  const tok = dao.stakeToken.label;
+  const t = dao.thresholds;
+  const rules: [string, string][] = [
+    ["Open a poll", `${formatCount(t.create)} ${tok} staked`],
+    ["Cosign a draft", `${formatCount(t.cosign)} ${tok}`],
+    ["Accept a draft", `${formatCount(t.accept)} ${tok} of cosigning stake`],
+    ["Vote", `${formatCount(t.vote)} ${tok} staked`],
+    ["Winner needs", `${formatCount(t.execute)} ${tok}, and more votes than each other option`],
+    ["Draft window", formatWindow(dao.timings.draftLength)],
+    ["Voting window", formatWindow(dao.timings.votingLength)],
+    ["Tally window", formatWindow(dao.timings.tallyLength)],
+  ];
+  return (
+    <div className="card">
+      <div className="row between wrap">
+        <h2>DAO</h2>
+        <span className="muted small">From {dao.source}</span>
+      </div>
+      <p className="muted small">
+        Resolves DAO markets. Such a market's resolver is three resolve_effect scripts (Yes, No, Void); a poll lists them
+        as its options and {tok} stakers vote. Ending the poll after its tally proposes the winner on the market, and the
+        guardian's challenge window follows as for any market.
+      </p>
+      <dl className="kv">
+        <div>
+          <dt>Stake token</dt>
+          <dd>
+            {tok} <Copy value={dao.stakeToken.unit} display={shortHex(dao.stakeToken.unit, 10, 8)} />
+          </dd>
+        </div>
+        <div>
+          <dt>Staked</dt>
+          <dd>
+            {dao.staked ? (
+              `${formatCount(dao.staked.total)} ${tok} in ${dao.staked.positions} position${dao.staked.positions === 1 ? "" : "s"}`
+            ) : (
+              <span className="muted">could not be read</span>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Rule changes</dt>
+          <dd>
+            {cred(dao.settingsAuth)}; a change can apply {formatWindow(dao.applyDelay)} after it is proposed
+          </dd>
+        </div>
+        {dao.launchTx && (
+          <div>
+            <dt>Launched in</dt>
+            <dd>
+              <Copy value={dao.launchTx} display={shortHex(dao.launchTx, 8, 6)} />
+            </dd>
+          </div>
+        )}
+      </dl>
+      <div className="hash-group">
+        <h3>Rules</h3>
+        <table className="table">
+          <tbody>
+            {rules.map(([k, v]) => (
+              <tr key={k}>
+                <td>{k}</td>
+                <td className="mono">{v}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="muted small">
+          {dao.rulesSource === "chain"
+            ? "Read from the DAO's Settings UTxO."
+            : `From ${dao.source}: the DAO's Settings UTxO could not be read.`}
+        </p>
+      </div>
+      <div className="hash-group">
+        <h3>Validators</h3>
+        <table className="table">
+          <tbody>
+            {dao.validators.map((v) => (
+              <tr key={v.key}>
+                <td>{v.label}</td>
+                <td className="num">
+                  <div>
+                    <Copy value={v.hash} display={shortHex(v.hash, 10, 8)} />
+                  </div>
+                  <div>
+                    <Copy value={v.address} display={shortAddress(v.address)} />
+                  </div>
+                </td>
+              </tr>
+            ))}
+            <tr>
+              <td>DAO settings NFT</td>
+              <td className="num">
+                <Copy value={dao.settingsNftUnit} display={shortHex(dao.settingsNftUnit, 10, 8)} />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 function Faucet() {
   const { client, invalidate } = useClient();
@@ -200,6 +328,8 @@ export function ProtocolPage() {
               </div>
             ))}
           </div>
+
+          <DaoSection />
         </div>
 
         <div className="stack sticky">

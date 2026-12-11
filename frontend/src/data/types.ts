@@ -142,6 +142,8 @@ export interface Market {
   impliedYes: number | null;
   /** When the market was created (POSIX ms), when known. */
   createdAt: PosixMs | null;
+  /** DAO resolution (L2): set when the resolver is this build's DAO's effects for the market, else null. */
+  dao: MarketDao | null;
 }
 
 /** A holder's YES / NO balance in one market. */
@@ -301,6 +303,109 @@ export interface EvidenceSet {
   checkedTxs: TxHash[];
   /** Why some evidence could not be read. */
   notes: string[];
+}
+
+// ------------------------------------------------------------------ DAO resolution (L2)
+//
+// A DAO-resolved market names `PerOutcome { yes, no, void }` as its resolver:
+// three resolve_effect scripts bound to the market, one per side. A poll of
+// the DAO lists those hashes as its options, in that order. Stake-token
+// amounts are bigint in base units, like every other quantity here.
+
+/** Poll phase at a time (the SDK's `pollPhase`). */
+export type PollPhase =
+  | "Draft" // waiting to be accepted
+  | "Rejectable" // draft window over without acceptance
+  | "Voting"
+  | "VotingClosed" // voting window over, EndVotingStage due
+  | "Tally" // counting votes
+  | "Ended"; // tally window over: EndProposal due
+
+/** The DAO's thresholds, in stake-token base units. `execute` is the least a winner needs. */
+export interface DaoThresholds {
+  create: bigint;
+  cosign: bigint;
+  accept: bigint;
+  vote: bigint;
+  execute: bigint;
+}
+
+/** Phase lengths in ms. */
+export interface DaoTimings {
+  draftLength: number;
+  votingLength: number;
+  tallyLength: number;
+}
+
+/** Stake per poll option. */
+export interface VoteTotals {
+  yes: bigint;
+  no: bigint;
+  void: bigint;
+}
+
+/** One DAO poll on a market. */
+export interface PollView {
+  /** Poll id: the proposal NFT's asset name. */
+  id: Hex;
+  ref: OutRef;
+  /** Status stored in the poll's datum. */
+  status: "Draft" | "Voting" | "Tally";
+  /** Phase when read; `pollPhaseAt` (../dao.ts) recomputes it as time passes. */
+  phase: PollPhase;
+  times: { start: PosixMs; draftEnd: PosixMs; votingEnd: PosixMs; tallyEnd: PosixMs };
+  /** Thresholds the poll was opened with. */
+  thresholds: DaoThresholds;
+  /** Cosigning stake, while a draft. */
+  cosigningStake: bigint | null;
+  /** Stake counted so far per option, once in its tally; null before. */
+  tally: VoteTotals | null;
+  /**
+   * The side ending the poll would propose, from its tally: a unique top
+   * option with at least `thresholds.execute`. Null before the tally, on a
+   * tie, or below the threshold.
+   */
+  winner: { outcome: Outcome; votes: bigint } | null;
+  /** Ballots cast and not yet counted into the tally, when read (the market page reads them). */
+  uncounted: { totals: VoteTotals; votes: number } | null;
+}
+
+/** The DAO side of a DAO-resolved market. */
+export interface MarketDao {
+  /** The resolve_effect script hashes its resolver names, in poll-option order. */
+  effects: { yes: Hex; no: Hex; void: Hex };
+  /** Its polls (usually none or one), or null when the DAO's polls could not be read. */
+  polls: PollView[] | null;
+}
+
+/** One of the DAO's validators. */
+export interface DaoValidator {
+  key: "settings" | "stake" | "proposal" | "vote";
+  label: string;
+  hash: Hex;
+  address: string;
+}
+
+/** The DAO that resolves DAO markets, as the Protocol page and the poll panel show it. */
+export interface DaoInfo {
+  /** The token staked to vote. `label` is its asset name as text ("VGOV") when printable. */
+  stakeToken: { policy: Hex; name: Hex; unit: Hex; label: string };
+  thresholds: DaoThresholds;
+  timings: DaoTimings;
+  /** Where the thresholds and timings were read: the DAO's Settings UTxO, or the record when that was not readable. */
+  rulesSource: "chain" | "record";
+  validators: DaoValidator[];
+  settingsNftUnit: Hex;
+  /** UTxO of the DAO's Settings NFT, when read. */
+  settingsRef: OutRef | null;
+  /** Who may change the thresholds and phase lengths, and the delay before a change applies (ms). */
+  settingsAuth: Credential;
+  applyDelay: number;
+  launchTx: TxHash | null;
+  /** Open stake positions and the stake they hold, when read. */
+  staked: { positions: number; total: bigint } | null;
+  /** Where the record came from, for display. */
+  source: string;
 }
 
 /** Lifecycle phases (spec C.1). */

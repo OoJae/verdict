@@ -1,4 +1,5 @@
 import { ActionPanel } from "../components/ActionPanel";
+import { DaoPollPanel } from "../components/DaoPollPanel";
 import { OrderBookCard } from "../components/OrderBook";
 import { QuestionPanel } from "../components/QuestionPanel";
 import { TradePanel } from "../components/TradePanel";
@@ -8,7 +9,7 @@ import { PhaseBadge } from "../components/PhaseBadge";
 import { Timeline } from "../components/Timeline";
 import { useClient } from "../data/ClientContext";
 import { nextDeadline, phaseOf } from "../data/phase";
-import type { Credential, Market, Resolver } from "../data/types";
+import type { Credential, DaoInfo, Market, Resolver } from "../data/types";
 import {
   credentialKind,
   formatBps,
@@ -31,13 +32,27 @@ function Cred({ c }: { c: Credential }) {
   );
 }
 
-function ResolverView({ r }: { r: Resolver }) {
-  if (r.type === "Single") return <Cred c={r.credential} />;
+function PerOutcome({ r, tight }: { r: Extract<Resolver, { type: "PerOutcome" }>; tight?: boolean }) {
   return (
-    <div className="stack">
+    <div className={tight ? "stack tight" : "stack"}>
       <div>Yes: <Cred c={r.yes} /></div>
       <div>No: <Cred c={r.no} /></div>
       <div>Void: <Cred c={r.void} /></div>
+    </div>
+  );
+}
+
+function ResolverView({ m, dao }: { m: Market; dao: DaoInfo | null }) {
+  const r = m.datum.resolver;
+  if (r.type === "Single") return <Cred c={r.credential} />;
+  if (!m.dao) return <PerOutcome r={r} />;
+  return (
+    <div className="stack tight">
+      <div>DAO poll: {dao?.stakeToken.label ?? "DAO"} stakers decide</div>
+      <details className="hashes">
+        <summary className="muted small">Effect scripts, one per side</summary>
+        <PerOutcome r={r} tight />
+      </details>
     </div>
   );
 }
@@ -87,6 +102,8 @@ export function MarketDetailPage({ id }: { id: string }) {
     () => (venue.deployed ? client.orderBook(id, actor.ctx?.address ?? null) : Promise.resolve(undefined)),
     [client, id, actor.ctx?.address, version, venue.deployed],
   );
+  const isDao = !!mq.data?.dao;
+  const daoQ = useQuery(() => (isDao ? client.daoInfo() : Promise.resolve(null)), [client, version, isDao]);
 
   if (mq.error) return <div className="card err">{mq.error}</div>;
   if (mq.loading && !mq.data) return <div className="card muted">Loading market…</div>;
@@ -105,6 +122,8 @@ export function MarketDetailPage({ id }: { id: string }) {
   const total = m.pools.reduce((s, p) => s + p.collateral, 0n);
   // Keyed by market: a check run on one market must not show on the next.
   const question = <QuestionPanel key={`question:${d.marketId}`} m={m} now={now} />;
+  const dao = daoQ.data ?? null;
+  const poll = m.dao ? <DaoPollPanel m={m} dao={dao} now={now} /> : null;
   const book = (
     <OrderBookCard
       venue={venue}
@@ -137,10 +156,12 @@ export function MarketDetailPage({ id }: { id: string }) {
             <>
               {book}
               {question}
+              {poll}
             </>
           ) : (
             <>
               {question}
+              {poll}
               {book}
             </>
           )}
@@ -149,8 +170,8 @@ export function MarketDetailPage({ id }: { id: string }) {
             <h2>Resolver, guardian and timeline</h2>
             <dl className="kv">
               <div>
-                <dt>Resolver{m.labels.resolver ? ` · ${m.labels.resolver}` : ""}</dt>
-                <dd><ResolverView r={d.resolver} /></dd>
+                <dt>Resolver{m.labels.resolver && !m.dao ? ` · ${m.labels.resolver}` : ""}</dt>
+                <dd><ResolverView m={m} dao={dao} /></dd>
               </div>
               <div>
                 <dt>Guardian{m.labels.guardian ? ` · ${m.labels.guardian}` : ""}</dt>
@@ -158,9 +179,12 @@ export function MarketDetailPage({ id }: { id: string }) {
               </div>
             </dl>
             <p className="muted small">
-              The resolver proposes inside [resolve after, resolution timeout]. The proposal becomes final after the
-              challenge window unless the guardian vetoes; a vetoed market is Disputed until the guardian arbitrates, or
-              Void if it does not decide in time. With no proposal by the timeout, every token pays half a unit.
+              {m.dao
+                ? "Ending a DAO poll proposes its winner inside [resolve after, resolution timeout]."
+                : "The resolver proposes inside [resolve after, resolution timeout]."}{" "}
+              The proposal becomes final after the challenge window unless the guardian vetoes; a vetoed market is
+              Disputed until the guardian arbitrates, or Void if it does not decide in time. With no proposal by the
+              timeout, every token pays half a unit.
             </p>
             <Timeline m={d} now={now} createdAt={m.createdAt} />
           </div>

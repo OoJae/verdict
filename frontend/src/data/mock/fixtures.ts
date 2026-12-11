@@ -2,16 +2,26 @@
 // so every phase is visible whenever the app is opened. All questions are
 // ADA/USD threshold documents in the exact form the resolver keeper writes
 // (the SDK's `adaUsdQuestion`), with simulated source closes and the evidence
-// each resolution step stated. Nothing here is real chain or market data.
+// each resolution step stated. Three more markets are DAO-resolved (L2): one
+// whose poll is voting, one whose poll is being counted, and one the poll
+// already proposed. Nothing here is real chain or market data.
 
-import { adaUsdQuestion } from "verdict-off-chain";
+import type { UTxO } from "@meshsdk/core";
+import { adaUsdQuestion, type PollUtxo } from "verdict-off-chain";
 
+import { DAO_SCRIPT_KEYS, DAO_VALIDATOR_LABELS } from "../chain/dao";
+import { pollOf } from "../chain/map";
+import { assetLabel, totalsOf } from "../dao";
 import { feeOf } from "../phase";
 import type {
   AssetClass,
   Credential,
+  DaoInfo,
+  DaoThresholds,
+  DaoTimings,
   Hex,
   Market,
+  MarketDao,
   MarketConfig,
   MarketDatum,
   Observation,
@@ -57,6 +67,80 @@ const CREATOR = "addr_test1vr" + demoHex("creator", 26).slice(0, 50);
 
 const DEMO_TX = (seed: string) => demoHex("tx:" + seed, 32);
 
+// ------------------------------------------------------------------ the demo DAO
+
+const DAO_HASH = (k: string) => demoHex("dao:" + k, 28);
+const VGOV = { policy: demoHex("vgov-policy", 28), name: "56474f56" };
+
+/** The demo DAO's rules: the preprod thresholds, with phase lengths long enough to watch. */
+export const DEMO_DAO_RULES: { thresholds: DaoThresholds; timings: DaoTimings } = {
+  thresholds: { create: 1n, cosign: 1n, accept: 1n, vote: 1n, execute: 150n },
+  timings: { draftLength: 1 * HOUR, votingLength: 24 * HOUR, tallyLength: 12 * HOUR },
+};
+
+export function demoDaoInfo(): DaoInfo {
+  return {
+    stakeToken: { ...VGOV, unit: VGOV.policy + VGOV.name, label: assetLabel(VGOV.name) },
+    thresholds: { ...DEMO_DAO_RULES.thresholds },
+    timings: { ...DEMO_DAO_RULES.timings },
+    rulesSource: "chain",
+    validators: DAO_SCRIPT_KEYS.map((k) => ({
+      key: k,
+      label: DAO_VALIDATOR_LABELS[k],
+      hash: DAO_HASH(k),
+      address: "addr_test1w" + demoHex("dao-address:" + k, 27).slice(0, 52),
+    })),
+    settingsNftUnit: DAO_HASH("settings") + "73657474696e6773",
+    settingsRef: { txHash: DEMO_TX("dao-settings"), outputIndex: 0 },
+    settingsAuth: COMMITTEE,
+    applyDelay: 5 * MIN,
+    launchTx: DEMO_TX("dao-launch"),
+    staked: { positions: 3, total: 300n },
+    source: "demo fixtures",
+  };
+}
+
+/** A poll of a demo DAO market, as its datum would hold it. */
+interface DemoPoll {
+  start: number;
+  status: { kind: "Draft"; cosigningStake: bigint } | { kind: "Voting" } | { kind: "Tally"; votes: bigint[] };
+  /** Ballots cast and not yet counted: stake on [Yes, No, Void], and how many. */
+  uncounted?: { stake: [bigint, bigint, bigint]; votes: number };
+}
+
+/** The resolve_effect hashes of a demo DAO market, one per side. */
+const demoEffects = (key: string): MarketDao["effects"] => ({
+  yes: demoHex(`effect:${key}:yes`, 28),
+  no: demoHex(`effect:${key}:no`, 28),
+  void: demoHex(`effect:${key}:void`, 28),
+});
+
+function demoDaoOf(key: string, polls: DemoPoll[], now: number): MarketDao {
+  const effects = demoEffects(key);
+  return {
+    effects,
+    polls: polls.map((p, i) => {
+      const utxo = {
+        input: { txHash: DEMO_TX(`${key}:poll:${i}`), outputIndex: 0 },
+        output: { address: "addr_test1w" + demoHex("dao-address:proposal", 27).slice(0, 52), amount: [] },
+      } as UTxO;
+      const poll: PollUtxo = {
+        utxo,
+        id: demoHex(`poll:${key}:${i}`, 32),
+        datum: {
+          thresholds: { ...DEMO_DAO_RULES.thresholds },
+          timingConfig: { ...DEMO_DAO_RULES.timings },
+          startTime: p.start,
+          status: p.status,
+          results: [effects.yes, effects.no, effects.void],
+        },
+      };
+      const uncounted = p.uncounted ? { totals: totalsOf(p.uncounted.stake), votes: p.uncounted.votes } : null;
+      return pollOf(poll, now, uncounted);
+    }),
+  };
+}
+
 /** A resolution step's evidence, as its CIP-20 message would state it. */
 export interface DemoEvidence {
   action: "propose" | "veto" | "decide";
@@ -87,6 +171,8 @@ interface Spec {
   resolver?: Resolver;
   resolverLabel?: string;
   createdAt: number;
+  /** DAO-resolved: the market's polls. Its resolver is then its three demo effects. */
+  dao?: { polls: DemoPoll[] };
 }
 
 /** An ADA/USD question observed at `observeAt`, exactly as the keeper writes it. */
@@ -125,6 +211,11 @@ function buildPools(spec: Spec, datum: MarketDatum): Pool[] {
 }
 
 function toMarket(spec: Spec, now: number): Market {
+  const dao = spec.dao ? demoDaoOf(spec.key, spec.dao.polls, now) : null;
+  const script = (hash: Hex): Credential => ({ type: "Script", hash });
+  const resolver: Resolver = dao
+    ? { type: "PerOutcome", yes: script(dao.effects.yes), no: script(dao.effects.no), void: script(dao.effects.void) }
+    : (spec.resolver ?? { type: "Single", credential: RESOLVER_KEY });
   const datum: MarketDatum = {
     marketId: demoHex("market:" + spec.key, 32),
     questionHash: demoHex("question:" + spec.key, 32),
@@ -135,7 +226,7 @@ function toMarket(spec: Spec, now: number): Market {
     resolutionTimeout: spec.resolutionTimeout,
     challengeWindow: spec.challengeWindow,
     claimDeadline: spec.claimDeadline,
-    resolver: spec.resolver ?? { type: "Single", credential: RESOLVER_KEY },
+    resolver,
     guardian: GUARDIAN,
     mintFeeBps: 50,
     creatorShareBps: 2000,
@@ -150,13 +241,14 @@ function toMarket(spec: Spec, now: number): Market {
     question: spec.question,
     questionVerified: true,
     labels: {
-      resolver: spec.resolverLabel ?? "Price resolver key",
+      resolver: dao ? "DAO poll" : (spec.resolverLabel ?? "Price resolver key"),
       guardian: "Guardian, 2-of-3 native multisig",
     },
     pools: spec.claimDeadline < now ? [] : buildPools(spec, datum),
     supply: { yes: spec.supply + extraYes, no: spec.supply + extraNo },
     impliedYes: spec.impliedYes,
     createdAt: spec.createdAt,
+    dao,
   };
 }
 
@@ -371,6 +463,81 @@ function demoSpecs(now: number): Spec[] {
       createdAt: now - 5 * DAY,
     });
   }
+  // DAO-resolved, poll voting: opened after resolution opened, accepted, and
+  // three ballots cast (counted once voting closes).
+  {
+    const cutoff = atMinute(now - 6 * HOUR);
+    const q = ada("0.6300", cutoff);
+    specs.push({
+      key: "dao-voting",
+      ...q,
+      closes: C(0.6342, 0.6338),
+      cutoff,
+      resolveAfter: cutoff + 5 * MIN,
+      resolutionTimeout: cutoff + 3 * DAY,
+      claimDeadline: cutoff + 60 * DAY,
+      challengeWindow: 24 * HOUR,
+      status: { type: "Open" },
+      supply: 380n,
+      pools: 2,
+      impliedYes: null,
+      createdAt: now - 3 * DAY,
+      dao: {
+        polls: [{ start: now - 3 * HOUR, status: { kind: "Voting" }, uncounted: { stake: [200n, 100n, 0n], votes: 3 } }],
+      },
+    });
+  }
+  // DAO-resolved, poll counted: No leads with 200 VGOV (the winner needs 150);
+  // the tally window is still open.
+  {
+    const cutoff = atMinute(now - 40 * HOUR);
+    const q = ada("0.6400", cutoff);
+    specs.push({
+      key: "dao-tally",
+      ...q,
+      closes: C(0.6281, 0.6279),
+      cutoff,
+      resolveAfter: cutoff + 5 * MIN,
+      resolutionTimeout: cutoff + 4 * DAY,
+      claimDeadline: cutoff + 60 * DAY,
+      challengeWindow: 24 * HOUR,
+      status: { type: "Open" },
+      supply: 450n,
+      pools: 2,
+      impliedYes: null,
+      createdAt: now - 4 * DAY,
+      dao: {
+        polls: [
+          {
+            start: now - 31 * HOUR,
+            status: { kind: "Tally", votes: [0n, 200n, 100n] },
+            uncounted: { stake: [0n, 0n, 0n], votes: 0 },
+          },
+        ],
+      },
+    });
+  }
+  // DAO-resolved, poll ended: ending it proposed Yes; the challenge window is open.
+  {
+    const cutoff = atMinute(now - 3 * DAY);
+    const q = ada("0.5900", cutoff);
+    specs.push({
+      key: "dao-proposed",
+      ...q,
+      closes: C(0.6012, 0.6015),
+      cutoff,
+      resolveAfter: cutoff + 5 * MIN,
+      resolutionTimeout: cutoff + 5 * DAY,
+      claimDeadline: cutoff + 60 * DAY,
+      challengeWindow: 24 * HOUR,
+      status: { type: "Proposed", outcome: "Yes", finalizeAfter: now + 10 * HOUR },
+      supply: 220n,
+      pools: 1,
+      impliedYes: null,
+      createdAt: now - 5 * DAY,
+      dao: { polls: [] },
+    });
+  }
   return specs;
 }
 
@@ -414,13 +581,16 @@ export function demoPositions(markets: Market[]): Map<Hex, { yes: bigint; no: bi
     void: [7n, 2n],
     timeout: [5n, 5n],
     swept: [2n, 0n],
+    "dao-voting": [6n, 2n],
+    "dao-tally": [0n, 5n],
+    "dao-proposed": [3n, 0n],
   };
-  const keys = Object.keys(plan);
+  const live = new Set(markets.map((m) => m.datum.marketId));
   const out = new Map<Hex, { yes: bigint; no: bigint }>();
-  markets.forEach((m, i) => {
-    const p = plan[keys[i]];
-    if (p) out.set(m.datum.marketId, { yes: p[0], no: p[1] });
-  });
+  for (const [key, [yes, no]] of Object.entries(plan)) {
+    const id = demoMarketId(key);
+    if (live.has(id)) out.set(id, { yes, no });
+  }
   return out;
 }
 

@@ -8,6 +8,7 @@
 import type { BrowserWallet } from "@meshsdk/core";
 import type {
   Balances,
+  DaoInfo,
   EvidenceSet,
   Hex,
   Market,
@@ -137,6 +138,10 @@ export interface VerdictClient {
   evidenceOf(market: Market): Promise<EvidenceSet>;
   /** Both sources' closes for an observation time, fetched now. */
   observe(observeAt: PosixMs): Promise<Observation>;
+
+  // DAO-resolved markets (L2). Each market's polls come with the market (`Market.dao`).
+  /** The DAO that resolves DAO markets, or null when this build has none. */
+  daoInfo(): Promise<DaoInfo | null>;
 }
 
 /** An error whose message is safe and useful to show to a user. */

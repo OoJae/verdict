@@ -1,0 +1,240 @@
+// The DAO poll of a DAO-resolved market (L2): its phase and window, the
+// votes per option, what a winner needs, and what happens next. Polls are
+// moved along by anyone (the off-chain keeper does it on preprod); this panel
+// only reads them.
+
+import { noWinnerReason, POLL_OPTIONS, POLL_PHASE_LABEL, pollDeadline, pollPhaseAt, voteTotal, votesFor } from "../data/dao";
+import type { DaoInfo, Market, PollPhase, PollView, VoteTotals } from "../data/types";
+import { formatCount, formatDateTime, formatPercent, formatWindow, shortHex } from "../lib/format";
+import { Copy } from "./Copy";
+import { Countdown } from "./Countdown";
+
+/** Market-phase colours reused for poll phases. */
+const PHASE_CLASS: Record<PollPhase, string> = {
+  Draft: "phase-closed",
+  Rejectable: "phase-expired",
+  Voting: "phase-trading",
+  VotingClosed: "phase-challenge",
+  Tally: "phase-challenge",
+  Ended: "phase-final",
+};
+
+const NEXT =
+  "When the tally window ends, anyone can end the poll; the same transaction proposes the winner on this market. " +
+  "The usual challenge window follows.";
+
+function VoteRows({ totals, token, lead }: { totals: VoteTotals; token: string; lead: string | null }) {
+  const total = voteTotal(totals);
+  return (
+    <div className="vote-rows">
+      {POLL_OPTIONS.map((o) => {
+        const v = votesFor(totals, o);
+        const share = total > 0n ? Number(v) / Number(total) : 0;
+        return (
+          <div key={o} className={`vote-row ${lead === o ? "lead" : ""}`}>
+            <span>{o}</span>
+            <div className="prob-bar">
+              <span style={{ width: `${share * 100}%` }} />
+            </div>
+            <span className="mono small">
+              {formatCount(v)} {token}
+              {total > 0n && <span className="muted"> · {formatPercent(share)}</span>}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function phaseText(p: PollView, phase: PollPhase, token: string): string {
+  switch (phase) {
+    case "Draft":
+      return `Opened by a staker and waiting to be accepted (it needs ${formatCount(p.thresholds.accept)} ${token} of cosigning stake). Voting opens once it is accepted.`;
+    case "Rejectable":
+      return "The draft was not accepted in time. Anyone can reject it; no vote takes place.";
+    case "Voting":
+      return "Stakers vote Yes, No or Void with their whole stake. Ballots are counted after voting closes.";
+    case "VotingClosed":
+      return "Voting is over. Anyone can start the tally; the ballots are then counted into the poll.";
+    case "Tally":
+      return "The ballots are being counted. Anyone can count the remaining ones until the tally window closes.";
+    case "Ended":
+      return p.winner
+        ? `The tally window is over. Anyone can end the poll; the same transaction proposes ${p.winner.outcome} on this market.`
+        : "The tally window is over without a winner. Ending the poll proposes nothing.";
+  }
+}
+
+function ResultLine({ p, phase, token }: { p: PollView; phase: PollPhase; token: string }) {
+  if (!p.tally) return null;
+  if (p.winner) {
+    const verb = phase === "Ended" ? "Winner" : "Leading";
+    return (
+      <p className="small">
+        {verb}: <strong>{p.winner.outcome}</strong> with {formatCount(p.winner.votes)} {token}.
+        {phase !== "Ended" && " The result is fixed when the tally window closes."}
+      </p>
+    );
+  }
+  const why = noWinnerReason(p.tally, p.thresholds.execute);
+  const text =
+    why === "tie"
+      ? "No winner: the top options are tied."
+      : why === "below threshold"
+        ? `No winner: the top option has less than ${formatCount(p.thresholds.execute)} ${token}.`
+        : phase === "Ended"
+          ? "No winner: no votes were counted."
+          : "No votes counted yet.";
+  return <p className="small muted">{text}{why && why !== "no votes" && phase !== "Ended" ? " More ballots may still be counted." : ""}</p>;
+}
+
+function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token: string }) {
+  const phase = pollPhaseAt(p, now);
+  const deadline = pollDeadline(p, phase);
+  const d = m.datum;
+  return (
+    <div className="stack tight poll">
+      <div className="row gap wrap">
+        <span className={`badge ${PHASE_CLASS[phase]}`}>{POLL_PHASE_LABEL[phase]}</span>
+        {deadline && <Countdown at={deadline.at} now={now} label={deadline.label} />}
+      </div>
+      <p>{phaseText(p, phase, token)}</p>
+
+      {p.status === "Draft" && p.cosigningStake !== null && (
+        <p className="small">
+          Cosigned with {formatCount(p.cosigningStake)} {token} of {formatCount(p.thresholds.accept)} needed.
+        </p>
+      )}
+
+      {p.tally && (
+        <>
+          <div className="muted small">Counted</div>
+          <VoteRows totals={p.tally} token={token} lead={p.winner?.outcome ?? null} />
+        </>
+      )}
+      {p.uncounted && (p.uncounted.votes > 0 || !p.tally) && (
+        <>
+          <div className="muted small">
+            {p.tally ? "Cast, not yet counted" : "Cast so far"} ({p.uncounted.votes} ballot{p.uncounted.votes === 1 ? "" : "s"})
+          </div>
+          {p.uncounted.votes > 0 ? (
+            <VoteRows totals={p.uncounted.totals} token={token} lead={null} />
+          ) : (
+            <p className="small muted">No ballots yet.</p>
+          )}
+        </>
+      )}
+      {!p.tally && !p.uncounted && p.status !== "Draft" && (
+        <p className="small muted">The ballots cast so far could not be read.</p>
+      )}
+
+      <ResultLine p={p} phase={phase} token={token} />
+      <p className="small">
+        A winner needs at least {formatCount(p.thresholds.execute)} {token} and more votes than each other option. A tie,
+        or a top option below that, ends the poll without a proposal.
+      </p>
+      {phase !== "Ended" && phase !== "Rejectable" && <p className="muted small">{NEXT}</p>}
+      {phase === "Ended" && p.winner && (
+        <p className="muted small">The usual challenge window follows: the guardian can veto before the proposal is final.</p>
+      )}
+      {p.times.tallyEnd > d.resolutionTimeout && (
+        <p className="warn small">
+          This poll's tally window closes after the market's resolution timeout ({formatDateTime(d.resolutionTimeout)}), so
+          ending it cannot propose.
+        </p>
+      )}
+      {p.times.tallyEnd < d.resolveAfter && (
+        <p className="muted small">Proposals open at {formatDateTime(d.resolveAfter)}; the poll can propose from then.</p>
+      )}
+
+      <dl className="kv small">
+        <div>
+          <dt>Poll</dt>
+          <dd>
+            <Copy value={p.id} display={shortHex(p.id)} />
+          </dd>
+        </div>
+        <div>
+          <dt>Voting</dt>
+          <dd>
+            {formatDateTime(p.times.draftEnd)} to {formatDateTime(p.times.votingEnd)}
+          </dd>
+        </div>
+        <div>
+          <dt>Tally</dt>
+          <dd>until {formatDateTime(p.times.tallyEnd)}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+/** What the market's status says about its poll once something was proposed. */
+function closedText(m: Market, now: number): string | null {
+  const s = m.datum.status;
+  switch (s.type) {
+    case "Open":
+      return null;
+    case "Proposed":
+      return now < s.finalizeAfter
+        ? `The poll is closed and its result is the proposal: ${s.outcome}. It becomes final after the challenge window unless the guardian vetoes.`
+        : `The poll is closed and its result is the proposal: ${s.outcome}. The challenge window has passed; it is final.`;
+    case "Disputed":
+      return `The poll is closed and its result was the proposal: ${s.proposed}. The guardian vetoed it; the market is in dispute.`;
+    case "Decided":
+      return `The poll is closed. Its proposal was vetoed, and the guardian decided ${s.outcome}.`;
+  }
+}
+
+export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; now: number }) {
+  const md = m.dao;
+  if (!md) return null;
+  const token = dao?.stakeToken.label ?? "staked tokens";
+  const closed = closedText(m, now);
+  const timedOut = m.datum.status.type === "Open" && now > m.datum.resolutionTimeout;
+  const polls = md.polls ?? [];
+  return (
+    <div className="card">
+      <h2>DAO poll</h2>
+      <p className="muted small">
+        {token} stakers decide this market: a poll's options are its three effect scripts (Yes, No, Void), and the
+        winning one proposes that side.
+      </p>
+
+      {closed && <div className="verdict info">{closed}</div>}
+      {timedOut && (
+        <div className="verdict warn">
+          The resolution window closed without a proposal: every token pays half a unit, and a poll can no longer propose.
+        </div>
+      )}
+
+      {md.polls === null && <p className="err small">The DAO's polls could not be read. They are read again on the next refresh.</p>}
+
+      {md.polls !== null && polls.length === 0 && !closed && (
+        <div className="stack tight">
+          <p>No poll is open on this market yet.</p>
+          {dao && (
+            <p className="muted small">
+              A staker with at least {formatCount(dao.thresholds.create)} {token} opens one. It then runs a draft (
+              {formatWindow(dao.timings.draftLength)}), voting ({formatWindow(dao.timings.votingLength)}) and a tally (
+              {formatWindow(dao.timings.tallyLength)}). A winner needs at least {formatCount(dao.thresholds.execute)} {token}{" "}
+              and more votes than each other option.
+            </p>
+          )}
+          <p className="muted small">{NEXT}</p>
+        </div>
+      )}
+
+      {closed && polls.length > 0 && (
+        <p className="muted small">
+          {polls.length === 1 ? "Another poll is" : `${polls.length} other polls are`} still open on this market; ending{" "}
+          {polls.length === 1 ? "it" : "them"} proposes nothing.
+        </p>
+      )}
+      {polls.map((p) => (
+        <Poll key={p.id} p={p} m={m} now={now} token={token} />
+      ))}
+    </div>
+  );
+}

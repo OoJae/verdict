@@ -3,6 +3,7 @@ import { DATA_MODE, NETWORK } from "../env";
 import { deployment } from "../deployments";
 import { useProvider } from "../provider/ProviderContext";
 import { ChainClient } from "./chain/ChainClient";
+import { type LoadedDao, loadDao } from "./chain/dao";
 import { questionIndex } from "./chain/questions";
 import type { VerdictClient } from "./client";
 import { MockClient } from "./mock/MockClient";
@@ -32,6 +33,16 @@ const loadQuestions = () => questionIndex(questionFiles[`../../../deployments/${
 const stageFiles = import.meta.glob<unknown>("../../../deployments/*.stage.json", { eager: true, import: "default" });
 const loadStage = () => parseStage(stageFiles[`../../../deployments/${NETWORK}.stage.json`]);
 
+// Optional DAO record: deployments/<network>.dao.json (see ./chain/dao.ts). It
+// is ignored unless its parameters rebuild to the scripts it names; checked
+// once per page load.
+const daoFiles = import.meta.glob<unknown>("../../../deployments/*.dao.json", { eager: true, import: "default" });
+let daoChecked: { dao: LoadedDao | null } | null = null;
+const loadDaoRecord = (): LoadedDao | null => {
+  daoChecked ??= { dao: loadDao(daoFiles[`../../../deployments/${NETWORK}.dao.json`], NETWORK) };
+  return daoChecked.dao;
+};
+
 export function ClientProvider({ children }: { children: ReactNode }) {
   const { provider } = useProvider();
   const [version, setVersion] = useState(0);
@@ -47,6 +58,7 @@ export function ClientProvider({ children }: { children: ReactNode }) {
         deployment,
         questions: loadQuestions,
         stage: loadStage,
+        dao: loadDaoRecord,
         // Refetch once a submitted transaction is in a block.
         onSettled: () => invalidateRef.current(),
       });

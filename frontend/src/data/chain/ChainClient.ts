@@ -6,6 +6,10 @@
 //   positionsOf  -> fetchAddressUTxOs(address) + positionsOf per listed market
 //   balancesOf   -> fetchAddressUTxOs(address), lovelace and the record's tUSD unit summed
 //   readConfig   -> readConfig (the S_M Settings UTxO)
+//   DAO markets  -> listPolls once per listMarkets / getMarket (when the build
+//                   has a DAO record, ./dao.ts); getMarket also reads the
+//                   uncounted ballots (listVotes) of that market's open polls
+//   daoInfo      -> readDaoSettings + listPositions (the DAO's rules and stake)
 // Actions (Mesh TxBuilder on the same provider; payer and signer = the CIP-30 wallet):
 //   mint   -> mintSetParts     (S_M and the market as reference inputs; tops up the first canonical pool)
 //   burn   -> burnSetParts     (pays k * unit out of the largest canonical pools)
@@ -40,7 +44,10 @@ import {
   isCanonicalPool,
   listMarkets as sdkListMarkets,
   listOrders,
+  listPolls,
   listPools,
+  listPositions,
+  listVotes,
   type MarketDatum as SdkMarketDatum,
   type MarketUtxo,
   mergePoolsParts,
@@ -49,10 +56,12 @@ import {
   observe as sdkObserve,
   type OrderUtxo,
   placeOrderParts,
+  type PollUtxo,
   type PoolUtxo,
   positionsOf as sdkPositionsOf,
   quantityOf,
   readConfig as sdkReadConfig,
+  readDaoSettings,
   redeemParts,
   refsFromRecord,
   sameCredential,
@@ -84,9 +93,11 @@ import { cip20Lines, evidenceFromLines } from "../resolution";
 import { resolutionTxs, stageEvidence, type StageMarket } from "../stage";
 import type {
   Balances,
+  DaoInfo,
   Evidence,
   EvidenceSet,
   Market,
+  MarketDao,
   Observation,
   OrderBook,
   OrderPreview,
@@ -100,8 +111,9 @@ import type {
   VenueStatus,
 } from "../types";
 import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
+import { DaoResolvers, daoInfoOf, effectsIfDao, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
 import { friendlyChainError } from "./errors";
-import { marketOf, protocolConfigOf, type PositionSupply } from "./map";
+import { castVotesOf, marketOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
 import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
 
@@ -120,6 +132,8 @@ export interface ChainClientOptions {
   questions?: () => Promise<Map<string, QuestionDoc>>;
   /** The stage record's markets (deployments/<network>.stage.json), when there is one. */
   stage?: () => StageMarket[];
+  /** The DAO that resolves DAO markets (deployments/<network>.dao.json, checked), when there is one. */
+  dao?: () => LoadedDao | null;
   /** Fetches both sources' closes (default: the SDK's `observe`, from the browser). */
   observe?: (observeAt: number) => Promise<Observation>;
   /** Called once a submitted transaction is seen in a block. */
@@ -220,12 +234,23 @@ function requireWallet(ctx: ActionContext): BrowserWallet {
 
 const refKey = (u: { input: { txHash: string; outputIndex: number } }) => `${u.input.txHash}#${u.input.outputIndex}`;
 
+/** An address the indexer has never seen reads as a 404 on some providers: nothing there. */
+const isNotFound = (e: unknown) => /404|not.?found/i.test(describeProviderError(e));
+
+/** The DAO, with each market's DAO resolver cached. */
+interface DaoBase {
+  dao: LoadedDao;
+  resolvers: DaoResolvers;
+}
+
 export class ChainClient implements VerdictClient {
   readonly mode = "chain" as const;
   private base: Base | null = null;
   private builder: TxBuilder | null = null;
   private refs: Promise<ScriptRefs> | null = null;
   private questionsP: Promise<Map<string, QuestionDoc>> | null = null;
+  private daoLoaded: LoadedDao | null | undefined = undefined;
+  private daoBase: DaoBase | null = null;
 
   constructor(readonly options: ChainClientOptions) {}
 
@@ -251,6 +276,52 @@ export class ChainClient implements VerdictClient {
     return this.questionsP;
   }
 
+  /** The build's DAO, loaded once; null without one. */
+  private loadedDao(): LoadedDao | null {
+    if (this.daoLoaded === undefined) {
+      try {
+        this.daoLoaded = this.options.dao?.() ?? null;
+      } catch {
+        this.daoLoaded = null;
+      }
+    }
+    return this.daoLoaded;
+  }
+
+  private daoFor(b: Base): DaoBase | null {
+    const dao = this.loadedDao();
+    if (!dao) return null;
+    this.daoBase ??= { dao, resolvers: new DaoResolvers(dao.scripts.proposal.hash, b.scripts.outcome.hash) };
+    return this.daoBase;
+  }
+
+  /** Every poll of the DAO, read once per refresh: null without a DAO or when the polls cannot be read. */
+  private async daoPolls(d: DaoBase | null): Promise<PollUtxo[] | null> {
+    if (!d) return null;
+    try {
+      return await listPolls(this.provider, d.dao.scripts);
+    } catch (e) {
+      return isNotFound(e) ? [] : null;
+    }
+  }
+
+  /** The DAO side of a market, or null when it is not DAO-resolved. `votes`: uncounted ballots by poll id, when read. */
+  private daoOf(
+    d: DaoBase | null,
+    m: MarketUtxo,
+    polls: PollUtxo[] | null,
+    now: number,
+    votes?: Map<string, ReturnType<typeof castVotesOf>>,
+  ): MarketDao | null {
+    if (!d || !mayBeDaoResolver(m.datum.resolver)) return null;
+    const effects = effectsIfDao(m.datum.resolver, d.resolvers.of(m.datum.marketId));
+    if (!effects) return null;
+    return {
+      effects,
+      polls: polls === null ? null : pollsWithEffects(effects, polls).map((p) => pollOf(p, now, votes?.get(p.id) ?? null)),
+    };
+  }
+
   private labelsFor(b: Base, m: MarketUtxo): RoleLabels {
     const labels: RoleLabels = {};
     const g = m.datum.guardian;
@@ -269,15 +340,19 @@ export class ChainClient implements VerdictClient {
     pools: PoolUtxo[],
     supply: PositionSupply,
     orders: OrderUtxo[] | null = null,
+    dao: MarketDao | null = null,
   ): Promise<Market> {
     const q = await this.questions();
+    const labels = this.labelsFor(b, m);
+    if (dao) labels.resolver = "DAO poll";
     const market = marketOf(
       m,
       {
         pools: pools.filter((p) => p.datum.marketId === m.datum.marketId && isCanonicalPool(p, m.datum, b.scripts)),
         supply: supplyOf(supply, m.datum.marketId),
         question: q.get(m.datum.questionHash) ?? null,
-        labels: this.labelsFor(b, m),
+        labels,
+        dao,
       },
       b.networkId,
     );
@@ -296,14 +371,19 @@ export class ChainClient implements VerdictClient {
 
   async listMarkets(): Promise<Market[]> {
     const b = this.resolve();
+    const d = this.daoFor(b);
     try {
-      const [markets, pools, supply, orders] = await Promise.all([
+      const [markets, pools, supply, orders, polls] = await Promise.all([
         sdkListMarkets(this.provider, b.scripts),
         listPools(this.provider, b.scripts),
         policySupply(this.provider, b.scripts.pool.hash),
         this.venueOrders(b),
+        this.daoPolls(d),
       ]);
-      const out = await Promise.all(markets.map((m) => this.toMarket(b, m, pools, supply, orders)));
+      const now = Date.now();
+      const out = await Promise.all(
+        markets.map((m) => this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now))),
+      );
       return out.sort((x, y) => y.datum.cutoff - x.datum.cutoff);
     } catch (e) {
       throw readError(e);
@@ -316,15 +396,48 @@ export class ChainClient implements VerdictClient {
     try {
       const m = await sdkGetMarket(this.provider, b.scripts, marketId.toLowerCase());
       if (!m) return null;
-      const [pools, supply, orders] = await Promise.all([
+      const d = this.daoFor(b);
+      const [pools, supply, orders, dao] = await Promise.all([
         listPools(this.provider, b.scripts, m.datum.marketId),
         policySupply(this.provider, b.scripts.pool.hash),
         this.venueOrders(b),
+        this.marketDao(d, m),
       ]);
-      return await this.toMarket(b, m, pools, supply, orders);
+      return await this.toMarket(b, m, pools, supply, orders, dao);
     } catch (e) {
       throw readError(e);
     }
+  }
+
+  /** One market's DAO side, with the uncounted ballots of its polls that take votes (one read per such poll). */
+  private async marketDao(d: DaoBase | null, m: MarketUtxo): Promise<MarketDao | null> {
+    if (!d || !mayBeDaoResolver(m.datum.resolver)) return null;
+    const now = Date.now();
+    const first = this.daoOf(d, m, await this.daoPolls(d), now);
+    if (!first?.polls?.length) return first;
+    const votes = new Map<string, ReturnType<typeof castVotesOf>>();
+    await Promise.all(
+      first.polls
+        .filter((p) => p.status !== "Draft")
+        .map(async (p) => {
+          try {
+            votes.set(p.id, castVotesOf(await listVotes(this.provider, d.dao.scripts, p.id)));
+          } catch (e) {
+            if (isNotFound(e)) votes.set(p.id, castVotesOf([]));
+          }
+        }),
+    );
+    return { ...first, polls: first.polls.map((p) => ({ ...p, uncounted: votes.get(p.id) ?? null })) };
+  }
+
+  async daoInfo(): Promise<DaoInfo | null> {
+    const dao = this.loadedDao();
+    if (!dao) return null;
+    const [settings, positions] = await Promise.all([
+      readDaoSettings(this.provider, dao.scripts).catch(() => null),
+      listPositions(this.provider, dao.scripts).catch((e) => (isNotFound(e) ? [] : null)),
+    ]);
+    return daoInfoOf(dao, settings, positions, `deployments/${this.options.network}.dao.json`);
   }
 
   async positionsOf(address: string): Promise<Position[]> {
@@ -603,7 +716,7 @@ export class ChainClient implements VerdictClient {
       utxos = await this.provider.fetchAddressUTxOs(b.scripts.order.address);
     } catch (e) {
       // An address the indexer has never seen is an empty book.
-      if (/404|not.?found/i.test(describeProviderError(e))) return [];
+      if (isNotFound(e)) return [];
       throw readError(e);
     }
     const collateral = tusdClass(b.scripts);

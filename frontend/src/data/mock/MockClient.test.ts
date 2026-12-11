@@ -192,3 +192,65 @@ describe("MockClient resolution check", () => {
     expect((await check("timeout")).verdict).toBe("unproposed");
   });
 });
+
+describe("MockClient DAO markets (L2)", () => {
+  const DAO_KEYS = ["dao-voting", "dao-tally", "dao-proposed"];
+
+  it("marks exactly the DAO fixtures as DAO-resolved, their resolver naming their effects", async () => {
+    const ms = await client().listMarkets();
+    const dao = ms.filter((m) => m.dao).map((m) => m.datum.marketId);
+    expect(dao.sort()).toEqual(DAO_KEYS.map(demoMarketId).sort());
+    for (const m of ms.filter((x) => x.dao)) {
+      const r = m.datum.resolver;
+      expect(r.type).toBe("PerOutcome");
+      if (r.type !== "PerOutcome") continue;
+      expect([r.yes, r.no, r.void]).toEqual(
+        [m.dao!.effects.yes, m.dao!.effects.no, m.dao!.effects.void].map((hash) => ({ type: "Script", hash })),
+      );
+      expect(m.labels.resolver).toBe("DAO poll");
+    }
+  });
+
+  it("serves a poll in its voting window with ballots cast so far", async () => {
+    const m = (await client().getMarket(demoMarketId("dao-voting")))!;
+    expect(phaseOf(m.datum, NOW).phase).toBe("Closed");
+    const [p, ...rest] = m.dao!.polls!;
+    expect(rest).toEqual([]);
+    expect(p).toMatchObject({ status: "Voting", phase: "Voting", tally: null, winner: null });
+    expect(p!.uncounted).toEqual({ totals: { yes: 200n, no: 100n, void: 0n }, votes: 3 });
+    expect(p!.times.votingEnd).toBeGreaterThan(NOW);
+    expect(p!.times.tallyEnd).toBeLessThan(m.datum.resolutionTimeout);
+  });
+
+  it("serves a counted poll with its leading side", async () => {
+    const m = (await client().getMarket(demoMarketId("dao-tally")))!;
+    const p = m.dao!.polls![0]!;
+    expect(p).toMatchObject({ status: "Tally", phase: "Tally", tally: { yes: 0n, no: 200n, void: 100n } });
+    expect(p.winner).toEqual({ outcome: "No", votes: 200n });
+    expect(p.thresholds.execute).toBe(150n);
+  });
+
+  it("serves a market the poll already proposed, with no poll left open", async () => {
+    const m = (await client().getMarket(demoMarketId("dao-proposed")))!;
+    expect(m.datum.status).toMatchObject({ type: "Proposed", outcome: "Yes" });
+    expect(m.dao!.polls).toEqual([]);
+  });
+
+  it("moves each poll's phase with the clock", async () => {
+    let now = NOW;
+    const c = new MockClient({ now: () => now, latencyMs: 0 });
+    const voting = (await c.getMarket(demoMarketId("dao-voting")))!.dao!.polls![0]!;
+    now = voting.times.votingEnd;
+    expect((await c.getMarket(demoMarketId("dao-voting")))!.dao!.polls![0]!.phase).toBe("VotingClosed");
+    now = (await c.getMarket(demoMarketId("dao-tally")))!.dao!.polls![0]!.times.tallyEnd;
+    expect((await c.getMarket(demoMarketId("dao-tally")))!.dao!.polls![0]!.phase).toBe("Ended");
+  });
+
+  it("describes the demo DAO", async () => {
+    const d = (await client().daoInfo())!;
+    expect(d.stakeToken.label).toBe("VGOV");
+    expect(d.thresholds.execute).toBe(150n);
+    expect(d.validators.map((v) => v.key)).toEqual(["settings", "stake", "proposal", "vote"]);
+    expect(d.staked).toEqual({ positions: 3, total: 300n });
+  });
+});

@@ -19,9 +19,11 @@ import type {
   VerdictClient,
 } from "../client";
 import { VerdictError } from "../client";
+import { pollPhaseAt } from "../dao";
 import { evidenceFromLines, krakenCovers } from "../resolution";
 import type {
   Balances,
+  DaoInfo,
   Evidence,
   EvidenceSet,
   Hex,
@@ -38,7 +40,15 @@ import type {
   VenueStatus,
 } from "../types";
 import { humanRouteError, impliedYesOf, priceAtMost } from "../venue";
-import { FAUCET_MAX, type DemoResolution, demoConfig, demoMarkets, demoPositions, demoResolutions } from "./fixtures";
+import {
+  FAUCET_MAX,
+  type DemoResolution,
+  demoConfig,
+  demoDaoInfo,
+  demoMarkets,
+  demoPositions,
+  demoResolutions,
+} from "./fixtures";
 import { demoOrders } from "./orders";
 import { makeOrder, type MockOrder, ORDER_LOVELACE, orderBookView, routeTrade, viewOf } from "./venue";
 
@@ -73,6 +83,7 @@ export class MockClient implements VerdictClient {
   private readonly accounts = new Map<string, Account>();
   private orders: MockOrder[];
   private readonly resolutions: DemoResolution[];
+  private readonly dao: DaoInfo;
   private readonly ready: Promise<void>;
 
   constructor(opts: MockClientOptions = {}) {
@@ -82,6 +93,7 @@ export class MockClient implements VerdictClient {
     this.markets = demoMarkets(t);
     this.config = demoConfig(t);
     this.resolutions = demoResolutions(t);
+    this.dao = demoDaoInfo();
     this.orders = demoOrders(t, (id) => this.markets.find((m) => m.datum.marketId === id)?.datum.cutoff ?? t);
     this.ready = this.commitQuestions();
   }
@@ -174,10 +186,15 @@ export class MockClient implements VerdictClient {
 
   // ------------------------------------------------------------- readers
 
-  /** The indicative YES probability from the demo book's mid, when it has one. */
+  /**
+   * The indicative YES probability from the demo book's mid, when it has
+   * one, and each DAO poll's phase now (the demo polls never move on their
+   * own: their windows simply pass).
+   */
   private withBook(m: Market): Market {
     const implied = impliedYesOf(orderBookView(this.orders, m.datum.marketId, this.now()).yes, m.datum.unit);
     if (implied !== null) m.impliedYes = implied;
+    for (const p of m.dao?.polls ?? []) p.phase = pollPhaseAt(p, this.now());
     return m;
   }
 
@@ -190,6 +207,11 @@ export class MockClient implements VerdictClient {
     await this.delay();
     const m = this.markets.find((x) => x.datum.marketId === marketId);
     return m ? this.withBook(clone(m)) : null;
+  }
+
+  async daoInfo(): Promise<DaoInfo | null> {
+    await this.delay();
+    return clone(this.dao);
   }
 
   async positionsOf(address: string): Promise<Position[]> {

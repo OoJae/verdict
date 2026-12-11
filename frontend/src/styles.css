@@ -1078,3 +1078,39 @@ h3.section {
   border-radius: 8px;
   background: var(--surface-2);
 }
+
+/* DAO polls (L2) */
+.vote-rows {
+  display: grid;
+  gap: 0.35rem;
+}
+.vote-row {
+  display: grid;
+  grid-template-columns: 2.6rem minmax(0, 1fr) minmax(8.5rem, auto);
+  gap: 0.6rem;
+  align-items: center;
+  font-size: 0.9rem;
+}
+.vote-row .prob-bar span {
+  background: var(--muted);
+}
+.vote-row.lead .prob-bar span {
+  background: var(--accent);
+}
+.vote-row.lead > span:first-child {
+  font-weight: 600;
+}
+.poll + .poll {
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+}
+.poll p {
+  margin: 0;
+}
+details.hashes summary {
+  cursor: pointer;
+}
+details.hashes[open] summary {
+  margin-bottom: 0.35rem;
+}

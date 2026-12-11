@@ -1,19 +1,35 @@
-import { serializeData } from "@meshsdk/core";
+import { proposalDatumToData } from "@contracts-library/meshjs";
+import { serializeData, type UTxO } from "@meshsdk/core";
 import {
   decodeMarketDatum,
   decodeMarketSettingsDatum,
   decodePoolDatum,
+  decodeProposalDatum,
   marketDatumToData,
   marketSettingsDatumToData,
   phaseOf as sdkPhaseOf,
+  pollPhase as sdkPollPhase,
+  pollWinner,
+  type PollUtxo,
   poolDatumToData,
   type MarketConfig as SdkMarketConfig,
   type MarketDatum as SdkMarketDatum,
   type Status as SdkStatus,
+  type VoteUtxo,
 } from "verdict-off-chain";
 import { describe, expect, it } from "vitest";
+import { noWinnerReason, pollPhaseAt } from "../dao";
 import { phaseOf } from "../phase";
-import { credentialOf, marketDatumOf, poolDatumOf, protocolConfigOf, resolverOf, statusOf } from "./map";
+import {
+  castVotesOf,
+  credentialOf,
+  marketDatumOf,
+  pollOf,
+  poolDatumOf,
+  protocolConfigOf,
+  resolverOf,
+  statusOf,
+} from "./map";
 
 const h28 = (c: string) => c.repeat(56);
 const h32 = (c: string) => c.repeat(64);
@@ -183,5 +199,100 @@ describe("datum mapping (SDK -> UI)", () => {
     const b = protocolConfigOf({ utxo, datum: queued }, 0);
     expect(b.next).toMatchObject({ paused: false, mintFeeBps: 75 });
     expect(b.nextApply).toBe(T0);
+  });
+});
+
+// ------------------------------------------------------------------ DAO polls (L2)
+
+type PollStatus = PollUtxo["datum"]["status"];
+
+const THRESHOLDS = { create: 1n, cosign: 1n, accept: 1n, vote: 1n, execute: 150n };
+const TIMINGS = { draftLength: 60_000, votingLength: 120_000, tallyLength: 120_000 };
+
+/** A poll UTxO whose datum was encoded with the library's codec and decoded as a reader would. */
+function pollUtxo(status: PollStatus): PollUtxo {
+  const datum = { thresholds: THRESHOLDS, timingConfig: TIMINGS, startTime: T0, status, results: [h28("1"), h28("2"), h28("3")] };
+  return {
+    utxo: { input: { txHash: h32("f"), outputIndex: 3 }, output: { address: "addr_test1x", amount: [] } } as UTxO,
+    id: h32("9"),
+    datum: decodeProposalDatum(cbor(proposalDatumToData(datum))),
+  };
+}
+
+const tally = (votes: bigint[]) => pollOf(pollUtxo({ kind: "Tally", votes }), T0);
+
+describe("poll mapping (SDK -> UI)", () => {
+  it("maps a poll's id, windows and thresholds from its on-chain CBOR", () => {
+    const p = pollOf(pollUtxo({ kind: "Voting" }), T0 + 61_000);
+    expect(p).toEqual({
+      id: h32("9"),
+      ref: { txHash: h32("f"), outputIndex: 3 },
+      status: "Voting",
+      phase: "Voting",
+      times: { start: T0, draftEnd: T0 + 60_000, votingEnd: T0 + 180_000, tallyEnd: T0 + 300_000 },
+      thresholds: THRESHOLDS,
+      cosigningStake: null,
+      tally: null,
+      winner: null,
+      uncounted: null,
+    });
+    expect(pollOf(pollUtxo({ kind: "Draft", cosigningStake: 5n }), T0).cosigningStake).toBe(5n);
+  });
+
+  it("the poll phase, at read time and as the UI recomputes it, agrees with the SDK at every boundary", () => {
+    const statuses: PollStatus[] = [{ kind: "Draft", cosigningStake: 1n }, { kind: "Voting" }, { kind: "Tally", votes: [0n, 0n, 0n] }];
+    const edges = [T0 + 60_000, T0 + 180_000, T0 + 300_000];
+    const times = [T0 - 1, T0, ...edges.flatMap((e) => [e - 1, e, e + 1])];
+    for (const status of statuses) {
+      const u = pollUtxo(status);
+      for (const t of times) {
+        const want = sdkPollPhase(u.datum, t);
+        expect([status.kind, t, pollOf(u, t).phase]).toEqual([status.kind, t, want]);
+        expect([status.kind, t, pollPhaseAt(pollOf(u, T0), t)]).toEqual([status.kind, t, want]);
+      }
+    }
+    expect(pollPhaseAt(pollOf(pollUtxo({ kind: "Voting" }), T0), T0 + 180_000)).toBe("VotingClosed");
+    expect(pollPhaseAt(tally([0n, 0n, 0n]), T0 + 300_000)).toBe("Ended");
+  });
+
+  it("maps the tally and its winner: a unique top option with at least `execute`", () => {
+    expect(tally([0n, 200n, 100n])).toMatchObject({ tally: { yes: 0n, no: 200n, void: 100n }, winner: { outcome: "No", votes: 200n } });
+    expect(tally([150n, 0n, 149n]).winner).toEqual({ outcome: "Yes", votes: 150n }); // exactly the threshold
+    expect(tally([300n, 100n, 250n]).winner?.outcome).toBe("Yes"); // more than each other option, not a majority
+    expect(tally([0n, 0n, 151n]).winner?.outcome).toBe("Void");
+    // No winner: a tie, below the threshold, no votes.
+    expect(tally([200n, 200n, 0n])).toMatchObject({ tally: { yes: 200n, no: 200n, void: 0n }, winner: null });
+    expect(tally([149n, 0n, 0n]).winner).toBeNull();
+    expect(tally([0n, 0n, 0n]).winner).toBeNull();
+    expect(pollOf(pollUtxo({ kind: "Voting" }), T0).winner).toBeNull();
+  });
+
+  it("explains a missing winner exactly when the SDK finds none", () => {
+    const vs = [0n, 1n, 100n, 149n, 150n, 151n, 300n];
+    for (const y of vs) {
+      for (const n of vs) {
+        for (const v of [0n, 150n]) {
+          const p = tally([y, n, v]);
+          const sdk = pollWinner(pollUtxo({ kind: "Tally", votes: [y, n, v] }).datum);
+          expect([y, n, v, noWinnerReason(p.tally!, 150n) === null]).toEqual([y, n, v, sdk !== null]);
+          expect(p.winner?.outcome ?? null).toBe(sdk?.outcome ?? null);
+        }
+      }
+    }
+    expect(noWinnerReason({ yes: 0n, no: 0n, void: 0n }, 150n)).toBe("no votes");
+    expect(noWinnerReason({ yes: 200n, no: 200n, void: 0n }, 150n)).toBe("tie");
+    expect(noWinnerReason({ yes: 100n, no: 0n, void: 0n }, 150n)).toBe("below threshold");
+  });
+
+  it("sums uncounted ballots per option", () => {
+    const vote = (votedOption: number, stake: bigint) =>
+      ({ utxo: {} as UTxO, datum: { stakeOwner: { kind: "key", hash: h28("1") }, proposal: h32("9"), votedOption, stake } }) as VoteUtxo;
+    expect(castVotesOf([vote(0, 100n), vote(1, 50n), vote(0, 30n), vote(2, 7n)])).toEqual({
+      totals: { yes: 130n, no: 50n, void: 7n },
+      votes: 4,
+    });
+    expect(castVotesOf([vote(3, 1n)])).toEqual({ totals: { yes: 0n, no: 0n, void: 0n }, votes: 0 }); // not an option here
+    const p = pollOf(pollUtxo({ kind: "Voting" }), T0, castVotesOf([vote(1, 100n)]));
+    expect(p.uncounted).toEqual({ totals: { yes: 0n, no: 100n, void: 0n }, votes: 1 });
   });
 });

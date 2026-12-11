@@ -8,18 +8,26 @@ import {
   type MarketSettingsDatum,
   type MarketUtxo,
   type PlutusAddress,
+  type PollUtxo,
   type PoolDatum as SdkPoolDatum,
   type PoolUtxo,
   type Resolver as SdkResolver,
   type Status as SdkStatus,
+  type VoteUtxo,
   plutusAddressToBech32,
+  pollPhase,
+  pollTimes,
+  pollWinner,
 } from "verdict-off-chain";
+import { totalsOf } from "../dao";
 import type {
   Credential,
   Market,
   MarketConfig,
+  MarketDao,
   MarketDatum,
   OutRef,
+  PollView,
   Pool,
   PoolDatum,
   ProtocolConfig,
@@ -27,6 +35,7 @@ import type {
   Resolver,
   RoleLabels,
   Status,
+  VoteTotals,
 } from "../types";
 
 type SdkCredential = SdkMarketDatum["guardian"];
@@ -143,6 +152,8 @@ export interface MarketExtras {
   supply: { yes: bigint; no: bigint };
   question: QuestionDoc | null;
   labels: RoleLabels;
+  /** Set for a DAO-resolved market (see ./dao.ts). */
+  dao?: MarketDao | null;
 }
 
 export function marketOf(m: MarketUtxo, extras: MarketExtras, networkId: number): Market {
@@ -157,5 +168,39 @@ export function marketOf(m: MarketUtxo, extras: MarketExtras, networkId: number)
     supply: extras.supply,
     impliedYes: null,
     createdAt: null,
+    dao: extras.dao ?? null,
+  };
+}
+
+// ------------------------------------------------------------------ DAO polls (L2)
+
+/** Ballots not yet counted, summed per option (`votedOption` indexes Yes, No, Void). */
+export function castVotesOf(votes: readonly VoteUtxo[]): { totals: VoteTotals; votes: number } {
+  const sums = [0n, 0n, 0n];
+  let n = 0;
+  for (const v of votes) {
+    const i = v.datum.votedOption;
+    if (i < 0 || i > 2) continue;
+    sums[i] += v.datum.stake;
+    n++;
+  }
+  return { totals: totalsOf(sums), votes: n };
+}
+
+/** A poll as the UI sees it, its phase at `now`; `uncounted` when its ballots were read. */
+export function pollOf(p: PollUtxo, now: number, uncounted: PollView["uncounted"] = null): PollView {
+  const d = p.datum;
+  const w = pollWinner(d);
+  return {
+    id: p.id,
+    ref: outRefOf(p.utxo),
+    status: d.status.kind,
+    phase: pollPhase(d, now),
+    times: pollTimes(d),
+    thresholds: { ...d.thresholds },
+    cosigningStake: d.status.kind === "Draft" ? d.status.cosigningStake : null,
+    tally: d.status.kind === "Tally" ? totalsOf(d.status.votes) : null,
+    winner: w ? { outcome: w.outcome, votes: w.votes } : null,
+    uncounted,
   };
 }

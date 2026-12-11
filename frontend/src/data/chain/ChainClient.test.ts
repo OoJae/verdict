@@ -1,11 +1,21 @@
 // ChainClient readers over an in-memory provider: UTxOs carry datums encoded
 // by the SDK's codecs, as the chain would serve them.
 
+import {
+  daoSettingsToData,
+  proposalDatumToData,
+  settingsDatumToData,
+  stakePositionDatumToData,
+  voteDatumToData,
+} from "@contracts-library/meshjs";
 import { serializeData, type UTxO } from "@meshsdk/core";
 import {
   type AssetClass,
   blueprintCode,
   canonical,
+  daoResolver,
+  type DaoParams,
+  daoScripts,
   type DeploymentRecord,
   marketDatumToData,
   marketSettingsDatumToData,
@@ -21,6 +31,7 @@ import {
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { VerdictError } from "../client";
 import { ChainClient, type ChainProvider } from "./ChainClient";
+import { checkDaoRecord, type LoadedDao } from "./dao";
 import { questionIndex, sha256Hex } from "./questions";
 import { hasVenue, recordScripts, scriptsFor } from "./scripts";
 import { ownerOf, quoteFromError } from "./venue";
@@ -419,5 +430,184 @@ describe("L1 venue", () => {
     const script = plutusAddressToBech32({ payment: { kind: "script", hash: MY_KEY }, stake: null }, 0);
     expect(() => ownerOf(script)).toThrow(VerdictError);
     expect(() => ownerOf("not an address")).toThrow(/could not be read/);
+  });
+});
+
+// ------------------------------------------------------------------ DAO markets (L2)
+
+const DAO_PARAMS: DaoParams = {
+  networkId: 0,
+  stakeToken: { policy: h28("7"), name: "56474f56" },
+  settingsSeed: { txHash: h32("6"), outputIndex: 0 },
+  settingsAuth: { kind: "script", hash: h28("a") },
+  applyDelay: 300_000,
+};
+
+function loadedDao(): LoadedDao {
+  const dao = daoScripts(DAO_PARAMS);
+  const keys = ["settings", "stake", "proposal", "vote"] as const;
+  const c = checkDaoRecord(
+    {
+      network: "preprod",
+      params: DAO_PARAMS,
+      rules: {
+        thresholds: { create: "1", cosign: "1", accept: "1", vote: "1", execute: "150" },
+        timings: { draftLength: 60_000, votingLength: 120_000, tallyLength: 120_000 },
+      },
+      hashes: Object.fromEntries(keys.map((k) => [k, dao[k].hash])),
+      addresses: Object.fromEntries(keys.map((k) => [k, dao[k].address])),
+      settingsNftUnit: dao.settings.nftUnit,
+      stakeUnit: h28("7") + "56474f56",
+      txs: {},
+    },
+    "preprod",
+  );
+  if (!c.ok) throw new Error(c.reason);
+  return c.dao;
+}
+
+/**
+ * Market A is DAO-resolved, B has a key resolver, C names A's effects (not
+ * its own). One poll on A is voting, with two ballots cast; another poll is
+ * about other effects; a look-alike poll carries no NFT.
+ */
+async function daoWorld(opts: { dao?: boolean; pollsFail?: boolean } = {}) {
+  const loaded = loadedDao();
+  const dao = loaded.scripts;
+  const [idA, idB, idC] = [h32("a"), h32("b"), h32("c")];
+  const resolverA = daoResolver(dao.proposal.hash, OUTCOME, idA);
+  const mdA = { ...(await marketDatum(idA)), resolver: resolverA };
+  const mdB = await marketDatum(idB);
+  const mdC = { ...(await marketDatum(idC)), resolver: resolverA };
+  if (resolverA.kind !== "perOutcome") throw new Error("expected PerOutcome");
+  const fx = [resolverA.yes.hash, resolverA.no.hash, resolverA.void.hash];
+  const pollId = h32("1");
+  const start = Date.now() - 90_000; // draft over, voting open for another 90 s
+  const pollDatum = (results: string[]) =>
+    cbor(
+      proposalDatumToData({
+        thresholds: { create: 1n, cosign: 1n, accept: 1n, vote: 1n, execute: 150n },
+        timingConfig: { draftLength: 60_000, votingLength: 120_000, tallyLength: 120_000 },
+        startTime: start,
+        status: { kind: "Voting" },
+        results,
+      }),
+    );
+  const ballot = (name: string, proposal: string, votedOption: number, stake: bigint) =>
+    utxo(
+      dao.vote.address,
+      { lovelace: 2_000_000n, [dao.vote.hash + name]: 1n },
+      cbor(voteDatumToData({ stakeOwner: { kind: "key", hash: h28("e") }, proposal, votedOption, stake })),
+    );
+  const position = (name: string, stake: bigint) =>
+    utxo(
+      dao.stake.address,
+      { lovelace: 2_000_000n, [dao.stake.hash + name]: 1n, [h28("7") + "56474f56"]: stake },
+      cbor(stakePositionDatumToData({ owner: { kind: "key", hash: h28("e") }, delegatee: null, locks: [] })),
+    );
+  const utxos: UTxO[] = [
+    utxo(ADDR.outcome, { lovelace: 4_000_000n, [OUTCOME + idA]: 1n }, cbor(marketDatumToData(mdA))),
+    utxo(ADDR.outcome, { lovelace: 3_000_000n, [OUTCOME + idB]: 1n }, cbor(marketDatumToData(mdB))),
+    utxo(ADDR.outcome, { lovelace: 4_000_000n, [OUTCOME + idC]: 1n }, cbor(marketDatumToData(mdC))),
+    utxo(dao.proposal.address, { lovelace: 3_000_000n, [dao.proposal.hash + pollId]: 1n }, pollDatum(fx)),
+    utxo(dao.proposal.address, { lovelace: 3_000_000n, [dao.proposal.hash + h32("2")]: 1n }, pollDatum([h28("1"), h28("2"), h28("3")])),
+    utxo(dao.proposal.address, { lovelace: 3_000_000n }, pollDatum(fx)), // no poll NFT
+    ballot("01", pollId, 0, 100n),
+    ballot("02", pollId, 1, 50n),
+    ballot("03", h32("2"), 2, 999n), // another poll's
+    position("0a", 100n),
+    position("0b", 150n),
+    utxo(
+      dao.settings.address,
+      { lovelace: 3_000_000n, [dao.settings.nftUnit]: 1n },
+      cbor(
+        settingsDatumToData({
+          current: daoSettingsToData({
+            thresholds: { create: 1n, cosign: 1n, accept: 1n, vote: 1n, execute: 200n },
+            timings: { draftLength: 60_000, votingLength: 120_000, tallyLength: 120_000 },
+            stakeValidator: dao.stake.hash,
+            proposalValidator: dao.proposal.hash,
+            voteValidator: dao.vote.hash,
+          }),
+          next: null,
+          nextApply: null,
+        }),
+      ),
+    ),
+  ];
+  const reads = new Map<string, number>();
+  const provider = {
+    async fetchAddressUTxOs(address: string, asset?: string) {
+      reads.set(address, (reads.get(address) ?? 0) + 1);
+      if (opts.pollsFail && address === dao.proposal.address) throw new Error("503 Service Unavailable");
+      return utxos.filter(
+        (u) => u.output.address === address && (asset === undefined || u.output.amount.some((a) => a.unit === asset)),
+      );
+    },
+    async get(url: string) {
+      if (url === "blocks/latest") return { time: NOW / 1000 };
+      if (url.startsWith("assets/policy/")) return [];
+      throw new Error(`unexpected GET ${url}`);
+    },
+    async submitTx(): Promise<string> {
+      throw new Error("not in this test");
+    },
+  } as unknown as ChainProvider;
+  const client = new ChainClient({
+    provider,
+    network: "preprod",
+    deployment: RECORD,
+    dao: opts.dao === false ? undefined : () => loaded,
+  });
+  return { client, dao, idA, idB, idC, pollId, fx, reads };
+}
+
+describe("DAO markets", () => {
+  it.skipIf(!hasBlueprint)("recognises the DAO's market and its poll, reading the polls once per refresh", async () => {
+    const { client, dao, idA, idB, idC, pollId, fx, reads } = await daoWorld();
+    const ms = await client.listMarkets();
+    expect(reads.get(dao.proposal.address)).toBe(1);
+    const a = ms.find((m) => m.datum.marketId === idA)!;
+    expect(a.dao?.effects).toEqual({ yes: fx[0], no: fx[1], void: fx[2] });
+    expect(a.labels.resolver).toBe("DAO poll");
+    expect(a.dao!.polls!.map((p) => [p.id, p.status, p.phase, p.uncounted])).toEqual([[pollId, "Voting", "Voting", null]]);
+    expect(a.dao!.polls![0]!.thresholds.execute).toBe(150n);
+    expect(ms.find((m) => m.datum.marketId === idB)!.dao).toBeNull();
+    expect(ms.find((m) => m.datum.marketId === idC)!.dao).toBeNull(); // A's effects are bound to A
+    expect(reads.get(dao.vote.address)).toBeUndefined(); // the list reads no ballots
+  });
+
+  it.skipIf(!hasBlueprint)("reads the ballots cast so far on the market page", async () => {
+    const { client, dao, idA, idB, reads } = await daoWorld();
+    const a = (await client.getMarket(idA))!;
+    expect(a.dao!.polls![0]!.uncounted).toEqual({ totals: { yes: 100n, no: 50n, void: 0n }, votes: 2 });
+    expect(reads.get(dao.proposal.address)).toBe(1);
+    expect(reads.get(dao.vote.address)).toBe(1);
+    expect((await client.getMarket(idB))!.dao).toBeNull();
+    expect(reads.get(dao.proposal.address)).toBe(1); // a key-resolved market reads no polls
+  });
+
+  it.skipIf(!hasBlueprint)("still lists a DAO market when its polls cannot be read", async () => {
+    const { client, idA } = await daoWorld({ pollsFail: true });
+    const a = (await client.listMarkets()).find((m) => m.datum.marketId === idA)!;
+    expect(a.dao).not.toBeNull();
+    expect(a.dao!.polls).toBeNull();
+  });
+
+  it("describes the DAO from its Settings UTxO and stake positions", async () => {
+    const { client } = await daoWorld();
+    const d = (await client.daoInfo())!;
+    expect(d.rulesSource).toBe("chain");
+    expect(d.thresholds.execute).toBe(200n);
+    expect(d.staked).toEqual({ positions: 2, total: 250n });
+    expect(d.stakeToken.label).toBe("VGOV");
+    expect(d.source).toBe("deployments/preprod.dao.json");
+  });
+
+  it("without a DAO record, shows no DAO and reads no polls", async () => {
+    const { client, dao, idA, reads } = await daoWorld({ dao: false });
+    expect((await client.listMarkets()).find((m) => m.datum.marketId === idA)!.dao).toBeNull();
+    expect(await client.daoInfo()).toBeNull();
+    expect(reads.get(dao.proposal.address)).toBeUndefined();
   });
 });

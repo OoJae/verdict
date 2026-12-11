@@ -70,6 +70,11 @@ export function MarketsPage() {
               <div className="market-main">
                 <div className="row gap wrap">
                   <PhaseBadge phase={info.phase} effective={info.effective} />
+                  {m.dao && (
+                    <span className="tag" title="Resolved by a DAO poll of stakers">
+                      DAO
+                    </span>
+                  )}
                   {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted small">Closed for claims</span>}
                 </div>
                 <h3>{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h3>
