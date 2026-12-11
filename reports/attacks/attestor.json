@@ -1,0 +1,80 @@
+{
+  "suite": "attestor",
+  "source": "off-chain/src/verdict/attestor.test.ts",
+  "cases": [
+    {
+      "group": "attestor-resolved markets on the TxEmulator (L3)",
+      "test": "only the group's signature of this outcome on this market proposes",
+      "rules": [
+        "BA2",
+        "PR3",
+        "BA1"
+      ],
+      "rejections": [
+        {
+          "note": "BA2: 2 of 5 attestors sign",
+          "rules": [
+            "BA2"
+          ],
+          "rejectedBy": [
+            "bls_attestor · withdraw"
+          ]
+        },
+        {
+          "note": "BA2: one attestor's partial signature alone",
+          "rules": [
+            "BA2"
+          ],
+          "rejectedBy": [
+            "bls_attestor · withdraw"
+          ]
+        },
+        {
+          "note": "BA2: Yes proposed with the group's attestation of No",
+          "rules": [
+            "BA2"
+          ],
+          "rejectedBy": [
+            "bls_attestor · withdraw"
+          ]
+        },
+        {
+          "note": "BA2: an attestation of another market",
+          "rules": [
+            "BA2"
+          ],
+          "rejectedBy": [
+            "bls_attestor · withdraw"
+          ]
+        },
+        {
+          "note": "BA2: an attestation made for another network",
+          "rules": [
+            "BA2"
+          ],
+          "rejectedBy": [
+            "bls_attestor · withdraw"
+          ]
+        },
+        {
+          "note": "PR3: proposed without the attestor's withdrawal",
+          "rules": [
+            "PR3"
+          ],
+          "rejectedBy": [
+            "outcome · spend"
+          ]
+        },
+        {
+          "note": "BA1: one attestation proposes two markets",
+          "rules": [
+            "BA1"
+          ],
+          "rejectedBy": [
+            "bls_attestor · withdraw"
+          ]
+        }
+      ]
+    }
+  ]
+}

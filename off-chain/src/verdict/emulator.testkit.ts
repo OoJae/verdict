@@ -23,6 +23,7 @@ import { type DeployConfig, type DeploymentRecord, runDeploy } from "./deploy.js
 import { readCommittee, readConfig } from "./readers.js";
 import { testUsdScript, TUSD_NAME, type VerdictScripts } from "./scripts.js";
 import type { MarketConfig } from "./types.js";
+import { type Failure, recordRejection } from "./attacks.testkit.js";
 
 export type Key = { sk: string; pkh: string; address: string; signer: TxHashSigner };
 
@@ -61,8 +62,12 @@ export type World = {
   send(payer: Key, actions: Action | Action[] | TxPart[], signers?: Key[]): Promise<BuiltTx>;
   /** Build only (so a test can inspect the transaction). */
   build(payer: Key, actions: Action | Action[] | TxPart[]): Promise<BuiltTx>;
-  /** Expect the build to fail script evaluation; returns the failures. */
-  reject(payer: Key, actions: Action | Action[] | TxPart[]): Promise<{ tag: string; index: number; label?: string; part: string; logs: string[] }[]>;
+  /**
+   * Expect the build to fail script evaluation; returns the failures. Each
+   * rejection is recorded for the attack report, with `note` describing the
+   * attack when one test asserts several.
+   */
+  reject(payer: Key, actions: Action | Action[] | TxPart[], note?: string): Promise<Failure[]>;
   config(): Promise<{ utxo: import("@meshsdk/core").UTxO; datum: import("./types.js").MarketSettingsDatum }>;
   sc(): Promise<import("@meshsdk/core").UTxO>;
   fork(): Promise<World>;
@@ -95,18 +100,20 @@ function wrap(base: Omit<World, "now" | "advance" | "advanceTo" | "send" | "buil
     await built.submit();
     return built;
   };
-  w.reject = async (payer, actions) => {
+  w.reject = async (payer, actions, note) => {
     try {
       await w.build(payer, actions);
     } catch (e) {
       if (TxBuildError.is(e, "EVALUATION_FAILED")) {
-        return e.details.failures.map((f) => ({
+        const failures = e.details.failures.map((f) => ({
           tag: f.tag,
           index: f.index,
           label: f.label,
           part: f.part,
           logs: f.logs,
         }));
+        recordRejection(failures, note);
+        return failures;
       }
       throw e;
     }

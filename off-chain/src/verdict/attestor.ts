@@ -70,7 +70,7 @@ export function attestationFor(ctx: VerdictContext, attestor: AttestorScripts, m
 
 /** The attestor's withdraw-0 with `signature` as its redeemer. */
 export function attestorWithdrawal(attestor: AttestorScripts, signature: string): PartEntry {
-  return withdrawal.plutus({ script: attestor.script, redeemer: { data: signature }, amount: "all" });
+  return withdrawal.plutus({ script: attestor.script, redeemer: { data: signature }, amount: "all", label: "attestor" });
 }
 
 /**

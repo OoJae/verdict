@@ -5,9 +5,10 @@
 // mutation is evaluated on.
 
 import { guard, mint, type NativeScript, output, resolveNativeScriptHash } from "@meshsdk/core";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { plutusAddressToBech32, tagToData } from "./codec.js";
+import { writeAttackReport } from "./attacks.testkit.js";
 import { setupWorld, type Key, type World } from "./emulator.testkit.js";
 import {
   type Action,
@@ -53,10 +54,10 @@ beforeAll(async () => {
 type Failure = Awaited<ReturnType<World["reject"]>>[number];
 
 /** Submit `ok` on a fork (must be accepted) and evaluate `bad` on `w` (must fail). */
-async function pair(w: World, payer: Key, ok: Action, bad: Action): Promise<Failure[]> {
+async function pair(w: World, payer: Key, ok: Action, bad: Action, note?: string): Promise<Failure[]> {
   const f = await w.fork();
   await f.send(payer, ok);
-  const failures = await w.reject(payer, bad);
+  const failures = await w.reject(payer, bad, note);
   expect(failures.length).toBeGreaterThan(0);
   return failures;
 }
@@ -119,10 +120,10 @@ describe("Must-reject pairs on the TxEmulator", () => {
     const ok = mintSetParts(w.ctx, { market: m, settings: settings.utxo, pools: [], k: 1n, now: w.now(), ttlMs: TTL });
     expect(ok.window.until).toBeLessThanOrEqual(m.datum.cutoff);
     const late = { ...ok, window: { until: m.datum.cutoff + 1000 } };
-    expect(accountant(await pair(w, t, ok, late))).toBe(true);
+    expect(accountant(await pair(w, t, ok, late, "K11: a mint whose window ends one slot after the cutoff"))).toBe(true);
     // hi = +infinity: the accountant refuses an unbounded ACCOUNT run (K12 is checked before K11).
     const open = { ...ok, window: {} };
-    expect(accountant(await w.reject(t, open))).toBe(true);
+    expect(accountant(await w.reject(t, open, "K12: a mint with no upper bound"))).toBe(true);
   });
 
   it("A2 (K5 bound): two pool inputs may not each pay the redeem", async () => {
@@ -171,7 +172,7 @@ describe("Must-reject pairs on the TxEmulator", () => {
       window: ok.window,
       parts: flat(ok).filter((x) => x.kind === "referenceInput" || x.kind === "withdrawal"),
     };
-    expect(accountant(await pair(w, t, ok, noop))).toBe(true);
+    expect(accountant(await pair(w, t, ok, noop, "K10x: an accountant run that changes nothing"))).toBe(true);
     // A39: spend one pool and recreate it unchanged.
     const touch = mergePoolsParts(w.ctx, { market: m, pools: [ps[0]!, ps[1]!], now: w.now(), ttlMs: TTL });
     const one: Action = {
@@ -181,7 +182,7 @@ describe("Must-reject pairs on the TxEmulator", () => {
         poolOut(w.ctx, m.datum, ps[0]!.collateral),
       ],
     };
-    expect(accountant(await w.reject(t, one))).toBe(true);
+    expect(accountant(await w.reject(t, one, "K10x: one pool spent and recreated as it was"))).toBe(true);
   });
 
   it("A12 (K9): an unpaired burn during the challenge window is rejected", async () => {
@@ -241,18 +242,18 @@ describe("Must-reject pairs on the TxEmulator", () => {
     });
 
     // Before D: a lower bound at D runs the ACCOUNT branch, which needs the beacon reference.
-    expect(accountant(await pair(w, t, ok, { ...ok, window: { from: m.datum.claimDeadline } }))).toBe(true);
+    expect(accountant(await pair(w, t, ok, { ...ok, window: { from: m.datum.claimDeadline } }, "K13: a sweep before the claim deadline has passed"))).toBe(true);
     // Short protocol share.
     const short = swap(ok, "sweepProtocol", [output({ label: "sweepProtocol", address: feeAddr, value: { [unit]: ok.protocol - 1n }, datum: tag("Protocol") })]);
-    expect(accountant(await w.reject(t, short))).toBe(true);
+    expect(accountant(await w.reject(t, short, "K13: the protocol's share paid one base unit short"))).toBe(true);
     // Untagged protocol share.
     const untagged = swap(ok, "sweepProtocol", [output({ label: "sweepProtocol", address: feeAddr, value: { [unit]: ok.protocol } })]);
-    expect(accountant(await w.reject(t, untagged))).toBe(true);
+    expect(accountant(await w.reject(t, untagged, "K13: the protocol's share paid without its (market, role) tag"))).toBe(true);
     // Both shares in one Protocol-tagged output: the creator's share is missing.
     const merged = swap(swap(ok, "sweepCreator", []), "sweepProtocol", [
       output({ label: "sweepProtocol", address: feeAddr, value: { [unit]: ok.protocol + ok.creator }, datum: tag("Protocol") }),
     ]);
-    expect(accountant(await w.reject(t, merged))).toBe(true);
+    expect(accountant(await w.reject(t, merged, "K13: both shares in one protocol-tagged output, leaving out the creator's"))).toBe(true);
   });
 
   it("A33 (K16): minting on a market whose resolver is Script(pool) is rejected; the threat it blocks is real", async () => {
@@ -394,8 +395,8 @@ describe("Must-reject pairs on the TxEmulator", () => {
     expect(ok.window.until).toBeLessThanOrEqual(validUntil);
     const late = { ...ok, window: { until: ok.window.until! + 1000 } };
     expect(late.window.until).toBeGreaterThan(validUntil);
-    expect(orderSpend(await pair(w, taker, ok, late), o)).toBe(true);
-    expect(orderSpend(await w.reject(taker, { ...ok, window: {} }), o)).toBe(true);
+    expect(orderSpend(await pair(w, taker, ok, late, "F5: a fill whose window ends after the order's valid_until"), o)).toBe(true);
+    expect(orderSpend(await w.reject(taker, { ...ok, window: {} }, "F5: a fill with no upper bound"), o)).toBe(true);
     // Past valid_until the SDK builds no fill, and the book routes skip the order.
     w.advanceTo(validUntil + 1000);
     expect(() => fillOrderParts(w.ctx, { order: o, take: 2n, now: w.now() })).toThrow(/Window closed/);
@@ -417,3 +418,5 @@ describe("Must-reject pairs on the TxEmulator", () => {
     expect(orderSpend(await w.reject(taker, bad), o)).toBe(true);
   });
 });
+
+afterAll(() => writeAttackReport("must-reject", "off-chain/src/verdict/must-reject.test.ts"));

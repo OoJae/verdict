@@ -6,7 +6,7 @@
 // this market, can propose.
 
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   attestationMessage,
@@ -26,6 +26,7 @@ import {
   isAttestedMarket,
   registerAttestorParts,
 } from "./attestor.js";
+import { writeAttackReport } from "./attacks.testkit.js";
 import { setupWorld, type World } from "./emulator.testkit.js";
 import { marketTimeline, proposeResolutionParts, redeemParts } from "./parts.js";
 import { phaseOf } from "./readers.js";
@@ -176,7 +177,7 @@ describe("attestor-resolved markets on the TxEmulator (L3)", () => {
     const m = await market(w, a.marketId);
     const propose = (outcome: Outcome, signature: string) =>
       attestedProposeParts(w.ctx, w.attestor, { market: m, outcome, signature, now: w.now(), ttlMs: TTL, skipCheck: true });
-    const rejectedBy = async (action: ReturnType<typeof propose>) => (await w.reject(w.deployer, action)).map((f) => f.tag);
+    const rejectedBy = async (action: ReturnType<typeof propose>, note: string) => (await w.reject(w.deployer, action, note)).map((f) => f.tag);
 
     // The SDK refuses a bad signature before building.
     expect(() =>
@@ -184,16 +185,16 @@ describe("attestor-resolved markets on the TxEmulator (L3)", () => {
     ).toThrow(/not the group's attestation/);
 
     // Submitted anyway, the attestor's withdrawal fails (BA2):
-    expect(await rejectedBy(propose("Yes", signed(w, [1, 2], a.marketId, "Yes")))).toContain("REWARD"); // 2 of 5
-    expect(await rejectedBy(propose("Yes", partialSign(sharing.shares[0]!, attestationFor(w.ctx, w.attestor, a.marketId, "Yes"))))).toContain("REWARD"); // one share
-    expect(await rejectedBy(propose("Yes", signed(w, [1, 2, 3], a.marketId, "No")))).toContain("REWARD"); // attested No
-    expect(await rejectedBy(propose("Yes", signed(w, [1, 2, 3], b.marketId, "Yes")))).toContain("REWARD"); // another market
+    expect(await rejectedBy(propose("Yes", signed(w, [1, 2], a.marketId, "Yes")), "BA2: 2 of 5 attestors sign")).toContain("REWARD");
+    expect(await rejectedBy(propose("Yes", partialSign(sharing.shares[0]!, attestationFor(w.ctx, w.attestor, a.marketId, "Yes"))), "BA2: one attestor's partial signature alone")).toContain("REWARD");
+    expect(await rejectedBy(propose("Yes", signed(w, [1, 2, 3], a.marketId, "No")), "BA2: Yes proposed with the group's attestation of No")).toContain("REWARD");
+    expect(await rejectedBy(propose("Yes", signed(w, [1, 2, 3], b.marketId, "Yes")), "BA2: an attestation of another market")).toContain("REWARD");
     const otherNet = attest([1, 2, 3], attestationMessage("verdict-mainnet", w.scripts.outcome.hash, a.marketId, "Yes"));
-    expect(await rejectedBy(propose("Yes", otherNet))).toContain("REWARD"); // another network
+    expect(await rejectedBy(propose("Yes", otherNet), "BA2: an attestation made for another network")).toContain("REWARD");
 
     // Without the attestor's withdrawal the market refuses (PR3).
     const bare = proposeResolutionParts(w.ctx, { market: m, outcome: "Yes", auth: { kind: "parts", parts: [] }, now: w.now(), ttlMs: TTL });
-    expect((await w.reject(w.deployer, bare)).map((f) => f.tag)).toContain("SPEND");
+    expect((await w.reject(w.deployer, bare, "PR3: proposed without the attestor's withdrawal")).map((f) => f.tag)).toContain("SPEND");
 
     // One attestation cannot propose two markets at once (BA1).
     const mb = await market(w, b.marketId);
@@ -202,7 +203,7 @@ describe("attestor-resolved markets on the TxEmulator (L3)", () => {
       propose("Yes", signed(w, [1, 2, 3], a.marketId, "Yes")),
       proposeResolutionParts(w.ctx, { market: mb, outcome: "Yes", auth: { kind: "parts", parts: [] }, now: w.now(), ttlMs: TTL }),
     ];
-    expect((await w.reject(w.deployer, both)).map((f) => f.tag)).toContain("REWARD");
+    expect((await w.reject(w.deployer, both, "BA1: one attestation proposes two markets")).map((f) => f.tag)).toContain("REWARD");
 
     // The honest transaction goes through, and the signature is spent: the
     // market is no longer Open, so it cannot be used again.
@@ -226,3 +227,5 @@ describe("attestor-resolved markets on the TxEmulator (L3)", () => {
     expect(attestorWithdrawal(w.attestor, "00")).toBeTruthy();
   });
 });
+
+afterAll(() => writeAttackReport("attestor", "off-chain/src/verdict/attestor.test.ts"));

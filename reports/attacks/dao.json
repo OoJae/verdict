@@ -1,0 +1,61 @@
+{
+  "suite": "dao",
+  "source": "off-chain/src/verdict/dao.test.ts",
+  "cases": [
+    {
+      "group": "DAO-resolved markets on the TxEmulator (L2)",
+      "test": "only the poll's winner can be proposed",
+      "rules": [
+        "RE2a",
+        "PR3",
+        "RE1"
+      ],
+      "rejections": [
+        {
+          "note": "RE2a, PR3: the poll ends with Yes but the market is proposed No",
+          "rules": [
+            "RE2a",
+            "PR3"
+          ],
+          "rejectedBy": [
+            "outcome · spend"
+          ]
+        },
+        {
+          "note": "No declared the winner against a Yes tally (the DAO's proposal validator)",
+          "rules": [],
+          "rejectedBy": [
+            "ContractsLibrary DAO proposal · spend"
+          ]
+        },
+        {
+          "note": "RE1: the Yes effect run without its poll ending",
+          "rules": [
+            "RE1"
+          ],
+          "rejectedBy": [
+            "resolve_effect · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "DAO-resolved markets on the TxEmulator (L2)",
+      "test": "another market's poll cannot resolve this market",
+      "rules": [
+        "RE2a"
+      ],
+      "rejections": [
+        {
+          "note": "RE2a: market B proposed with poll A's winning effect",
+          "rules": [
+            "RE2a"
+          ],
+          "rejectedBy": [
+            "outcome · spend"
+          ]
+        }
+      ]
+    }
+  ]
+}

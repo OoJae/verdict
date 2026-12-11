@@ -1,0 +1,299 @@
+{
+  "suite": "must-reject",
+  "source": "off-chain/src/verdict/must-reject.test.ts",
+  "cases": [
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "minting 10 YES with 9 NO is rejected",
+      "id": "A9",
+      "rules": [
+        "K2"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "K2"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "minting one slot after the cutoff, or with no upper bound, is rejected",
+      "id": "A3",
+      "rules": [
+        "K11",
+        "K12"
+      ],
+      "rejections": [
+        {
+          "note": "K11: a mint whose window ends one slot after the cutoff",
+          "rules": [
+            "K11"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        },
+        {
+          "note": "K12: a mint with no upper bound",
+          "rules": [
+            "K12"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "two pool inputs may not each pay the redeem",
+      "id": "A2",
+      "rules": [
+        "K5"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "K5"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "a no-op accountant run, or spending one pool and recreating it, is rejected",
+      "id": "A11",
+      "rules": [
+        "K10x"
+      ],
+      "rejections": [
+        {
+          "note": "K10x: an accountant run that changes nothing",
+          "rules": [
+            "K10x"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        },
+        {
+          "note": "K10x: one pool spent and recreated as it was",
+          "rules": [
+            "K10x"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "an unpaired burn during the challenge window is rejected",
+      "id": "A12",
+      "rules": [
+        "K9"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "K9"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "a redeem whose window straddles the claim deadline is rejected",
+      "id": "A14",
+      "rules": [
+        "K12"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "K12"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "sweeping before D, short, untagged or single-output sweeps are rejected",
+      "id": "A15",
+      "rules": [
+        "K13"
+      ],
+      "rejections": [
+        {
+          "note": "K13: a sweep before the claim deadline has passed",
+          "rules": [
+            "K13"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        },
+        {
+          "note": "K13: the protocol's share paid one base unit short",
+          "rules": [
+            "K13"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        },
+        {
+          "note": "K13: the protocol's share paid without its (market, role) tag",
+          "rules": [
+            "K13"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        },
+        {
+          "note": "K13: both shares in one protocol-tagged output, leaving out the creator's",
+          "rules": [
+            "K13"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "minting on a market whose resolver is Script(pool) is rejected; the threat it blocks is real",
+      "id": "A33",
+      "rules": [
+        "K16"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "K16"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "a pool spend without the accountant withdrawal is rejected",
+      "id": "A23",
+      "rules": [
+        "K15"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "K15"
+          ],
+          "rejectedBy": [
+            "pool · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "two order inputs paying into one continuation are rejected; each with its own lands",
+      "id": "A31",
+      "rules": [
+        "F1"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "F1"
+          ],
+          "rejectedBy": [
+            "order · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "a fill paying one base unit below the price is rejected",
+      "id": "A31",
+      "rules": [
+        "F3"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "F3"
+          ],
+          "rejectedBy": [
+            "order · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "a fill whose window ends after valid_until, or has no end, is rejected; one ending by it lands",
+      "id": "A31c",
+      "rules": [
+        "F5"
+      ],
+      "rejections": [
+        {
+          "note": "F5: a fill whose window ends after the order's valid_until",
+          "rules": [
+            "F5"
+          ],
+          "rejectedBy": [
+            "order · spend"
+          ]
+        },
+        {
+          "note": "F5: a fill with no upper bound",
+          "rules": [
+            "F5"
+          ],
+          "rejectedBy": [
+            "order · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
+      "test": "only the owner cancels",
+      "id": "A31",
+      "rules": [
+        "F6"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "F6"
+          ],
+          "rejectedBy": [
+            "order · spend"
+          ]
+        }
+      ]
+    }
+  ]
+}

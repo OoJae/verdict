@@ -6,8 +6,9 @@
 // transaction. The must-reject cases show that only the poll's winner, on
 // its own market, can be proposed.
 
+import { writeAttackReport } from "./attacks.testkit.js";
 import { guard, mConStr0, withdrawal } from "@meshsdk/core";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   closePollParts,
@@ -227,7 +228,7 @@ describe("DAO-resolved markets on the TxEmulator (L2)", () => {
     // The poll ends with YES, but the market is proposed NO: RE2a (the YES
     // effect) and PR3 (the market wants the NO effect) both fail.
     const proposeNo = proposeResolutionParts(w.ctx, { market: m, outcome: "No", auth: { kind: "parts", parts: [] }, now: w.now(), ttlMs: TTL });
-    const f1 = await w.reject(w.deployer, [proposeNo, end!]);
+    const f1 = await w.reject(w.deployer, [proposeNo, end!], "RE2a, PR3: the poll ends with Yes but the market is proposed No");
     expect(f1.map((f) => f.tag)).toContain("SPEND");
 
     // Declaring NO the winner, with the NO effect running and the market
@@ -239,15 +240,15 @@ describe("DAO-resolved markets on the TxEmulator (L2)", () => {
       ttlMs: TTL,
     });
     expect(fakeEnd.outcome).toBe("No");
-    const f2 = await w.reject(w.deployer, fakeEnd);
+    const f2 = await w.reject(w.deployer, fakeEnd, "No declared the winner against a Yes tally (the DAO's proposal validator)");
     expect(f2.map((f) => f.tag)).toContain("SPEND");
 
     // The YES effect without the poll ending: RE1 fails.
     const alone = {
       window: {},
-      parts: [withdrawal.plutus({ script: fx.Yes.script, redeemer: { data: mConStr0([]) }, amount: 0n })],
+      parts: [withdrawal.plutus({ script: fx.Yes.script, redeemer: { data: mConStr0([]) }, amount: 0n, label: "effect:Yes" })],
     };
-    const f3 = await w.reject(w.deployer, [propose, alone]);
+    const f3 = await w.reject(w.deployer, [propose, alone], "RE1: the Yes effect run without its poll ending");
     expect(f3.map((f) => f.tag)).toContain("REWARD");
 
     // The honest transaction still goes through.
@@ -265,7 +266,7 @@ describe("DAO-resolved markets on the TxEmulator (L2)", () => {
     // Forced through anyway (market B proposed with poll A's winning effect): rejected.
     const [, endA] = resolveByPollParts(w.ctx, w.dao, { market: await market(w, a.marketId), poll: p, now: w.now(), ttlMs: TTL });
     const proposeB = proposeResolutionParts(w.ctx, { market: mb, outcome: "No", auth: { kind: "parts", parts: [] }, now: w.now(), ttlMs: TTL });
-    const f = await w.reject(w.deployer, [proposeB, endA!]);
+    const f = await w.reject(w.deployer, [proposeB, endA!], "RE2a: market B proposed with poll A's winning effect");
     expect(f.length).toBeGreaterThan(0);
   });
 
@@ -296,3 +297,5 @@ describe("DAO-resolved markets on the TxEmulator (L2)", () => {
     expect((await market(w, marketId)).datum.status).toEqual({ kind: "Open" });
   });
 });
+
+afterAll(() => writeAttackReport("dao", "off-chain/src/verdict/dao.test.ts"));

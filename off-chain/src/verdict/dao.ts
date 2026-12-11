@@ -572,6 +572,19 @@ export function tallyPollParts(
 }
 
 /**
+ * Label the library's parts by the script each runs, so a failing redeemer
+ * is reported by name. Labels are not part of the transaction.
+ */
+function labelled(parts: PartEntry[], name: (kind: string) => string | undefined): PartEntry[] {
+  return parts.map((p): PartEntry => {
+    if (Array.isArray(p)) return labelled(p as PartEntry[], name) as unknown as PartEntry;
+    if (!p || typeof p !== "object" || !("kind" in p) || ("label" in p && p.label)) return p;
+    const label = name(String(p.kind));
+    return label ? ({ ...p, label } as PartEntry) : p;
+  });
+}
+
+/**
  * End a tallied poll and, in the same transaction, propose its winning side
  * on the market (anyone, after `tallyEnd` and inside the market's resolution
  * window). The winning effect's withdraw-0 is the market's resolver
@@ -600,13 +613,16 @@ export function resolveByPollParts(
   });
   const end: Action = {
     window: { from },
-    parts: endProposalParts({
-      script: dao.proposal.script,
-      proposalUtxo: p.poll.utxo,
-      datum: d,
-      validFrom: from,
-      winnerEffect: { script: effect.script },
-    }),
+    parts: labelled(
+      endProposalParts({
+        script: dao.proposal.script,
+        proposalUtxo: p.poll.utxo,
+        datum: d,
+        validFrom: from,
+        winnerEffect: { script: effect.script },
+      }),
+      (kind) => (kind === "withdrawal" ? `effect:${w.outcome}` : kind === "spend" || kind === "mint" ? "dao:proposal" : undefined),
+    ),
   };
   return Object.assign([propose, end], { outcome: w.outcome, finalizeAfter: propose.finalizeAfter });
 }

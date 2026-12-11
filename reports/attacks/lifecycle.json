@@ -1,0 +1,52 @@
+{
+  "suite": "lifecycle",
+  "source": "off-chain/src/verdict/lifecycle.test.ts",
+  "cases": [
+    {
+      "group": "Verdict lifecycle on the TxEmulator",
+      "test": "E1: refuses a create the resolver key does not sign (C11)",
+      "rules": [
+        "C11"
+      ],
+      "rejections": [
+        {
+          "note": "C11: a market created without its resolver key's consent",
+          "rules": [
+            "C11"
+          ],
+          "rejectedBy": [
+            "outcome · mint"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Verdict lifecycle on the TxEmulator",
+      "test": "E10: pause through S_M propose/apply; entries stop, exits still work",
+      "rules": [
+        "K1",
+        "C5"
+      ],
+      "rejections": [
+        {
+          "note": "K1: minting while the protocol is paused",
+          "rules": [
+            "K1"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        },
+        {
+          "note": "C5: creating a market while the protocol is paused",
+          "rules": [
+            "C5"
+          ],
+          "rejectedBy": [
+            "outcome · mint"
+          ]
+        }
+      ]
+    }
+  ]
+}

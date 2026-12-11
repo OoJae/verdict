@@ -2,9 +2,10 @@
 // real validators from the bundled blueprint, deployed by `runDeploy`.
 // Every case forks one deployed ledger and moves its clock with `advanceTo`.
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { decodeTag, plutusAddressToBech32 } from "./codec.js";
+import { writeAttackReport } from "./attacks.testkit.js";
 import { setupWorld, type World } from "./emulator.testkit.js";
 import {
   applyConfigParts,
@@ -116,7 +117,7 @@ describe("Verdict lifecycle on the TxEmulator", () => {
     });
     // Drop the consent guard: the beacon policy must reject.
     const parts = action.parts.flat(3).filter((p) => !(p && typeof p === "object" && "label" in p && p.label === "resolverConsent"));
-    const failures = await w.reject(w.creator, { ...action, parts });
+    const failures = await w.reject(w.creator, { ...action, parts }, "C11: a market created without its resolver key's consent");
     expect(failures[0]?.tag).toBe("MINT");
   });
 
@@ -306,7 +307,7 @@ describe("Verdict lifecycle on the TxEmulator", () => {
     // Entries: minting and creating are rejected on chain (C5, K1).
     const m = await market(w, marketId);
     await expect(
-      w.reject(trader, mintSetParts(w.ctx, { market: m, settings: settings.utxo, pools: await pools(w, marketId), k: 1n, now: w.now(), ttlMs: TTL })),
+      w.reject(trader, mintSetParts(w.ctx, { market: m, settings: settings.utxo, pools: await pools(w, marketId), k: 1n, now: w.now(), ttlMs: TTL }), "K1: minting while the protocol is paused"),
     ).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ tag: "REWARD" })]));
     const unpausedView = { ...settings, datum: { ...settings.datum, current: { ...settings.datum.current, paused: false } } };
     const now = w.now();
@@ -324,7 +325,7 @@ describe("Verdict lifecycle on the TxEmulator", () => {
       now,
       ttlMs: TTL,
     });
-    await expect(w.reject(w.creator, create)).resolves.toEqual(
+    await expect(w.reject(w.creator, create, "C5: creating a market while the protocol is paused")).resolves.toEqual(
       expect.arrayContaining([expect.objectContaining({ tag: "MINT" })]),
     );
 
@@ -494,3 +495,5 @@ describe("Verdict lifecycle on the TxEmulator", () => {
     expect(positions(w, alice, marketId)).toEqual({ yes: 0n, no: start.no });
   });
 });
+
+afterAll(() => writeAttackReport("lifecycle", "off-chain/src/verdict/lifecycle.test.ts"));
