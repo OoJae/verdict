@@ -6,7 +6,7 @@
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { KOIOS_BATCH_MAX, strictAddressUtxos } from "./provider.js";
+import { KOIOS_BATCH_MAX, KOIOS_BODY_MAX, strictAddressUtxos } from "./provider.js";
 
 const ADDR = "addr_test1wz0000000000000000000000000000000000000000000000000000";
 const ADDR2 = "addr_test1wz1111111111111111111111111111111111111111111111111111";
@@ -117,14 +117,21 @@ describe("strict address reads", () => {
     await expect(two[0]).rejects.toThrow(/unexpected answer/);
     await expect(two[1]).rejects.toThrow(/unexpected answer/);
 
-    const many = Array.from({ length: KOIOS_BATCH_MAX + 1 }, (_, k) => `addr_test1wz${String(k).padStart(54, "0")}`);
-    const s = scripted(koios(), [
-      { data: [], status: 200 },
-      { data: [], status: 200 },
-    ]);
+    // At most KOIOS_BATCH_MAX addresses per call...
+    const short = Array.from({ length: KOIOS_BATCH_MAX + 1 }, (_, k) => `a${k}`);
+    const s = scripted(koios(), Array.from({ length: 4 }, () => ({ data: [], status: 200 })));
     const big = strictAddressUtxos(s.p, "koios");
-    expect(await Promise.all(many.map((a) => big.fetchAddressUTxOs(a)))).toEqual(many.map(() => []));
+    expect(await Promise.all(short.map((a) => big.fetchAddressUTxOs(a)))).toEqual(short.map(() => []));
     expect(s.bodies.map((b) => (b as { _addresses: string[] })._addresses.length)).toEqual([KOIOS_BATCH_MAX, 1]);
+
+    // ...and at most KOIOS_BODY_MAX bytes of body (wallet addresses are 108 characters).
+    const wallets = Array.from({ length: 20 }, (_, k) => `addr_test1qz${String(k).padStart(98, "0")}`);
+    const w = scripted(koios(), Array.from({ length: 10 }, () => ({ data: [], status: 200 })));
+    const wp = strictAddressUtxos(w.p, "koios");
+    await Promise.all(wallets.map((a) => wp.fetchAddressUTxOs(a)));
+    expect(w.bodies.length).toBeGreaterThan(2);
+    for (const b of w.bodies) expect(JSON.stringify(b).length).toBeLessThanOrEqual(KOIOS_BODY_MAX);
+    expect(w.bodies.flatMap((b) => (b as { _addresses: string[] })._addresses)).toEqual(wallets);
   });
 
   it("Blockfrost: pages until empty; 404 is an empty address; any other failure throws", async () => {

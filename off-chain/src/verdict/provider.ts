@@ -69,14 +69,16 @@ export function strictAddressUtxos<P extends object>(p: P, kind: AddressReadKind
 export const KOIOS_BATCH_MS = 10;
 /** Most addresses in one Koios address_info call. */
 export const KOIOS_BATCH_MAX = 50;
+/** Largest request body: Koios's public tier refuses bodies over 1 kB. */
+export const KOIOS_BODY_MAX = 1000;
 
 type Waiter = { resolve: (u: UTxO[]) => void; reject: (e: unknown) => void };
 type KoiosRow = { address?: unknown; utxo_set?: unknown[] };
 
 /**
  * Reads of the addresses requested within KOIOS_BATCH_MS go out as one
- * address_info call (KOIOS_BATCH_MAX addresses at most); a repeated address is
- * read once. Every caller gets its own UTxO objects. If the call fails, every
+ * address_info call (at most KOIOS_BATCH_MAX addresses and KOIOS_BODY_MAX
+ * bytes of body; more make more calls); a repeated address is read once. Every caller gets its own UTxO objects. If the call fails, every
  * read in it fails. An address Koios has not seen is absent from the answer:
  * empty.
  */
@@ -108,7 +110,16 @@ function koiosAddressReader(http: Http, toUTxO: NonNullable<Internals["toUTxO"]>
   const flush = () => {
     const all = [...queue.entries()];
     queue = new Map();
-    for (let k = 0; k < all.length; k += KOIOS_BATCH_MAX) void send(all.slice(k, k + KOIOS_BATCH_MAX));
+    let chunk: [string, Waiter[]][] = [];
+    for (const entry of all) {
+      const next = [...chunk, entry];
+      const bytes = JSON.stringify({ _addresses: next.map(([a]) => a) }).length;
+      if (chunk.length > 0 && (next.length > KOIOS_BATCH_MAX || bytes > KOIOS_BODY_MAX)) {
+        void send(chunk);
+        chunk = [entry];
+      } else chunk = next;
+    }
+    if (chunk.length > 0) void send(chunk);
   };
 
   return (address) =>
