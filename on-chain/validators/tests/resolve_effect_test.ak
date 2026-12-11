@@ -1,4 +1,4 @@
-//// Validator-level tests for `resolve_effect` (spec §B.9). Each case is a
+//// Validator-level tests for `resolve_effect` (spec/verdict.md §5). Each case is a
 //// base transaction the handler accepts plus a mutation it rejects.
 ////
 //// The base: a DAO poll is ended (its proposal UTxO spent with

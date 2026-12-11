@@ -2,7 +2,7 @@
 //// `Script(committee)` (Settings governance, or a resolver-as-a-service
 //// committee) when at least `threshold` of the members listed in its own
 //// Settings instance (S_C) sign. Separate instances use separate `nonce`s.
-//// See spec/verdict.md §B.3.
+//// See `committee` in spec/verdict.md §5.
 
 use cardano/address.{Credential}
 use cardano/assets.{AssetName, PolicyId}

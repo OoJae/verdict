@@ -248,7 +248,7 @@ describe("phase arithmetic (mirrors phase.ak)", () => {
     expect(sweepSplit(101n, 3000)).toEqual({ protocol: 71n, creator: 30n });
   });
 
-  it("phaseOf follows §C.1", () => {
+  it("phaseOf follows the effective-resolution table (spec §4)", () => {
     expect(phaseOf({ ...MD, status: { kind: "Open" } }, MD.cutoff)).toBe("Trading");
     expect(phaseOf({ ...MD, status: { kind: "Open" } }, MD.cutoff + 1)).toBe("Closed");
     expect(phaseOf({ ...MD, status: { kind: "Open" } }, MD.resolutionTimeout + 1)).toBe("TimedOut");

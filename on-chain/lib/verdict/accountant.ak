@@ -1,7 +1,7 @@
 //// The pool accountant's case table (K1-K17) as pure functions over numbers.
 //// The `pool` validator extracts the numbers from the transaction and calls
 //// `account_ok`; properties fuzz these functions directly.
-//// See spec/verdict.md §C.2.
+//// See the accountant case table in spec/verdict.md §5.
 
 use verdict/phase.{effective, fee, holds, payout}
 use verdict/types.{MarketDatum, Open}

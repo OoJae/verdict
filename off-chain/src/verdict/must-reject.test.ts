@@ -1,4 +1,4 @@
-// Must-reject pairs (spec §C.5) on the TxEmulator: every case is a base
+// Must-reject pairs on the TxEmulator: every case is a base
 // transaction that is accepted plus a mutation of it that fails script
 // evaluation (TxBuildError EVALUATION_FAILED, never a builder error such as
 // DUPLICATE_PART). The base is submitted on a fork of the same ledger the

@@ -1,4 +1,4 @@
-// Verdict end to end on a local Yaci devnet (spec §C.6, the Yaci gate subset).
+// Verdict end to end on a local Yaci devnet (a subset of the lifecycle cases).
 //
 // Gated like every devnet test here: it runs only when INDEXER_URL points at a
 // devnet (exported by the devnet component's `just test`, or written to ../.env

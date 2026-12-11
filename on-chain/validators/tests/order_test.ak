@@ -1,4 +1,4 @@
-//// Validator-level tests for `order` (spec §5, design §B.8 F1-F6) and the
+//// Validator-level tests for `order` (spec/verdict.md §5, rules F1-F6) and the
 //// paired must-reject cases A31 (one continuation for two fills, price
 //// violation, third-asset leak, non-owner cancel) and A31c (fill after
 //// valid_until). Each mutation is checked against an accepted base case.

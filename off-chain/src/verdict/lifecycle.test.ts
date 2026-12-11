@@ -1,4 +1,4 @@
-// Lifecycle cases E1-E10 (spec §C.6) on the Mesh TxEmulator, against the
+// Lifecycle cases E1-E10 on the Mesh TxEmulator, against the
 // real validators from the bundled blueprint, deployed by `runDeploy`.
 // Every case forks one deployed ledger and moves its clock with `advanceTo`.
 

@@ -2,7 +2,7 @@
 //// assets). An order offers one exact asset for another at a fixed price;
 //// anyone may fill it at that price or better, and only its owner may cancel
 //// it. No fee is taken and proceeds stay in the order until the owner
-//// cancels. See spec/verdict.md §5 (order) and design §B.8.
+//// cancels. See `order` in spec/verdict.md §5.
 
 use cardano/address.{Credential}
 use cardano/assets.{Assets, add, lovelace_of, quantity_of, without_lovelace}

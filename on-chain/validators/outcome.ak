@@ -4,7 +4,7 @@
 ////   Open -> Proposed (resolver, inside [resolve_after, resolution_timeout])
 ////   Proposed -> Disputed (guardian, before finalize_after)
 ////   Disputed -> Decided (guardian, before decide_by)
-//// Finality is reached by time alone. See spec/verdict.md §B.5.
+//// Finality is reached by time alone. See `outcome` in spec/verdict.md §5.
 
 use aiken/builtin
 use aiken/collection/dict

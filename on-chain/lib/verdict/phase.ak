@@ -1,6 +1,7 @@
 //// Time bounds, effective resolution, fees and payouts. Pure functions shared
 //// by the outcome and pool validators and pinned by spec/vectors.
-//// See spec/verdict.md §B.1 and §C.2.
+//// See spec/verdict.md §4 (effective resolution) and the accountant case
+//// table in §5.
 
 use aiken/interval.{Finite, Interval}
 use verdict/types.{

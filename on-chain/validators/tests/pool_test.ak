@@ -1,5 +1,5 @@
-//// Validator-level tests for `pool` (spec §B.6, case table §C.2, paired
-//// must-reject suite §C.5). Each case is a base transaction the handler
+//// Validator-level tests for `pool` and its accountant case table
+//// (spec/verdict.md §5) as paired must-reject cases. Each case is a base transaction the handler
 //// accepts plus a mutation it rejects. A handler rejects either by
 //// returning False (`!run(..)`) or by failing an `expect` (a `fail` test).
 ////

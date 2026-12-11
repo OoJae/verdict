@@ -1,5 +1,5 @@
-//// Validator-level tests for `outcome` (spec §B.5 and the paired must-reject
-//// suite §C.5). Each case is a base transaction the handler accepts plus a
+//// Validator-level tests for `outcome` (spec/verdict.md §5) as paired
+//// must-reject cases. Each case is a base transaction the handler accepts plus a
 //// mutation it rejects, either by returning False (`!..`) or by failing an
 //// `expect` (a `fail` test).
 ////

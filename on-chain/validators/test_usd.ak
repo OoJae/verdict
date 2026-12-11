@@ -1,6 +1,6 @@
 //// `test_usd`: preprod and devnet test collateral ("tUSD"). Anyone may mint
 //// up to `max_per_tx` per transaction, and anyone may burn. Never deployed to
-//// mainnet. See spec/verdict.md §B.7.
+//// mainnet. See spec/verdict.md §3.
 
 use aiken/collection/dict
 use cardano/assets.{PolicyId}

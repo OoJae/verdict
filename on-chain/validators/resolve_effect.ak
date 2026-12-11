@@ -6,7 +6,7 @@
 //// proposal validator runs the winning option's script as a withdraw-0 in
 //// the transaction that ends the poll, and this script lets that run
 //// authorize exactly one thing: proposing its own `side` on its own market.
-//// See spec/verdict.md §B.9.
+//// See "resolve_effect" in spec/verdict.md.
 
 use aiken/collection/list
 use cardano/address.{Credential, Script}

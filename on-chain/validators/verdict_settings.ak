@@ -3,7 +3,7 @@
 //// does all the work (one-shot NFT, timelocked Propose/Apply, Close); this
 //// validator only supplies the CF1-CF11 predicate, so an out-of-bounds
 //// configuration can never be launched, proposed or applied.
-//// See spec/verdict.md §B.2.
+//// See `verdict_settings` in spec/verdict.md §5.
 
 use cardano/address.{Credential}
 use cardano/assets.{AssetName, PolicyId}

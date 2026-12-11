@@ -1,4 +1,4 @@
-// Transaction parts for every Verdict action (spec §E.1, §E.2).
+// Transaction parts for every Verdict action.
 //
 // Each builder returns `{ parts, window }`: Mesh `TxBuilder` parts plus the
 // validity window the action needs. `compose(...)` merges actions into one
@@ -122,7 +122,7 @@ export const DEFAULT_MARKET_LOVELACE = 3_000_000n;
 /** Default validity length of an action, from the chain tip. */
 export const DEFAULT_TTL_MS = 10 * 60_000;
 
-/** `validFrom` sits this far behind the tip so a lagging node still accepts it (§E.1 rule 7). */
+/** `validFrom` sits this far behind the tip so a lagging node still accepts it */
 export const FROM_SLACK_MS = 60_000;
 
 const UNIT: Data = mConStr0([]);
@@ -212,7 +212,7 @@ export function upperBound(ctx: VerdictContext, now: number, ttlMs: number, max?
 /**
  * How a credential authorizes an action:
  * - `key`: a required signer;
- * - `native`: a native script's withdrawal (amount "all", §E.1 rule 5) plus the
+ * - `native`: a native script's withdrawal (amount "all") plus the
  *   keys that will sign it, listed as required signers so the fee counts them;
  * - `committee`: committeeAuth (S_C reference input, M signers, committee withdrawal);
  * - `parts`: anything else, supplied by the caller.
@@ -240,7 +240,7 @@ export function authParts(ctx: VerdictContext, spec: AuthSpec): PartEntry[] {
 }
 
 /**
- * §E.1 rule 4: authorize as `Script(committee)` for a contracts-library
+ * Authorize as `Script(committee)` for a contracts-library
  * builder called with `authorizer`. Reads S_C, adds the signers and runs the
  * committee's withdraw-0.
  */
@@ -260,7 +260,7 @@ export function committeeAuth(
   };
 }
 
-/** §E.1 rule 5: the guardian G_ns as a native-script withdrawal plus its signers. */
+/** The guardian G_ns as a native-script withdrawal plus its signers. */
 export function guardianAuth(ctx: VerdictContext, signers: string[]): AuthSpec {
   return { kind: "native", script: ctx.scripts.gNs.script, signers };
 }
@@ -270,7 +270,7 @@ export function adminAuth(ctx: VerdictContext, signers: string[]): AuthSpec {
   return { kind: "native", script: ctx.scripts.aNs.script, signers };
 }
 
-/** The pool accountant: a withdrawal of the pool reward credential with `Account([m])` (§E.1 rule 3). */
+/** The pool accountant: a withdrawal of the pool reward credential with `Account([m])` */
 export function accountantParts(
   ctx: VerdictContext,
   marketId: string,
@@ -498,7 +498,7 @@ function positionMint(ctx: VerdictContext, marketId: string, yes: bigint, no: bi
   if (yes !== 0n) assets[yesName(marketId)] = yes;
   if (no !== 0n) assets[noName(marketId)] = no;
   if (Object.keys(assets).length === 0) return false;
-  // §E.1 rule 2: one mint part with both names.
+  // One mint part with both names.
   return mint.plutus({ script: src(ctx, "pool"), redeemer: { data: UNIT }, assets, label: "positions" });
 }
 
@@ -1357,7 +1357,7 @@ export function checkWalletConfig(w: WalletConfig): void {
 
 const walletData = (w: WalletConfig) => walletConfigToData({ members: w.members, threshold: w.threshold });
 
-/** Launch S_C: the committee's WalletConfig, governed by A_ns (spec §E.3 step 4). */
+/** Launch S_C: the committee's WalletConfig, governed by A_ns */
 export function launchScParts(
   ctx: VerdictContext,
   p: { seed: UTxO; wallet: WalletConfig; adminSigners: string[]; minUtxoLovelace?: bigint },
@@ -1413,7 +1413,7 @@ export function proposeCommitteeParts(
   };
 }
 
-/** Launch S_M with the initial MarketConfig, authorized by the committee (§E.3 step 6). */
+/** Launch S_M with the initial MarketConfig, authorized by the committee */
 export function launchSmParts(
   ctx: VerdictContext,
   p: { seed: UTxO; config: MarketConfig; scUtxo: UTxO; signers: string[]; minUtxoLovelace?: bigint },

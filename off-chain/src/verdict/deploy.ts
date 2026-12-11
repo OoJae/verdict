@@ -1,4 +1,4 @@
-// The deploy plan (spec §E.3) as idempotent named steps. Every step first
+// The deploy plan as idempotent named steps. Every step first
 // checks the chain and skips itself when its effect is already there, so a
 // failed or interrupted deploy is resumed by running it again with the record
 // it wrote so far.

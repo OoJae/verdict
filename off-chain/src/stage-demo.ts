@@ -1,4 +1,4 @@
-// Stage the demo markets (design §J): one market in each lifecycle phase, with
+// Stage the demo markets: one market in each lifecycle phase, with
 // every transaction recorded in deployments/<network>.stage.json.
 //
 // It runs as a keeper. Each round reads the chain, performs the one step that

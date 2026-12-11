@@ -108,7 +108,7 @@ export type Phase =
   | "Expired";
 
 /**
- * The lifecycle phase of a market at `nowMs` (spec §C.1), evaluated as a
+ * The lifecycle phase of a market at `nowMs` (spec/verdict.md §4), evaluated as a
  * transaction with lower bound `nowMs` would see it.
  */
 export function phaseOf(md: MarketDatum, nowMs: number): Phase {

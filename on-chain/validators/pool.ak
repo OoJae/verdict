@@ -1,7 +1,8 @@
 //// `pool`: collateral vault, YES/NO position policy and the withdraw-0
 //// accountant. Spending a pool UTxO or minting positions only delegates to
 //// the accountant, which runs exactly once per transaction and checks one
-//// conservation equation for the market. See spec/verdict.md §B.6 and §C.2.
+//// conservation equation for the market. See `pool` and the
+//// accountant case table in spec/verdict.md §5.
 
 use aiken/collection/dict
 use aiken/collection/list

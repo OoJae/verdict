@@ -102,7 +102,7 @@ export async function roleWallets(
   return out;
 }
 
-/** Floors, apply delays and windows per profile (design §B.2 profiles). */
+/** Floors, apply delays and windows per profile. */
 export const PROFILES = {
   devnet: {
     bounds: { floorChallenge: 10_000, floorClaim: 30_000, floorWindow: 10_000 },

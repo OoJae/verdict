@@ -1,4 +1,4 @@
-//// Properties and unit tests for the pure kernel (spec/verdict.md §C.4).
+//// Properties and unit tests for the pure kernel (spec/verdict.md §4-§6).
 //// Each property emits labels so `aiken check` shows which cases it hit.
 
 use aiken/builtin

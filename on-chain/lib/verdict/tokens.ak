@@ -1,5 +1,5 @@
 //// Position token names and well-formedness predicates for addresses and
-//// credentials. Pure; see spec/verdict.md §B.1.
+//// credentials. Pure; see spec/verdict.md §4.
 
 use aiken/builtin
 use aiken/collection/list

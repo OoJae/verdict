@@ -1,6 +1,6 @@
 //// Bounds on the governed market configuration (CF1-CF11). Checked at Launch,
 //// Propose and Apply of the verdict Settings instance, so an out-of-bounds
-//// configuration can never be stored. See spec/verdict.md §B.2.
+//// configuration can never be stored. See `verdict_settings` in spec/verdict.md §5.
 
 use aiken/builtin
 use aiken/collection/list

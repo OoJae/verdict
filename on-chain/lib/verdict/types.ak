@@ -1,6 +1,6 @@
 //// Verdict on-chain types: the market registry datum, the pool snapshot,
 //// the bounded market configuration stored in Settings, and redeemers.
-//// See spec/verdict.md §B.1.
+//// See spec/verdict.md §4.
 
 use cardano/address.{Address, Credential}
 use cardano/assets.{AssetName, PolicyId}
