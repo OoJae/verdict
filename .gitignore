@@ -37,3 +37,6 @@ frontend/.env
 .yaci-devnet.log
 yaci-cli.history
 logs/
+
+# Local one-off scripts
+off-chain/.scratch/

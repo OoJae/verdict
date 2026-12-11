@@ -15,6 +15,8 @@ jobs:
         run: |
           grep -qx 'CARDANO_NETWORK=preprod' .env
           grep -qx 'INDEXER_URL=' .env
+      - name: README deployment table matches deployments/preprod.json
+        run: node scripts/gen-readme.mjs --check
       - name: No key material committed
         run: |
           ! git ls-files | grep -E '\.(mnemonic|skey|key)$|(^|/)keys/'
