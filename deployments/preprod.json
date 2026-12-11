@@ -1,0 +1,109 @@
+{
+  "network": "preprod",
+  "networkId": 0,
+  "params": {
+    "admin": {
+      "keys": [
+        "891e2e624f20cf25ec94a905d2a25352ba1035d4222bb3d11e53e70e",
+        "4ed5442daede78d32331f792d874e381c817f2337543431cf06d398b",
+        "61e776e5e6a72f77f92d634625e833441d8993892612b6557027a88a"
+      ],
+      "threshold": 2
+    },
+    "guardian": {
+      "keys": [
+        "3bf96356fe04c55666daab2dbe3a5a987a667adfe4e431033ebbbab7",
+        "72a59c1f4e1934c136935dc6f055d71fbaa8a8041c62299d58785013",
+        "b2dc4aaff8dec28ec41058edef5761579b793afbde74fdade6d410de"
+      ],
+      "threshold": 2
+    },
+    "scSeed": {
+      "txHash": "9e4c985d9dac29bd12ca30186327350efd0492251505cd0f46c9ec946aae4914",
+      "outputIndex": 0
+    },
+    "smSeed": {
+      "txHash": "9e4c985d9dac29bd12ca30186327350efd0492251505cd0f46c9ec946aae4914",
+      "outputIndex": 1
+    },
+    "scApplyDelay": 300000,
+    "smApplyDelay": 300000,
+    "committeeNonce": "00",
+    "bounds": {
+      "floorChallenge": 300000,
+      "floorClaim": 900000,
+      "floorWindow": 300000
+    },
+    "tusdMaxPerTx": "10000000000"
+  },
+  "hashes": {
+    "aNs": "db763e589a497a140c398ce161e5cc4620eab90a02e2138c00352cd2",
+    "gNs": "09d55433a09fbcfda2920b20f75cba1511708dd7f354c45db4ae2862",
+    "sc": "d1dab9dc14088404095448cb93ef85ccbd594aef5e92f3a2721caa9f",
+    "committee": "8327516aac67780d408defc42ae2f17431cece52046c0e585b1fb799",
+    "sm": "a52b0b7bce678b84287786ed510a49510736945e3826feedd32d58e0",
+    "outcome": "5c16061190d6494c25abe32813905289da671cdbd3c3caaee2063f01",
+    "pool": "7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40",
+    "testUsd": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c",
+    "referenceVault": "22c9a103ed3f2fa97c982d76d6e2af50c5d54ac306983b196c8fcdab"
+  },
+  "addresses": {
+    "sc": "addr_test1wrga4wwuzsyggpqf23yvhyl0shxt6k22aa0f9uazwgw248ch6h4mj",
+    "sm": "addr_test1wzjjkzmmeenchppgw7rw65g2f9gswd55tcuzdlhd6vk43cqdvvlsr",
+    "outcome": "addr_test1wpwpvps3jrtyjnp9403jsyus22ya5ecum0fu8j4wugrr7qgqtfyhu",
+    "pool": "addr_test1wpatlexyxdzayccvg5glf9pfwprenrphwjnka4jth7895sq3tyhuj",
+    "referenceVault": "addr_test1wq3vnggra5ljl2tunqkhd4hz4agvt422cvrfswcedj8um2cwsu3l3"
+  },
+  "rewardAddresses": {
+    "aNs": "stake_test17rdhv0jcnfyh59qv8xxwzc09e3rzp64epgpwyyuvqq6je5s7ed646",
+    "gNs": "stake_test17qya24pn5z0meldzjg9jpa6uhg23zuyd6le4f3zakjhzscsw7shnn",
+    "committee": "stake_test17zpjw5t243nhsr2q3hhug2hz796rrnkw2gzxcrjctv0m0xg22lmvf",
+    "pool": "stake_test17patlexyxdzayccvg5glf9pfwprenrphwjnka4jth7895sq3r60tc"
+  },
+  "policyIds": {
+    "outcome": "5c16061190d6494c25abe32813905289da671cdbd3c3caaee2063f01",
+    "pool": "7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40",
+    "testUsd": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c",
+    "sc": "d1dab9dc14088404095448cb93ef85ccbd594aef5e92f3a2721caa9f",
+    "sm": "a52b0b7bce678b84287786ed510a49510736945e3826feedd32d58e0"
+  },
+  "settingsNfts": {
+    "sc": "d1dab9dc14088404095448cb93ef85ccbd594aef5e92f3a2721caa9f73657474696e6773",
+    "sm": "a52b0b7bce678b84287786ed510a49510736945e3826feedd32d58e073657474696e6773"
+  },
+  "tusdUnit": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c74555344",
+  "refs": {
+    "outcome": {
+      "txHash": "567433825af0b468a2fec3338c4702b42a11d52c719ff5857c828bb0d433c787",
+      "outputIndex": 0
+    },
+    "pool": {
+      "txHash": "bd2b77274232586dcf40848ecd902fc5bcfc3e88855c71b336557560e8864ffa",
+      "outputIndex": 0
+    },
+    "sm": {
+      "txHash": "d70d44909a2dba3a5d2592d246d811b2242ee55c6a92490892d72f621ba9f3ae",
+      "outputIndex": 0
+    },
+    "committee": {
+      "txHash": "7c6a9197115cdc628025cda35603515a6ae22726d2d72507f99cd3095a44fe89",
+      "outputIndex": 0
+    },
+    "testUsd": {
+      "txHash": "6187648eb0201f3b1f87e994139c7c5b99603e3eae16a8aa116786d415a4acec",
+      "outputIndex": 0
+    }
+  },
+  "txs": {
+    "seeds": "9e4c985d9dac29bd12ca30186327350efd0492251505cd0f46c9ec946aae4914",
+    "refs:outcome": "567433825af0b468a2fec3338c4702b42a11d52c719ff5857c828bb0d433c787",
+    "refs:pool": "bd2b77274232586dcf40848ecd902fc5bcfc3e88855c71b336557560e8864ffa",
+    "refs:sm": "d70d44909a2dba3a5d2592d246d811b2242ee55c6a92490892d72f621ba9f3ae",
+    "refs:committee": "7c6a9197115cdc628025cda35603515a6ae22726d2d72507f99cd3095a44fe89",
+    "refs:testUsd": "6187648eb0201f3b1f87e994139c7c5b99603e3eae16a8aa116786d415a4acec",
+    "register": "7d967abb633ecb86bdaa230ed6b08b0a1104777e37689c6f750662600ed07847",
+    "launch-sc": "770b1fd4cf438d47b82476e3f82df6884c70384364b5566315526197b4c40b74",
+    "launch-sm": "fd18e45e6219eff5052224583c0e28f46d3086c6b155d0959ef32237807ede73",
+    "faucet": "7f7b13dd3b20eabbfa913751d83f699872bd1dd39f45dfe295a423e9fc8e9b00"
+  }
+}
