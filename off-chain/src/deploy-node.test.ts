@@ -1,0 +1,133 @@
+// The node-side deploy path (role wallets from one mnemonic, MeshWallet payer
+// and signers, record round trip) on the TxEmulator, plus the network guard and
+// the provider precedence. No network access.
+
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { ready } from "@cardano-sdk/crypto";
+import { MeshWallet, TxBuilder } from "@meshsdk/core";
+import { TxEmulator } from "@meshsdk/tx-emulator";
+import { describe, expect, it } from "vitest";
+
+import {
+  checkTarget,
+  type Connection,
+  deployOn,
+  loadRecord,
+  roleWallets,
+  runtimeOn,
+  saveRecord,
+} from "./deploy-node.js";
+import type { ChainProvider } from "./node.js";
+import { describeProvider, providerFromEnv } from "./node.js";
+import {
+  createMarketParts,
+  faucetParts,
+  getMarket,
+  listMarkets,
+  marketTimeline,
+  mintSetParts,
+  positionsOf,
+  readConfig,
+} from "./verdict/index.js";
+
+describe("network guard", () => {
+  it("refuses a public network while a devnet indexer is set", () => {
+    expect(() => checkTarget("preprod", "http://localhost:8080/api/v1")).toThrow(/Refusing/);
+    expect(() => checkTarget("preview", "http://x")).toThrow(/Refusing/);
+    expect(() => checkTarget("devnet", "http://localhost:8080/api/v1")).not.toThrow();
+    expect(() => checkTarget("preprod", "")).not.toThrow();
+    expect(() => checkTarget("devnet", "")).toThrow(/No local devnet/);
+    expect(() => checkTarget("mainnet", "")).toThrow(/Unknown network/);
+  });
+});
+
+describe("provider precedence", () => {
+  it("INDEXER_URL, then DEMETER_URL, then KOIOS_TOKEN, then BLOCKFROST_PROJECT_ID, then keyless Koios", () => {
+    const all = {
+      INDEXER_URL: "http://localhost:8080/api/v1",
+      DEMETER_URL: "https://key.cardano-preprod.blockfrost-m1.dmtr.host/api/v0/",
+      KOIOS_TOKEN: "tok",
+      BLOCKFROST_PROJECT_ID: "preprodXYZ",
+    };
+    expect(providerFromEnv(all, "preprod").kind).toBe("yaci");
+    const demeter = providerFromEnv({ ...all, INDEXER_URL: " " }, "preprod");
+    expect(demeter).toEqual({ kind: "demeter", url: "https://key.cardano-preprod.blockfrost-m1.dmtr.host/api/v0" });
+    expect(describeProvider(demeter)).not.toContain("key.");
+    expect(providerFromEnv({ ...all, INDEXER_URL: "", DEMETER_URL: "" }, "preprod")).toEqual({
+      kind: "koios",
+      network: "preprod",
+      token: "tok",
+    });
+    expect(providerFromEnv({ BLOCKFROST_PROJECT_ID: "p" }, "preprod")).toEqual({ kind: "blockfrost", projectId: "p" });
+    expect(providerFromEnv({}, "preview")).toEqual({ kind: "koios", network: "preview" });
+  });
+});
+
+describe("deploy with role wallets (emulator)", () => {
+  it("deploys, resumes as a no-op, and runs a market through the runtime", async () => {
+    await ready();
+    const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+    const provider = em as unknown as ChainProvider;
+    const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
+    const words = MeshWallet.brew() as string[];
+    const wallets = await roleWallets(words, 0, em, provider);
+    em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+    em.fund(wallets.creator.address, { lovelace: 500_000_000n });
+    em.fund(wallets.alice.address, { lovelace: 500_000_000n });
+
+    const conn: Connection = {
+      network: "devnet",
+      provider,
+      networkInput: "preprod",
+      builder,
+      wallets,
+      now: async () => em.time,
+      waitFor: async () => {},
+    };
+    const dir = mkdtempSync(join(tmpdir(), "verdict-deploy-"));
+    const { record } = await deployOn(conn, { save: (r) => saveRecord(r, dir) });
+    expect(loadRecord("devnet", dir)).toEqual(record);
+    expect(Object.keys(record.refs).sort()).toEqual(["committee", "outcome", "pool", "sm", "testUsd"]);
+    expect(record.txs.faucet).toBeDefined();
+
+    // Resuming with the record submits nothing new.
+    const again = await deployOn(conn, { prev: record });
+    expect(again.record.txs).toEqual(record.txs);
+
+    const rt = await runtimeOn(conn, record);
+    const settings = await readConfig(em, rt.scripts);
+    expect(settings?.datum.current.guardian).toEqual({ kind: "script", hash: rt.scripts.gNs.hash });
+
+    // Faucet, create, mint: payer and resolver signatures from MeshWallets.
+    await rt.send("alice", faucetParts(rt.ctx, { amount: 100_000_000n }));
+    const now = em.time;
+    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const create = createMarketParts(rt.ctx, {
+      seed,
+      settings: settings!,
+      terms: {
+        questionHash: "ab".repeat(32),
+        collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+        unit: 2_000_000n,
+        ...marketTimeline(settings!.datum.current, now, { ttlMs: 60_000 }),
+        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
+        creator: wallets.creator.address,
+      },
+      now,
+      ttlMs: 60_000,
+    });
+    await rt.send("creator", create, ["resolver"]);
+    expect((await listMarkets(em, rt.scripts)).map((m) => m.datum.marketId)).toEqual([create.marketId]);
+
+    const market = (await getMarket(em, rt.scripts, create.marketId))!;
+    await rt.send(
+      "alice",
+      mintSetParts(rt.ctx, { market, settings: settings!.utxo, pools: [], k: 3n, now: em.time, ttlMs: 60_000 }),
+    );
+    const held = positionsOf(em.utxos({ address: wallets.alice.address }), rt.scripts, create.marketId);
+    expect(held).toMatchObject({ yes: 3n, no: 3n });
+  }, 60_000);
+});

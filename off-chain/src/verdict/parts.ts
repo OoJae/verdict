@@ -1,0 +1,1018 @@
+// Transaction parts for every Verdict action (spec §E.1, §E.2).
+//
+// Each builder returns `{ parts, window }`: Mesh `TxBuilder` parts plus the
+// validity window the action needs. `compose(...)` merges actions into one
+// parts list with exactly ONE validity part (latest `from`, earliest `until`),
+// so composing never trips DUPLICATE_PART. Validity parts that library
+// builders emit themselves (Settings propose/apply) are lifted into the window.
+//
+// Builders are pure: the caller passes the UTxOs and the chain time ("now",
+// the tip's time, never the local clock). Readers in ./readers.ts find them.
+//
+// Redeemer indices (`out_ix`) are never computed by hand: they come from
+// `RedeemerContext.output(label)` once Mesh has fixed the transaction order.
+
+import {
+  certificate,
+  type Data,
+  guard,
+  mConStr0,
+  mint,
+  type NativeScript,
+  output,
+  type PartEntry,
+  type PlutusScriptInput,
+  referenceInput,
+  spend,
+  type TxPart,
+  type UTxO,
+  validity,
+  withdrawal,
+} from "@meshsdk/core";
+import {
+  applyParts,
+  launchParts,
+  proposeParts,
+  registerWithdrawalScript,
+  type ScriptAuthorizer,
+  slotStart,
+  walletConfigToData,
+  nftNameFromRef,
+} from "@contracts-library/meshjs";
+
+import {
+  accountRedeemerToData,
+  marketConfigToData,
+  marketDatumToData,
+  outcomeMintToData,
+  outcomeSpendToData,
+  plutusAddressFromBech32,
+  plutusAddressToBech32,
+  poolDatumToData,
+  sameCredential,
+  tagToData,
+} from "./codec.js";
+import {
+  canonical,
+  collateralUnit,
+  effective,
+  fee,
+  type MarketUtxo,
+  payoutOf,
+  type PoolUtxo,
+  quantityOf,
+  sweepSplit,
+} from "./readers.js";
+import { noName, TUSD_NAME, type VerdictScripts, yesName } from "./scripts.js";
+import type {
+  AssetClass,
+  Credential,
+  MarketConfig,
+  MarketDatum,
+  MarketSettingsDatum,
+  Outcome,
+  PlutusAddress,
+  Resolver,
+  WalletConfig,
+} from "./types.js";
+
+// ------------------------------------------------------------------ context
+
+/** Slot clock of the builder's network (a Mesh `TxBuilder` is one). */
+export type Clock = { slotAt(time: number): number; timeAt(slot: number): number };
+
+/** Reference-script UTxOs, by script, published at deploy. Absent ones are attached inline. */
+export type ScriptRefs = Partial<Record<"outcome" | "pool" | "sm" | "committee" | "testUsd", UTxO>>;
+
+export type VerdictContext = {
+  scripts: VerdictScripts;
+  /** The network's slot clock: datum fields written from `hi` must be slot-exact. */
+  clock: Clock;
+  refs?: ScriptRefs;
+};
+
+/** The validity window an action needs. `fixedUntil`: a datum depends on the exact upper bound. */
+export type Window = { from?: number; until?: number; fixedUntil?: boolean };
+
+export type Action = { parts: PartEntry[]; window: Window };
+
+/** Lovelace locked with a market beacon: headroom over min-coin for every status. */
+export const DEFAULT_MARKET_LOVELACE = 3_000_000n;
+
+/** Default validity length of an action, from the chain tip. */
+export const DEFAULT_TTL_MS = 10 * 60_000;
+
+/** `validFrom` sits this far behind the tip so a lagging node still accepts it (§E.1 rule 7). */
+export const FROM_SLACK_MS = 60_000;
+
+const UNIT: Data = mConStr0([]);
+
+function src(ctx: VerdictContext, name: keyof ScriptRefs & keyof VerdictScripts): PlutusScriptInput {
+  const ref = ctx.refs?.[name];
+  if (ref) return { reference: ref };
+  return (ctx.scripts[name] as { script: PlutusScriptInput }).script;
+}
+
+const net = (ctx: VerdictContext) => ctx.scripts.params.networkId;
+
+// ------------------------------------------------------------------ compose
+
+function flatten(entries: readonly PartEntry[], out: TxPart[] = []): TxPart[] {
+  for (const e of entries) {
+    if (e === false || e === null || e === undefined) continue;
+    if (Array.isArray(e)) flatten(e, out);
+    else out.push(e as TxPart);
+  }
+  return out;
+}
+
+/**
+ * Merge actions into one parts list with a single validity part: the latest
+ * `from` and the earliest `until`. A window marked `fixedUntil` (a datum was
+ * written from that exact upper bound) may not be narrowed by another action.
+ */
+export function compose(...actions: Action[]): TxPart[] {
+  let from: number | undefined;
+  let until: number | undefined;
+  let fixed: number | undefined;
+  const parts: TxPart[] = [];
+  const bound = (f?: number, u?: number) => {
+    if (f !== undefined) from = from === undefined ? f : Math.max(from, f);
+    if (u !== undefined) until = until === undefined ? u : Math.min(until, u);
+  };
+  for (const a of actions) {
+    bound(a.window.from, a.window.until);
+    if (a.window.fixedUntil && a.window.until !== undefined) {
+      if (fixed !== undefined && fixed !== a.window.until) {
+        throw new Error("compose: two actions fix different upper bounds");
+      }
+      fixed = a.window.until;
+    }
+    for (const p of flatten(a.parts)) {
+      if (p.kind === "validity") {
+        // Lifted out of library parts; converted again below.
+        const v = p as { from?: number; until?: number };
+        bound(v.from, v.until);
+        continue;
+      }
+      parts.push(p);
+    }
+  }
+  if (fixed !== undefined && until !== fixed) {
+    throw new Error(`compose: an action narrows the fixed upper bound ${fixed} to ${until}`);
+  }
+  if (from !== undefined && until !== undefined && from >= until) {
+    throw new Error(`compose: empty validity window [${from}, ${until})`);
+  }
+  if (from !== undefined || until !== undefined) parts.push(validity({ from, until }));
+  return parts;
+}
+
+// ------------------------------------------------------------------ windows
+
+function lowerBound(now: number, min?: number): number {
+  const from = Math.max(now - FROM_SLACK_MS, min ?? Number.MIN_SAFE_INTEGER);
+  if (from > now) {
+    throw new Error(`Not valid yet: needs a lower bound of ${new Date(from).toISOString()}`);
+  }
+  return from;
+}
+
+/** A slot-exact upper bound at most `max`, so the script's `hi` equals it. */
+function upperBound(ctx: VerdictContext, now: number, ttlMs: number, max?: number): number {
+  const until = slotStart(ctx.clock, Math.min(now + ttlMs, max ?? Number.MAX_SAFE_INTEGER));
+  if (until <= now) {
+    throw new Error(`Window closed: the upper bound ${new Date(until).toISOString()} has passed`);
+  }
+  return until;
+}
+
+// ------------------------------------------------------------------ authorization
+
+/**
+ * How a credential authorizes an action:
+ * - `key`: a required signer;
+ * - `native`: a native script's withdrawal (amount "all", §E.1 rule 5) plus the
+ *   keys that will sign it, listed as required signers so the fee counts them;
+ * - `committee`: committeeAuth (S_C reference input, M signers, committee withdrawal);
+ * - `parts`: anything else, supplied by the caller.
+ */
+export type AuthSpec =
+  | { kind: "key"; keyHash: string }
+  | { kind: "native"; script: NativeScript; signers: string[]; amount?: bigint | "all" }
+  | { kind: "committee"; scUtxo: UTxO; signers: string[]; amount?: bigint | "all" }
+  | { kind: "parts"; parts: PartEntry[] };
+
+export function authParts(ctx: VerdictContext, spec: AuthSpec): PartEntry[] {
+  switch (spec.kind) {
+    case "key":
+      return [guard.pubKey({ keyHash: spec.keyHash })];
+    case "native":
+      return [
+        ...spec.signers.map((keyHash) => guard.pubKey({ keyHash })),
+        withdrawal.native({ script: spec.script, amount: spec.amount ?? "all" }),
+      ];
+    case "committee":
+      return committeeAuth(ctx, spec.scUtxo, spec.signers, spec.amount).parts;
+    case "parts":
+      return spec.parts;
+  }
+}
+
+/**
+ * §E.1 rule 4: authorize as `Script(committee)` for a contracts-library
+ * builder called with `authorizer`. Reads S_C, adds the signers and runs the
+ * committee's withdraw-0.
+ */
+export function committeeAuth(
+  ctx: VerdictContext,
+  scUtxo: UTxO,
+  signers: string[],
+  amount: bigint | "all" = "all",
+): { authorizer: ScriptAuthorizer; parts: PartEntry[] } {
+  return {
+    authorizer: { manual: true },
+    parts: [
+      referenceInput({ utxo: scUtxo }),
+      ...signers.map((keyHash) => guard.pubKey({ keyHash })),
+      withdrawal.plutus({ script: src(ctx, "committee"), redeemer: { data: UNIT }, amount }),
+    ],
+  };
+}
+
+/** §E.1 rule 5: the guardian G_ns as a native-script withdrawal plus its signers. */
+export function guardianAuth(ctx: VerdictContext, signers: string[]): AuthSpec {
+  return { kind: "native", script: ctx.scripts.gNs.script, signers };
+}
+
+/** The S_C admin A_ns as a native-script withdrawal plus its signers. */
+export function adminAuth(ctx: VerdictContext, signers: string[]): AuthSpec {
+  return { kind: "native", script: ctx.scripts.aNs.script, signers };
+}
+
+/** The pool accountant: a withdrawal of the pool reward credential with `Account([m])` (§E.1 rule 3). */
+export function accountantParts(
+  ctx: VerdictContext,
+  marketId: string,
+  amount: bigint | "all" = "all",
+): PartEntry[] {
+  return [
+    withdrawal.plutus({
+      script: src(ctx, "pool"),
+      redeemer: { data: accountRedeemerToData({ markets: [marketId] }) },
+      amount,
+      label: "accountant",
+    }),
+  ];
+}
+
+// ------------------------------------------------------------------ faucet
+
+/** Mint tUSD (preprod/devnet test collateral) to the payer's change, or to `to`. */
+export function faucetParts(ctx: VerdictContext, p: { amount: bigint; to?: string }): Action {
+  return {
+    parts: [
+      mint.plutus({
+        script: src(ctx, "testUsd"),
+        redeemer: { data: UNIT },
+        assets: { [TUSD_NAME]: p.amount },
+        label: "faucet",
+      }),
+      p.to !== undefined && output({ address: p.to, value: { [ctx.scripts.testUsd.unit]: p.amount } }),
+    ],
+    window: {},
+  };
+}
+
+// ------------------------------------------------------------------ create
+
+export type MarketTerms = {
+  questionHash: string;
+  collateral: AssetClass;
+  unit: bigint;
+  cutoff: number;
+  resolveAfter: number;
+  resolutionTimeout: number;
+  claimDeadline: number;
+  resolver: Resolver;
+  /** Bech32 address, or its Plutus form. */
+  creator: string | PlutusAddress;
+};
+
+/**
+ * The earliest valid timeline for a market opened at `now` (C8), with the
+ * requested durations as lower bounds. `ttlMs` is the create transaction's
+ * validity length, since C8 counts from its upper bound.
+ */
+export function marketTimeline(
+  cfg: MarketConfig,
+  now: number,
+  opts: { tradingMs?: number; resolutionMs?: number; claimMs?: number; ttlMs?: number } = {},
+): { cutoff: number; resolveAfter: number; resolutionTimeout: number; claimDeadline: number } {
+  const hi = now + (opts.ttlMs ?? DEFAULT_TTL_MS);
+  const cutoff = hi + Math.max(opts.tradingMs ?? 0, cfg.minTradingWindow);
+  const resolveAfter = cutoff;
+  const resolutionTimeout = resolveAfter + Math.max(opts.resolutionMs ?? 0, cfg.minResolutionWindow);
+  const claimDeadline =
+    resolutionTimeout + 2 * cfg.challengeWindow + Math.max(opts.claimMs ?? 0, cfg.minClaimWindow);
+  return { cutoff, resolveAfter, resolutionTimeout, claimDeadline };
+}
+
+function resolverCredentials(r: Resolver): Credential[] {
+  return r.kind === "single" ? [r.credential] : [r.yes, r.no, r.void];
+}
+
+/**
+ * CreateMarket: spend `seed`, mint the beacon, lock the market datum at the
+ * outcome address, pay the tagged creation fee, read S_M, and collect every
+ * resolver key's signature (C11, consent). A script resolver is refused unless
+ * it is known (`knownScriptResolvers`) or `allowUnverifiedResolver` is set,
+ * since nothing off-chain can tell whether an arbitrary script will ever sign.
+ */
+export function createMarketParts(
+  ctx: VerdictContext,
+  p: {
+    seed: UTxO;
+    settings: { utxo: UTxO; datum: MarketSettingsDatum };
+    terms: MarketTerms;
+    now: number;
+    ttlMs?: number;
+    allowUnverifiedResolver?: boolean;
+    knownScriptResolvers?: string[];
+    /**
+     * Lovelace on the market UTxO (default 3 ADA). Continuations keep it, and
+     * the Proposed and Disputed datums are larger than the Open one, so the
+     * minimum at creation would not cover them.
+     */
+    marketLovelace?: bigint;
+  },
+): Action & { marketId: string; datum: MarketDatum } {
+  const cfg = p.settings.datum.current;
+  const t = p.terms;
+  if (cfg.paused) throw new Error("The protocol is paused: no new markets");
+  if (!cfg.allowedCollateral.some((c) => c.policy === t.collateral.policy && c.name === t.collateral.name)) {
+    throw new Error("Collateral is not in the allowed list");
+  }
+  if (t.unit < cfg.minUnit || t.unit % 2n !== 0n) {
+    throw new Error(`unit must be even and at least ${cfg.minUnit}`);
+  }
+  const resolvers = resolverCredentials(t.resolver);
+  const known = new Set((p.knownScriptResolvers ?? []).map((h) => h.toLowerCase()));
+  for (const c of resolvers) {
+    if (sameCredential(c, cfg.guardian)) throw new Error("A resolver may not be the guardian");
+    if (c.kind === "script" && !known.has(c.hash) && !p.allowUnverifiedResolver) {
+      throw new Error(
+        `Resolver script ${c.hash} is unverified; pass allowUnverifiedResolver to accept it`,
+      );
+    }
+  }
+
+  const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, t.cutoff - cfg.minTradingWindow);
+  if (t.resolveAfter < t.cutoff) throw new Error("resolve_after must be at or after the cutoff");
+  if (t.resolutionTimeout < t.resolveAfter + cfg.minResolutionWindow) {
+    throw new Error("resolution_timeout is too early (min_resolution_window)");
+  }
+  if (t.claimDeadline < t.resolutionTimeout + 2 * cfg.challengeWindow + cfg.minClaimWindow) {
+    throw new Error("claim_deadline is too early (2·challenge_window + min_claim_window)");
+  }
+
+  const marketId = nftNameFromRef(p.seed.input);
+  const datum: MarketDatum = {
+    marketId,
+    questionHash: t.questionHash.toLowerCase(),
+    collateral: t.collateral,
+    unit: t.unit,
+    cutoff: t.cutoff,
+    resolveAfter: t.resolveAfter,
+    resolutionTimeout: t.resolutionTimeout,
+    challengeWindow: cfg.challengeWindow,
+    claimDeadline: t.claimDeadline,
+    resolver: t.resolver,
+    guardian: cfg.guardian,
+    mintFeeBps: cfg.mintFeeBps,
+    creatorShareBps: cfg.creatorShareBps,
+    feeAddress: cfg.feeAddress,
+    creator: typeof t.creator === "string" ? plutusAddressFromBech32(t.creator) : t.creator,
+    status: { kind: "Open" },
+  };
+  const outcome = ctx.scripts.outcome;
+  const seedRef = { txHash: p.seed.input.txHash, outputIndex: p.seed.input.outputIndex };
+  return {
+    marketId,
+    datum,
+    window: { until },
+    parts: [
+      spend.pubKey({ utxo: p.seed, label: "seed" }),
+      mint.plutus({
+        script: src(ctx, "outcome"),
+        redeemer: {
+          data: (tx) => outcomeMintToData({ kind: "CreateMarket", seed: seedRef, outIx: tx.output("market") }),
+        },
+        assets: { [marketId]: 1n },
+        label: "beacon",
+      }),
+      output({
+        label: "market",
+        address: outcome.address,
+        value: { lovelace: p.marketLovelace ?? DEFAULT_MARKET_LOVELACE, [outcome.hash + marketId]: 1n },
+        datum: { type: "inline", data: marketDatumToData(datum) },
+      }),
+      cfg.creationFeeLovelace > 0n &&
+        output({
+          label: "creationFee",
+          address: plutusAddressToBech32(cfg.feeAddress, net(ctx)),
+          value: { lovelace: cfg.creationFeeLovelace },
+          datum: { type: "inline", data: tagToData({ kind: "CreationFee", marketId }) },
+        }),
+      referenceInput({ utxo: p.settings.utxo, label: "settings" }),
+      ...resolvers
+        .filter((c) => c.kind === "key")
+        .map((c) => guard.pubKey({ keyHash: c.hash, label: "resolverConsent" })),
+    ],
+  };
+}
+
+// ------------------------------------------------------------------ pools
+
+function poolOutput(ctx: VerdictContext, md: MarketDatum, collateral: bigint, lovelace?: bigint): PartEntry {
+  return output({
+    label: "pool",
+    address: ctx.scripts.pool.address,
+    value: {
+      ...(lovelace !== undefined ? { lovelace } : {}),
+      ...(collateral > 0n ? { [collateralUnit(md.collateral)]: collateral } : {}),
+    },
+    datum: { type: "inline", data: poolDatumToData(canonical(md)) },
+  });
+}
+
+function spendPool(ctx: VerdictContext, pool: PoolUtxo): PartEntry {
+  return spend.plutus({
+    utxo: pool.utxo,
+    script: src(ctx, "pool"),
+    redeemer: { data: UNIT },
+    datum: "inline",
+    label: "poolIn",
+  });
+}
+
+/**
+ * Pools to spend to pay out `payout`: largest first until covered. The rest
+ * goes back to one pool output (none when nothing is left).
+ */
+export function selectPools(pools: PoolUtxo[], payout: bigint): { spent: PoolUtxo[]; remainder: bigint } {
+  const sorted = [...pools].sort((a, b) => (a.collateral === b.collateral ? 0 : a.collateral > b.collateral ? -1 : 1));
+  const spent: PoolUtxo[] = [];
+  let sum = 0n;
+  for (const p of sorted) {
+    if (sum >= payout && spent.length > 0) break;
+    spent.push(p);
+    sum += p.collateral;
+  }
+  if (sum < payout) throw new Error(`Pools hold ${sum}, short of the ${payout} owed`);
+  return { spent, remainder: sum - payout };
+}
+
+function positionMint(ctx: VerdictContext, marketId: string, yes: bigint, no: bigint): PartEntry {
+  const assets: Record<string, bigint> = {};
+  if (yes !== 0n) assets[yesName(marketId)] = yes;
+  if (no !== 0n) assets[noName(marketId)] = no;
+  if (Object.keys(assets).length === 0) return false;
+  // §E.1 rule 2: one mint part with both names.
+  return mint.plutus({ script: src(ctx, "pool"), redeemer: { data: UNIT }, assets, label: "positions" });
+}
+
+type MarketRead = { market: MarketUtxo };
+
+/**
+ * Mint `k` complete sets (K1): deposit `k·u + fee` into a canonical pool,
+ * topping up an existing one first, else opening a fresh pool. Reads the
+ * market and S_M; valid until the cutoff.
+ */
+export function mintSetParts(
+  ctx: VerdictContext,
+  p: MarketRead & {
+    settings: UTxO;
+    /** Canonical pools of the market; the first is topped up. Empty for a fresh pool. */
+    pools: PoolUtxo[];
+    k: bigint;
+    now: number;
+    ttlMs?: number;
+    accountantAmount?: bigint | "all";
+  },
+): Action {
+  const md = p.market.datum;
+  if (p.k <= 0n) throw new Error("k must be positive");
+  if (md.status.kind !== "Open") throw new Error("Minting is closed: the market is not Open");
+  const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, md.cutoff);
+  const deposit = p.k * md.unit + fee(p.k, md.unit, md.mintFeeBps);
+  const target = p.pools[0];
+  return {
+    window: { until },
+    parts: [
+      referenceInput({ utxo: p.market.utxo, label: "market" }),
+      referenceInput({ utxo: p.settings, label: "settings" }),
+      accountantParts(ctx, md.marketId, p.accountantAmount),
+      positionMint(ctx, md.marketId, p.k, p.k),
+      target ? spendPool(ctx, target) : false,
+      poolOutput(ctx, md, (target?.collateral ?? 0n) + deposit, target?.lovelace),
+    ],
+  };
+}
+
+/** Spend pools for `payout`, keeping the rest in one pool output. */
+function payoutFlow(ctx: VerdictContext, md: MarketDatum, pools: PoolUtxo[], payout: bigint): PartEntry[] {
+  const { spent, remainder } = selectPools(pools, payout);
+  return [...spent.map((s) => spendPool(ctx, s)), remainder > 0n && poolOutput(ctx, md, remainder)];
+}
+
+/** Burn `k` complete sets (K4) for `k·u`, at any time up to the claim deadline. */
+export function burnSetParts(
+  ctx: VerdictContext,
+  p: MarketRead & { pools: PoolUtxo[]; k: bigint; now: number; ttlMs?: number },
+): Action {
+  const md = p.market.datum;
+  const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, md.claimDeadline);
+  return {
+    window: { until },
+    parts: [
+      referenceInput({ utxo: p.market.utxo, label: "market" }),
+      accountantParts(ctx, md.marketId),
+      positionMint(ctx, md.marketId, -p.k, -p.k),
+      payoutFlow(ctx, md, p.pools, p.k * md.unit),
+    ],
+  };
+}
+
+/**
+ * The lower bound a redeem needs for its payout to be fixed (null: none),
+ * and the effective resolution a transaction with that bound sees.
+ */
+export function redeemLowerBound(md: MarketDatum): number | null {
+  switch (md.status.kind) {
+    case "Open":
+      return md.resolutionTimeout + 1;
+    case "Proposed":
+      return md.status.finalizeAfter;
+    case "Disputed":
+      return md.status.decideBy;
+    case "Decided":
+      return null;
+  }
+}
+
+/**
+ * Redeem `yes` YES and `no` NO (K5-K8) once the outcome is fixed (or the
+ * market timed out), paying `payoutOf(...)` out of canonical pools.
+ */
+export function redeemParts(
+  ctx: VerdictContext,
+  p: MarketRead & { pools: PoolUtxo[]; yes: bigint; no: bigint; now: number; ttlMs?: number },
+): Action & { payout: bigint } {
+  const md = p.market.datum;
+  const min = redeemLowerBound(md);
+  const from = lowerBound(p.now, min ?? undefined);
+  const e = effective(md.status, md.resolutionTimeout, from);
+  const payout = payoutOf(e, md.unit, p.yes, p.no);
+  if (payout === null) throw new Error("The outcome is not final yet: unpaired burns must wait");
+  const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, md.claimDeadline);
+  return {
+    payout,
+    window: { from, until },
+    parts: [
+      referenceInput({ utxo: p.market.utxo, label: "market" }),
+      accountantParts(ctx, md.marketId),
+      positionMint(ctx, md.marketId, -p.yes, -p.no),
+      payout > 0n ? payoutFlow(ctx, md, p.pools, payout) : false,
+    ],
+  };
+}
+
+/**
+ * Pure burn (K17): destroy positions without touching any pool. Accepted at
+ * any time, even after Retire. Pays nothing.
+ */
+export function pureBurnParts(
+  ctx: VerdictContext,
+  p: { marketId: string; yes: bigint; no: bigint },
+): Action {
+  if (p.yes < 0n || p.no < 0n || p.yes + p.no === 0n) throw new Error("Burn a positive amount");
+  return {
+    window: {},
+    parts: [accountantParts(ctx, p.marketId), positionMint(ctx, p.marketId, -p.yes, -p.no)],
+  };
+}
+
+/** Merge (K10): spend two or more canonical pools into one; strictly fewer pools. */
+export function mergePoolsParts(
+  ctx: VerdictContext,
+  p: MarketRead & { pools: PoolUtxo[]; now: number; ttlMs?: number },
+): Action {
+  const md = p.market.datum;
+  if (p.pools.length < 2) throw new Error("A merge needs at least two pools");
+  const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, md.claimDeadline);
+  const total = p.pools.reduce((s, x) => s + x.collateral, 0n);
+  return {
+    window: { until },
+    parts: [
+      referenceInput({ utxo: p.market.utxo, label: "market" }),
+      accountantParts(ctx, md.marketId),
+      ...p.pools.map((x) => spendPool(ctx, x)),
+      poolOutput(ctx, md, total),
+    ],
+  };
+}
+
+/**
+ * Sweep (K13, S1-S5): after the claim deadline, split what is left in the
+ * market's pools by the PoolDatum snapshot into tagged protocol and creator
+ * outputs. A zero share needs no output. No beacon or Settings read.
+ */
+export function sweepParts(
+  ctx: VerdictContext,
+  p: { pools: PoolUtxo[]; now: number; burn?: { yes: bigint; no: bigint } },
+): Action & { protocol: bigint; creator: bigint } {
+  const [first] = p.pools;
+  if (!first) throw new Error("Nothing to sweep");
+  const d = first.datum;
+  const from = lowerBound(p.now, d.claimDeadline + 1);
+  const residual = p.pools.reduce((s, x) => s + x.collateral, 0n);
+  const { protocol, creator } = sweepSplit(residual, d.creatorShareBps);
+  const unit = collateralUnit(d.collateral);
+  const m = d.marketId;
+  return {
+    protocol,
+    creator,
+    window: { from },
+    parts: [
+      accountantParts(ctx, m),
+      p.burn ? positionMint(ctx, m, -p.burn.yes, -p.burn.no) : false,
+      ...p.pools.map((x) => spendPool(ctx, x)),
+      protocol > 0n &&
+        output({
+          label: "sweepProtocol",
+          address: plutusAddressToBech32(d.feeAddress, net(ctx)),
+          value: { [unit]: protocol },
+          datum: { type: "inline", data: tagToData({ kind: "SweepTag", marketId: m, role: "Protocol" }) },
+        }),
+      creator > 0n &&
+        output({
+          label: "sweepCreator",
+          address: plutusAddressToBech32(d.creator, net(ctx)),
+          value: { [unit]: creator },
+          datum: { type: "inline", data: tagToData({ kind: "SweepTag", marketId: m, role: "Creator" }) },
+        }),
+    ],
+  };
+}
+
+// ------------------------------------------------------------------ resolution
+
+function continuation(
+  ctx: VerdictContext,
+  market: MarketUtxo,
+  redeemer: (outIx: number) => Data,
+  next: MarketDatum,
+): PartEntry[] {
+  return [
+    spend.plutus({
+      utxo: market.utxo,
+      script: src(ctx, "outcome"),
+      redeemer: { data: (tx) => redeemer(tx.output("marketNext")) },
+      datum: "inline",
+      label: "market",
+    }),
+    output({
+      label: "marketNext",
+      address: market.utxo.output.address,
+      value: market.utxo.output.amount,
+      datum: { type: "inline", data: marketDatumToData(next) },
+    }),
+  ];
+}
+
+/**
+ * ProposeResolution (PR1-PR4): valid from `resolve_after`, until at most
+ * `resolution_timeout`. Writes `finalize_after = hi + challenge_window`, so
+ * the upper bound is fixed.
+ */
+export function proposeResolutionParts(
+  ctx: VerdictContext,
+  p: { market: MarketUtxo; outcome: Outcome; auth: AuthSpec; now: number; ttlMs?: number },
+): Action & { finalizeAfter: number } {
+  const md = p.market.datum;
+  if (md.status.kind !== "Open") throw new Error("Only an Open market can be proposed");
+  const from = lowerBound(p.now, md.resolveAfter);
+  const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, md.resolutionTimeout);
+  const finalizeAfter = until + md.challengeWindow;
+  const next: MarketDatum = { ...md, status: { kind: "Proposed", outcome: p.outcome, finalizeAfter } };
+  return {
+    finalizeAfter,
+    window: { from, until, fixedUntil: true },
+    parts: [
+      continuation(ctx, p.market, (outIx) => outcomeSpendToData({ kind: "ProposeResolution", outcome: p.outcome, outIx }), next),
+      authParts(ctx, p.auth),
+    ],
+  };
+}
+
+/** Veto (VT1-VT3) by the guardian before `finalize_after`: Disputed until `hi + challenge_window`. */
+export function vetoParts(
+  ctx: VerdictContext,
+  p: { market: MarketUtxo; auth: AuthSpec; now: number; ttlMs?: number },
+): Action & { decideBy: number } {
+  const md = p.market.datum;
+  if (md.status.kind !== "Proposed") throw new Error("Only a Proposed market can be vetoed");
+  const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, md.status.finalizeAfter - 1);
+  const decideBy = until + md.challengeWindow;
+  const next: MarketDatum = {
+    ...md,
+    status: { kind: "Disputed", proposed: md.status.outcome, decideBy },
+  };
+  return {
+    decideBy,
+    window: { until, fixedUntil: true },
+    parts: [
+      continuation(ctx, p.market, (outIx) => outcomeSpendToData({ kind: "Veto", outIx }), next),
+      authParts(ctx, p.auth),
+    ],
+  };
+}
+
+/** Arbitrate (AR1-AR3) by the guardian before `decide_by`: Decided(outcome). */
+export function arbitrateParts(
+  ctx: VerdictContext,
+  p: { market: MarketUtxo; outcome: Outcome; auth: AuthSpec; now: number; ttlMs?: number },
+): Action {
+  const md = p.market.datum;
+  if (md.status.kind !== "Disputed") throw new Error("Only a Disputed market can be arbitrated");
+  const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, md.status.decideBy - 1);
+  const next: MarketDatum = { ...md, status: { kind: "Decided", outcome: p.outcome } };
+  return {
+    window: { until },
+    parts: [
+      continuation(ctx, p.market, (outIx) => outcomeSpendToData({ kind: "Arbitrate", outcome: p.outcome, outIx }), next),
+      authParts(ctx, p.auth),
+    ],
+  };
+}
+
+/** Retire (RT1-RT3): after the claim deadline the creator burns the beacon and frees its lovelace. */
+export function retireParts(
+  ctx: VerdictContext,
+  p: { market: MarketUtxo; auth: AuthSpec; now: number },
+): Action {
+  const md = p.market.datum;
+  const from = lowerBound(p.now, md.claimDeadline + 1);
+  return {
+    window: { from },
+    parts: [
+      spend.plutus({
+        utxo: p.market.utxo,
+        script: src(ctx, "outcome"),
+        redeemer: { data: outcomeSpendToData({ kind: "Retire" }) },
+        datum: "inline",
+        label: "market",
+      }),
+      mint.plutus({
+        script: src(ctx, "outcome"),
+        redeemer: { data: outcomeMintToData({ kind: "RetireBeacon" }) },
+        assets: { [md.marketId]: -1n },
+        label: "beacon",
+      }),
+      authParts(ctx, p.auth),
+    ],
+  };
+}
+
+/** The creator's key, as the AuthSpec Retire needs (key-addressed creators). */
+export function creatorAuth(md: MarketDatum): AuthSpec {
+  if (md.creator.payment.kind !== "key") {
+    throw new Error("The creator is a script: authorize it with AuthSpec 'parts'");
+  }
+  return { kind: "key", keyHash: md.creator.payment.hash };
+}
+
+// ------------------------------------------------------------------ governance
+
+/** Validate a WalletConfig before it is proposed or launched (A35). */
+export function checkWalletConfig(w: WalletConfig): void {
+  const members = w.members.map((m) => m.toLowerCase());
+  if (new Set(members).size !== members.length) throw new Error("Duplicate committee member");
+  for (const m of members) if (!/^[0-9a-f]{56}$/.test(m)) throw new Error(`Not a 28-byte key hash: ${m}`);
+  if (!Number.isInteger(w.threshold) || w.threshold < 1 || w.threshold > members.length) {
+    throw new Error(`Threshold ${w.threshold} is not within 1..${members.length}`);
+  }
+}
+
+const walletData = (w: WalletConfig) => walletConfigToData({ members: w.members, threshold: w.threshold });
+
+/** Launch S_C: the committee's WalletConfig, governed by A_ns (spec §E.3 step 4). */
+export function launchScParts(
+  ctx: VerdictContext,
+  p: { seed: UTxO; wallet: WalletConfig; adminSigners: string[]; minUtxoLovelace?: bigint },
+): Action {
+  checkWalletConfig(p.wallet);
+  return {
+    window: {},
+    parts: [
+      launchParts({
+        script: ctx.scripts.sc.script,
+        seedUtxo: p.seed,
+        datum: { current: walletData(p.wallet), next: null, nextApply: null },
+        authorizer: { manual: true },
+        applyAuth: { kind: "script", hash: ctx.scripts.aNs.hash },
+        networkId: net(ctx),
+        // The library default (1.5 ADA) is below min-coin for a multi-member WalletConfig.
+        minUtxoLovelace: p.minUtxoLovelace ?? 5_000_000n,
+      }),
+      authParts(ctx, adminAuth(ctx, p.adminSigners)),
+    ],
+  };
+}
+
+/** Propose a new committee WalletConfig on S_C, authorized by A_ns. */
+export function proposeCommitteeParts(
+  ctx: VerdictContext,
+  p: {
+    scUtxo: UTxO;
+    current: WalletConfig;
+    next: WalletConfig;
+    adminSigners: string[];
+    now: number;
+    ttlMs?: number;
+  },
+): Action {
+  checkWalletConfig(p.next);
+  return {
+    window: {},
+    parts: [
+      proposeParts({
+        script: ctx.scripts.sc.script,
+        settingsUtxo: p.scUtxo,
+        datum: { current: walletData(p.current), next: null, nextApply: null },
+        newValue: walletData(p.next),
+        validFrom: lowerBound(p.now),
+        ttlMs: p.ttlMs,
+        authorizer: { manual: true },
+        proposeAuth: { kind: "script", hash: ctx.scripts.aNs.hash },
+        applyDelay: ctx.scripts.params.scApplyDelay,
+      }),
+      authParts(ctx, adminAuth(ctx, p.adminSigners)),
+    ],
+  };
+}
+
+/** Launch S_M with the initial MarketConfig, authorized by the committee (§E.3 step 6). */
+export function launchSmParts(
+  ctx: VerdictContext,
+  p: { seed: UTxO; config: MarketConfig; scUtxo: UTxO; signers: string[]; minUtxoLovelace?: bigint },
+): Action {
+  const auth = committeeAuth(ctx, p.scUtxo, p.signers);
+  return {
+    window: {},
+    parts: [
+      launchParts({
+        script: ctx.scripts.sm.script,
+        seedUtxo: p.seed,
+        datum: { current: marketConfigToData(p.config), next: null, nextApply: null },
+        authorizer: auth.authorizer,
+        applyAuth: { kind: "script", hash: ctx.scripts.committee.hash },
+        networkId: net(ctx),
+        minUtxoLovelace: p.minUtxoLovelace ?? 5_000_000n,
+      }),
+      auth.parts,
+    ],
+  };
+}
+
+function settingsDatumData(d: MarketSettingsDatum) {
+  return {
+    current: marketConfigToData(d.current),
+    next: d.next === null ? null : marketConfigToData(d.next),
+    nextApply: d.nextApply,
+  };
+}
+
+/**
+ * Propose a new MarketConfig on S_M (committee auth). Pausing is
+ * `{ ...current, paused: true }` proposed, then applied after `nextApply`.
+ */
+export function proposeConfigParts(
+  ctx: VerdictContext,
+  p: {
+    settings: { utxo: UTxO; datum: MarketSettingsDatum };
+    next: MarketConfig;
+    scUtxo: UTxO;
+    signers: string[];
+    now: number;
+    ttlMs?: number;
+  },
+): Action & { nextApply: number } {
+  const auth = committeeAuth(ctx, p.scUtxo, p.signers);
+  const validFrom = lowerBound(p.now);
+  const ttlMs = p.ttlMs ?? 180_000;
+  return {
+    nextApply: validFrom + ttlMs + ctx.scripts.params.smApplyDelay,
+    window: {},
+    parts: [
+      proposeParts({
+        script: ctx.scripts.sm.script,
+        settingsUtxo: p.settings.utxo,
+        datum: settingsDatumData(p.settings.datum),
+        newValue: marketConfigToData(p.next),
+        validFrom,
+        ttlMs,
+        authorizer: auth.authorizer,
+        proposeAuth: { kind: "script", hash: ctx.scripts.committee.hash },
+        applyDelay: ctx.scripts.params.smApplyDelay,
+      }),
+      auth.parts,
+    ],
+  };
+}
+
+/** Apply the pending S_M proposal once `next_apply` has passed (committee auth). */
+export function applyConfigParts(
+  ctx: VerdictContext,
+  p: {
+    settings: { utxo: UTxO; datum: MarketSettingsDatum };
+    scUtxo: UTxO;
+    signers: string[];
+    now: number;
+  },
+): Action {
+  const pending = p.settings.datum.nextApply;
+  if (pending === null) throw new Error("No pending proposal to apply");
+  const validFrom = lowerBound(p.now, pending);
+  const auth = committeeAuth(ctx, p.scUtxo, p.signers);
+  return {
+    window: {},
+    parts: [
+      applyParts({
+        script: ctx.scripts.sm.script,
+        settingsUtxo: p.settings.utxo,
+        datum: settingsDatumData(p.settings.datum),
+        validFrom,
+        authorizer: auth.authorizer,
+        applyAuth: { kind: "script", hash: ctx.scripts.committee.hash },
+      }),
+      auth.parts,
+    ],
+  };
+}
+
+// ------------------------------------------------------------------ deploy parts
+
+/** Register a native script's stake credential (refundable deposit). */
+export function registerNativeParts(script: NativeScript, hash: string): PartEntry {
+  return certificate.stakeRegistration({
+    stake: { type: "SCRIPT", value: hash },
+    witness: { native: script },
+    label: "registerNative",
+  });
+}
+
+/**
+ * Register the withdraw-0 credentials Verdict relies on (their `publish`
+ * handlers accept registration only, so they can never be deregistered).
+ */
+export function registerCredentialsParts(
+  ctx: VerdictContext,
+  which: { aNs?: boolean; gNs?: boolean; committee?: boolean; pool?: boolean },
+): Action {
+  const s = ctx.scripts;
+  return {
+    window: {},
+    parts: [
+      which.aNs && registerNativeParts(s.aNs.script, s.aNs.hash),
+      which.gNs && registerNativeParts(s.gNs.script, s.gNs.hash),
+      which.committee && registerWithdrawalScript(s.committee.script),
+      which.pool && registerWithdrawalScript(s.pool.script),
+    ],
+  };
+}
+
+/** Publish a script as a reference script at `address`. */
+export function publishRefParts(
+  ctx: VerdictContext,
+  name: keyof ScriptRefs,
+  address: string,
+): Action {
+  return {
+    window: {},
+    parts: [output({ label: `ref:${name}`, address, value: {}, scriptRef: ctx.scripts[name].script })],
+  };
+}
+
+/** Pay `lovelace` to `address` in `count` separate outputs (deploy seeds). */
+export function seedOutputsParts(address: string, count: number, lovelace = 5_000_000n): Action {
+  return {
+    window: {},
+    parts: Array.from({ length: count }, (_, i) =>
+      output({ label: `seed${i}`, address, value: { lovelace } }),
+    ),
+  };
+}
+
+export { quantityOf };

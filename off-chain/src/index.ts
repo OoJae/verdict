@@ -9,3 +9,5 @@
 // bundle.
 export * from "./contract.js";
 export * from "./settings.js";
+// The Verdict prediction-market SDK.
+export * from "./verdict/index.js";

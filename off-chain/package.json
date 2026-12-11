@@ -1,7 +1,7 @@
 {
   "name": "verdict-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for verdict — importable as a library",
+  "description": "Off-chain GiftCard + contracts-library Settings bindings for verdict \u2014 importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -14,6 +14,10 @@
     "./node": {
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js"
+    },
+    "./deploy-node": {
+      "types": "./dist/deploy-node.d.ts",
+      "import": "./dist/deploy-node.js"
     }
   },
   "files": [
@@ -39,6 +43,7 @@
     "dotenv": "^16.4.0"
   },
   "devDependencies": {
+    "@meshsdk/tx-emulator": "2.0.1",
     "@types/node": "^22.0.0",
     "tsx": "^4.0.0",
     "typescript": "^5.0.0",

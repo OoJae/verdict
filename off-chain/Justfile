@@ -56,5 +56,66 @@ create token lovelace: _install
 redeem txhash: _install
     npx tsx src/cli.ts redeem {{txhash}}
 
+# ---------------------------------------------------------------- Verdict
+# Every Verdict recipe takes `--network devnet|preview|preprod` (default:
+# devnet when ../.env has INDEXER_URL, else CARDANO_NETWORK) and `--as <role>`,
+# a role account of MNEMONIC (deployer, refs, a1-a3, g1-g3, c1-c3, resolver,
+# mm, creator, alice, bob). The provider follows INDEXER_URL, DEMETER_URL,
+# KOIOS_TOKEN, BLOCKFROST_PROJECT_ID, then keyless Koios (see .env.example).
+
+# Deploy Verdict (or resume a deploy) and write ../deployments/<network>.json.
+# Refuses a public network while INDEXER_URL is set. `--vault` publishes the
+# reference scripts to reference_vault (permanent) instead of the refs role.
+deploy *args: _install
+    npx tsx src/cli.ts deploy {{args}}
+
+# Mint test collateral: `just faucet 1000000000 --to alice`.
+faucet *args: _install
+    npx tsx src/cli.ts faucet {{args}}
+
+# List markets and their phase.
+markets *args: _install
+    npx tsx src/cli.ts markets {{args}}
+
+# `just market-create "Will ADA close above 1 USD on Dec 31?" --trading 10m`.
+market-create question *args: _install
+    npx tsx src/cli.ts market-create {{quote(question)}} {{args}}
+
+# Mint <k> complete sets (YES + NO) of <id>.
+market-mint id k *args: _install
+    npx tsx src/cli.ts market-mint {{id}} {{k}} {{args}}
+
+# Burn <k> complete sets of <id> for k·unit.
+market-burn id k *args: _install
+    npx tsx src/cli.ts market-burn {{id}} {{k}} {{args}}
+
+# The resolver proposes <outcome> (yes|no|void).
+market-propose id outcome *args: _install
+    npx tsx src/cli.ts market-propose {{id}} {{outcome}} {{args}}
+
+# The guardian (g1 + g2) vetoes a proposal.
+market-veto id *args: _install
+    npx tsx src/cli.ts market-veto {{id}} {{args}}
+
+# The guardian decides a disputed market.
+market-arbitrate id outcome *args: _install
+    npx tsx src/cli.ts market-arbitrate {{id}} {{outcome}} {{args}}
+
+# Redeem every position the role holds once the outcome is final.
+market-redeem id *args: _install
+    npx tsx src/cli.ts market-redeem {{id}} {{args}}
+
+# Merge the market's pools into one.
+market-merge id *args: _install
+    npx tsx src/cli.ts market-merge {{id}} {{args}}
+
+# After the claim deadline, split the residual between protocol and creator.
+market-sweep id *args: _install
+    npx tsx src/cli.ts market-sweep {{id}} {{args}}
+
+# After the claim deadline, the creator burns the beacon.
+market-retire id *args: _install
+    npx tsx src/cli.ts market-retire {{id}} {{args}}
+
 clean:
     @rm -rf node_modules dist

@@ -1,0 +1,280 @@
+// Chain readers and the pure market arithmetic (`phase.ak`, `accountant.ak`)
+// the builders and frontends share. The arithmetic mirrors the on-chain
+// functions exactly, so a quote never disagrees with what a validator accepts.
+//
+// Browser-safe: every read goes through a Mesh `IFetcher`.
+
+import type { IFetcher, UTxO } from "@meshsdk/core";
+
+import {
+  decodeMarketDatum,
+  decodeMarketSettingsDatum,
+  decodePoolDatum,
+  decodeWalletSettingsDatum,
+  samePlutusAddress,
+} from "./codec.js";
+import { noName, type VerdictScripts, yesName } from "./scripts.js";
+import type {
+  AssetClass,
+  Effective,
+  MarketDatum,
+  MarketSettingsDatum,
+  Outcome,
+  PoolDatum,
+  Status,
+  WalletConfig,
+} from "./types.js";
+
+// ------------------------------------------------------------------ arithmetic
+
+/** `phase.effective`: status first, then the lower bound `lo` (null = unbounded). */
+export function effective(status: Status, resolutionTimeout: number, lo: number | null): Effective {
+  switch (status.kind) {
+    case "Open":
+      return lo !== null && lo > resolutionTimeout ? { kind: "TimedOut" } : { kind: "Pending" };
+    case "Proposed":
+      return lo !== null && lo >= status.finalizeAfter
+        ? { kind: "Final", outcome: status.outcome }
+        : { kind: "Pending" };
+    case "Disputed":
+      return lo !== null && lo >= status.decideBy
+        ? { kind: "Final", outcome: "Void" }
+        : { kind: "Pending" };
+    case "Decided":
+      return { kind: "Final", outcome: status.outcome };
+  }
+}
+
+/** `phase.fee`: mint fee for `k` sets of unit `u`, rounded up. */
+export function fee(k: bigint, unit: bigint, bps: number): bigint {
+  return (k * unit * BigInt(bps) + 9999n) / 10000n;
+}
+
+/**
+ * `phase.payout`: collateral owed for burning `y` YES and `n` NO under `e`;
+ * null when not payable yet (unpaired while pending). Complete sets always
+ * pay `unit` each.
+ */
+export function payoutOf(e: Effective, unit: bigint, y: bigint, n: bigint): bigint | null {
+  if (y === n) return y * unit;
+  switch (e.kind) {
+    case "Final":
+      if (e.outcome === "Yes") return y * unit;
+      if (e.outcome === "No") return n * unit;
+      return ((y + n) * unit) / 2n;
+    case "TimedOut":
+      return ((y + n) * unit) / 2n;
+    case "Pending":
+      return null;
+  }
+}
+
+/** `accountant.sweep_split`: the creator share rounds down; the protocol gets the rest. */
+export function sweepSplit(residual: bigint, creatorShareBps: number): { protocol: bigint; creator: bigint } {
+  const creator = (residual * BigInt(creatorShareBps)) / 10000n;
+  return { protocol: residual - creator, creator };
+}
+
+/** `pool.canonical`: the PoolDatum every pool of the market must carry. */
+export function canonical(md: MarketDatum): PoolDatum {
+  return {
+    marketId: md.marketId,
+    collateral: md.collateral,
+    claimDeadline: md.claimDeadline,
+    feeAddress: md.feeAddress,
+    creator: md.creator,
+    creatorShareBps: md.creatorShareBps,
+  };
+}
+
+/** Total collateral (`k·u + fee`) a mint of `k` sets deposits. */
+export function quoteMint(md: MarketDatum, k: bigint): { deposit: bigint; fee: bigint } {
+  const f = fee(k, md.unit, md.mintFeeBps);
+  return { deposit: k * md.unit + f, fee: f };
+}
+
+export type Phase =
+  | "Trading"
+  | "Closed"
+  | "Challenge"
+  | "Dispute"
+  | "Final"
+  | "TimedOut"
+  | "Expired";
+
+/**
+ * The lifecycle phase of a market at `nowMs` (spec §C.1), evaluated as a
+ * transaction with lower bound `nowMs` would see it.
+ */
+export function phaseOf(md: MarketDatum, nowMs: number): Phase {
+  if (nowMs > md.claimDeadline) return "Expired";
+  const e = effective(md.status, md.resolutionTimeout, nowMs);
+  if (e.kind === "Final") return "Final";
+  if (e.kind === "TimedOut") return "TimedOut";
+  switch (md.status.kind) {
+    case "Open":
+      return nowMs <= md.cutoff ? "Trading" : "Closed";
+    case "Proposed":
+      return "Challenge";
+    case "Disputed":
+      return "Dispute";
+    default:
+      return "Final";
+  }
+}
+
+export function collateralUnit(c: AssetClass): string {
+  return c.policy + c.name;
+}
+
+export function quantityOf(utxo: UTxO, unit: string): bigint {
+  return utxo.output.amount
+    .filter((a) => a.unit === unit)
+    .reduce((s, a) => s + BigInt(a.quantity), 0n);
+}
+
+// ------------------------------------------------------------------ chain reads
+
+export type MarketUtxo = { utxo: UTxO; datum: MarketDatum };
+export type PoolUtxo = { utxo: UTxO; datum: PoolDatum; collateral: bigint; lovelace: bigint };
+
+/** The S_M Settings UTxO with its decoded datum, or null when not launched. */
+export async function readConfig(
+  fetcher: IFetcher,
+  scripts: VerdictScripts,
+): Promise<{ utxo: UTxO; datum: MarketSettingsDatum } | null> {
+  const utxos = await fetcher.fetchAddressUTxOs(scripts.sm.address, scripts.sm.nftUnit);
+  for (const utxo of utxos) {
+    if (!utxo.output.plutusData || quantityOf(utxo, scripts.sm.nftUnit) !== 1n) continue;
+    return { utxo, datum: decodeMarketSettingsDatum(utxo.output.plutusData) };
+  }
+  return null;
+}
+
+/** The S_C Settings UTxO (committee WalletConfig), or null when not launched. */
+export async function readCommittee(
+  fetcher: IFetcher,
+  scripts: VerdictScripts,
+): Promise<{ utxo: UTxO; current: WalletConfig } | null> {
+  const utxos = await fetcher.fetchAddressUTxOs(scripts.sc.address, scripts.sc.nftUnit);
+  for (const utxo of utxos) {
+    if (!utxo.output.plutusData || quantityOf(utxo, scripts.sc.nftUnit) !== 1n) continue;
+    return { utxo, current: decodeWalletSettingsDatum(utxo.output.plutusData).current };
+  }
+  return null;
+}
+
+/** A market UTxO is authentic when it holds exactly one beacon named after its own market id. */
+function asMarket(utxo: UTxO, scripts: VerdictScripts): MarketUtxo | null {
+  if (!utxo.output.plutusData) return null;
+  let datum: MarketDatum;
+  try {
+    datum = decodeMarketDatum(utxo.output.plutusData);
+  } catch {
+    return null;
+  }
+  const tokens = utxo.output.amount.filter((a) => a.unit !== "lovelace");
+  if (tokens.length !== 1) return null;
+  const [t] = tokens;
+  if (t!.unit !== scripts.outcome.hash + datum.marketId || t!.quantity !== "1") return null;
+  return { utxo, datum };
+}
+
+export async function listMarkets(fetcher: IFetcher, scripts: VerdictScripts): Promise<MarketUtxo[]> {
+  const utxos = await fetcher.fetchAddressUTxOs(scripts.outcome.address);
+  return utxos.map((u) => asMarket(u, scripts)).filter((m): m is MarketUtxo => m !== null);
+}
+
+export async function getMarket(
+  fetcher: IFetcher,
+  scripts: VerdictScripts,
+  marketId: string,
+): Promise<MarketUtxo | null> {
+  const utxos = await fetcher.fetchAddressUTxOs(scripts.outcome.address, scripts.outcome.hash + marketId);
+  for (const u of utxos) {
+    const m = asMarket(u, scripts);
+    if (m && m.datum.marketId === marketId.toLowerCase()) return m;
+  }
+  return null;
+}
+
+function asPool(utxo: UTxO): PoolUtxo | null {
+  if (!utxo.output.plutusData) return null;
+  try {
+    const datum = decodePoolDatum(utxo.output.plutusData);
+    return {
+      utxo,
+      datum,
+      collateral: quantityOf(utxo, collateralUnit(datum.collateral)),
+      lovelace: quantityOf(utxo, "lovelace"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Pool UTxOs with a decodable PoolDatum, optionally of one market. Not filtered for canonicity. */
+export async function listPools(
+  fetcher: IFetcher,
+  scripts: VerdictScripts,
+  marketId?: string,
+): Promise<PoolUtxo[]> {
+  const utxos = await fetcher.fetchAddressUTxOs(scripts.pool.address);
+  return utxos
+    .map(asPool)
+    .filter((p): p is PoolUtxo => p !== null)
+    .filter((p) => marketId === undefined || p.datum.marketId === marketId.toLowerCase());
+}
+
+function samePoolDatum(a: PoolDatum, b: PoolDatum): boolean {
+  return (
+    a.marketId === b.marketId &&
+    a.collateral.policy === b.collateral.policy &&
+    a.collateral.name === b.collateral.name &&
+    a.claimDeadline === b.claimDeadline &&
+    samePlutusAddress(a.feeAddress, b.feeAddress) &&
+    samePlutusAddress(a.creator, b.creator) &&
+    a.creatorShareBps === b.creatorShareBps
+  );
+}
+
+/**
+ * Whether a pool UTxO is one the accountant accepts for `md` (AC2, AC3): the
+ * exact pool address, the canonical datum, no reference script, and only
+ * lovelace plus the market's collateral. Anyone can pay a look-alike to the
+ * pool address; builders spend only canonical pools.
+ */
+export function isCanonicalPool(pool: PoolUtxo, md: MarketDatum, scripts: VerdictScripts): boolean {
+  if (pool.utxo.output.address !== scripts.pool.address) return false;
+  if (pool.utxo.output.scriptRef) return false;
+  if (!samePoolDatum(pool.datum, canonical(md))) return false;
+  const unit = collateralUnit(md.collateral);
+  return pool.utxo.output.amount.every((a) => a.unit === "lovelace" || a.unit === unit);
+}
+
+/** YES/NO held across `utxos` for a market. */
+export function positionsOf(
+  utxos: readonly UTxO[],
+  scripts: VerdictScripts,
+  marketId: string,
+): { yes: bigint; no: bigint } {
+  const yes = scripts.pool.hash + yesName(marketId);
+  const no = scripts.pool.hash + noName(marketId);
+  let y = 0n;
+  let n = 0n;
+  for (const u of utxos) {
+    y += quantityOf(u, yes);
+    n += quantityOf(u, no);
+  }
+  return { yes: y, no: n };
+}
+
+/** Units of a market's YES and NO tokens. */
+export function positionUnits(scripts: VerdictScripts, marketId: string): { yes: string; no: string } {
+  return { yes: scripts.pool.hash + yesName(marketId), no: scripts.pool.hash + noName(marketId) };
+}
+
+/** Human label of an outcome. */
+export function outcomeLabel(o: Outcome): string {
+  return o === "Void" ? "VoidOutcome" : o;
+}

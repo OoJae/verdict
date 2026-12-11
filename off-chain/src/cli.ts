@@ -13,6 +13,7 @@ import {
   waitUntil,
 } from "./node.js";
 import { launchSettings } from "./settings.js";
+import { runVerdictCommand, VERDICT_COMMANDS } from "./verdict-cli.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Settings and gift
 // card commands. It submits real transactions when the blueprint is bundled and
@@ -25,6 +26,7 @@ import { launchSettings } from "./settings.js";
 //   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
 //   npx tsx src/cli.ts create <name> <lovelace>
 //   npx tsx src/cli.ts redeem <createTxHash>
+//   npx tsx src/cli.ts deploy | faucet | markets | market-…   (Verdict; see src/verdict-cli.ts)
 
 async function printStatus(): Promise<void> {
   if (!hasBundledBlueprint()) {
@@ -204,6 +206,11 @@ async function redeem(createTxHash: string): Promise<void> {
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
 
+  if ((VERDICT_COMMANDS as readonly string[]).includes(command ?? "")) {
+    await runVerdictCommand(command!, args);
+    return;
+  }
+
   switch (command) {
     case undefined:
     case "status":
@@ -238,7 +245,8 @@ async function main(): Promise<void> {
     default:
       throw new Error(
         `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
+          "Use: status | settings-init | pause | unpause | create | redeem | " +
+          VERDICT_COMMANDS.join(" | "),
       );
   }
 }

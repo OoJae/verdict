@@ -1,0 +1,239 @@
+// Instantiates every Verdict script from the bundled blueprint, in hash order:
+//
+//   1. A_ns, G_ns      native `atLeast M of sig` scripts (S_C admin, guardian)
+//   2. S_C             contracts-library Settings holding the committee WalletConfig
+//   3. committee       M-of-N credential reading S_C
+//   4. S_M             verdict_settings: bounded MarketConfig Settings, governed by committee
+//   5. outcome         market registry, parameterised by S_M
+//   6. pool            vault + YES/NO policy + accountant, parameterised by outcome and S_M
+//   plus test_usd(max_per_tx) and reference_vault.
+//
+// Pure and browser-safe: no I/O. The blueprint is bundled at build time from
+// ../blueprint/plutus.json; without it every function here throws a clear
+// error instead of crashing at import.
+
+import {
+  applyCborEncoding,
+  applyParamsToScript,
+  type Data,
+  type NativeScript,
+  type PlutusScript,
+  resolveNativeScriptHash,
+  resolveScriptHash,
+  serializeNativeScript,
+  serializePlutusScript,
+  serializeRewardAddress,
+} from "@meshsdk/core";
+import {
+  paramsToData,
+  SETTINGS_TOKEN_NAME,
+  type SettingsParams,
+  settingsScript,
+} from "@contracts-library/meshjs";
+
+import { bundledBlueprint } from "../blueprint.generated.js";
+import { configBoundsToData, credentialToData, outRefToData } from "./codec.js";
+import type { ConfigBounds, Credential, OutRef } from "./types.js";
+
+export const LANGUAGE = "V3" as const;
+
+/** The Settings NFT name both S_C and S_M use ("settings"). */
+export { SETTINGS_TOKEN_NAME };
+
+/** tUSD asset name, hex of "tUSD". */
+export const TUSD_NAME = "74555344";
+
+type BlueprintValidator = { title: string; compiledCode: string; hash?: string };
+
+/** Compiled code of a blueprint validator by its `<module>.<validator>` prefix. */
+export function blueprintCode(name: string): string {
+  if (bundledBlueprint === null) {
+    throw new Error(
+      "No blueprint was bundled. Build the on-chain component (it writes " +
+        "../blueprint/plutus.json), then rerun the off-chain build or tests.",
+    );
+  }
+  const v = (bundledBlueprint.validators as BlueprintValidator[]).find(
+    (x) => x.title.startsWith(`${name}.`) && x.title.split(".").length === 3,
+  );
+  if (!v) throw new Error(`Validator "${name}" not found in the bundled blueprint`);
+  return v.compiledCode;
+}
+
+/** The unparameterised hash the blueprint states for a validator. */
+export function blueprintHash(name: string): string | undefined {
+  const v = (bundledBlueprint?.validators as BlueprintValidator[] | undefined)?.find((x) =>
+    x.title.startsWith(`${name}.`),
+  );
+  return v?.hash;
+}
+
+/** An M-of-N multisig as a native script: `atLeast threshold [sig k for k in keys]`. */
+export type Multisig = { keys: string[]; threshold: number };
+
+export function multisigScript(m: Multisig): NativeScript {
+  const keys = [...new Set(m.keys.map((k) => k.toLowerCase()))];
+  if (m.threshold < 1 || m.threshold > keys.length) {
+    throw new Error(`Multisig threshold ${m.threshold} is not within 1..${keys.length}`);
+  }
+  for (const k of keys) {
+    if (!/^[0-9a-f]{56}$/.test(k)) throw new Error(`Not a 28-byte key hash: ${k}`);
+  }
+  return {
+    type: "atLeast",
+    required: m.threshold,
+    scripts: keys.map((keyHash) => ({ type: "sig" as const, keyHash })),
+  };
+}
+
+/** Everything that fixes the script hashes of one deployment. */
+export type VerdictParams = {
+  /** 0 for test networks, 1 for mainnet. */
+  networkId: 0 | 1;
+  /** A_ns: governs S_C (rotating the committee). */
+  admin: Multisig;
+  /** G_ns: the guardian snapshotted into every market. */
+  guardian: Multisig;
+  /** One-shot seed of S_C. */
+  scSeed: OutRef;
+  /** S_C apply delay (ms). */
+  scApplyDelay: number;
+  /** Distinguishes committee instances; hex bytes. */
+  committeeNonce: string;
+  /** One-shot seed of S_M. */
+  smSeed: OutRef;
+  /** S_M apply delay (ms). */
+  smApplyDelay: number;
+  /** Floors governance can never go below. */
+  bounds: ConfigBounds;
+  /** test_usd mint limit per transaction. */
+  tusdMaxPerTx: bigint;
+};
+
+export type ScriptInfo = {
+  script: PlutusScript;
+  hash: string;
+};
+
+export type NativeInfo = {
+  script: NativeScript;
+  hash: string;
+  rewardAddress: string;
+};
+
+export type VerdictScripts = {
+  params: VerdictParams;
+  aNs: NativeInfo;
+  gNs: NativeInfo;
+  /** S_C: library Settings holding the committee's WalletConfig. */
+  sc: ScriptInfo & { params: SettingsParams; address: string; nftUnit: string };
+  committee: ScriptInfo & { rewardAddress: string };
+  /** S_M: verdict_settings, MarketConfig bounded by `bounds`. */
+  sm: ScriptInfo & { address: string; nftUnit: string };
+  outcome: ScriptInfo & { address: string };
+  pool: ScriptInfo & { address: string; rewardAddress: string };
+  testUsd: ScriptInfo & { unit: string };
+  referenceVault: ScriptInfo & { address: string };
+};
+
+function plutus(code: string): ScriptInfo {
+  const script: PlutusScript = { code, version: LANGUAGE };
+  return { script, hash: resolveScriptHash(code, LANGUAGE) };
+}
+
+function apply(name: string, params: Data[]): ScriptInfo {
+  return plutus(applyParamsToScript(blueprintCode(name), params, "Mesh"));
+}
+
+function nativeInfo(m: Multisig, networkId: 0 | 1): NativeInfo {
+  const script = multisigScript(m);
+  const hash = resolveNativeScriptHash(script);
+  return { script, hash, rewardAddress: serializeRewardAddress(hash, true, networkId) };
+}
+
+const scriptAddr = (s: PlutusScript, networkId: number) =>
+  serializePlutusScript(s, undefined, networkId).address;
+
+/** Instantiate every script of one deployment. Pure. */
+export function verdictScripts(p: VerdictParams): VerdictScripts {
+  const net = p.networkId;
+  const aNs = nativeInfo(p.admin, net);
+  const gNs = nativeInfo(p.guardian, net);
+
+  const scParams: SettingsParams = {
+    seedUtxo: p.scSeed,
+    proposeAuth: { kind: "script", hash: aNs.hash },
+    applyAuth: { kind: "script", hash: aNs.hash },
+    applyDelay: p.scApplyDelay,
+    settingsTokenName: SETTINGS_TOKEN_NAME,
+  };
+  const scScript = settingsScript(scParams);
+  const sc = {
+    script: scScript,
+    hash: resolveScriptHash(scScript.code, LANGUAGE),
+    params: scParams,
+    address: scriptAddr(scScript, net),
+    nftUnit: "",
+  };
+  sc.nftUnit = sc.hash + SETTINGS_TOKEN_NAME;
+
+  const committee = apply("committee.committee", [sc.hash, SETTINGS_TOKEN_NAME, p.committeeNonce]);
+  const committeeCred: Credential = { kind: "script", hash: committee.hash };
+
+  // verdict_settings(seed, propose_auth, apply_auth, apply_delay, name, bounds):
+  // the library's own parameter encoding plus the bounds.
+  const smParams = paramsToData({
+    seedUtxo: p.smSeed,
+    proposeAuth: committeeCred,
+    applyAuth: committeeCred,
+    applyDelay: p.smApplyDelay,
+    settingsTokenName: SETTINGS_TOKEN_NAME,
+  });
+  const sm = apply("verdict_settings.verdict_settings", [...smParams, configBoundsToData(p.bounds)]);
+
+  const outcome = apply("outcome.outcome", [sm.hash, SETTINGS_TOKEN_NAME]);
+  const pool = apply("pool.pool", [outcome.hash, sm.hash, SETTINGS_TOKEN_NAME]);
+  const testUsd = testUsdScript(p.tusdMaxPerTx);
+  const referenceVault = plutus(applyCborEncoding(blueprintCode("reference_vault.reference_vault")));
+
+  return {
+    params: p,
+    aNs,
+    gNs,
+    sc,
+    committee: { ...committee, rewardAddress: serializeRewardAddress(committee.hash, true, net) },
+    sm: { ...sm, address: scriptAddr(sm.script, net), nftUnit: sm.hash + SETTINGS_TOKEN_NAME },
+    outcome: { ...outcome, address: scriptAddr(outcome.script, net) },
+    pool: {
+      ...pool,
+      address: scriptAddr(pool.script, net),
+      rewardAddress: serializeRewardAddress(pool.hash, true, net),
+    },
+    testUsd,
+    referenceVault: { ...referenceVault, address: scriptAddr(referenceVault.script, net) },
+  };
+}
+
+/** test_usd(max_per_tx) alone: its policy depends on nothing else, so configs can name it first. */
+export function testUsdScript(maxPerTx: bigint): ScriptInfo & { unit: string } {
+  const s = apply("test_usd.test_usd", [maxPerTx]);
+  return { ...s, unit: s.hash + TUSD_NAME };
+}
+
+/** The native script's address (for display); native scripts here are credentials only. */
+export function nativeScriptAddress(s: NativeScript, networkId: number): string {
+  return serializeNativeScript(s, undefined, networkId).address;
+}
+
+// Re-exported so callers can encode the credentials the scripts are built from.
+export { credentialToData, outRefToData };
+
+/** YES token name: byte 0x01 prepended to the first 31 bytes of the market id. */
+export function yesName(marketId: string): string {
+  return "01" + marketId.toLowerCase().slice(0, 62);
+}
+
+/** NO token name: byte 0x00 prepended to the first 31 bytes of the market id. */
+export function noName(marketId: string): string {
+  return "00" + marketId.toLowerCase().slice(0, 62);
+}

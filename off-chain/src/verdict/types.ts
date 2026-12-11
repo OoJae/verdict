@@ -1,0 +1,120 @@
+// Off-chain mirror of on-chain/lib/verdict/types.ak. Hashes, policy ids and
+// asset names are lower-case hex. Amounts are bigint; POSIX times (ms) and
+// basis points are plain numbers, which hold them exactly.
+//
+// Constructor order matches the Aiken declarations (see codec.ts), so these
+// encode to exactly the Plutus data the validators decode.
+
+import type { Credential } from "@contracts-library/meshjs";
+
+export type { Credential };
+
+/** A Plutus `Address` with an inline (or no) stake credential. Pointers are not modelled. */
+export type PlutusAddress = {
+  payment: Credential;
+  stake: Credential | null;
+};
+
+/** An exact asset class: collateral is always counted by policy AND name. */
+export type AssetClass = { policy: string; name: string };
+
+export type Outcome = "Yes" | "No" | "Void";
+
+export type Resolver =
+  | { kind: "single"; credential: Credential }
+  | { kind: "perOutcome"; yes: Credential; no: Credential; void: Credential };
+
+export type Status =
+  | { kind: "Open" }
+  | { kind: "Proposed"; outcome: Outcome; finalizeAfter: number }
+  | { kind: "Disputed"; proposed: Outcome; decideBy: number }
+  | { kind: "Decided"; outcome: Outcome };
+
+/** The effective resolution at a point in time (`phase.effective`). */
+export type Effective =
+  | { kind: "Final"; outcome: Outcome }
+  | { kind: "TimedOut" }
+  | { kind: "Pending" };
+
+export type MarketDatum = {
+  marketId: string;
+  questionHash: string;
+  collateral: AssetClass;
+  unit: bigint;
+  cutoff: number;
+  resolveAfter: number;
+  resolutionTimeout: number;
+  challengeWindow: number;
+  claimDeadline: number;
+  resolver: Resolver;
+  guardian: Credential;
+  mintFeeBps: number;
+  creatorShareBps: number;
+  feeAddress: PlutusAddress;
+  creator: PlutusAddress;
+  status: Status;
+};
+
+/** The snapshot of market terms every pool UTxO carries (`canonical(md)`). */
+export type PoolDatum = {
+  marketId: string;
+  collateral: AssetClass;
+  claimDeadline: number;
+  feeAddress: PlutusAddress;
+  creator: PlutusAddress;
+  creatorShareBps: number;
+};
+
+export type SweepRole = "Protocol" | "Creator";
+
+export type Tag =
+  | { kind: "CreationFee"; marketId: string }
+  | { kind: "SweepTag"; marketId: string; role: SweepRole };
+
+/** Governed configuration stored in the `current` field of the S_M Settings datum. */
+export type MarketConfig = {
+  paused: boolean;
+  feeAddress: PlutusAddress;
+  guardian: Credential;
+  allowedCollateral: AssetClass[];
+  minUnit: bigint;
+  creationFeeLovelace: bigint;
+  mintFeeBps: number;
+  creatorShareBps: number;
+  challengeWindow: number;
+  minTradingWindow: number;
+  minResolutionWindow: number;
+  minClaimWindow: number;
+};
+
+/** Deployment-time floors that bound what governance may set. */
+export type ConfigBounds = {
+  floorChallenge: number;
+  floorClaim: number;
+  floorWindow: number;
+};
+
+export type OutRef = { txHash: string; outputIndex: number };
+
+export type OutcomeMint =
+  | { kind: "CreateMarket"; seed: OutRef; outIx: number }
+  | { kind: "RetireBeacon" };
+
+export type OutcomeSpend =
+  | { kind: "ProposeResolution"; outcome: Outcome; outIx: number }
+  | { kind: "Veto"; outIx: number }
+  | { kind: "Arbitrate"; outcome: Outcome; outIx: number }
+  | { kind: "Retire" };
+
+/** Pool accountant redeemer. v1 accounts exactly one market per transaction. */
+export type AccountRedeemer = { markets: string[] };
+
+/** The S_M Settings datum with a decoded `MarketConfig`. */
+export type MarketSettingsDatum = {
+  current: MarketConfig;
+  next: MarketConfig | null;
+  nextApply: number | null;
+};
+
+/** The S_C Settings datum: the committee's `WalletConfig`. */
+export type WalletConfig = { members: string[]; threshold: number };
