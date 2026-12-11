@@ -9,7 +9,8 @@
 //   plus test_usd(max_per_tx), reference_vault and order(nonce), the L1 venue,
 //   which depends on nothing (adding it changed no other hash), and
 //   resolve_effect, one instance per DAO-resolved market and side, which
-//   depends on outcome and a DAO's proposal validator (nothing depends on it).
+//   depends on outcome and a DAO's proposal validator (nothing depends on it),
+//   and bls_attestor, one per attestor group, which depends on outcome.
 //
 // Pure and browser-safe: no I/O. The blueprint is bundled at build time from
 // ../blueprint/plutus.json; without it every function here throws a clear
@@ -25,6 +26,7 @@ import {
   resolveScriptHash,
   serializeNativeScript,
   serializePlutusScript,
+  serializeData,
   serializeRewardAddress,
 } from "@meshsdk/core";
 import {
@@ -33,6 +35,7 @@ import {
   type SettingsParams,
   settingsScript,
 } from "@contracts-library/meshjs";
+import { uplc } from "scalus";
 
 import { bundledBlueprint } from "../blueprint.generated.js";
 import { configBoundsToData, credentialToData, outcomeToData, outRefToData } from "./codec.js";
@@ -153,8 +156,32 @@ function plutus(code: string): ScriptInfo {
   return { script, hash: resolveScriptHash(code, LANGUAGE) };
 }
 
+// Plutus Data stores a bytestring longer than 64 bytes as 64-byte CBOR chunks.
+// Mesh 2.0.1's applyParamsToScript re-encodes each parameter with
+// @harmoniclabs/plutus-data 1.2.6, whose encoder keeps only the first chunk,
+// so a longer parameter is silently cut to 64 bytes and the script hash still
+// looks fine. `apply` refuses such parameters; `applyExact` applies them with
+// Scalus, which keeps them whole. For parameters of 64 bytes or less the two
+// produce the same bytes, so `apply` keeps every existing hash.
+const DATA_CHUNK_BYTES = 64;
+
+function hasLongBytes(d: Data): boolean {
+  if (typeof d === "string") return d.length > 2 * DATA_CHUNK_BYTES;
+  if (Array.isArray(d)) return d.some(hasLongBytes);
+  if (d instanceof Map) return [...d].some(([k, v]) => hasLongBytes(k) || hasLongBytes(v));
+  if (typeof d === "object" && d !== null && "fields" in d) return d.fields.some(hasLongBytes);
+  return false;
+}
+
 function apply(name: string, params: Data[]): ScriptInfo {
+  if (params.some(hasLongBytes)) {
+    throw new Error(`${name}: a parameter holds a bytestring over ${DATA_CHUNK_BYTES} bytes; apply it with applyExact`);
+  }
   return plutus(applyParamsToScript(blueprintCode(name), params, "Mesh"));
+}
+
+function applyExact(name: string, params: Data[]): ScriptInfo {
+  return plutus(uplc.applyParamsToScript(blueprintCode(name), params.map((p) => serializeData(p, "Mesh"))));
 }
 
 function nativeInfo(m: Multisig, networkId: 0 | 1): NativeInfo {
@@ -303,4 +330,27 @@ export function daoResolver(proposalPolicy: string, outcomePolicy: string, marke
     no: { kind: "script", hash: fx.No.hash },
     void: { kind: "script", hash: fx.Void.hash },
   };
+}
+
+/**
+ * An attestor group's resolver credential (L3). One instance serves every
+ * market the group resolves: its signatures name the market and outcome.
+ * `groupKey` is the group's 96-byte compressed G2 public key (hex) and
+ * `networkTagHex` the network tag's bytes (hex), as `networkTagHex` in
+ * attest.ts makes them.
+ */
+export function blsAttestorScript(
+  outcomePolicy: string,
+  groupKey: string,
+  networkTagHex: string,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { rewardAddress: string } {
+  // The 96-byte group key is longer than one Data chunk (see applyExact).
+  const s = applyExact("bls_attestor.bls_attestor", [outcomePolicy.toLowerCase(), groupKey.toLowerCase(), networkTagHex.toLowerCase()]);
+  return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
+}
+
+/** The resolver of a market the attestor group `attestorHash` resolves. */
+export function attestorResolver(attestorHash: string): Resolver {
+  return { kind: "single", credential: { kind: "script", hash: attestorHash.toLowerCase() } };
 }

@@ -37,8 +37,9 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | `reference_vault` | always fails | none |
 | `order` (L1 venue) | spend | `nonce` |
 | `resolve_effect` (L2) | withdraw, publish | DAO proposal policy, outcome policy, market id, side (`Outcome`) |
+| `bls_attestor` (L3) | withdraw, publish | outcome policy, group public key (96-byte compressed G2), network tag |
 
-The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator; nothing depends on it, so adding it changed no other script either.
+The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script.
 
 ## 4. State
 
@@ -200,6 +201,23 @@ Lets a ContractsLibrary DAO poll resolve one market. A DAO-resolved market's res
 
 Each instance is bound to one market and one side by its parameters, so a winning poll can authorize exactly one action: proposing that side on that market. A poll that names the effects of a different market, or a transaction that proposes the other side, fails. Being a resolver changes nothing else: the challenge window, the guardian's veto and the timeout apply as for any resolver.
 
+### bls_attestor (L3, attestor-resolved markets)
+
+A resolver credential held by a group of attestors. The group holds Shamir shares of one BLS12-381 secret key. Any `t` of its `n` attestors sign a market's outcome; their partial signatures combine off-chain (with Lagrange coefficients) into one signature under the group's public key. An attestor-resolved market's resolver is `Single(Script(bls_attestor))`. One instance serves every market the group resolves, because each signature names its market and outcome.
+
+Signatures use the minimal-signature-size variant: a 48-byte compressed G1 signature and a 96-byte compressed G2 public key. The message is hashed to G1 with the basic scheme's tag, `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_`. The signed message is
+
+`blake2b_256(network_tag ‖ outcome_policy ‖ market_id ‖ tag(outcome))`, where `tag` is one byte: `00` Yes, `01` No, `02` Void.
+
+**withdraw** (anyone may submit; the redeemer is the signature):
+- **BA1** The transaction proposes exactly one market: exactly one input at the outcome address is spent with `ProposeResolution`, and that input holds the beacon of the `market_id` its datum names.
+- **BA2** `e(signature, g2) = e(H(message), group_key)` for that market's id and proposed outcome. A malformed point fails.
+- The handler accepts BA1 and BA2.
+
+**publish:** **BA3** registration only.
+
+A signature authorizes one proposal: that outcome, on that market, for this deployment (the outcome policy) and this network (the tag). Anyone may submit it, as for any attested answer. Once the market is proposed it is no longer `Open`, so the same signature cannot be used again. Being a resolver changes nothing else: the challenge window, the guardian's veto and the timeout apply as for any resolver. The chain checks one signature against one key whatever `t` and `n` are, so the cost does not grow with the group: about 1.15 billion CPU steps and 163,000 memory units, under an eighth of the 10 billion steps a transaction may use.
+
 ## 6. Invariants
 
 - **I1 Solvency.** `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
@@ -226,9 +244,10 @@ Each instance is bound to one market and one side by its parameters, so a winnin
   - A guardian majority can misdecide a disputed market.
   - A resolver colluding with the guardian can decide a market arbitrarily.
   - A DAO-resolved market is decided by the stake that wins its poll. Anyone with the DAO's `create` threshold can open a poll on it, and `EndProposal` is permissionless. If no poll ends inside the resolution window, the market times out to Void.
+  - An attestor-resolved market trusts any `t` of the group's `n` attestors. `t` colluding attestors can sign any outcome, and the first proposal submitted stands unless the guardian vetoes it. Fewer than `t` learn nothing about the key. How the shares were dealt is outside the protocol (a dealer, or a distributed key generation).
   - A poll whose winner is the effect of a market that has since been retired can no longer end, because RE2 needs that market as an input or a reference input. Its proposal deposit stays at the proposal address. Retiring comes after the claim deadline, long after the market's resolution window.
-- **Single operator on preprod.** The preprod guardian, committee and S_C admin keys are held by one operator. The M-of-N structure is real; the independence is not.
-- **Unrecoverable deposits.** Pool, committee and `resolve_effect` stake deposits are never refunded (three registrations per DAO-resolved market). Reference scripts in `reference_vault` are locked permanently.
+- **Single operator on preprod.** The preprod guardian, committee and S_C admin keys, and the five attestor shares, are held by one operator. The M-of-N and t-of-n structures are real; the independence is not.
+- **Unrecoverable deposits.** Pool, committee, `bls_attestor` and `resolve_effect` stake deposits are never refunded (three registrations per DAO-resolved market). Reference scripts in `reference_vault` are locked permanently.
 - **Transaction scope.**
   - One market per transaction.
   - The accountant cannot share a transaction with a status change of the same market, because the market UTxO must be a reference input.

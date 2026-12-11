@@ -9,3 +9,5 @@ export * from "./deploy.js";
 export * from "./question.js";
 export * from "./resolution.js";
 export * from "./dao.js";
+export * from "./attest.js";
+export * from "./attestor.js";

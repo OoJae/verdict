@@ -1,7 +1,7 @@
 {
   "name": "verdict-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain Verdict SDK for verdict (transaction parts, readers, deploy plan and market CLI) \u2014 importable as a library",
+  "description": "Off-chain Verdict SDK for verdict (transaction parts, readers, deploy plan and market CLI) — importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -41,7 +41,10 @@
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
-    "dotenv": "^16.4.0"
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "dotenv": "^16.4.0",
+    "scalus": "1.5.0"
   },
   "devDependencies": {
     "@meshsdk/tx-emulator": "2.0.1",

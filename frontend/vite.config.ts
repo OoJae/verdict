@@ -10,8 +10,8 @@ const repo = (p: string) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 // (../off-chain/src/verdict), not from the package's dist: that needs no
 // off-chain build or install, and never reaches the package root, which also
 // exports Node-only modules. Its bare imports (@meshsdk/*,
-// @contracts-library/meshjs) resolve from this package through `dedupe`, so
-// the app and the SDK share one copy of Mesh.
+// @contracts-library/meshjs, scalus) resolve from this package through
+// `dedupe`, so the app and the SDK share one copy of Mesh and of Scalus.
 const SDK_ENTRY = repo("off-chain/src/verdict/index.ts");
 
 // Mesh 2.x pulls in Node-flavoured dependencies (Buffer, process, crypto
@@ -63,6 +63,7 @@ export default defineConfig({
       "@meshsdk/wallet",
       "@meshsdk/provider",
       "@contracts-library/meshjs",
+      "scalus",
     ],
   },
   build: {

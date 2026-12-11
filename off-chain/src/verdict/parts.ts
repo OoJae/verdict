@@ -694,16 +694,19 @@ function continuation(
   redeemer: (outIx: number) => Data,
   next: MarketDatum,
 ): PartEntry[] {
+  // One label per market, so two status changes compose into one transaction
+  // and each redeemer points at its own continuation.
+  const nextLabel = `marketNext:${next.marketId}`;
   return [
     spend.plutus({
       utxo: market.utxo,
       script: src(ctx, "outcome"),
-      redeemer: { data: (tx) => redeemer(tx.output("marketNext")) },
+      redeemer: { data: (tx) => redeemer(tx.output(nextLabel)) },
       datum: "inline",
       label: "market",
     }),
     output({
-      label: "marketNext",
+      label: nextLabel,
       address: market.utxo.output.address,
       value: market.utxo.output.amount,
       datum: { type: "inline", data: marketDatumToData(next) },
