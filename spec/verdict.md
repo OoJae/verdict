@@ -245,7 +245,7 @@ If a source has not answered after 10 minutes, the void rule applies. Each propo
 2. If its answer differs from the proposal, vetoes inside the challenge window. The veto carries the guardian's evidence.
 3. If asked to arbitrate, decides a `Disputed` market with its own answer. Otherwise the market lapses to Void at `decide_by`.
 
-**Checks anyone can run.** Both sources answer cross-origin requests, so a browser can recompute any ADA/USD market's answer from its published document and compare it with the proposal on chain.
+**Checks anyone can run.** Both sources answer cross-origin requests, so a browser can recompute any ADA/USD market's answer from its published document and compare it with the proposal on chain. Kraken serves 1-minute candles for only about the last 12 hours, so a later check can re-fetch only the Coinbase close and compare it with the evidence the proposal carries.
 
 **Limits.**
 - Both keepers trust the two exchanges' public data.
