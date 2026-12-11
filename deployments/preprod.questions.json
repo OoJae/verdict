@@ -70,5 +70,13 @@
       "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
     ],
     "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+  },
+  {
+    "title": "Did every step of Verdict's preprod staged demo succeed?",
+    "description": "Resolves Yes if deployments/preprod.stage.json in the Verdict repository records all seven staged markets as complete and its \"failed\" map is empty. Resolves No if it records a failed step. Decided by a poll of the Verdict DAO: VGOV stakers vote, and the winning option proposes the outcome on this market.",
+    "sources": [
+      "https://github.com/OoJae/verdict/blob/main/deployments/preprod.stage.json"
+    ],
+    "voidRule": "Void if the file is missing from the repository."
   }
 ]

@@ -1,6 +1,7 @@
 // Regenerates two generated blocks of README.md:
 //   deployments:begin/end  the preprod deployment, from deployments/preprod.json
 //   staged:begin/end       the staged demo markets, from deployments/preprod.stage.json
+//   dao:begin/end          the DAO that resolves DAO markets, from deployments/preprod.dao.json
 // `node scripts/gen-readme.mjs --check` fails if the README is out of date.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
@@ -8,6 +9,7 @@ const root = new URL("..", import.meta.url).pathname;
 const readmePath = root + "README.md";
 const recordPath = root + "deployments/preprod.json";
 const stagePath = root + "deployments/preprod.stage.json";
+const daoPath = root + "deployments/preprod.dao.json";
 
 const tx = (h) => `[\`${h.slice(0, 10)}…\`](https://preprod.cardanoscan.io/transaction/${h})`;
 const addr = (a) => `[\`${a}\`](https://preprod.cardanoscan.io/address/${a})`;
@@ -102,6 +104,25 @@ function staged(st) {
   return rows.join("\n");
 }
 
+function dao(d) {
+  const min = (ms) => `${ms / 60_000} min`;
+  const t = d.rules.thresholds;
+  const rows = [];
+  rows.push("| DAO script (ContractsLibrary, from `@contracts-library/meshjs`) | Hash / policy id | Address |", "|---|---|---|");
+  rows.push(`| Settings (thresholds and phase lengths; governed by \`A_ns\`) | \`${d.hashes.settings}\` | ${addr(d.addresses.settings)} |`);
+  rows.push(`| \`stake\` (stake positions) | \`${d.hashes.stake}\` | ${addr(d.addresses.stake)} |`);
+  rows.push(`| \`proposal\` (polls; every market's effects are bound to this hash) | \`${d.hashes.proposal}\` | ${addr(d.addresses.proposal)} |`);
+  rows.push(`| \`vote\` (ballots) | \`${d.hashes.vote}\` | ${addr(d.addresses.vote)} |`);
+  rows.push("");
+  rows.push("| Item | Value |", "|---|---|");
+  rows.push(`| Stake token (VGOV, minted by the deployer's key) | \`${d.stakeUnit}\` |`);
+  rows.push(`| DAO Settings NFT | \`${d.settingsNftUnit}\` |`);
+  rows.push(`| Thresholds (VGOV) | create ${t.create}, accept ${t.accept}, vote ${t.vote}; a winner needs at least ${t.execute} |`);
+  rows.push(`| Phase lengths | draft ${min(d.rules.timings.draftLength)}, voting ${min(d.rules.timings.votingLength)}, tally ${min(d.rules.timings.tallyLength)} |`);
+  if (isTx(d.txs?.launch)) rows.push(`| Settings launch | ${tx(d.txs.launch)} |`);
+  return rows.join("\n");
+}
+
 /** Replace the block between `<!-- name:begin -->` and `<!-- name:end -->`, if present. */
 function fill(text, name, body, required) {
   const begin = `<!-- ${name}:begin -->`;
@@ -126,6 +147,12 @@ next = fill(
   next,
   "staged",
   existsSync(stagePath) ? staged(JSON.parse(readFileSync(stagePath, "utf8"))) : "_Not staged yet._",
+  false,
+);
+next = fill(
+  next,
+  "dao",
+  existsSync(daoPath) ? dao(JSON.parse(readFileSync(daoPath, "utf8"))) : "_No DAO deployed yet._",
   false,
 );
 if (process.argv.includes("--check")) {

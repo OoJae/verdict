@@ -27,6 +27,7 @@ Prediction and event markets need two things that are hard to get right on a UTx
   - Pausing the protocol or closing its Settings can stop new markets and new mints, but never an exit.
 - **Fees.** Mint fees and unclaimed collateral accrue in the pools. After the claim deadline they are swept, split between the protocol and the market creator by an on-chain rule.
 - **Trading.** An on-chain limit-order venue (`order`) quotes YES and NO against the collateral. "Buy YES" is one signature: the SDK compares filling the YES asks with minting a set and selling the NO into the bids, and takes the cheaper route.
+- **Resolution by a DAO poll.** A market can name a ContractsLibrary DAO as its resolver. Stakers vote in a poll whose options are the market's three outcomes, and the transaction that ends the poll also proposes the winner on the market. The challenge window and the guardian still apply. A market on preprod has been resolved this way, from its creation to the winners' redemption. See [Resolution by a DAO poll](#resolution-by-a-dao-poll).
 - **Resolution as a service.** Each market commits to a question document: title, rules, sources and a void rule. A resolver keeper proposes from those sources and attaches its evidence to the transaction. An independent guardian keeper recomputes the answer and vetoes a wrong proposal. The frontend re-checks a resolution in the browser.
 
 Verdict implements the conditional-token design explored by ContractsLibrary (issues #7 and #26), using the library's own Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities rather than re-implementing them.
@@ -42,8 +43,8 @@ Verdict implements the conditional-token design explored by ContractsLibrary (is
 - For the devnet tests, [Yaci DevKit](https://devkit.yaci.xyz) 0.12.0 (`npm i -g @bloxbean/yaci-devkit@0.12.0`; Linux x64 or macOS arm64) with ports 8080, 10000 and 3001 free
 
 ```bash
-just build                               # on-chain first (writes blueprint/plutus.json), then off-chain
-just test                                # Aiken tests, off-chain unit + emulator tests, devnet integration
+just build                               # on-chain first (writes blueprint/plutus.json), then off-chain and the frontend
+just test                                # Aiken tests, off-chain unit + emulator tests, frontend tests, devnet integration
 CARDANO_INIT_REQUIRE_DEVNET=1 just test  # same, but fail instead of skipping when no devnet can start
 just clean
 ```
@@ -82,6 +83,12 @@ just sell <market-id> yes 1 --as alice
 
 just resolver-run --dry-run                     # what the resolver would propose, from the question's sources
 just guardian-watch --veto --arbitrate --every 1m
+
+just dao-stake 100 --as alice                   # a VGOV stake position (the deployer's key mints the VGOV)
+just market-create --doc question.json --dao    # the market's resolver is the DAO
+just dao-poll <market-id> --as creator          # open and accept a poll on it
+just dao-vote <market-id> yes --as alice
+just dao-advance --every 1m                     # end voting, tally, then end the poll + propose its winner
 ```
 
 Each role (deployer, creator, resolver, guardians g1–g3, committee c1–c3, alice, bob, …) is an account index of the one mnemonic.
@@ -232,6 +239,58 @@ A market's `question_hash` is the SHA-256 of its question. A question is plain t
 
 The full procedure is in [`spec/verdict.md` §8](spec/verdict.md#8-resolution-as-a-service-off-chain-procedure).
 
+## Resolution by a DAO poll
+
+A market can be resolved by a poll of a ContractsLibrary DAO, with no resolver key at all. This uses the DAO the library ships (its `stake`, `proposal` and `vote` validators and its Settings) unchanged. Verdict adds one small validator, [`resolve_effect`](on-chain/validators/resolve_effect.ak), that plugs the DAO's "execute the winner" step into the market's resolver credential.
+
+**How it fits together.**
+- A DAO-resolved market's resolver is `PerOutcome { yes, no, void }`. Each credential is an instance of `resolve_effect(proposal_policy, outcome_policy, market_id, side)`, so it is bound to this DAO, this market and one side. `market-create --dao` registers the three instances in the creation transaction.
+- A poll on the market lists the three hashes as its options. Stakers vote their whole stake.
+- After the tally window, one transaction does three things:
+  - it ends the poll: the DAO's proposal validator checks that the declared winner matches the tally and burns the poll token;
+  - it runs the winning instance as a withdraw-0, which the DAO requires;
+  - it proposes that side on the market, with that same withdrawal as the resolver's authorization.
+- From there the market behaves like any other: a public challenge window, the guardian's veto, then finality by time.
+
+**What `resolve_effect` checks.**
+- The transaction ends exactly one poll, which declared this script the winner (the library's `am_i_the_winner`).
+- The market is spent with `ProposeResolution` of this instance's side.
+- Or, so that a poll can always close, the market is only read and can no longer take a proposal: it is already proposed, or its resolution window has passed.
+
+So a poll can only ever propose its winning side on its own market. The paired tests show the cases that fail: another option, a forged winner, a poll about another market, and an effect run without its poll. The whole path also runs on the TxEmulator, through to the winners' redemption. Ending the poll and proposing take one transaction of 9.5 KB.
+
+**On preprod** the stake token is VGOV, minted by the deployer's key, as a demo distribution. Its Settings are governed by `A_ns`, like the committee's.
+
+<!-- dao:begin -->
+| DAO script (ContractsLibrary, from `@contracts-library/meshjs`) | Hash / policy id | Address |
+|---|---|---|
+| Settings (thresholds and phase lengths; governed by `A_ns`) | `41ef28116500c85f6eace66e1c927ef1fb8ed94dee967c91a95c4f4f` | [`addr_test1wpq772q3v5qvshmw4nnxu8yj0mclhrkefhhfvly349wy7ncwdm40r`](https://preprod.cardanoscan.io/address/addr_test1wpq772q3v5qvshmw4nnxu8yj0mclhrkefhhfvly349wy7ncwdm40r) |
+| `stake` (stake positions) | `3a779109275ad93db03613df248780e2354032758fe7a57a544439b9` | [`addr_test1wqa80ygfyaddj0dsxcfa7fy8sr3r2spjwk870ft623zrnwgf4jyn7`](https://preprod.cardanoscan.io/address/addr_test1wqa80ygfyaddj0dsxcfa7fy8sr3r2spjwk870ft623zrnwgf4jyn7) |
+| `proposal` (polls; every market's effects are bound to this hash) | `39694e22dc732276f808767a5030ae28698dc67e451e7c4f40120852` | [`addr_test1wqukjn3zm3ejyahcppm855ps4c5xnrwx0ez3ulz0gqfqs5st2yax9`](https://preprod.cardanoscan.io/address/addr_test1wqukjn3zm3ejyahcppm855ps4c5xnrwx0ez3ulz0gqfqs5st2yax9) |
+| `vote` (ballots) | `f7c77a3843723f07e443767c82449af3117d2e6bf28745ad9b7f74aa` | [`addr_test1wrmuw73cgder7plygdm8eqjynte3zlfwd0egw3ddndlhf2sm23ys8`](https://preprod.cardanoscan.io/address/addr_test1wrmuw73cgder7plygdm8eqjynte3zlfwd0egw3ddndlhf2sm23ys8) |
+
+| Item | Value |
+|---|---|
+| Stake token (VGOV, minted by the deployer's key) | `ccb99e670f5002fdabc19e673ec6b89c67e6c1b4e33b21510df712ca56474f56` |
+| DAO Settings NFT | `41ef28116500c85f6eace66e1c927ef1fb8ed94dee967c91a95c4f4f73657474696e6773` |
+| Thresholds (VGOV) | create 1, accept 1, vote 1; a winner needs at least 150 |
+| Phase lengths | draft 2 min, voting 6 min, tally 6 min |
+| Settings launch | [`38d3291006…`](https://preprod.cardanoscan.io/transaction/38d3291006af7509ca2a47b117687f7bb16bf8732eb36d6770e6695dce7a9025) |
+<!-- dao:end -->
+
+**Live run.** The market below was created with `--dao` and resolved by its poll on preprod.
+
+| Step | Command | Transaction |
+|---|---|---|
+| M-DAO is created with `--dao`. Its resolver is the three `resolve_effect` instances, registered in the same transaction | `just market-create --doc m-dao.json --dao --trading 4m --resolution 45m --claim 90d --unit 1000000` | [`6f26fd8ce2…`](https://preprod.cardanoscan.io/transaction/6f26fd8ce268069c79fa997ff5c354d113bdd0e7915139734e0975400c9adb25) |
+| Alice mints 2 sets and Bob 1 | `just market-mint <M-DAO> 2 --as alice`, then `1 --as bob` | [`fe42454d2a…`](https://preprod.cardanoscan.io/transaction/fe42454d2a44274106378a21a536b1b50455872c1edbec2e1525ba1b3a9ad3cd), [`df7489f486…`](https://preprod.cardanoscan.io/transaction/df7489f4860587e2e776eab06c8a51d300e2b782a6f36b9ef444acb6414d6db1) |
+| The creator, Alice, Bob and the market maker each open a 100 VGOV stake position. The deployer's key mints the VGOV in the same transaction | `just dao-stake 100 --as alice` | [`788fc8e0e7…`](https://preprod.cardanoscan.io/transaction/788fc8e0e7703a12c6a1c2539147b33a4d781dc3da6b35222550462603116727), [`a3c19c427c…`](https://preprod.cardanoscan.io/transaction/a3c19c427cc196214be87efd5a57f420cd0978b5c1c146be84941262e4a9a4ff), [`db6cb80b2c…`](https://preprod.cardanoscan.io/transaction/db6cb80b2ca8daaf6c59897d0ef9801930abd2811a9fd2a3f31852813affcce1), [`fa16413415…`](https://preprod.cardanoscan.io/transaction/fa1641341512ddfd8506319436e711983a584c2ebd7812b146577ffc3058b1ac) |
+| The creator opens a poll on M-DAO, then accepts its draft. Its options are the market's three `resolve_effect` hashes | `just dao-poll <M-DAO> --as creator` | [`7c6fb7651e…`](https://preprod.cardanoscan.io/transaction/7c6fb7651ec74e45fa2a90e434952f7effc6401eb23abeda9068d3a18799fad4), [`38d44c2901…`](https://preprod.cardanoscan.io/transaction/38d44c2901cf82e5cdc1091c6b089522be82ef3af891c3d7f75dc0a779b6782d) |
+| Alice and Bob vote Yes and the market maker No: 200 VGOV to 100 | `just dao-vote <M-DAO> yes --as alice` | [`0e8696d3c2…`](https://preprod.cardanoscan.io/transaction/0e8696d3c213fd64e0376ffbd83efd1dbbb54b74e9a60303db06c7d8dac3577f), [`97e1d65f73…`](https://preprod.cardanoscan.io/transaction/97e1d65f730416c35eecdd3269b66935b8e15111e26ef49cfa7f52cfd1b00fb0), [`dd67beffed…`](https://preprod.cardanoscan.io/transaction/dd67beffed75516e9cc51f46d63d752acbe25aa1e5d818a908345d04d329274e) |
+| The keeper ends voting, then counts the three ballots | `just dao-advance --every 1m` | [`5420fc1201…`](https://preprod.cardanoscan.io/transaction/5420fc1201ee3b4a5312faaf58c1d4a9f7b3cb098fbad75fc0e43909389ea643), [`1c8513a4c4…`](https://preprod.cardanoscan.io/transaction/1c8513a4c4f415db3d378bc644cfa4059ac52de238f397979d3ccba90b07a266) |
+| After the tally window, one transaction ends the poll (the DAO checks the declared winner and burns the poll token), runs the Yes effect as a withdraw-0, and proposes Yes on M-DAO: 9,698 bytes, fee 0.72 tADA | (the same keeper) | [`0912d0286c…`](https://preprod.cardanoscan.io/transaction/0912d0286ca769644b079abc97fe2f80277f019d0ea67a685c1be4fc3dc4dfae) |
+| After the 15-minute challenge window, Alice redeems 2 YES for 2 tUSD and Bob 1 YES for 1 tUSD. Their NO tokens are burned with them | `just market-redeem <M-DAO> --as alice` | [`5ba335d18c…`](https://preprod.cardanoscan.io/transaction/5ba335d18c8c4f4cfdeb2ef1d13ec6fd91910239b6112a8be2aae801a63f0d91), [`54c5538eb1…`](https://preprod.cardanoscan.io/transaction/54c5538eb1da1f2d89438fbe31749327a72bdeec2fa57b23a76310b998447499) |
+
 ## Architecture
 
 ```
@@ -243,9 +302,11 @@ on-chain/validators/
   test_usd.ak          preprod/devnet test collateral
   reference_vault.ak   always-fails holder for frozen reference scripts
   order.ak             L1 venue: ratio-fill limit orders tagged with prev_input
+  resolve_effect.ak    L2: a ContractsLibrary DAO poll's winning option proposes its side on one market
 on-chain/lib/verdict/  pure modules: types, tokens, phase (time + payouts), config, accountant, venue
 off-chain/src/verdict/ SDK: scripts, codec, Mesh 2 part builders, readers, deploy plan,
-                       venue routing, question documents, resolution rules (browser-safe)
+                       venue routing, question documents, resolution rules, DAO polls (browser-safe)
+off-chain/src/dao-node.ts    DAO record, deploy, staking, polls, votes and the dao-advance keeper
 off-chain/src/keepers/ resolver and guardian keepers
 off-chain/src/stage-demo.ts  stages the preprod demo markets (a resumable keeper)
 frontend/              Vite + React dApp (CIP-30 via Mesh BrowserWallet)
@@ -301,7 +362,9 @@ These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-kno
 | Library `settings` validator (from `@contracts-library/meshjs`) | S_C, holding the committee's `WalletConfig` |
 | `smart_wallet/checks.signed_m_of_n` | The `committee` credential |
 | `authorization.is_authorized` | Propose, Veto, Arbitrate and Retire. Credentials include native scripts |
-| `withdraw_zero.accept_registration` | `publish` of `pool` and `committee` |
+| `withdraw_zero.accept_registration` | `publish` of `pool`, `committee` and `resolve_effect` |
+| `dao/proposal/effect.am_i_the_winner`, `dao/utils.spend_redeemer` | `resolve_effect`: the poll ended with this script as its winner, and the market was spent with `ProposeResolution` of its side |
+| The library's DAO validators (`stake`, `proposal`, `vote`) and their parts (`createStakePositionParts`, `createProposalParts`, `acceptDraftParts`, `voteParts`, `endVotingStageParts`, `tallyParts`, `endProposalParts`) | DAO-resolved markets, unchanged; [`off-chain/src/verdict/dao.ts`](off-chain/src/verdict/dao.ts) composes `endProposalParts` with the market's `ProposeResolution` |
 | `dao/utils.token_name_from_ref` | Market ids (one-shot beacon names) |
 | `launchParts`, `proposeParts`, `applyParts`, `settingsScript`, codecs and timing helpers (`@contracts-library/meshjs`) | Deploy and governance |
 
@@ -310,13 +373,14 @@ These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-kno
 | Layer | What | Command |
 |---|---|---|
 | Aiken unit + property tests | 26 in `verdict/props` (11 properties with label coverage): case table, fees, payouts, phases, config bounds, token names, address well-formedness | `just test-on-chain` |
-| Aiken validator tests | 209 paired tests: a valid base transaction accepted and single-field mutations rejected. 87 for `outcome`, 90 for `pool`, and 32 for `order` (including a fill-iff-price property) | `just test-on-chain` |
+| Aiken validator tests | 235 paired tests: a valid base transaction accepted and single-field mutations rejected. 87 for `outcome`, 90 for `pool`, 32 for `order` (including a fill-iff-price property), and 26 for `resolve_effect` (including `outcome` and `resolve_effect` run on the same transaction) | `just test-on-chain` |
 | Off-chain unit | Codecs (exact constructor bytes), `compose()`, phase/payout vectors, canonical pools, venue checks, the resolution rule and evidence | `just test-off-chain` |
 | TxEmulator lifecycle | Create, mint, burn, pure burn, propose → final → redeem, veto → Void, veto → arbitrate, timeout, merge, sweep + retire, pause then exit; venue: quote, one-signature buy, partial fill, sell routing, cancel | `just test-off-chain` |
 | TxEmulator must-reject | Paired cases: the base is accepted and the mutation fails script evaluation at the expected redeemer. Includes double satisfaction of two orders, short payment, expired fill, non-owner cancel and look-alike orders | `just test-off-chain` |
 | Keepers and staging | Resolver and guardian rounds (propose, agree, veto, decide) and the whole stage-demo plan, on the TxEmulator with stubbed price sources; the venue and keeper CLI commands | `just test-off-chain` |
+| DAO-resolved markets | On the TxEmulator with the library's DAO: stake, poll, vote, tally, then end + propose in one transaction, through to redemption. Rejected: a forged winner, the other side, another market's poll, an effect without its poll. A tie and a late poll close without touching the market. The DAO CLI commands and the `dao-advance` keeper, as from the shell | `just test-off-chain` |
 | Devnet integration | Yaci DevKit devnet started and stopped by `just test`: create, mint, burn, final → redeem, veto → Void, timeout, sweep + retire, and the venue (place, one-signature buy, rejected short fill, fill, cancel), against a real node | `just test-integration` |
-| Frontend | 119 tests: the phase/payout mirror, provider resolution, the mock and chain clients, the order book and quotes, and resolution checks that recompute the answer from the sources and read the CIP-20 evidence | `just -f frontend/Justfile test` |
+| Frontend | 151 tests: the phase/payout mirror, provider resolution, the mock and chain clients, the order book and quotes, resolution checks that recompute the answer from the sources and read the CIP-20 evidence, and DAO polls (the checked DAO record, recognising a DAO-resolved market, poll phases and tallies) | `just test-frontend` |
 
 CI runs `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test` on every push. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 

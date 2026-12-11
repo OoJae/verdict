@@ -188,7 +188,7 @@ No fee is taken. Proceeds accumulate in the continuation until the owner cancels
 
 ### resolve_effect (L2, DAO-resolved markets)
 
-Lets a ContractsLibrary DAO poll resolve one market. A DAO-resolved market's resolver is `PerOutcome { yes, no, void }`, where each credential is `Script(resolve_effect(proposal_policy, outcome_policy, market_id, side))` for its side. A poll lists the three hashes as its `results`, one option per outcome. When the poll ends, the DAO's proposal validator declares the strict winner (above the `execute` threshold) in `EndProposal { winner }` and requires the winner's withdrawal. That withdrawal is also the resolver credential `outcome` checks in PR3, so ending the poll and proposing the market happen in one transaction.
+Lets a ContractsLibrary DAO poll resolve one market. A DAO-resolved market's resolver is `PerOutcome { yes, no, void }`, where each credential is `Script(resolve_effect(proposal_policy, outcome_policy, market_id, side))` for its side. A poll lists the three hashes as its `results`, one option per outcome. When the poll ends, the DAO's proposal validator declares the winner (the single top option, with at least the `execute` threshold) in `EndProposal { winner }` and requires the winner's withdrawal. That withdrawal is also the resolver credential `outcome` checks in PR3, so ending the poll and proposing the market happen in one transaction.
 
 **withdraw** (anyone may submit):
 - **RE1** `am_i_the_winner(proposal_policy, own_hash)`: exactly one input at the proposal validator's address holding a proposal token is spent, with `EndProposal { winner: Some(own_hash) }`. The proposal validator has already checked that declaration against the tally.
@@ -226,6 +226,7 @@ Each instance is bound to one market and one side by its parameters, so a winnin
   - A guardian majority can misdecide a disputed market.
   - A resolver colluding with the guardian can decide a market arbitrarily.
   - A DAO-resolved market is decided by the stake that wins its poll. Anyone with the DAO's `create` threshold can open a poll on it, and `EndProposal` is permissionless. If no poll ends inside the resolution window, the market times out to Void.
+  - A poll whose winner is the effect of a market that has since been retired can no longer end, because RE2 needs that market as an input or a reference input. Its proposal deposit stays at the proposal address. Retiring comes after the claim deadline, long after the market's resolution window.
 - **Single operator on preprod.** The preprod guardian, committee and S_C admin keys are held by one operator. The M-of-N structure is real; the independence is not.
 - **Unrecoverable deposits.** Pool, committee and `resolve_effect` stake deposits are never refunded (three registrations per DAO-resolved market). Reference scripts in `reference_vault` are locked permanently.
 - **Transaction scope.**
