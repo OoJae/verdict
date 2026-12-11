@@ -219,3 +219,34 @@ No fee is taken. Proceeds accumulate in the continuation until the owner cancels
 - **Griefing.** Touching pools and planting dust pools cost the attacker fees and affect liveness only. Off-chain readers filter non-canonical pools.
 - **Collateral.** `tUSD` is a test asset. A real stablecoin issuer can freeze assets held by pools.
 - **Regulation.** Any mainnet deployment is the deployer's regulatory responsibility.
+
+## 8. Resolution as a service (off-chain procedure)
+
+The validators bound *who* may resolve and *when*. This section states *how* the preprod resolver and guardian decide, so anyone can repeat their work.
+
+**Question documents.** A market's `question_hash` commits to its question document (§4): title, description, sources and void rule. The documents are published in `deployments/<network>.questions.json`. Preprod markets ask ADA/USD threshold questions:
+
+| Field | Content |
+|---|---|
+| Title | `Will ADA/USD be at or above <threshold> USD at <YYYY-MM-DD HH:MM> UTC?` |
+| Sources | Kraken `ADAUSD` 1-minute OHLC; Coinbase Exchange `ADA-USD` 1-minute candles |
+| Price | The mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it |
+| Void rule | Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one |
+
+**Resolver** (`off-chain/src/keepers/watch.ts`, `resolverRound`):
+1. Waits until `resolve_after` and one minute past the observation time.
+2. Reads both sources and applies the price rule and the void rule.
+3. Proposes the answer.
+
+If a source has not answered after 10 minutes, the void rule applies. Each proposal carries its evidence as a CIP-20 message (label 674): market id, question hash, both closes, threshold and observation time.
+
+**Guardian watch** (`guardianRound`):
+1. For every market in `Proposed`, independently reads the same sources and computes its own answer.
+2. If its answer differs from the proposal, vetoes inside the challenge window. The veto carries the guardian's evidence.
+3. If asked to arbitrate, decides a `Disputed` market with its own answer. Otherwise the market lapses to Void at `decide_by`.
+
+**Checks anyone can run.** Both sources answer cross-origin requests, so a browser can recompute any ADA/USD market's answer from its published document and compare it with the proposal on chain.
+
+**Limits.**
+- Both keepers trust the two exchanges' public data.
+- On preprod one operator runs the resolver and holds all three guardian keys, so the two roles are not independent there (§7).
