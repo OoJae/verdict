@@ -31,6 +31,7 @@ import {
   type Outcome,
   pollPhase,
   pollsForMarket,
+  POLL_START_MS,
   pollWinner,
   type PollUtxo,
   readDaoSettings,
@@ -195,7 +196,7 @@ export async function openPoll(
   dao: DaoScripts,
   who: Role,
   marketId: string,
-  startInMs = 60_000,
+  startInMs = POLL_START_MS,
 ): Promise<{ pollId: string; create: string; accept: string; poll: PollUtxo }> {
   const [position] = await listPositions(rt.provider, dao, rt.wallets[who].pkh);
   if (!position) throw new Error(`${who} has no stake position: dao-stake first`);

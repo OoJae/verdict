@@ -63,7 +63,6 @@ import {
 } from "./codec.js";
 import {
   type Action,
-  type Clock,
   createMarketParts,
   DEFAULT_TTL_MS,
   FROM_SLACK_MS,
@@ -84,6 +83,13 @@ export const DAO_MARKET_LOVELACE = 4_000_000n;
 
 /** Poll options, in the order a DAO-resolved market's polls list them. */
 export const POLL_OPTIONS: Outcome[] = ["Yes", "No", "Void"];
+
+/**
+ * How far ahead a new poll starts by default. The start is also the create
+ * transaction's upper validity bound, so it must leave room for the
+ * transaction to reach a block: on preprod a one-minute window expired.
+ */
+export const POLL_START_MS = 4 * 60_000;
 
 export type DaoParams = {
   networkId: 0 | 1;
@@ -410,7 +416,7 @@ export function createPollParts(
   const fx = daoEffects(dao.proposal.hash, ctx.scripts.outcome.hash, p.marketId, ctx.scripts.params.networkId);
   const pollId = nftNameFromRef(p.position.utxo.input);
   const from = slotStart(ctx.clock, p.now - FROM_SLACK_MS);
-  const until = slotStart(ctx.clock, p.now + (p.startInMs ?? 2 * 60_000));
+  const until = slotStart(ctx.clock, p.now + (p.startInMs ?? POLL_START_MS));
   if (until <= p.now) throw new Error("The poll must start after now");
   const parts = createProposalParts({
     proposalScript: dao.proposal.script,

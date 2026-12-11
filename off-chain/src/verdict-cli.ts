@@ -31,7 +31,7 @@
 //   dao-deploy [--execute 150] [--draft 2m] [--voting 6m] [--tally 6m]   launch the DAO (A_ns governs it)
 //   dao-stake <amount> [--as role]         open a stake position; the deployer's key mints the VGOV
 //   market-create ... --dao                the market's resolver is the DAO (no resolver key)
-//   dao-poll <marketId> [--as creator] [--start 1m]   open and accept a poll on a DAO-resolved market
+//   dao-poll <marketId> [--as creator] [--start 4m]   open and accept a poll on a DAO-resolved market
 //   dao-vote <marketId> yes|no|void [--as role]       vote the role's whole stake
 //   dao-polls                              every poll, its phase and tally
 //   dao-advance [--every 1m] [--as role]   accept, end voting, tally, then end + propose (or close)
@@ -73,6 +73,7 @@ import {
   listPolls,
   pollPhase,
   pollsForMarket,
+  POLL_START_MS,
   pollTimes,
   pollWinner,
   faucetParts,
@@ -634,10 +635,10 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
     }
 
     case "dao-poll": {
-      need(args, 1, "dao-poll <marketId> [--as creator] [--start 1m]");
+      need(args, 1, "dao-poll <marketId> [--as creator] [--start 4m]");
       const who = as("creator");
       const m = await marketOf(rt, args[0]!);
-      const start = typeof flags.start === "string" ? parseDuration(flags.start) : 60_000;
+      const start = typeof flags.start === "string" ? parseDuration(flags.start) : POLL_START_MS;
       const r = await openPoll(rt, requireDao(rt.network), who, m.datum.marketId, start);
       const t = pollTimes(r.poll.datum);
       printTx(`Opened poll ${r.pollId} on ${m.datum.marketId} as ${who}.`, r.create);
