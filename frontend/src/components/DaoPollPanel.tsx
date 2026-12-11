@@ -3,6 +3,8 @@
 // moved along by anyone (the off-chain keeper does it on preprod); this panel
 // only reads them.
 
+import { POLL_START_MS } from "verdict-off-chain";
+
 import { noWinnerReason, POLL_OPTIONS, POLL_PHASE_LABEL, pollDeadline, pollPhaseAt, voteTotal, votesFor } from "../data/dao";
 import type { DaoInfo, Market, PollPhase, PollView, VoteTotals } from "../data/types";
 import { formatCount, formatDateTime, formatPercent, formatWindow, shortHex } from "../lib/format";
@@ -240,8 +242,10 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
           )}
           {dao && md.version === "current" && (
             <p className="muted small">
-              Voting must open at or after the event time ({formatDateTime(m.datum.resolveAfter)}), so a poll opened before{" "}
-              {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength)} cannot propose.
+              Voting must open at or after the event time ({formatDateTime(m.datum.resolveAfter)}), so a poll must start at or
+              after {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength)}. <code>dao-poll</code> starts a poll{" "}
+              {formatWindow(POLL_START_MS)} after opening it, so it can open one from{" "}
+              {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength - POLL_START_MS)}.
             </p>
           )}
           <p className="muted small">{NEXT}</p>

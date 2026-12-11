@@ -87,5 +87,13 @@
       "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
     ],
     "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+  },
+  {
+    "title": "Did CI pass on Verdict commit 205f68a?",
+    "description": "Resolves Yes if the GitHub Actions run of the ci workflow for commit 205f68a in the OoJae/verdict repository concluded with success, and No if it concluded with any other result. This commit adds RE4 to resolve_effect, so this market is decided by a poll of the Verdict DAO held under the new rule: VGOV stakers vote after the run is over, and the winning option proposes the outcome on this market.",
+    "sources": [
+      "https://github.com/OoJae/verdict/actions/runs/48878403145"
+    ],
+    "voidRule": "Void if no ci run exists for that commit."
   }
 ]

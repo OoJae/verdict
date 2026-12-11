@@ -87,7 +87,9 @@ function DaoSection() {
       <p className="muted small">
         Resolves DAO markets. Such a market's resolver is three resolve_effect scripts (Yes, No, Void); a poll lists them
         as its options and {tok} stakers vote. Ending the poll after its tally proposes the winner on the market, and the
-        guardian's challenge window follows as for any market.
+        guardian's challenge window follows as for any market. The effects accept only a poll that lists all three, in that
+        order, and whose voting opens at or after the market's event time (markets created before the 11 Dec 2026
+        review name an original build without that check, and are labelled).
       </p>
       <dl className="kv">
         <div>

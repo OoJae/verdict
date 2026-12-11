@@ -295,7 +295,7 @@ So a poll can only ever propose its winning side on its own market, and only onc
 
 RE4 and the single-market rule came out of the [2026-12-11 review](reports/review/2026-12-11.md) (R-1, R-6). Markets created before it, including M-DAO below, name the original build (`b6549f52…`) and keep its rules. The app labels them.
 
-The whole path also runs on the TxEmulator, through to the winners' redemption. Ending the poll and proposing take one transaction (9.7 KB on preprod with the original build).
+The whole path also runs on the TxEmulator, through to the winners' redemption. Ending the poll and proposing take one transaction: 10.7 KB on preprod with the current effects, 9.7 KB with the original build.
 
 **On preprod** the stake token is VGOV, minted by the deployer's key, as a demo distribution. Its Settings are governed by `A_ns`, like the committee's.
 
@@ -316,7 +316,7 @@ The whole path also runs on the TxEmulator, through to the winners' redemption. 
 | Settings launch | [`38d3291006…`](https://preprod.cardanoscan.io/transaction/38d3291006af7509ca2a47b117687f7bb16bf8732eb36d6770e6695dce7a9025) |
 <!-- dao:end -->
 
-**Live run.** The market below was created with `--dao` and resolved by its poll on preprod.
+**Live run, original build.** M-DAO was created with `--dao` and resolved by its poll on preprod before RE4. Its resolver names the original effects (`b6549f52…`).
 
 | Step | Command | Transaction |
 |---|---|---|
@@ -328,6 +328,19 @@ The whole path also runs on the TxEmulator, through to the winners' redemption. 
 | The keeper ends voting, then counts the three ballots | `just dao-advance --every 1m` | [`5420fc1201…`](https://preprod.cardanoscan.io/transaction/5420fc1201ee3b4a5312faaf58c1d4a9f7b3cb098fbad75fc0e43909389ea643), [`1c8513a4c4…`](https://preprod.cardanoscan.io/transaction/1c8513a4c4f415db3d378bc644cfa4059ac52de238f397979d3ccba90b07a266) |
 | After the tally window, one transaction ends the poll (the DAO checks the declared winner and burns the poll token), runs the Yes effect as a withdraw-0, and proposes Yes on M-DAO: 9,698 bytes, fee 0.72 tADA | (the same keeper) | [`0912d0286c…`](https://preprod.cardanoscan.io/transaction/0912d0286ca769644b079abc97fe2f80277f019d0ea67a685c1be4fc3dc4dfae) |
 | After the 15-minute challenge window, Alice redeems 2 YES for 2 tUSD and Bob 1 YES for 1 tUSD. Their NO tokens are burned with them | `just market-redeem <M-DAO> --as alice` | [`5ba335d18c…`](https://preprod.cardanoscan.io/transaction/5ba335d18c8c4f4cfdeb2ef1d13ec6fd91910239b6112a8be2aae801a63f0d91), [`54c5538eb1…`](https://preprod.cardanoscan.io/transaction/54c5538eb1da1f2d89438fbe31749327a72bdeec2fa57b23a76310b998447499) |
+
+**Live run with RE4.** The same flow on a market created after the fix.
+
+| Step | Command | Transaction |
+|---|---|---|
+| M-DAO2 asks whether CI passed on commit `205f68a`, the commit that added RE4. It is created with `--dao`; its resolver names the current effects (`6e65c4e4…`). Trading closes, and the event time `resolve_after` falls, at 21:39:51 UTC | `just market-create --doc m-dao2.json --dao --trading 15m --resolution 45m --claim 90d --unit 1000000` | [`08486292ef…`](https://preprod.cardanoscan.io/transaction/08486292efd958f728a9ee425e6d08c6ec2145806f867811b31a87b878b0e2f0) |
+| Alice mints 2 sets and Bob 1 | `just market-mint <M-DAO2> 2 --as alice`, then `1 --as bob` | [`b1c1ea25e3…`](https://preprod.cardanoscan.io/transaction/b1c1ea25e37cc0c4933ace5c69377df371fbd5d3bef37ee185c78a90f9675758), [`d204d01d62…`](https://preprod.cardanoscan.io/transaction/d204d01d62811a3c93dadbe249f432c2ba693595086aa805b69a26969525f7b5) |
+| At 21:27 the SDK refuses to open a poll: its draft would end before the event. It names the earliest time one can open, 21:33:51 | `just dao-poll <M-DAO2> --as creator` | nothing submitted |
+| At 21:34 the creator opens the poll and accepts its draft. The poll starts at 21:38:44, so its draft ends at 21:40:44, after the event (RE4) | `just dao-poll <M-DAO2> --as creator` | [`bcda49aa2e…`](https://preprod.cardanoscan.io/transaction/bcda49aa2e4423510853ad270579971d9605e54ffa56ba642ec65326a58a95ee), [`424894fa65…`](https://preprod.cardanoscan.io/transaction/424894fa656a927578e58c00e62a80253bb90cba4647a11f2746316f4780c23e) |
+| After the event, with CI green, Alice and Bob vote Yes and the market maker No: 200 VGOV to 100 | `just dao-vote <M-DAO2> yes --as alice` | [`41f259a9be…`](https://preprod.cardanoscan.io/transaction/41f259a9bebc0706bb5ea0fcf2f9dca6d275c2dade12c67abbfa2e5eecd18072), [`d0f6b593a4…`](https://preprod.cardanoscan.io/transaction/d0f6b593a4bb4eaafc2d0de842f1a2710e4a7e4f708cdf343c446bf4c612ee5f), [`7885b2307d…`](https://preprod.cardanoscan.io/transaction/7885b2307d84aedd31779414a62bf782470e9fab876a97141097d7877c3579c7) |
+| The keeper ends voting at 21:48, then counts the three ballots | `just dao-advance --every 1m` | [`011a4a29b9…`](https://preprod.cardanoscan.io/transaction/011a4a29b964a9f74d9f753661b1e94da918cba41f1c5d53b6052c81de871f95), [`7314a05181…`](https://preprod.cardanoscan.io/transaction/7314a0518132884316f941e63b993d6f9b43b4de1dda9a0b1376e7d9c0ec1407) |
+| After the tally window, one transaction ends the poll, runs the Yes effect (which now also checks the poll's options and timing) and proposes Yes on M-DAO2: 10,713 bytes, fee 0.79 tADA | (the same keeper) | [`b7e355d2ac…`](https://preprod.cardanoscan.io/transaction/b7e355d2ac739545ab1d9285fcc356a6d90bfbb6c5e7cb416d29c401fc30fa44) |
+| After the 15-minute challenge window (final at 22:17:58), Alice redeems 2 YES for 2 tUSD and Bob 1 YES for 1 tUSD. Their NO tokens are burned with them | `just market-redeem <M-DAO2> --as alice` | [`d5fea8c2ed…`](https://preprod.cardanoscan.io/transaction/d5fea8c2edf366f485a3d44d3240867f88664346f09048440982d83262c17709), [`41107454fb…`](https://preprod.cardanoscan.io/transaction/41107454fb224fa9c2c44d9e278bc536a29210fa2bb215607139c092d12018cf) |
 
 ## Resolution by an attestor group
 
