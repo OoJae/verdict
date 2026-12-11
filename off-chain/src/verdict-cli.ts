@@ -6,6 +6,7 @@
 //   deploy [--vault]                       deploy or resume; writes deployments/<network>.json
 //   faucet [amount] [--to role|addr]       mint tUSD (base units, 6 decimals)
 //   markets                                list markets with their phase
+//   stats [--json]                         markets by phase and resolver, collateral locked, live orders
 //   market-create <question> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit 2000000] [--resolver role]
 //   market-create --doc question.json …    the same, for a question document (title, description, sources, voidRule)
 //   market-create --ada-usd 0.13 …         the standard ADA/USD question, observed at the cutoff (rounded up to the minute)
@@ -137,12 +138,23 @@ import {
   requireDao,
   stakeVgov,
 } from "./dao-node.js";
-import { attest, attestorPath, attestorRound, DEFAULT_GROUP, deployAttestor, proposeAttested, requireAttestor } from "./attestor-node.js";
+import {
+  attest,
+  attestorPath,
+  attestorRound,
+  DEFAULT_GROUP,
+  deployAttestor,
+  loadAttestorRecord,
+  proposeAttested,
+  requireAttestor,
+} from "./attestor-node.js";
+import { formatStats, statsOf } from "./stats.js";
 
 export const VERDICT_COMMANDS = [
   "deploy",
   "faucet",
   "markets",
+  "stats",
   "market-create",
   "market-mint",
   "market-burn",
@@ -415,6 +427,22 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         console.log(`${md.marketId}  ${phaseOf(md, now)}  (${md.status.kind})`);
         console.log(`  unit ${md.unit}, locked ${locked} in ${pools.length} pool(s)`);
         console.log(`  cutoff ${fmtTime(md.cutoff)}, timeout ${fmtTime(md.resolutionTimeout)}, claim by ${fmtTime(md.claimDeadline)}`);
+      }
+      return;
+    }
+
+    case "stats": {
+      const now = await rt.now();
+      const [markets, pools, orders] = await Promise.all([
+        listMarkets(rt.provider, rt.scripts),
+        listPools(rt.provider, rt.scripts),
+        rt.scripts.order ? listOrders(rt.provider, rt.scripts) : Promise.resolve(null),
+      ]);
+      const s = statsOf({ markets, pools, orders, scripts: rt.scripts, attestorHash: loadAttestorRecord(rt.network)?.hash ?? null, now });
+      if (flags.json === true) {
+        console.log(JSON.stringify({ network: rt.network, at: new Date(now).toISOString(), ...s, locked: s.locked.toString() }, null, 2));
+      } else {
+        for (const line of formatStats(s, rt.network)) console.log(line);
       }
       return;
     }

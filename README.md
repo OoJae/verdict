@@ -63,7 +63,7 @@ The app works without a key through a local Koios proxy. For better rate limits,
 - paste a Demeter Blockfrost-compatible URL (`https://<key>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`) or a Blockfrost preprod project id into **Settings** in the app;
 - set `VITE_BLOCKFROST_URL` or `VITE_BLOCKFROST_PROJECT_ID` in `frontend/.env`.
 
-Connect a CIP-30 wallet (Lace, Eternl, …) on **preprod** with collateral set, use the tUSD faucet on the Protocol page, then mint, burn and redeem.
+Connect a CIP-30 wallet (Lace, Eternl, …) on **preprod** with collateral set, use the tUSD faucet on the Protocol page, then mint, burn and redeem. The **Create** page opens your own ADA/USD market, resolved by the attestor group: one transaction, signed by you alone.
 
 ### Command line (preprod)
 
@@ -71,6 +71,7 @@ Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJE
 
 ```bash
 just markets                                    # list markets and their phase
+just stats                                      # markets by phase and resolver, collateral locked, live orders (--json)
 just faucet 100000000 --to alice                # tUSD (6 decimals)
 just market-create "Will ADA/USD close above 1.00 on 2026-12-31?" --trading 1h --resolution 1h --claim 2h
 just market-mint <market-id> 5 --as alice
@@ -93,7 +94,8 @@ just dao-advance --every 1m                     # end voting, tally, then end th
 
 just market-create --ada-usd 0.13 --attestor    # the market's resolver is the 3-of-5 attestor group
 just attest-sign <market-id> yes --signers 1,3,5   # each attestor's partial signature and the combined one
-just attestor-run --dry-run                     # each attestor's own answer; t that agree propose
+just attestor-run --dry-run                     # each attestor's own answer; t that agree propose (finds questions of
+                                                # markets opened elsewhere in their transactions' CIP-20 messages)
 ```
 
 Each role (deployer, creator, resolver, guardians g1–g3, committee c1–c3, alice, bob, …) is an account index of the one mnemonic.
@@ -430,14 +432,14 @@ These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-kno
 |---|---|---|
 | Aiken unit + property tests | 26 in `verdict/props` (11 properties with label coverage): case table, fees, payouts, phases, config bounds, token names, address well-formedness. 7 in `verdict/attest`: a signature made with `@noble/curves`, the vector the off-chain SDK produces, and the message binding every field | `just test-on-chain` |
 | Aiken validator tests | 261 paired tests: a valid base transaction accepted and single-field mutations rejected. 87 for `outcome`, 90 for `pool`, 32 for `order` (including a fill-iff-price property), 26 for `resolve_effect` (including `outcome` and `resolve_effect` run on the same transaction), and 26 for `bls_attestor` (every 3 of 5 attestors accepted; 2 of 5, another outcome, market, network, deployment or group rejected; two proposals in one transaction rejected) | `just test-on-chain` |
-| Off-chain unit | Codecs (exact constructor bytes), `compose()`, phase/payout vectors, canonical pools, venue checks, the resolution rule and evidence | `just test-off-chain` |
+| Off-chain unit | Codecs (exact constructor bytes), `compose()`, phase/payout vectors, canonical pools, venue checks, the resolution rule and evidence, the creation message and the keepers' question lookup (a message about another market, or terms the market did not hash, adds nothing) | `just test-off-chain` |
 | TxEmulator lifecycle | Create, mint, burn, pure burn, propose → final → redeem, veto → Void, veto → arbitrate, timeout, merge, sweep + retire, pause then exit; venue: quote, one-signature buy, partial fill, sell routing, cancel | `just test-off-chain` |
 | TxEmulator must-reject | Paired cases: the base is accepted and the mutation fails script evaluation at the expected redeemer. Includes double satisfaction of two orders, short payment, expired fill, non-owner cancel and look-alike orders | `just test-off-chain` |
 | Keepers and staging | Resolver and guardian rounds (propose, agree, veto, decide) and the whole stage-demo plan, on the TxEmulator with stubbed price sources; the venue and keeper CLI commands | `just test-off-chain` |
 | DAO-resolved markets | On the TxEmulator with the library's DAO: stake, poll, vote, tally, then end + propose in one transaction, through to redemption. Rejected: a forged winner, the other side, another market's poll, an effect without its poll. A tie and a late poll close without touching the market. The DAO CLI commands and the `dao-advance` keeper, as from the shell | `just test-off-chain` |
 | Attestor-resolved markets | Threshold signing: any 3 of 5 partials combine into the same signature, 2 do not. On the TxEmulator: an attested proposal through to redemption, and rejections for too few attestors, one share, another outcome, market or network, no withdrawal, and one signature for two markets. The attestor CLI commands and the `attestor-run` keeper, where attestors that disagree propose nothing | `just test-off-chain` |
 | Devnet integration | Yaci DevKit devnet started and stopped by `just test`: create, mint, burn, final → redeem, veto → Void, timeout, sweep + retire, and the venue (place, one-signature buy, rejected short fill, fill, cancel), against a real node | `just test-integration` |
-| Frontend | 187 tests: the phase/payout mirror, provider resolution, the mock and chain clients, the order book and quotes, resolution checks that recompute the answer from the sources and read the CIP-20 evidence, DAO polls (the checked DAO record, recognising a DAO-resolved market, poll phases and tallies), and attestor groups (the checked record, the ledger's redeemer order, and the group's signature on the real preprod proposal), and the attack report behind the Attacks page | `just test-frontend` |
+| Frontend | 192 tests: the phase/payout mirror, provider resolution, the mock and chain clients, the order book and quotes, resolution checks that recompute the answer from the sources and read the CIP-20 evidence, DAO polls (the checked DAO record, recognising a DAO-resolved market, poll phases and tallies), and attestor groups (the checked record, the ledger's redeemer order, and the group's signature on the real preprod proposal), the attack report behind the Attacks page, and market creation (questions rebuilt from CIP-20 messages only when they hash to the market's question). An opt-in check against preprod builds a market through the same code and stops at the wallet's signature | `just test-frontend` |
 
 **Attack report.** `just attack-report` writes [`reports/attacks/`](reports/attacks): the 261 validator tests from `aiken check`, and the 33 transactions the end-to-end suites expect to fail, each with the attack, the spec rule it breaks and the script whose evaluation rejected it. CI regenerates the report and fails if it differs from the committed copy. The frontend's Attacks page (`#/attacks`) is built from the same files. It lists each rejected transaction and, for every validator, each test with what it expects: accepted or rejected, as read from the test's source.
 

@@ -1,0 +1,109 @@
+// `just stats`: what a deployment holds right now, read from the chain alone.
+// Markets by phase and by kind of resolver, collateral locked in canonical
+// pools, and the venue's live orders. `statsOf` is pure, so it is tested on
+// fixed data; the CLI reads the chain and prints it.
+
+import {
+  isCanonicalPool,
+  type MarketUtxo,
+  type OrderUtxo,
+  type Phase,
+  phaseOf,
+  type PoolUtxo,
+  type VerdictScripts,
+} from "./verdict/index.js";
+
+export const PHASES: Phase[] = ["Trading", "Closed", "Challenge", "Dispute", "Final", "TimedOut", "Expired"];
+
+/** How a market is resolved, by the credential its terms name. */
+export type ResolverKind = "key" | "attestor" | "dao" | "script";
+
+export type Stats = {
+  markets: number;
+  byPhase: Record<Phase, number>;
+  byResolver: Record<ResolverKind, number>;
+  /** Markets whose status left Open: a proposal landed (and maybe a veto or a decision). */
+  proposed: number;
+  vetoed: number;
+  decidedByGuardian: number;
+  /** Collateral in canonical pools, in base units, and how many such pools. */
+  locked: bigint;
+  pools: number;
+  /** Orders still offering something, by side of a market book; null without the venue. */
+  orders: { live: number; asks: number; bids: number } | null;
+};
+
+export function resolverKind(m: MarketUtxo, attestorHash: string | null): ResolverKind {
+  const r = m.datum.resolver;
+  if (r.kind === "perOutcome") return "dao";
+  if (r.credential.kind === "key") return "key";
+  if (attestorHash !== null && r.credential.hash.toLowerCase() === attestorHash.toLowerCase()) return "attestor";
+  return "script";
+}
+
+export function statsOf(p: {
+  markets: MarketUtxo[];
+  pools: PoolUtxo[];
+  orders: OrderUtxo[] | null;
+  scripts: VerdictScripts;
+  attestorHash: string | null;
+  now: number;
+}): Stats {
+  const byPhase = Object.fromEntries(PHASES.map((ph) => [ph, 0])) as Record<Phase, number>;
+  const byResolver: Record<ResolverKind, number> = { key: 0, attestor: 0, dao: 0, script: 0 };
+  let proposed = 0;
+  let vetoed = 0;
+  let decidedByGuardian = 0;
+  let locked = 0n;
+  let pools = 0;
+  const byId = new Map(p.markets.map((m) => [m.datum.marketId, m]));
+  for (const m of p.markets) {
+    byPhase[phaseOf(m.datum, p.now)]++;
+    byResolver[resolverKind(m, p.attestorHash)]++;
+    const s = m.datum.status.kind;
+    if (s !== "Open") proposed++;
+    if (s === "Disputed") vetoed++;
+    if (s === "Decided") {
+      vetoed++;
+      decidedByGuardian++;
+    }
+  }
+  for (const pool of p.pools) {
+    const m = byId.get(pool.datum.marketId);
+    if (!m || !isCanonicalPool(pool, m.datum, p.scripts)) continue;
+    locked += pool.collateral;
+    pools++;
+  }
+  let orders: Stats["orders"] = null;
+  if (p.orders) {
+    const live = p.orders.filter((o) => o.offered > 0n && o.book !== null && (o.datum.validUntil === null || o.datum.validUntil >= p.now));
+    const asks = live.filter((o) => o.book!.kind === "ask").length;
+    orders = { live: live.length, asks, bids: live.length - asks };
+  }
+  return { markets: p.markets.length, byPhase, byResolver, proposed, vetoed, decidedByGuardian, locked, pools, orders };
+}
+
+const RESOLVER_LABEL: Record<ResolverKind, string> = {
+  key: "a resolver key",
+  attestor: "the attestor group",
+  dao: "a DAO poll",
+  script: "another script",
+};
+
+/** `units` base units of a 6-decimal asset, as "12.5". */
+const whole = (units: bigint) => {
+  const s = (Number(units) / 1e6).toFixed(6).replace(/\.?0+$/, "");
+  return s === "" ? "0" : s;
+};
+
+export function formatStats(s: Stats, network: string, collateral = "tUSD"): string[] {
+  const out = [`Verdict on ${network}`, `  markets: ${s.markets}`];
+  const phases = PHASES.filter((ph) => s.byPhase[ph] > 0).map((ph) => `${ph} ${s.byPhase[ph]}`);
+  if (phases.length) out.push(`    by phase: ${phases.join(", ")}`);
+  const kinds = (Object.keys(s.byResolver) as ResolverKind[]).filter((k) => s.byResolver[k] > 0);
+  if (kinds.length) out.push(`    resolved by: ${kinds.map((k) => `${RESOLVER_LABEL[k]} ${s.byResolver[k]}`).join(", ")}`);
+  out.push(`    proposals landed: ${s.proposed}; vetoed: ${s.vetoed}; decided by the guardian: ${s.decidedByGuardian}`);
+  out.push(`  collateral locked: ${whole(s.locked)} ${collateral} in ${s.pools} canonical pool(s)`);
+  out.push(s.orders ? `  venue: ${s.orders.live} live order(s), ${s.orders.asks} ask(s) and ${s.orders.bids} bid(s)` : "  venue: not deployed");
+  return out;
+}

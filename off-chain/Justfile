@@ -51,6 +51,10 @@ faucet *args: _install
 markets *args: _install
     npx tsx src/cli.ts markets {{args}}
 
+# Markets by phase and resolver, collateral locked, live orders (--json for a record)
+stats *args: _install
+    npx tsx src/cli.ts stats {{args}}
+
 # `just market-create "Will ADA close above 1 USD on Dec 31?" --trading 10m`.
 market-create question *args: _install
     npx tsx src/cli.ts market-create {{quote(question)}} {{args}}
