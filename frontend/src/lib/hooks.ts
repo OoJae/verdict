@@ -47,3 +47,13 @@ export function useQuery<T>(fn: () => Promise<T>, deps: unknown[], intervalMs = 
 
   return state;
 }
+
+/** `value`, once it has stopped changing for `ms` (for quotes fetched while typing). */
+export function useDebounced<T>(value: T, ms = 350): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(id);
+  }, [value, ms]);
+  return v;
+}

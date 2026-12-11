@@ -84,6 +84,7 @@ const SCRIPT_LABELS: Record<string, string> = {
   sc: "Committee settings (S_C)",
   testUsd: "tUSD test collateral",
   referenceVault: "Reference script vault",
+  order: "Order (L1 venue limit orders)",
 };
 
 const NATIVE_LABELS: Record<string, string> = {

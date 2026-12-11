@@ -1,0 +1,223 @@
+// Pure helpers for the L1 order venue: prices, quote descriptions and book
+// depth. No SDK and no I/O, so the mock and the chain client share them and
+// they are unit-tested on their own.
+//
+// Prices are collateral base units per token. tUSD has 6 decimals, so a
+// price of 620000 is 0.62 tUSD per token; with a 1 tUSD unit that is the
+// probability.
+
+import { COLLATERAL_SYMBOL, formatAda, formatCollateral, formatUnits } from "../lib/format";
+import type {
+  BookSide,
+  OrderView,
+  Price,
+  RouteOption,
+  RouteQuote,
+  Side,
+  TradeAction,
+  TradeQuote,
+  TradeRoute,
+} from "./types";
+
+export const PRICE_DECIMALS = 6;
+
+/** A positive decimal price ("0.62") as collateral base units per token, or null. */
+export function parsePrice(input: string): bigint | null {
+  const m = /^(\d*)(?:\.(\d*))?$/.exec(input.trim());
+  if (!m || (m[1] === "" && (m[2] ?? "") === "")) return null;
+  const frac = m[2] ?? "";
+  if (frac.length > PRICE_DECIMALS) return null;
+  const v = BigInt(m[1] || "0") * 10n ** BigInt(PRICE_DECIMALS) + BigInt(frac.padEnd(PRICE_DECIMALS, "0") || "0");
+  return v > 0n ? v : null;
+}
+
+/** A price (base units, or an exact ratio of them) as a decimal, rounded to 6 places, at least 2 shown. */
+export function formatPrice(v: bigint | Price, minFraction = 2): string {
+  const r = typeof v === "bigint" ? { num: v, den: 1n } : v;
+  if (r.den === 0n) return "—";
+  const neg = r.num < 0n !== r.den < 0n;
+  const n = r.num < 0n ? -r.num : r.num;
+  const d = r.den < 0n ? -r.den : r.den;
+  const q = (n + d / 2n) / d;
+  return (neg && q !== 0n ? "-" : "") + formatUnits(q, PRICE_DECIMALS, minFraction);
+}
+
+/** The average price of `collateral` over `qty` tokens. */
+export function perToken(collateral: bigint, qty: bigint): Price {
+  return { num: collateral, den: qty > 0n ? qty : 1n };
+}
+
+/** Whether `a <= b` for prices with positive denominators. */
+export function priceAtMost(a: Price, b: Price): boolean {
+  return a.num * b.den <= b.num * a.den;
+}
+
+export const otherSide = (s: Side): Side => (s === "Yes" ? "No" : "Yes");
+
+export const sideLabel = (s: Side): string => (s === "Yes" ? "YES" : "NO");
+
+/** Short label of a route for a trade. */
+export function routeLabel(route: TradeRoute, action: TradeAction, side: Side, qty?: bigint): string {
+  const n = qty !== undefined ? `${qty} ` : "";
+  const other = sideLabel(otherSide(side));
+  switch (route) {
+    case "book":
+      return action === "buy" ? `Order book: buy from ${sideLabel(side)} asks` : `Order book: sell into ${sideLabel(side)} bids`;
+    case "mint":
+      return `Mint ${n}set${qty === 1n ? "" : "s"}, sell ${n}${other}`;
+    case "burn":
+      return `Buy ${n}${other}, burn ${n}set${qty === 1n ? "" : "s"}`;
+  }
+}
+
+const SDK_SIDE = /\b(Yes|No)\b/g;
+const upper = (s: string) => s.replace(SDK_SIDE, (x) => (x === "Yes" ? "YES" : "NO"));
+
+/**
+ * Why a route cannot fill a trade, in words a holder can act on. The SDK's
+ * reasons are developer-facing ("the No bids buy 0 of 10"); unknown ones are
+ * passed through.
+ */
+export function humanRouteError(route: TradeRoute, error: string): string {
+  const e = error.trim();
+  let m = /^the (Yes|No) (asks|bids) (sell|buy) (\d+) of (\d+)$/.exec(e);
+  if (m) {
+    const side = upper(m[1]!);
+    const kind = m[2]!;
+    const got = BigInt(m[4]!);
+    if (got === 0n) return `there are no ${side} ${kind} to ${kind === "asks" ? "buy from" : "sell into"}`;
+    return `the ${side} ${kind} ${kind === "asks" ? "offer" : "take"} only ${got} of ${m[5]}`;
+  }
+  m = /^the (Yes|No) asks cost (\d+), at least the (\d+) the sets pay$/.exec(e);
+  if (m) {
+    return `buying ${upper(m[1]!)} costs ${formatCollateral(BigInt(m[2]!))}, at least the ${formatCollateral(BigInt(m[3]!))} the sets pay back`;
+  }
+  m = /^Pools hold (\d+), short of the (\d+) owed$/.exec(e);
+  if (m) return `the pools hold ${formatCollateral(BigInt(m[1]!))}, short of the ${formatCollateral(BigInt(m[2]!))} owed`;
+  if (/^Window closed/.test(e)) {
+    return route === "mint" ? "minting closed at the cutoff" : route === "burn" ? "the claim deadline has passed" : "the orders have expired";
+  }
+  if (/^no S_M settings UTxO given$/.test(e)) return "the market settings (S_M) could not be read";
+  if (/^the protocol is paused$/.test(e)) return "new positions are paused by governance";
+  if (/^Minting is closed/.test(e)) return "minting is closed: the market is no longer open";
+  m = /^outside the price limit \((\d+)\)$/.exec(e);
+  if (m) return `${formatCollateral(BigInt(m[1]!))}, worse than the price limit`;
+  return upper(e.replace(/\.$/, ""));
+}
+
+/**
+ * The routes of an SDK "No route …" error ("No route buys 10 Yes: book: …;
+ * mint: …"), or null when the message is not one.
+ */
+export function optionsFromError(message: string): { route: TradeRoute; error: string }[] | null {
+  const m = /^No route (?:buys|sells) \d+ (?:Yes|No)(?: at or (?:below|above) \S+ per token)?: ([\s\S]*)$/.exec(message.trim());
+  if (!m) return null;
+  const parts = m[1]!.split(/; (?=(?:book|mint|burn): )/);
+  const out: { route: TradeRoute; error: string }[] = [];
+  for (const p of parts) {
+    const r = /^(book|mint|burn): ([\s\S]*)$/.exec(p);
+    if (!r) return null;
+    out.push({ route: r[1] as TradeRoute, error: r[2]! });
+  }
+  return out.length ? out : null;
+}
+
+export const isQuote = (o: RouteOption): o is RouteQuote => !("error" in o);
+
+export interface QuoteRow {
+  label: string;
+  value: string;
+  strong?: boolean;
+}
+
+export interface QuoteSummary {
+  /** Rows of the chosen route; empty when nothing fills the trade. */
+  rows: QuoteRow[];
+  /** Each other route: its cost, or why it is unavailable. */
+  alternatives: string[];
+  /** Why the trade cannot be filled, when it cannot. */
+  error: string | null;
+  /** Price protection for executing exactly this quote (its average price). */
+  limit: Price | null;
+}
+
+function costText(q: RouteQuote, qty: bigint): string {
+  const lovelace = q.lovelace > 0n ? `, ${formatAda(q.lovelace)} left in outputs` : "";
+  return `${formatCollateral(q.collateral)} (${formatPrice(perToken(q.collateral, qty))} per token${lovelace})`;
+}
+
+/** What a quote shows: the chosen route's totals, and every alternative's cost or why it is unavailable. */
+export function describeQuote(q: TradeQuote): QuoteSummary {
+  const label = (r: TradeRoute) => routeLabel(r, q.action, q.side, q.qty);
+  const others = q.options.filter((o) => !q.chosen || o.route !== q.chosen.route);
+  const alternatives = others.map((o) => {
+    if (!isQuote(o)) return `${label(o.route)}: unavailable, ${humanRouteError(o.route, o.error)}`;
+    let delta = "";
+    if (q.chosen) {
+      const d = q.action === "buy" ? o.collateral - q.chosen.collateral : q.chosen.collateral - o.collateral;
+      if (d > 0n) delta = `; ${formatCollateral(d)} ${q.action === "buy" ? "more" : "less"}`;
+      else if (d === 0n) delta = "; the same";
+    }
+    return `${label(o.route)}: ${costText(o, q.qty)}${delta}`;
+  });
+  if (!q.chosen) {
+    const why = q.options.filter((o) => !isQuote(o)).map((o) => humanRouteError(o.route, (o as { error: string }).error));
+    return {
+      rows: [],
+      alternatives,
+      error: q.error ?? (why.length ? why.join("; ") : "No route can fill this trade."),
+      limit: null,
+    };
+  }
+  const c = q.chosen;
+  const rows: QuoteRow[] = [
+    { label: "Route", value: label(c.route) },
+    { label: q.action === "buy" ? "You pay" : "You receive", value: formatCollateral(c.collateral), strong: true },
+    { label: "Per token", value: `${formatPrice(perToken(c.collateral, q.qty))} ${COLLATERAL_SYMBOL}` },
+    { label: "ADA left in outputs", value: formatAda(c.lovelace) },
+    { label: "Orders filled", value: String(c.fills.length) },
+  ];
+  return { rows, alternatives, error: null, limit: perToken(c.collateral, q.qty) };
+}
+
+// ------------------------------------------------------------------ book depth
+
+export interface DepthRow {
+  order: OrderView;
+  price: Price;
+  size: bigint;
+  /** Tokens up to and including this level, from the best price. */
+  cumulative: bigint;
+}
+
+/** Depth ladders of one side: asks and bids best first, with cumulative size. */
+export function depthOf(side: BookSide): { asks: DepthRow[]; bids: DepthRow[] } {
+  const ladder = (xs: OrderView[]) => {
+    let cum = 0n;
+    return xs
+      .filter((o) => o.price !== null)
+      .map((o) => {
+        cum += o.size;
+        return { order: o, price: o.price!, size: o.size, cumulative: cum };
+      });
+  };
+  return { asks: ladder(side.asks), bids: ladder(side.bids) };
+}
+
+/** Best ask minus best bid, when both exist. */
+export function spreadOf(side: BookSide): Price | null {
+  if (!side.ask?.price || !side.bid?.price) return null;
+  const a = side.ask.price;
+  const b = side.bid.price;
+  return { num: a.num * b.den - b.num * a.den, den: a.den * b.den };
+}
+
+/** The YES mid price as a probability of `unit` (best bid and ask, or the one there is). */
+export function impliedYesOf(yes: BookSide, unit: bigint): number | null {
+  const v = (p: Price | null | undefined) => (p ? Number(p.num) / Number(p.den) : null);
+  const bid = v(yes.bid?.price);
+  const ask = v(yes.ask?.price);
+  const mid = bid !== null && ask !== null ? (bid + ask) / 2 : bid ?? ask;
+  if (mid === null || unit <= 0n) return null;
+  return Math.min(1, Math.max(0, mid / Number(unit)));
+}

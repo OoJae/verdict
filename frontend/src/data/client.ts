@@ -6,7 +6,27 @@
 // bundled.
 
 import type { BrowserWallet } from "@meshsdk/core";
-import type { Balances, Hex, Market, Position, ProtocolConfig, TxHash } from "./types";
+import type {
+  Balances,
+  EvidenceSet,
+  Hex,
+  Market,
+  Observation,
+  OrderBook,
+  OrderKind,
+  OrderPreview,
+  OrderView,
+  OutRef,
+  PosixMs,
+  Position,
+  Price,
+  ProtocolConfig,
+  Side,
+  TradeAction,
+  TradeQuote,
+  TxHash,
+  VenueStatus,
+} from "./types";
 
 /** Who is acting. Actions are built for `address` and signed by `wallet`. */
 export interface ActionContext {
@@ -45,6 +65,41 @@ export interface FaucetRequest {
   amount: bigint;
 }
 
+/** Buy or sell `qty` YES or NO by the cheaper route, in one transaction. */
+export interface TradeRequest {
+  marketId: Hex;
+  action: TradeAction;
+  side: Side;
+  /** Whole tokens. */
+  qty: bigint;
+  /**
+   * Price protection: the worst average collateral per token (most paid on a
+   * buy, least received on a sell). The trade is refused rather than filled
+   * worse, e.g. when the book moved after the quote was shown.
+   */
+  limit?: Price;
+}
+
+/** A limit order on one side of a market's book, against its collateral. */
+export interface PlaceOrderRequest {
+  marketId: Hex;
+  side: Side;
+  kind: OrderKind;
+  /** Whole tokens to sell (ask) or buy (bid). */
+  qty: bigint;
+  /** Collateral base units per token. */
+  price: bigint;
+  /** Smallest fill in tokens (default 1). */
+  minFill?: bigint;
+  /** Expiry (POSIX ms), capped at the market's cutoff. Omitted: the cutoff. */
+  validUntil?: PosixMs | null;
+}
+
+export interface CancelOrdersRequest {
+  /** Orders the acting wallet owns; all are cancelled in one transaction. */
+  refs: OutRef[];
+}
+
 export interface VerdictClient {
   /** Which implementation is serving data. */
   readonly mode: "mock" | "chain";
@@ -62,6 +117,26 @@ export interface VerdictClient {
   redeem(ctx: ActionContext, req: RedeemRequest): Promise<TxHash>;
   merge(ctx: ActionContext, req: MergeRequest): Promise<TxHash>;
   faucet(ctx: ActionContext, req: FaucetRequest): Promise<TxHash>;
+
+  // The L1 order venue. Readers and actions throw a VerdictError when
+  // `venueStatus()` says it is not deployed.
+  venueStatus(): VenueStatus;
+  /** The YES and NO books of a market; `viewer` marks the orders an address owns. */
+  orderBook(marketId: Hex, viewer?: string | null): Promise<OrderBook>;
+  /** Orders an address owns, filled-out ones (still holding proceeds) included. */
+  ordersOf(address: string): Promise<OrderView[]>;
+  /** What a trade would cost or pay by each route, without building it. */
+  quoteTrade(req: TradeRequest): Promise<TradeQuote>;
+  trade(ctx: ActionContext, req: TradeRequest): Promise<TxHash>;
+  previewOrder(req: PlaceOrderRequest): Promise<OrderPreview>;
+  placeOrder(ctx: ActionContext, req: PlaceOrderRequest): Promise<TxHash>;
+  cancelOrders(ctx: ActionContext, req: CancelOrdersRequest): Promise<TxHash>;
+
+  // Resolution checking.
+  /** The evidence a market's resolution steps carry, and the stage record's observation. */
+  evidenceOf(market: Market): Promise<EvidenceSet>;
+  /** Both sources' closes for an observation time, fetched now. */
+  observe(observeAt: PosixMs): Promise<Observation>;
 }
 
 /** An error whose message is safe and useful to show to a user. */

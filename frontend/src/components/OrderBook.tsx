@@ -1,0 +1,124 @@
+// The YES and NO books of a market: best bid and ask, spread, and a depth
+// ladder per side (asks above, bids below, best prices at the middle).
+
+import type { BookSide, OrderBook, Side, VenueStatus } from "../data/types";
+import { depthOf, formatPrice, sideLabel, spreadOf, type DepthRow } from "../data/venue";
+import { COLLATERAL_SYMBOL, formatCount, formatDateTime, shortHex } from "../lib/format";
+
+function Ladder({ side, s }: { side: Side; s: BookSide }) {
+  const { asks, bids } = depthOf(s);
+  const max = [...asks, ...bids].reduce((m, r) => (r.cumulative > m ? r.cumulative : m), 0n);
+  const width = (r: DepthRow) => (max > 0n ? Number((r.cumulative * 1000n) / max) / 10 : 0);
+  const spread = spreadOf(s);
+  const row = (r: DepthRow, kind: "ask" | "bid") => {
+    const o = r.order;
+    const title = [
+      `${o.ref.txHash}#${o.ref.outputIndex}`,
+      o.minFill > 1n ? `min fill ${o.minFill}` : null,
+      o.validUntil !== null ? `until ${formatDateTime(o.validUntil)}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return (
+      <tr key={`${o.ref.txHash}#${o.ref.outputIndex}`} className={`ladder-${kind}`} title={title}>
+        <td className="mono px" style={{ ["--w" as string]: `${width(r)}%` }}>
+          {formatPrice(r.price)}
+        </td>
+        <td className="num mono">{formatCount(r.size)}</td>
+        <td className="num mono muted">{formatCount(r.cumulative)}</td>
+        <td className="who">{o.mine ? <span className="tag mine">you</span> : <span className="muted small">{shortHex(o.owner.hash, 4, 2)}</span>}</td>
+      </tr>
+    );
+  };
+  return (
+    <div className="book-side">
+      <div className="row between book-head">
+        <strong>{sideLabel(side)}</strong>
+        <span className="small muted">
+          {spread ? `spread ${formatPrice(spread)}` : asks.length + bids.length === 0 ? "no orders" : "one-sided"}
+        </span>
+      </div>
+      <div className="row gap book-best">
+        <div>
+          <div className="muted small">Best bid</div>
+          <div className="mono ok">{s.bid?.price ? `${formatPrice(s.bid.price)} × ${formatCount(s.bid.size)}` : "—"}</div>
+        </div>
+        <div>
+          <div className="muted small">Best ask</div>
+          <div className="mono err">{s.ask?.price ? `${formatPrice(s.ask.price)} × ${formatCount(s.ask.size)}` : "—"}</div>
+        </div>
+      </div>
+      <table className="table ladder">
+        <thead>
+          <tr>
+            <th>Price</th>
+            <th className="num">Size</th>
+            <th className="num">Total</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {[...asks].reverse().map((r) => row(r, "ask"))}
+          <tr className="ladder-mid">
+            <td colSpan={4} className="small muted">
+              {asks.length === 0 && bids.length === 0 ? "Empty book" : spread ? `Spread ${formatPrice(spread)} ${COLLATERAL_SYMBOL}` : "—"}
+            </td>
+          </tr>
+          {bids.map((r) => row(r, "bid"))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function OrderBookCard({
+  venue,
+  book,
+  error,
+  loading,
+  trading,
+}: {
+  venue: VenueStatus;
+  book: OrderBook | undefined;
+  error: string | null;
+  loading: boolean;
+  /** Whether the market is still before its cutoff (orders expire there). */
+  trading: boolean;
+}) {
+  if (!venue.deployed) {
+    return (
+      <div className="card">
+        <h2>Order book</h2>
+        <p className="muted">Order book not deployed on this network.</p>
+        <p className="muted small">{venue.reason}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="card">
+      <div className="row between wrap">
+        <h2>Order book</h2>
+        <span className="small muted">Prices in {COLLATERAL_SYMBOL} per token; with a 1 {COLLATERAL_SYMBOL} unit, the price is the probability.</span>
+      </div>
+      {error && <p className="err small">{error}</p>}
+      {loading && !book && <p className="muted small">Loading the book…</p>}
+      {book && (
+        <>
+          <div className="book-grid">
+            <Ladder side="Yes" s={book.yes} />
+            <Ladder side="No" s={book.no} />
+          </div>
+          {!trading && (
+            <p className="muted small">
+              Orders on position tokens expire at the market's cutoff, so this book no longer trades. Owners cancel
+              expired orders from their portfolio to take back what is left and the proceeds.
+            </p>
+          )}
+          {book.expired > 0 && trading && (
+            <p className="muted small">{book.expired} expired order(s) not shown.</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

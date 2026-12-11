@@ -1,7 +1,10 @@
 // Demo fixtures: one market per lifecycle phase, laid out relative to `now`
 // so every phase is visible whenever the app is opened. All questions are
-// ADA/USD thresholds, as in the preprod staging plan. Nothing here is real
-// chain data.
+// ADA/USD threshold documents in the exact form the resolver keeper writes
+// (the SDK's `adaUsdQuestion`), with simulated source closes and the evidence
+// each resolution step stated. Nothing here is real chain or market data.
+
+import { adaUsdQuestion } from "verdict-off-chain";
 
 import { feeOf } from "../phase";
 import type {
@@ -11,6 +14,8 @@ import type {
   Market,
   MarketConfig,
   MarketDatum,
+  Observation,
+  Outcome,
   Pool,
   ProtocolConfig,
   QuestionDoc,
@@ -21,6 +26,9 @@ import type {
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+
+/** Observation times are whole minutes (the question title names the minute). */
+const atMinute = (ms: number) => Math.floor(ms / MIN) * MIN;
 
 /** Deterministic pseudo-hex of `bytes` bytes derived from a seed string. */
 export function demoHex(seed: string, bytes: number): Hex {
@@ -49,9 +57,22 @@ const CREATOR = "addr_test1vr" + demoHex("creator", 26).slice(0, 50);
 
 const DEMO_TX = (seed: string) => demoHex("tx:" + seed, 32);
 
+/** A resolution step's evidence, as its CIP-20 message would state it. */
+export interface DemoEvidence {
+  action: "propose" | "veto" | "decide";
+  outcome: Outcome;
+  observation: Observation;
+}
+
 interface Spec {
   key: string;
   question: QuestionDoc;
+  threshold: string;
+  observeAt: number;
+  /** The simulated sources' true closes at `observeAt` (absent while it is in the future). */
+  closes?: Observation;
+  /** Evidence the market's resolution transactions carry, in order. */
+  evidence?: DemoEvidence[];
   cutoff: number;
   resolveAfter: number;
   resolutionTimeout: number;
@@ -68,20 +89,10 @@ interface Spec {
   createdAt: number;
 }
 
-function adaQuestion(price: string, date: string): QuestionDoc {
-  return {
-    title: `Will ADA/USD be above $${price} at ${date} 00:00 UTC?`,
-    description:
-      `Resolves Yes if the ADA/USD reference price at ${date} 00:00 UTC is strictly above $${price}, ` +
-      "No otherwise. The resolver reads two independent price sources and proposes only when they agree within 0.5%.",
-    sources: ["CoinGecko ADA/USD spot", "Kraken ADAUSD last trade"],
-    voidRule:
-      "Void if the two sources disagree by more than 0.5% at the reference time, or if either source is unavailable for the whole hour.",
-  };
-}
-
-function fmtDate(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
+/** An ADA/USD question observed at `observeAt`, exactly as the keeper writes it. */
+function ada(threshold: string, observeAt: number): Pick<Spec, "question" | "threshold" | "observeAt"> {
+  const at = atMinute(observeAt);
+  return { question: adaUsdQuestion(threshold, at), threshold, observeAt: at };
 }
 
 function buildPools(spec: Spec, datum: MarketDatum): Pool[] {
@@ -149,19 +160,21 @@ function toMarket(spec: Spec, now: number): Market {
   };
 }
 
-/** The demo market set, one per phase, relative to `now`. */
-export function demoMarkets(now: number): Market[] {
+/** The demo market specs, one per phase, relative to `now`. */
+function demoSpecs(now: number): Spec[] {
   const cw = 15 * MIN;
   const specs: Spec[] = [];
+  const C = (kraken: number, coinbase: number): Observation => ({ kraken, coinbase });
 
-  // Trading
+  // Trading. The order book (./orders.ts) quotes YES around 0.62.
   {
     const cutoff = now + 19 * DAY;
+    const q = ada("0.6500", cutoff + DAY);
     specs.push({
       key: "open",
-      question: adaQuestion("0.80", fmtDate(cutoff + DAY)),
+      ...q,
       cutoff,
-      resolveAfter: cutoff + DAY + 5 * MIN,
+      resolveAfter: q.observeAt + 5 * MIN,
       resolutionTimeout: cutoff + 8 * DAY,
       claimDeadline: cutoff + 90 * DAY,
       challengeWindow: 24 * HOUR,
@@ -172,14 +185,15 @@ export function demoMarkets(now: number): Market[] {
       createdAt: now - 2 * DAY,
     });
   }
-  // Closed: cutoff passed, waiting for resolve_after.
+  // Closed: cutoff passed, the observation is still ahead.
   {
     const cutoff = now - 2 * HOUR;
+    const q = ada("0.6000", cutoff + 3 * DAY);
     specs.push({
       key: "closed",
-      question: adaQuestion("0.75", fmtDate(cutoff + 3 * DAY)),
+      ...q,
       cutoff,
-      resolveAfter: cutoff + 3 * DAY,
+      resolveAfter: q.observeAt + 5 * MIN,
       resolutionTimeout: cutoff + 10 * DAY,
       claimDeadline: cutoff + 60 * DAY,
       challengeWindow: 24 * HOUR,
@@ -190,12 +204,17 @@ export function demoMarkets(now: number): Market[] {
       createdAt: now - 6 * DAY,
     });
   }
-  // Challenge: Yes proposed, window still open.
+  // Challenge: Yes proposed a day after the observation, window still open.
+  // The observation is a day old: Kraken's 1-minute history no longer covers it.
   {
     const cutoff = now - 2 * DAY;
+    const q = ada("0.5800", cutoff + DAY);
+    const closes = C(0.6012, 0.6009);
     specs.push({
       key: "challenge",
-      question: adaQuestion("0.70", fmtDate(cutoff + DAY)),
+      ...q,
+      closes,
+      evidence: [{ action: "propose", outcome: "Yes", observation: closes }],
       cutoff,
       resolveAfter: cutoff + DAY,
       resolutionTimeout: cutoff + 7 * DAY,
@@ -208,12 +227,20 @@ export function demoMarkets(now: number): Market[] {
       createdAt: now - 9 * DAY,
     });
   }
-  // Dispute: guardian vetoed a No proposal; arbitration window open.
+  // Dispute: the resolver proposed No although its own closes give Yes; the
+  // guardian vetoed, and the arbitration window is open.
   {
     const cutoff = now - 3 * DAY;
+    const q = ada("0.6000", cutoff + DAY);
+    const closes = C(0.6105, 0.6101);
     specs.push({
       key: "dispute",
-      question: adaQuestion("0.65", fmtDate(cutoff + DAY)),
+      ...q,
+      closes,
+      evidence: [
+        { action: "propose", outcome: "No", observation: closes },
+        { action: "veto", outcome: "Yes", observation: closes },
+      ],
       cutoff,
       resolveAfter: cutoff + DAY,
       resolutionTimeout: cutoff + 7 * DAY,
@@ -226,12 +253,16 @@ export function demoMarkets(now: number): Market[] {
       createdAt: now - 10 * DAY,
     });
   }
-  // Final(Yes): proposal passed its challenge window without a veto.
+  // Final(Yes): the proposal passed its challenge window without a veto.
   {
-    const cutoff = now - 2 * HOUR;
+    const cutoff = atMinute(now - 2 * HOUR);
+    const q = ada("0.5500", cutoff);
+    const closes = C(0.602, 0.6024);
     specs.push({
       key: "final",
-      question: adaQuestion("0.55", fmtDate(cutoff)),
+      ...q,
+      closes,
+      evidence: [{ action: "propose", outcome: "Yes", observation: closes }],
       cutoff,
       resolveAfter: cutoff + 5 * MIN,
       resolutionTimeout: cutoff + 25 * MIN,
@@ -245,12 +276,20 @@ export function demoMarkets(now: number): Market[] {
       createdAt: now - 3 * HOUR,
     });
   }
-  // Arbitrated: wrong proposal vetoed, guardian decided No.
+  // Arbitrated: a wrong Yes proposal was vetoed, and the guardian decided No.
   {
-    const cutoff = now - 5 * HOUR;
+    const cutoff = atMinute(now - 5 * HOUR);
+    const q = ada("0.6100", cutoff);
+    const closes = C(0.605, 0.6047);
     specs.push({
       key: "arbitrated",
-      question: adaQuestion("0.90", fmtDate(cutoff)),
+      ...q,
+      closes,
+      evidence: [
+        { action: "propose", outcome: "Yes", observation: closes },
+        { action: "veto", outcome: "No", observation: closes },
+        { action: "decide", outcome: "No", observation: closes },
+      ],
       cutoff,
       resolveAfter: cutoff + 5 * MIN,
       resolutionTimeout: cutoff + 25 * MIN,
@@ -263,12 +302,20 @@ export function demoMarkets(now: number): Market[] {
       createdAt: now - 6 * HOUR,
     });
   }
-  // Void: vetoed, no arbitration before decide_by.
+  // Void: the resolver proposed No stating a wrong Kraken close; vetoed, and
+  // the guardian did not decide before decide_by.
   {
-    const cutoff = now - 4 * HOUR;
+    const cutoff = atMinute(now - 4 * HOUR);
+    const q = ada("0.6000", cutoff);
+    const closes = C(0.6031, 0.6029);
     specs.push({
       key: "void",
-      question: adaQuestion("0.60", fmtDate(cutoff)),
+      ...q,
+      closes,
+      evidence: [
+        { action: "propose", outcome: "No", observation: C(0.5968, 0.6029) },
+        { action: "veto", outcome: "Yes", observation: closes },
+      ],
       cutoff,
       resolveAfter: cutoff + 5 * MIN,
       resolutionTimeout: cutoff + 25 * MIN,
@@ -283,10 +330,12 @@ export function demoMarkets(now: number): Market[] {
   }
   // TimedOut: nobody proposed before the resolution timeout.
   {
-    const cutoff = now - 7 * HOUR;
+    const cutoff = atMinute(now - 7 * HOUR);
+    const q = ada("1.0000", cutoff);
     specs.push({
       key: "timeout",
-      question: adaQuestion("1.00", fmtDate(cutoff)),
+      ...q,
+      closes: C(0.601, 0.6013),
       cutoff,
       resolveAfter: cutoff + 5 * MIN,
       resolutionTimeout: cutoff + 25 * MIN,
@@ -301,12 +350,15 @@ export function demoMarkets(now: number): Market[] {
       createdAt: now - 8 * HOUR,
     });
   }
-  // Expired: past the claim deadline, pools swept.
+  // Expired: past the claim deadline, pools swept. Proposed before the
+  // keeper attached evidence, and observed too long ago for Kraken.
   {
-    const cutoff = now - 4 * DAY;
+    const cutoff = atMinute(now - 4 * DAY);
+    const q = ada("0.5000", cutoff);
     specs.push({
       key: "swept",
-      question: adaQuestion("0.50", fmtDate(cutoff)),
+      ...q,
+      closes: C(0.599, 0.5987),
       cutoff,
       resolveAfter: cutoff + 5 * MIN,
       resolutionTimeout: cutoff + 25 * MIN,
@@ -319,7 +371,35 @@ export function demoMarkets(now: number): Market[] {
       createdAt: now - 5 * DAY,
     });
   }
-  return specs.map((s) => toMarket(s, now));
+  return specs;
+}
+
+/** The demo market set, one per phase, relative to `now`. */
+export function demoMarkets(now: number): Market[] {
+  return demoSpecs(now).map((s) => toMarket(s, now));
+}
+
+/** The demo id of a fixture market by its key ("open", "closed", "challenge", …). */
+export const demoMarketId = (key: string): Hex => demoHex("market:" + key, 32);
+
+/** Simulated resolution data of a demo market. */
+export interface DemoResolution {
+  marketId: Hex;
+  threshold: string;
+  observeAt: number;
+  closes: Observation | null;
+  evidence: (DemoEvidence & { txHash: Hex })[];
+}
+
+/** Each demo market's observation, true closes and stated evidence. */
+export function demoResolutions(now: number): DemoResolution[] {
+  return demoSpecs(now).map((s) => ({
+    marketId: demoMarketId(s.key),
+    threshold: s.threshold,
+    observeAt: s.observeAt,
+    closes: s.closes ?? null,
+    evidence: (s.evidence ?? []).map((e) => ({ ...e, txHash: DEMO_TX(`${s.key}:${e.action}`) })),
+  }));
 }
 
 /** Starter positions for a demo account: something in every phase. */

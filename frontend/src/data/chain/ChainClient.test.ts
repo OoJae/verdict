@@ -3,12 +3,15 @@
 
 import { serializeData, type UTxO } from "@meshsdk/core";
 import {
+  type AssetClass,
   blueprintCode,
   canonical,
   type DeploymentRecord,
   marketDatumToData,
   marketSettingsDatumToData,
   noName,
+  orderDatumToData,
+  plutusAddressToBech32,
   poolDatumToData,
   type MarketConfig,
   type MarketDatum,
@@ -19,7 +22,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { VerdictError } from "../client";
 import { ChainClient, type ChainProvider } from "./ChainClient";
 import { questionIndex, sha256Hex } from "./questions";
-import { scriptsFor } from "./scripts";
+import { hasVenue, recordScripts, scriptsFor } from "./scripts";
+import { ownerOf, quoteFromError } from "./venue";
 
 const h28 = (c: string) => c.repeat(56);
 const h32 = (c: string) => c.repeat(64);
@@ -29,9 +33,13 @@ const OUTCOME = h28("1");
 const POOL = h28("2");
 const SM = h28("3");
 const TUSD = h28("4") + "74555344";
-const ADDR = { outcome: "addr_test1_outcome", pool: "addr_test1_pool", sm: "addr_test1_sm" };
-const ME = "addr_test1_me";
+// Real bech32 forms: the SDK's transaction parts check addresses.
+const scriptAddr = (hash: string) => plutusAddressToBech32({ payment: { kind: "script", hash }, stake: null }, 0);
+const ADDR = { outcome: scriptAddr(OUTCOME), pool: scriptAddr(POOL), sm: scriptAddr(SM) };
+const ME = plutusAddressToBech32({ payment: { kind: "key", hash: h28("c") }, stake: null }, 0);
 const QUESTION = "Will ADA close above 1 USD on Dec 31?";
+/** The chain tip the fake provider serves (before the markets' cutoff). */
+const NOW = 1_790_000_000_000;
 
 const RECORD: DeploymentRecord = {
   network: "preprod",
@@ -105,7 +113,7 @@ function utxo(address: string, amount: Record<string, bigint>, datum?: string): 
   };
 }
 
-async function world() {
+async function world(deployment: DeploymentRecord = RECORD, extra: (idA: string) => UTxO[] = () => []) {
   const idA = h32("a");
   const idB = h32("b");
   const mdA = await marketDatum(idA);
@@ -129,6 +137,7 @@ async function world() {
     // The holder.
     utxo(ME, { lovelace: 20_000_000n, [TUSD]: 4_000_000n, [POOL + yesName(idA)]: 5n, [POOL + noName(idA)]: 2n }),
     utxo(ME, { lovelace: 1_000_000n, [POOL + noName(idB)]: 1n }),
+    ...extra(idA),
   ];
   const provider = {
     async fetchAddressUTxOs(address: string, asset?: string) {
@@ -137,6 +146,7 @@ async function world() {
       );
     },
     async get(url: string) {
+      if (url === "blocks/latest") return { time: NOW / 1000 };
       if (url.startsWith(`assets/policy/${POOL}`)) {
         return [
           { asset: POOL + yesName(idA), quantity: "12" },
@@ -152,7 +162,7 @@ async function world() {
   const client = new ChainClient({
     provider,
     network: "preprod",
-    deployment: RECORD,
+    deployment,
     questions: () => questionIndex([QUESTION]),
   });
   return { client, idA, idB };
@@ -252,5 +262,162 @@ describe("ChainClient readers", () => {
     await expect(client.mint({ address: ME, wallet: null }, { marketId: idA, sets: 1n })).rejects.toThrow(
       /Connect a wallet/,
     );
+  });
+});
+
+// ------------------------------------------------------------------ L1 venue
+
+const ORDER_ADDR = scriptAddr(h28("5"));
+const VENUE_RECORD: DeploymentRecord = {
+  ...RECORD,
+  hashes: { ...RECORD.hashes, order: h28("5") },
+  addresses: { ...RECORD.addresses, order: ORDER_ADDR },
+};
+const MY_KEY = h28("0");
+const THEIR_KEY = "ab".repeat(28);
+const MY_ADDR = plutusAddressToBech32({ payment: { kind: "key", hash: MY_KEY }, stake: null }, 0);
+const TUSD_CLASS: AssetClass = { policy: h28("4"), name: "74555344" };
+
+/** An order UTxO, its datum encoded by the SDK's codec. */
+function orderUtxo(
+  owner: string,
+  offer: AssetClass,
+  ask: AssetClass,
+  price: [bigint, bigint],
+  value: Record<string, bigint>,
+  opts: { minFill?: bigint; validUntil?: number | null } = {},
+): UTxO {
+  const datum = orderDatumToData({
+    owner: { kind: "key", hash: owner },
+    offer,
+    ask,
+    priceNum: price[0],
+    priceDen: price[1],
+    minFill: opts.minFill ?? 1n,
+    validUntil: opts.validUntil ?? null,
+    prevInput: null,
+  });
+  return utxo(ORDER_ADDR, { lovelace: 2_112_000n, ...value }, cbor(datum));
+}
+
+function book(idA: string): UTxO[] {
+  const yes: AssetClass = { policy: POOL, name: yesName(idA) };
+  const no: AssetClass = { policy: POOL, name: noName(idA) };
+  const unit = (a: AssetClass) => a.policy + a.name;
+  // Asks: price = collateral per token. Bids: price_num / price_den = tokens per collateral unit.
+  return [
+    orderUtxo(THEIR_KEY, yes, TUSD_CLASS, [640_000n, 1n], { [unit(yes)]: 40n }),
+    orderUtxo(MY_KEY, yes, TUSD_CLASS, [660_000n, 1n], { [unit(yes)]: 60n }),
+    orderUtxo(THEIR_KEY, yes, TUSD_CLASS, [620_000n, 1n], { [unit(yes)]: 10n }, { validUntil: NOW - 60_000 }), // expired
+    orderUtxo(THEIR_KEY, TUSD_CLASS, yes, [1n, 600_000n], { [TUSD]: 30_000_000n }, { minFill: 3_000_000n }), // 50 @ 0.60, min 5
+    orderUtxo(MY_KEY, TUSD_CLASS, yes, [1n, 580_000n], { [TUSD]: 46_400_000n }), // 80 @ 0.58
+    orderUtxo(THEIR_KEY, no, TUSD_CLASS, [410_000n, 1n], { [unit(no)]: 45n }),
+    // A look-alike YES (another policy) and another market's NO: in no book of A.
+    orderUtxo(THEIR_KEY, { policy: h28("f"), name: yesName(idA) }, TUSD_CLASS, [10_000n, 1n], { [h28("f") + yesName(idA)]: 99n }),
+    orderUtxo(THEIR_KEY, { policy: POOL, name: noName(h32("b")) }, TUSD_CLASS, [300_000n, 1n], { [POOL + noName(h32("b"))]: 5n }),
+    // My ask that was filled out: nothing left to sell, 3.2 tUSD of proceeds to collect.
+    orderUtxo(MY_KEY, yes, TUSD_CLASS, [640_000n, 1n], { [TUSD]: 3_200_000n }),
+  ];
+}
+
+describe("L1 venue", () => {
+  it("is not deployed while the record names no order script", async () => {
+    expect(hasVenue(scriptsFor(RECORD).scripts)).toBe(false);
+    expect(hasVenue(recordScripts(RECORD))).toBe(false);
+    const { client, idA } = await world();
+    const status = client.venueStatus();
+    expect(status.deployed).toBe(false);
+    expect(status.deployed ? "" : status.reason).toMatch(/order book is not deployed on preprod/);
+    await expect(client.orderBook(idA)).rejects.toBeInstanceOf(VerdictError);
+    await expect(client.ordersOf(MY_ADDR)).rejects.toThrow(/not deployed/);
+    await expect(client.quoteTrade({ marketId: idA, action: "buy", side: "Yes", qty: 1n })).rejects.toThrow(/not deployed/);
+  });
+
+  it("takes the order script from the record when it names one", () => {
+    const s = recordScripts(VENUE_RECORD);
+    expect(hasVenue(s)).toBe(true);
+    expect(s.order).toMatchObject({ hash: h28("5"), address: ORDER_ADDR, nonce: "00" });
+    expect(hasVenue(scriptsFor(VENUE_RECORD).scripts)).toBe(true);
+  });
+
+  it.skipIf(!hasBlueprint)("drops the blueprint's order script until the record names it", () => {
+    const s = verdictScripts({ ...RECORD.params, networkId: 0, tusdMaxPerTx: BigInt(RECORD.params.tusdMaxPerTx) });
+    const rec: DeploymentRecord = {
+      ...RECORD,
+      hashes: { outcome: s.outcome.hash, pool: s.pool.hash, sm: s.sm.hash, testUsd: s.testUsd.hash },
+      addresses: { outcome: s.outcome.address, pool: s.pool.address, sm: s.sm.address },
+      settingsNfts: { sc: s.sc.nftUnit, sm: s.sm.nftUnit },
+      tusdUnit: s.testUsd.unit,
+    };
+    const without = scriptsFor(rec);
+    expect(without.source).toBe("blueprint");
+    expect(hasVenue(without.scripts)).toBe(false);
+    const withOrder = scriptsFor({
+      ...rec,
+      hashes: { ...rec.hashes, order: s.order.hash },
+      addresses: { ...rec.addresses, order: s.order.address },
+    });
+    expect(hasVenue(withOrder.scripts)).toBe(true);
+    expect(withOrder.scripts.order.script.code.length).toBeGreaterThan(0);
+  });
+
+  it("maps a market's book: live orders of its own YES and NO, best first, prices per token", async () => {
+    const { client, idA } = await world(VENUE_RECORD, book);
+    expect(client.venueStatus()).toEqual({ deployed: true });
+    const b = await client.orderBook(idA, MY_ADDR);
+    expect(b.marketId).toBe(idA);
+    expect(b.expired).toBe(1);
+    expect(b.yes.asks.map((o) => [o.price, o.size, o.mine])).toEqual([
+      [{ num: 640_000n, den: 1n }, 40n, false],
+      [{ num: 660_000n, den: 1n }, 60n, true],
+    ]);
+    expect(b.yes.ask).toEqual(b.yes.asks[0]);
+    expect(b.yes.bids.map((o) => [o.price, o.size, o.mine])).toEqual([
+      [{ num: 600_000n, den: 1n }, 50n, false],
+      [{ num: 580_000n, den: 1n }, 80n, true],
+    ]);
+    const bid = b.yes.bid!;
+    expect(bid).toMatchObject({ marketId: idA, side: "Yes", kind: "bid", offered: 30_000_000n, proceeds: 0n, lovelace: 2_112_000n });
+    expect(bid.minFill).toBe(5n); // 3 tUSD of min_fill at 0.60 per token
+    expect(bid.owner).toEqual({ type: "VerificationKey", hash: THEIR_KEY });
+    expect(b.no.asks.map((o) => o.size)).toEqual([45n]);
+    expect(b.no.bid).toBeNull();
+    // Without a viewer nothing is marked as mine.
+    const anon = await client.orderBook(idA);
+    expect([...anon.yes.asks, ...anon.yes.bids].some((o) => o.mine)).toBe(false);
+  });
+
+  it("lists the wallet's own orders, filled-out ones holding proceeds included", async () => {
+    const { client, idA } = await world(VENUE_RECORD, book);
+    const mine = await client.ordersOf(MY_ADDR);
+    expect(mine.map((o) => [o.marketId, o.side, o.kind, o.size, o.proceeds])).toEqual([
+      [idA, "Yes", "ask", 60n, 0n],
+      [idA, "Yes", "bid", 80n, 0n],
+      [idA, "Yes", "ask", 0n, 3_200_000n],
+    ]);
+    expect(mine.every((o) => o.mine)).toBe(true);
+    const theirs = await client.ordersOf(plutusAddressToBech32({ payment: { kind: "key", hash: THEIR_KEY }, stake: null }, 0));
+    expect(theirs).toHaveLength(6); // the expired one, the look-alike and B's order included
+    expect(theirs.filter((o) => o.marketId === null)).toHaveLength(1); // the look-alike is in no market
+    expect(theirs.filter((o) => o.marketId === h32("b")).map((o) => o.side)).toEqual(["No"]);
+  });
+
+  it("turns the SDK's no-route error into a quote listing why each route is unavailable", () => {
+    const req = { marketId: h32("a"), action: "buy" as const, side: "Yes" as const, qty: 10n };
+    const q = quoteFromError(new Error("No route buys 10 Yes: book: the Yes asks sell 4 of 10; mint: the No bids buy 0 of 10"), req);
+    expect(q.chosen).toBeNull();
+    expect(q.error).toBeNull();
+    expect(q.options).toEqual([
+      { route: "book", error: "the Yes asks sell 4 of 10" },
+      { route: "mint", error: "the No bids buy 0 of 10" },
+    ]);
+    expect(quoteFromError(new Error("Market not found"), req)).toMatchObject({ chosen: null, options: [], error: "Market not found" });
+  });
+
+  it("owns orders by payment key only", () => {
+    expect(ownerOf(MY_ADDR)).toEqual({ kind: "key", hash: MY_KEY });
+    const script = plutusAddressToBech32({ payment: { kind: "script", hash: MY_KEY }, stake: null }, 0);
+    expect(() => ownerOf(script)).toThrow(VerdictError);
+    expect(() => ownerOf("not an address")).toThrow(/could not be read/);
   });
 });

@@ -28,25 +28,37 @@ import {
 } from "@meshsdk/core";
 import {
   type Action,
+  asOrder,
   burnSetParts,
+  buyParts,
+  cancelOrderParts,
   compose,
+  type Credential as SdkCredential,
   type DeploymentRecord,
   faucetParts,
   getMarket as sdkGetMarket,
   isCanonicalPool,
   listMarkets as sdkListMarkets,
+  listOrders,
   listPools,
+  type MarketDatum as SdkMarketDatum,
   type MarketUtxo,
   mergePoolsParts,
   mintSetParts,
   noName,
+  observe as sdkObserve,
+  type OrderUtxo,
+  placeOrderParts,
   type PoolUtxo,
   positionsOf as sdkPositionsOf,
   quantityOf,
   readConfig as sdkReadConfig,
   redeemParts,
   refsFromRecord,
+  sameCredential,
   type ScriptRefs,
+  sellParts,
+  tusdClass,
   type VerdictContext,
   type VerdictScripts,
   yesName,
@@ -58,19 +70,47 @@ import type { Network } from "../../provider/resolve";
 import type {
   ActionContext,
   BurnRequest,
+  CancelOrdersRequest,
   FaucetRequest,
   MergeRequest,
   MintRequest,
+  PlaceOrderRequest,
   RedeemRequest,
+  TradeRequest,
   VerdictClient,
 } from "../client";
 import { VerdictError } from "../client";
-import type { Balances, Market, Position, ProtocolConfig, QuestionDoc, RoleLabels, TxHash } from "../types";
+import { cip20Lines, evidenceFromLines } from "../resolution";
+import { resolutionTxs, stageEvidence, type StageMarket } from "../stage";
+import type {
+  Balances,
+  Evidence,
+  EvidenceSet,
+  Market,
+  Observation,
+  OrderBook,
+  OrderPreview,
+  OrderView,
+  Position,
+  ProtocolConfig,
+  QuestionDoc,
+  RoleLabels,
+  TradeQuote,
+  TxHash,
+  VenueStatus,
+} from "../types";
+import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { friendlyChainError } from "./errors";
 import { marketOf, protocolConfigOf, type PositionSupply } from "./map";
-import { scriptsFor, type ScriptsSource } from "./scripts";
+import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
+import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
 
-export type ChainProvider = IFetcher & ISubmitter & { get(url: string): Promise<unknown> };
+export type ChainProvider = IFetcher &
+  ISubmitter & {
+    get(url: string): Promise<unknown>;
+    /** Koios serves some endpoints (tx_metadata) by POST only. */
+    post?(url: string, body: unknown): Promise<unknown>;
+  };
 
 export interface ChainClientOptions {
   provider: ChainProvider;
@@ -78,6 +118,10 @@ export interface ChainClientOptions {
   deployment: DeploymentRecord | null;
   /** Question documents by question hash (see ./questions.ts). */
   questions?: () => Promise<Map<string, QuestionDoc>>;
+  /** The stage record's markets (deployments/<network>.stage.json), when there is one. */
+  stage?: () => StageMarket[];
+  /** Fetches both sources' closes (default: the SDK's `observe`, from the browser). */
+  observe?: (observeAt: number) => Promise<Observation>;
   /** Called once a submitted transaction is seen in a block. */
   onSettled?: (txHash: TxHash) => void;
 }
@@ -88,6 +132,20 @@ export function notDeployedMessage(network: string): string {
     "(it writes deployments/" + network + ".json), or set VITE_DATA=mock for demo data."
   );
 }
+
+export function venueMissingMessage(network: string): string {
+  return (
+    `The order book is not deployed on ${network}: this build's deployment record has no order script. ` +
+    "Minting, burning and redeeming work without it."
+  );
+}
+
+/** Placeholder owner for previews: an order's lovelace does not depend on whose key it is. */
+const PREVIEW_OWNER: SdkCredential = { kind: "key", hash: "00".repeat(28) };
+
+const isTxHash = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+
+const byCollateralDesc = (a: PoolUtxo, c: PoolUtxo) => (a.collateral === c.collateral ? 0 : a.collateral > c.collateral ? -1 : 1);
 
 interface Base {
   record: DeploymentRecord;
@@ -205,9 +263,15 @@ export class ChainClient implements VerdictClient {
     return labels;
   }
 
-  private async toMarket(b: Base, m: MarketUtxo, pools: PoolUtxo[], supply: PositionSupply): Promise<Market> {
+  private async toMarket(
+    b: Base,
+    m: MarketUtxo,
+    pools: PoolUtxo[],
+    supply: PositionSupply,
+    orders: OrderUtxo[] | null = null,
+  ): Promise<Market> {
     const q = await this.questions();
-    return marketOf(
+    const market = marketOf(
       m,
       {
         pools: pools.filter((p) => p.datum.marketId === m.datum.marketId && isCanonicalPool(p, m.datum, b.scripts)),
@@ -217,6 +281,15 @@ export class ChainClient implements VerdictClient {
       },
       b.networkId,
     );
+    // Indicative YES probability: the mid of the market's YES book, when there is one.
+    if (orders) market.impliedYes = impliedYesOf(bookOf(orders, m.datum.marketId, Date.now()).yes, m.datum.unit);
+    return market;
+  }
+
+  /** Every book's orders (best effort: null without the venue or when unreadable). */
+  private async venueOrders(b: Base): Promise<OrderUtxo[] | null> {
+    if (!hasVenue(b.scripts)) return null;
+    return listOrders(this.provider, b.scripts).catch(() => null);
   }
 
   // ------------------------------------------------------------- readers
@@ -224,12 +297,13 @@ export class ChainClient implements VerdictClient {
   async listMarkets(): Promise<Market[]> {
     const b = this.resolve();
     try {
-      const [markets, pools, supply] = await Promise.all([
+      const [markets, pools, supply, orders] = await Promise.all([
         sdkListMarkets(this.provider, b.scripts),
         listPools(this.provider, b.scripts),
         policySupply(this.provider, b.scripts.pool.hash),
+        this.venueOrders(b),
       ]);
-      const out = await Promise.all(markets.map((m) => this.toMarket(b, m, pools, supply)));
+      const out = await Promise.all(markets.map((m) => this.toMarket(b, m, pools, supply, orders)));
       return out.sort((x, y) => y.datum.cutoff - x.datum.cutoff);
     } catch (e) {
       throw readError(e);
@@ -242,11 +316,12 @@ export class ChainClient implements VerdictClient {
     try {
       const m = await sdkGetMarket(this.provider, b.scripts, marketId.toLowerCase());
       if (!m) return null;
-      const [pools, supply] = await Promise.all([
+      const [pools, supply, orders] = await Promise.all([
         listPools(this.provider, b.scripts, m.datum.marketId),
         policySupply(this.provider, b.scripts.pool.hash),
+        this.venueOrders(b),
       ]);
-      return await this.toMarket(b, m, pools, supply);
+      return await this.toMarket(b, m, pools, supply, orders);
     } catch (e) {
       throw readError(e);
     }
@@ -317,19 +392,23 @@ export class ChainClient implements VerdictClient {
   private async context(needs: (keyof ScriptRefs)[]): Promise<VerdictContext> {
     const b = this.resolve();
     const refs = await this.scriptRefs();
-    if (b.source === "record") {
-      const missing = needs.filter((n) => !refs[n]);
-      if (missing.length) {
-        // Retry once: the record may have been read before the refs were indexed.
-        this.refs = null;
-        const again = await this.scriptRefs();
-        if (needs.some((n) => !again[n])) {
-          throw new VerdictError(
-            `The ${missing.join(", ")} reference script was not found on chain, and this build has no blueprint to attach it.`,
-          );
-        }
-        return { scripts: b.scripts, clock: this.txBuilder(), refs: again };
+    // A script must run from its reference UTxO when this build has no code
+    // for it: every script in record mode, and an order script whose recorded
+    // hash the blueprint does not reproduce.
+    const codeless = (n: keyof ScriptRefs) =>
+      b.source === "record" || !(b.scripts as Partial<Record<string, { script?: { code?: string } }>>)[n]?.script?.code;
+    const required = needs.filter(codeless);
+    const missing = required.filter((n) => !refs[n]);
+    if (missing.length) {
+      // Retry once: the record may have been read before the refs were indexed.
+      this.refs = null;
+      const again = await this.scriptRefs();
+      if (required.some((n) => !again[n])) {
+        throw new VerdictError(
+          `The ${missing.join(", ")} reference script was not found on chain, and this build has no blueprint to attach it.`,
+        );
       }
+      return { scripts: b.scripts, clock: this.txBuilder(), refs: again };
     }
     return { scripts: b.scripts, clock: this.txBuilder(), refs };
   }
@@ -476,5 +555,262 @@ export class ChainClient implements VerdictClient {
     const max = BigInt(this.resolve().record.params.tusdMaxPerTx);
     if (req.amount > max) throw new VerdictError(`The faucet mints at most ${max} base units per transaction.`);
     return this.act(ctx, ["testUsd"], (v) => faucetParts(v, { amount: req.amount }));
+  }
+
+  // ------------------------------------------------------------- the L1 venue
+  //
+  // Same calls as the CLI's `orders`, `buy`, `sell`, `order-place` and
+  // `order-cancel` (off-chain/src/verdict-cli.ts); the payer and signer is the
+  // connected wallet, and each action is one transaction.
+
+  venueStatus(): VenueStatus {
+    if (!this.options.deployment) return { deployed: false, reason: notDeployedMessage(this.options.network) };
+    let b: Base;
+    try {
+      b = this.resolve();
+    } catch (e) {
+      return { deployed: false, reason: e instanceof Error ? e.message : String(e) };
+    }
+    return hasVenue(b.scripts) ? { deployed: true } : { deployed: false, reason: venueMissingMessage(this.options.network) };
+  }
+
+  /** The deployment, when it has the venue; a VerdictError otherwise. */
+  private venue(): Base {
+    const b = this.resolve();
+    if (!hasVenue(b.scripts)) throw new VerdictError(venueMissingMessage(this.options.network));
+    return b;
+  }
+
+  /** A market and its canonical pools, largest first (the mint route tops up the first). */
+  private async tradeMarket(marketId: string): Promise<{ m: MarketUtxo; pools: PoolUtxo[] }> {
+    const { m, pools } = await this.market(marketId);
+    return { m, pools: [...pools].sort(byCollateralDesc) };
+  }
+
+  /** A market's book, with exact asset classes against its own collateral (the CLI's `marketOrders`). */
+  private async marketOrders(b: Base, m: MarketUtxo): Promise<OrderUtxo[]> {
+    try {
+      return await listOrders(this.provider, b.scripts, { marketId: m.datum.marketId, collateral: m.datum.collateral });
+    } catch (e) {
+      throw readError(e);
+    }
+  }
+
+  /** Every well-formed order at the order address, filled-out ones included (their owners can still cancel). */
+  private async allOrders(b: Base): Promise<OrderUtxo[]> {
+    let utxos;
+    try {
+      utxos = await this.provider.fetchAddressUTxOs(b.scripts.order.address);
+    } catch (e) {
+      // An address the indexer has never seen is an empty book.
+      if (/404|not.?found/i.test(describeProviderError(e))) return [];
+      throw readError(e);
+    }
+    const collateral = tusdClass(b.scripts);
+    return utxos
+      .map((u) => asOrder(u, b.scripts, collateral, { allowEmpty: true }))
+      .filter((o): o is OrderUtxo => o !== null);
+  }
+
+  async orderBook(marketId: string, viewer?: string | null): Promise<OrderBook> {
+    const b = this.venue();
+    const m = await this.readMarket(b, marketId);
+    const [orders, now] = await Promise.all([this.marketOrders(b, m), chainTime(this.provider)]);
+    let who: SdkCredential | null = null;
+    try {
+      who = viewer ? ownerOf(viewer) : null;
+    } catch {
+      who = null;
+    }
+    return bookOf(orders, m.datum.marketId, now, who);
+  }
+
+  async ordersOf(address: string): Promise<OrderView[]> {
+    const b = this.venue();
+    const owner = ownerOf(address);
+    let markets: MarketUtxo[];
+    try {
+      markets = await sdkListMarkets(this.provider, b.scripts);
+    } catch (e) {
+      throw readError(e);
+    }
+    const orders = await this.allOrders(b);
+    const marketIds = markets.map((m) => m.datum.marketId);
+    return orders
+      .filter((o) => sameCredential(o.datum.owner, owner))
+      .map((o) => orderViewOf(o, { marketIds, viewer: owner }));
+  }
+
+  private async readMarket(b: Base, marketId: string): Promise<MarketUtxo> {
+    let m: MarketUtxo | null;
+    try {
+      m = await sdkGetMarket(this.provider, b.scripts, marketId.toLowerCase());
+    } catch (e) {
+      throw readError(e);
+    }
+    if (!m) throw new VerdictError("Market not found on chain.");
+    return m;
+  }
+
+  /** buyParts / sellParts for a request, from what the chain holds now. */
+  private async tradeAction(v: VerdictContext, req: TradeRequest, now: number, limit: boolean) {
+    const b = this.venue();
+    const { m, pools } = await this.tradeMarket(req.marketId);
+    const [orders, settings] = await Promise.all([
+      this.marketOrders(b, m),
+      req.action === "buy" ? sdkReadConfig(this.provider, b.scripts).catch(() => null) : Promise.resolve(null),
+    ]);
+    const common = { market: m, side: req.side, qty: req.qty, orders, pools, now };
+    return req.action === "buy"
+      ? buyParts(v, { ...common, settings: settings?.utxo, maxPrice: limit ? req.limit : undefined })
+      : sellParts(v, { ...common, minPrice: limit ? req.limit : undefined });
+  }
+
+  async quoteTrade(req: TradeRequest): Promise<TradeQuote> {
+    const b = this.venue();
+    if (req.qty <= 0n) throw new VerdictError("Enter a positive number of tokens.");
+    // Quoting builds the parts but never a transaction: reference scripts are used when known.
+    const refs = await this.scriptRefs().catch(() => ({}) as ScriptRefs);
+    const v: VerdictContext = { scripts: b.scripts, clock: this.txBuilder(), refs };
+    const now = await chainTime(this.provider);
+    try {
+      return quoteOf(await this.tradeAction(v, req, now, false), req);
+    } catch (e) {
+      if (e instanceof VerdictError) throw e;
+      return quoteFromError(e, req);
+    }
+  }
+
+  async trade(ctx: ActionContext, req: TradeRequest): Promise<TxHash> {
+    if (req.qty <= 0n) throw new VerdictError("Enter a positive number of tokens.");
+    this.venue();
+    return this.act(ctx, ["pool", "order"], async (v, now) => {
+      try {
+        return await this.tradeAction(v, req, now, true);
+      } catch (e) {
+        if (e instanceof VerdictError) throw e;
+        const routes = optionsFromError(e instanceof Error ? e.message : String(e));
+        if (!routes) throw e;
+        const why = routes.map((r) => humanRouteError(r.route, r.error)).join("; ");
+        throw new VerdictError(
+          req.limit
+            ? `The book changed since the quote, and no route fills this ${req.action} at the quoted price any more (${why}). Get a new quote.`
+            : `No route can fill this ${req.action} now: ${why}.`,
+        );
+      }
+    });
+  }
+
+  /** placeOrderParts exactly as the CLI's `order-place` calls it. */
+  private orderAction(v: VerdictContext, md: SdkMarketDatum, req: PlaceOrderRequest, owner: SdkCredential, now: number) {
+    if (req.qty <= 0n) throw new VerdictError("Enter a positive quantity.");
+    if (req.price <= 0n) throw new VerdictError("Enter a positive price.");
+    const minFill = req.minFill ?? 1n;
+    if (minFill < 1n || minFill > req.qty) throw new VerdictError("The minimum fill must be between 1 and the quantity.");
+    const token = { policy: v.scripts.pool.hash, name: req.side === "Yes" ? yesName(md.marketId) : noName(md.marketId) };
+    const common = { owner, market: md, now, validUntil: req.validUntil ?? undefined };
+    return req.kind === "ask"
+      ? placeOrderParts(v, { ...common, offer: token, amount: req.qty, ask: md.collateral, price: { num: req.price, den: 1n }, minFill })
+      : placeOrderParts(v, {
+          ...common,
+          offer: md.collateral,
+          amount: req.qty * req.price,
+          ask: token,
+          price: { num: 1n, den: req.price },
+          minFill: minFill * req.price,
+        });
+  }
+
+  async previewOrder(req: PlaceOrderRequest): Promise<OrderPreview> {
+    const b = this.venue();
+    const m = await this.readMarket(b, req.marketId);
+    const now = await chainTime(this.provider);
+    try {
+      const a = this.orderAction({ scripts: b.scripts, clock: this.txBuilder() }, m.datum, req, PREVIEW_OWNER, now);
+      return { locks: req.kind === "ask" ? req.qty : req.qty * req.price, lovelace: a.lovelace, validUntil: a.datum.validUntil };
+    } catch (e) {
+      throw friendlyChainError(e, "build");
+    }
+  }
+
+  async placeOrder(ctx: ActionContext, req: PlaceOrderRequest): Promise<TxHash> {
+    const b = this.venue();
+    const owner = ownerOf(ctx.address);
+    return this.act(ctx, [], async (v, now) => this.orderAction(v, (await this.readMarket(b, req.marketId)).datum, req, owner, now));
+  }
+
+  async cancelOrders(ctx: ActionContext, req: CancelOrdersRequest): Promise<TxHash> {
+    const b = this.venue();
+    if (req.refs.length === 0) throw new VerdictError("Choose an order to cancel.");
+    const owner = ownerOf(ctx.address);
+    return this.act(ctx, ["order"], async (v) => {
+      const all = await this.allOrders(b);
+      const orders = req.refs.map((r) => {
+        const o = all.find((x) => x.utxo.input.txHash === r.txHash && x.utxo.input.outputIndex === r.outputIndex);
+        if (!o) throw new VerdictError(`Order ${r.txHash.slice(0, 8)}…#${r.outputIndex} is no longer open. Refresh.`);
+        if (!sameCredential(o.datum.owner, owner)) {
+          throw new VerdictError(`Order ${r.txHash.slice(0, 8)}…#${r.outputIndex} is not owned by the connected wallet.`);
+        }
+        return o;
+      });
+      return cancelOrderParts(v, { orders });
+    });
+  }
+
+  // ------------------------------------------------------------- resolution evidence
+
+  /**
+   * The CIP-20 messages (label 674) of transactions, by hash: null where a
+   * transaction has none. Koios serves tx_metadata by POST; Blockfrost-style
+   * providers per transaction.
+   */
+  private async txMessages(hashes: string[]): Promise<Map<string, string[] | null>> {
+    const out = new Map<string, string[] | null>();
+    if (hashes.length === 0) return out;
+    const p = this.provider;
+    if (p instanceof KoiosProvider && p.post) {
+      const rows = (await p.post("tx_metadata", { _tx_hashes: hashes })) as Array<{ tx_hash?: string; metadata?: unknown }>;
+      for (const r of Array.isArray(rows) ? rows : []) if (r.tx_hash) out.set(r.tx_hash, cip20Lines(r.metadata ?? null));
+      return out;
+    }
+    for (const h of hashes) {
+      try {
+        out.set(h, cip20Lines(await p.get(`txs/${h}/metadata`)));
+      } catch (e) {
+        if (!/404|not.?found/i.test(describeProviderError(e))) throw e;
+        out.set(h, null);
+      }
+    }
+    return out;
+  }
+
+  async evidenceOf(market: Market): Promise<EvidenceSet> {
+    const d = market.datum;
+    const staged = this.options.stage?.().find((s) => s.marketId === d.marketId) ?? null;
+    // The market UTxO was last written by its latest resolution step (propose, veto or arbitrate).
+    const hashes = new Set<string>(staged ? resolutionTxs(staged) : []);
+    if (d.status.type !== "Open" && market.beaconRef && isTxHash(market.beaconRef.txHash)) hashes.add(market.beaconRef.txHash);
+    const checkedTxs = [...hashes];
+    const notes: string[] = [];
+    const onChain: Evidence[] = [];
+    try {
+      const messages = await this.txMessages(checkedTxs);
+      for (const h of checkedTxs) {
+        const lines = messages.get(h);
+        const e = lines ? evidenceFromLines(lines, h) : null;
+        // Evidence names its market; a message about another market is not this one's.
+        if (e && e.marketId === d.marketId) onChain.push(e);
+      }
+      if (checkedTxs.length > 0 && onChain.length === 0) {
+        notes.push("The resolution transactions carry no Verdict evidence in a CIP-20 message.");
+      }
+    } catch (e) {
+      notes.push(`The resolution transactions' messages could not be read: ${describeProviderError(e)}`);
+    }
+    return { onChain, stage: staged ? stageEvidence(staged) : null, checkedTxs, notes };
+  }
+
+  observe(observeAt: number): Promise<Observation> {
+    return (this.options.observe ?? sdkObserve)(observeAt);
   }
 }

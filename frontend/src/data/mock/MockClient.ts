@@ -2,19 +2,45 @@
 // as the validators (phase gates, fee, payout) to local state and return a
 // simulated transaction hash. Nothing is signed or submitted.
 
+import { evidenceLines, questionText } from "verdict-off-chain";
+
+import { sha256Hex } from "../chain/questions";
 import { allowedActions, mintCostOf, payoutOf, phaseOf } from "../phase";
 import type {
   ActionContext,
   BurnRequest,
+  CancelOrdersRequest,
   FaucetRequest,
   MergeRequest,
   MintRequest,
+  PlaceOrderRequest,
   RedeemRequest,
+  TradeRequest,
   VerdictClient,
 } from "../client";
 import { VerdictError } from "../client";
-import type { Balances, Hex, Market, Pool, Position, ProtocolConfig, TxHash } from "../types";
-import { FAUCET_MAX, demoConfig, demoMarkets, demoPositions } from "./fixtures";
+import { evidenceFromLines, krakenCovers, splitCip20 } from "../resolution";
+import type {
+  Balances,
+  Evidence,
+  EvidenceSet,
+  Hex,
+  Market,
+  Observation,
+  OrderBook,
+  OrderPreview,
+  OrderView,
+  Pool,
+  Position,
+  ProtocolConfig,
+  TradeQuote,
+  TxHash,
+  VenueStatus,
+} from "../types";
+import { humanRouteError, impliedYesOf, priceAtMost } from "../venue";
+import { FAUCET_MAX, type DemoResolution, demoConfig, demoMarkets, demoPositions, demoResolutions } from "./fixtures";
+import { demoOrders } from "./orders";
+import { makeOrder, type MockOrder, ORDER_LOVELACE, orderBookView, routeTrade, viewOf } from "./venue";
 
 interface Account {
   collateral: bigint;
@@ -45,6 +71,9 @@ export class MockClient implements VerdictClient {
   private readonly markets: Market[];
   private readonly config: ProtocolConfig;
   private readonly accounts = new Map<string, Account>();
+  private orders: MockOrder[];
+  private readonly resolutions: DemoResolution[];
+  private readonly ready: Promise<void>;
 
   constructor(opts: MockClientOptions = {}) {
     this.now = opts.now ?? (() => Date.now());
@@ -52,11 +81,28 @@ export class MockClient implements VerdictClient {
     const t = this.now();
     this.markets = demoMarkets(t);
     this.config = demoConfig(t);
+    this.resolutions = demoResolutions(t);
+    this.orders = demoOrders(t, (id) => this.markets.find((m) => m.datum.marketId === id)?.datum.cutoff ?? t);
+    this.ready = this.commitQuestions();
   }
 
-  private delay(): Promise<void> {
-    if (this.latencyMs <= 0) return Promise.resolve();
-    return new Promise((r) => setTimeout(r, this.latencyMs));
+  /**
+   * Give every demo market the question hash a real market would carry: the
+   * SHA-256 of its document's canonical text, so the browser's hash check
+   * passes for the reason it passes on chain.
+   */
+  private async commitQuestions(): Promise<void> {
+    for (const m of this.markets) {
+      if (!m.question) continue;
+      m.datum.questionHash = await sha256Hex(questionText(m.question));
+      m.questionVerified = true;
+    }
+  }
+
+  private async delay(): Promise<void> {
+    await this.ready;
+    if (this.latencyMs <= 0) return;
+    await new Promise((r) => setTimeout(r, this.latencyMs));
   }
 
   private account(address: string): Account {
@@ -128,15 +174,22 @@ export class MockClient implements VerdictClient {
 
   // ------------------------------------------------------------- readers
 
+  /** The indicative YES probability from the demo book's mid, when it has one. */
+  private withBook(m: Market): Market {
+    const implied = impliedYesOf(orderBookView(this.orders, m.datum.marketId, this.now()).yes, m.datum.unit);
+    if (implied !== null) m.impliedYes = implied;
+    return m;
+  }
+
   async listMarkets(): Promise<Market[]> {
     await this.delay();
-    return clone(this.markets);
+    return clone(this.markets).map((m) => this.withBook(m));
   }
 
   async getMarket(marketId: Hex): Promise<Market | null> {
     await this.delay();
     const m = this.markets.find((x) => x.datum.marketId === marketId);
-    return m ? clone(m) : null;
+    return m ? this.withBook(clone(m)) : null;
   }
 
   async positionsOf(address: string): Promise<Position[]> {
@@ -262,5 +315,207 @@ export class MockClient implements VerdictClient {
     if (req.amount > FAUCET_MAX) throw new VerdictError("The faucet mints at most 1,000 tUSD per transaction.");
     this.account(ctx.address).collateral += req.amount;
     return randomTxHash();
+  }
+
+  // ------------------------------------------------------------- the L1 venue
+
+  venueStatus(): VenueStatus {
+    return { deployed: true };
+  }
+
+  async orderBook(marketId: Hex, viewer?: string | null): Promise<OrderBook> {
+    await this.delay();
+    this.market(marketId);
+    return clone(orderBookView(this.orders, marketId, this.now(), viewer));
+  }
+
+  async ordersOf(address: string): Promise<OrderView[]> {
+    await this.delay();
+    return clone(this.orders.filter((o) => o.owner === address).map((o) => viewOf(o, address)));
+  }
+
+  private tradeContext(marketId: Hex) {
+    return { market: this.market(marketId), orders: this.orders, now: this.now(), paused: this.config.current.paused };
+  }
+
+  async quoteTrade(req: TradeRequest): Promise<TradeQuote> {
+    await this.delay();
+    if (req.qty <= 0n) throw new VerdictError("Enter a positive number of tokens.");
+    return clone(routeTrade(this.tradeContext(req.marketId), req.action, req.side, req.qty).quote);
+  }
+
+  async trade(ctx: ActionContext, req: TradeRequest): Promise<TxHash> {
+    await this.delay();
+    if (req.qty <= 0n) throw new VerdictError("Enter a positive number of tokens.");
+    const m = this.market(req.marketId);
+    const { quote, chosen } = routeTrade(this.tradeContext(req.marketId), req.action, req.side, req.qty);
+    if (!chosen) {
+      const why = quote.options.map((o) => ("error" in o ? humanRouteError(o.route, o.error) : "")).filter(Boolean);
+      throw new VerdictError(`No route can fill this ${req.action} now: ${why.join("; ")}.`);
+    }
+    // Price protection, as buyParts' maxPrice / sellParts' minPrice.
+    const avg = { num: chosen.collateral, den: req.qty };
+    if (req.limit && (req.action === "buy" ? !priceAtMost(avg, req.limit) : !priceAtMost(req.limit, avg))) {
+      throw new VerdictError(`The book changed since the quote, and no route fills this ${req.action} at the quoted price any more. Get a new quote.`);
+    }
+    const a = this.account(ctx.address);
+    const p = this.position(a, m.datum.marketId);
+    const side = req.side === "Yes" ? "yes" : "no";
+    const unit = m.datum.unit;
+    if (req.action === "buy") {
+      // One transaction: the net cost is all the wallet must hold.
+      if (a.collateral < chosen.collateral) throw new VerdictError("Not enough tUSD. Use the faucet on the Protocol page.");
+      if (chosen.route === "mint") {
+        // Mint qty sets into the pools, then sell the other side into its bids.
+        this.deposit(m, mintCostOf(req.qty, unit, m.datum.mintFeeBps));
+        m.supply.yes += req.qty;
+        m.supply.no += req.qty;
+      }
+    } else if (p[side] < req.qty) {
+      throw new VerdictError(`You hold ${p[side]} ${req.side.toUpperCase()}.`);
+    }
+    // Fills: an ask hands over tokens for collateral, a bid collateral for tokens.
+    for (const f of chosen.mockFills) {
+      const o = this.orders.find((x) => x.ref.txHash === f.order.ref.txHash && x.ref.outputIndex === f.order.ref.outputIndex)!;
+      o.offered -= f.take;
+      o.proceeds += f.give;
+      o.ref = { txHash: randomTxHash(), outputIndex: 0 };
+    }
+    if (req.action === "buy") {
+      a.collateral -= chosen.collateral;
+      p[side] += req.qty;
+    } else {
+      p[side] -= req.qty;
+      a.collateral += chosen.collateral;
+      if (chosen.route === "burn") {
+        // Bought qty of the other side, then burned qty complete sets for qty * unit.
+        this.withdraw(m, req.qty * unit);
+        m.supply.yes -= req.qty;
+        m.supply.no -= req.qty;
+      }
+    }
+    return randomTxHash();
+  }
+
+  private validUntilOf(m: Market, req: PlaceOrderRequest): number {
+    const cutoff = m.datum.cutoff;
+    const until = req.validUntil ?? cutoff;
+    return Math.min(until, cutoff);
+  }
+
+  private checkOrder(req: PlaceOrderRequest): Market {
+    const m = this.market(req.marketId);
+    if (req.qty <= 0n) throw new VerdictError("Enter a positive quantity.");
+    if (req.price <= 0n) throw new VerdictError("Enter a positive price.");
+    const minFill = req.minFill ?? 1n;
+    if (minFill < 1n || minFill > req.qty) throw new VerdictError("The minimum fill must be between 1 and the quantity.");
+    if (this.validUntilOf(m, req) <= this.now()) {
+      throw new VerdictError("That expiry has already passed (an order expires at the market's cutoff at the latest).");
+    }
+    return m;
+  }
+
+  async previewOrder(req: PlaceOrderRequest): Promise<OrderPreview> {
+    await this.delay();
+    const m = this.checkOrder(req);
+    return { locks: req.kind === "ask" ? req.qty : req.qty * req.price, lovelace: ORDER_LOVELACE, validUntil: this.validUntilOf(m, req) };
+  }
+
+  async placeOrder(ctx: ActionContext, req: PlaceOrderRequest): Promise<TxHash> {
+    await this.delay();
+    const m = this.checkOrder(req);
+    const a = this.account(ctx.address);
+    const p = this.position(a, m.datum.marketId);
+    const side = req.side === "Yes" ? "yes" : "no";
+    if (req.kind === "ask") {
+      if (p[side] < req.qty) throw new VerdictError(`You hold ${p[side]} ${req.side.toUpperCase()}; an ask locks the tokens it sells.`);
+      p[side] -= req.qty;
+    } else {
+      const cost = req.qty * req.price;
+      if (a.collateral < cost) throw new VerdictError("Not enough tUSD for this bid. Use the faucet on the Protocol page.");
+      a.collateral -= cost;
+    }
+    const txHash = randomTxHash();
+    this.orders.push(
+      makeOrder({
+        ref: { txHash, outputIndex: 0 },
+        marketId: m.datum.marketId,
+        owner: ctx.address,
+        side: req.side,
+        kind: req.kind,
+        qty: req.qty,
+        price: req.price,
+        minFill: req.minFill,
+        validUntil: this.validUntilOf(m, req),
+      }),
+    );
+    return txHash;
+  }
+
+  async cancelOrders(ctx: ActionContext, req: CancelOrdersRequest): Promise<TxHash> {
+    await this.delay();
+    if (req.refs.length === 0) throw new VerdictError("Choose an order to cancel.");
+    const same = (o: MockOrder, r: { txHash: string; outputIndex: number }) =>
+      o.ref.txHash === r.txHash && o.ref.outputIndex === r.outputIndex;
+    const picked = req.refs.map((r) => {
+      const o = this.orders.find((x) => same(x, r));
+      if (!o) throw new VerdictError("That order is no longer open. Refresh.");
+      if (o.owner !== ctx.address) throw new VerdictError("That order is not owned by this account.");
+      return o;
+    });
+    const a = this.account(ctx.address);
+    for (const o of picked) {
+      const p = this.position(a, o.marketId);
+      const side = o.side === "Yes" ? "yes" : "no";
+      // The offer left and the proceeds both return to the owner.
+      if (o.kind === "ask") {
+        p[side] += o.offered;
+        a.collateral += o.proceeds;
+      } else {
+        a.collateral += o.offered;
+        p[side] += o.proceeds;
+      }
+    }
+    this.orders = this.orders.filter((o) => !picked.includes(o));
+    return randomTxHash();
+  }
+
+  // ------------------------------------------------------------- resolution evidence
+
+  async evidenceOf(market: Market): Promise<EvidenceSet> {
+    await this.delay();
+    const r = this.resolutions.find((x) => x.marketId === market.datum.marketId);
+    const live = this.markets.find((x) => x.datum.marketId === market.datum.marketId);
+    if (!r || !live) return { onChain: [], stage: null, checkedTxs: [], notes: [] };
+    const onChain: Evidence[] = [];
+    for (const e of r.evidence) {
+      // Stored as it lands on chain: the CIP-20 lines, split at 64 bytes.
+      const lines = splitCip20(
+        evidenceLines({
+          action: e.action,
+          outcome: e.outcome,
+          marketId: live.datum.marketId,
+          questionHash: live.datum.questionHash,
+          observation: e.observation,
+          terms: { threshold: r.threshold, observeAt: r.observeAt },
+        }),
+      );
+      const parsed = evidenceFromLines(lines, e.txHash);
+      if (parsed) onChain.push(parsed);
+    }
+    const resolved = market.datum.status.type !== "Open";
+    const notes = resolved && onChain.length === 0 ? ["The resolution transactions carry no Verdict evidence in a CIP-20 message."] : [];
+    return { onChain, stage: null, checkedTxs: r.evidence.map((e) => e.txHash), notes };
+  }
+
+  /** Simulated sources: the fixture's closes, with Kraken's 12-hour history limit applied. */
+  async observe(observeAt: number): Promise<Observation> {
+    await this.delay();
+    const r = this.resolutions.find((x) => x.observeAt === observeAt);
+    if (!r?.closes || observeAt > this.now()) return { kraken: null, coinbase: null };
+    return {
+      kraken: krakenCovers(observeAt, this.now()) ? r.closes.kraken : null,
+      coinbase: r.closes.coinbase,
+    };
   }
 }

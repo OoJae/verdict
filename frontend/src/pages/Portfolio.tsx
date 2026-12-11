@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Countdown } from "../components/Countdown";
+import { MyOrders } from "../components/MyOrders";
 import { PhaseBadge } from "../components/PhaseBadge";
 import { useNotices } from "../components/Notices";
 import { useClient } from "../data/ClientContext";
@@ -152,6 +153,10 @@ export function PortfolioPage() {
           </table>
         </div>
       )}
+
+      <div className="section-gap">
+        <MyOrders ctx={actor.ctx} markets={markets} />
+      </div>
       {actor.note && <p className="muted small">{actor.note}</p>}
     </section>
   );

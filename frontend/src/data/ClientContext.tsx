@@ -6,6 +6,7 @@ import { ChainClient } from "./chain/ChainClient";
 import { questionIndex } from "./chain/questions";
 import type { VerdictClient } from "./client";
 import { MockClient } from "./mock/MockClient";
+import { parseStage } from "./stage";
 
 interface ClientApi {
   client: VerdictClient;
@@ -26,6 +27,11 @@ const questionFiles = import.meta.glob<unknown>("../../../deployments/*.question
 });
 const loadQuestions = () => questionIndex(questionFiles[`../../../deployments/${NETWORK}.questions.json`] ?? []);
 
+// Optional stage record: deployments/<network>.stage.json (see ./stage.ts). A
+// running keeper may still be writing it, so it is parsed leniently.
+const stageFiles = import.meta.glob<unknown>("../../../deployments/*.stage.json", { eager: true, import: "default" });
+const loadStage = () => parseStage(stageFiles[`../../../deployments/${NETWORK}.stage.json`]);
+
 export function ClientProvider({ children }: { children: ReactNode }) {
   const { provider } = useProvider();
   const [version, setVersion] = useState(0);
@@ -40,6 +46,7 @@ export function ClientProvider({ children }: { children: ReactNode }) {
         network: NETWORK,
         deployment,
         questions: loadQuestions,
+        stage: loadStage,
         // Refetch once a submitted transaction is in a block.
         onSettled: () => invalidateRef.current(),
       });

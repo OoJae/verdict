@@ -59,7 +59,9 @@ const TAGS: Record<string, string> = {
 
 /** "the pool accountant (withdrawal redeemer 0): <first log line>" */
 export function describeFailure(f: ScriptFailureInfo): string {
-  const who = (f.label && LABELS[f.label]) ?? f.label ?? f.part ?? "a script";
+  // The venue labels each order spend `order:<txHash>#<ix>` (see the SDK's orderLabel).
+  const order = f.label ? /^order:([0-9a-f]{8})[0-9a-f]*#(\d+)$/.exec(f.label) : null;
+  const who = order ? `limit order ${order[1]}…#${order[2]}` : ((f.label && LABELS[f.label]) ?? f.label ?? f.part ?? "a script");
   const tag = TAGS[String(f.tag).toUpperCase()] ?? String(f.tag).toLowerCase();
   const rule = f.logs?.find((l) => l.trim().length > 0)?.trim();
   const why = rule ?? (f.message ? f.message.split("\n")[0]!.slice(0, 160) : null);
@@ -89,6 +91,12 @@ function fromSdk(msg: string): string | null {
   if (/Minting is closed/i.test(msg)) return "Minting is closed: the market is no longer open.";
   if (/merge needs at least two pools/i.test(msg)) return "A merge needs at least two pools.";
   if (/k must be positive|Burn a positive amount/i.test(msg)) return "Enter a positive amount.";
+  if (/^The order would expire at/i.test(msg)) return "That expiry has already passed (an order expires at the market's cutoff at the latest).";
+  if (/^min_fill must be within/i.test(msg)) return "The minimum fill must be between 1 and the order's quantity.";
+  if (/^The price must be positive|^The amount must be positive/i.test(msg)) return "Enter a positive quantity and price.";
+  if (/^(Take must be within|A fill takes at least min_fill|The payment is below the order's price)/i.test(msg)) {
+    return "An order in the book changed since it was read. Refresh the quote and try again.";
+  }
   if (/No blueprint was bundled/i.test(msg)) {
     return "This build has no script blueprint and the chain has no reference script for this action.";
   }

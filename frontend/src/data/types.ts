@@ -157,6 +157,152 @@ export interface Balances {
   collateral: bigint;
 }
 
+// ------------------------------------------------------------------ the L1 venue
+
+/** A position side. */
+export type Side = "Yes" | "No";
+
+/** An `ask` sells the position token for collateral; a `bid` buys it with collateral. */
+export type OrderKind = "ask" | "bid";
+
+/** Collateral base units per token, as an exact ratio (6 decimals: 620000/1 is 0.62 tUSD). */
+export interface Price {
+  num: bigint;
+  den: bigint;
+}
+
+/** One limit order as the UI sees it, in a market's book or in a holder's list. */
+export interface OrderView {
+  ref: OutRef;
+  /** The market it trades, when it is one of the listed markets. */
+  marketId: Hex | null;
+  /** Null when the order is not position-for-collateral (outside every book). */
+  side: Side | null;
+  kind: OrderKind | null;
+  /** Collateral base units per token (null outside every book). */
+  price: Price | null;
+  /** Whole tokens it still sells (ask) or can still buy (bid). */
+  size: bigint;
+  /** Smallest fill, in tokens, unless a fill takes the whole order. */
+  minFill: bigint;
+  /** Last time a fill may be valid (POSIX ms), or null for no limit. */
+  validUntil: PosixMs | null;
+  owner: Credential;
+  /** Offer left: tokens for an ask, collateral for a bid. */
+  offered: bigint;
+  /** What fills paid in so far (collateral for an ask, tokens for a bid): the owner's to take back. */
+  proceeds: bigint;
+  lovelace: bigint;
+  /** True when the viewer (see `orderBook` / `ordersOf`) owns it. */
+  mine: boolean;
+}
+
+export interface BookSide {
+  /** Best (highest) bid and best (lowest) ask, or null. */
+  bid: OrderView | null;
+  ask: OrderView | null;
+  /** Every live bid and ask, best first. */
+  bids: OrderView[];
+  asks: OrderView[];
+}
+
+export interface OrderBook {
+  marketId: Hex;
+  yes: BookSide;
+  no: BookSide;
+  /** Orders left out because they can no longer be filled (past valid_until). */
+  expired: number;
+}
+
+/** Whether this network has the order venue. */
+export type VenueStatus = { deployed: true } | { deployed: false; reason: string };
+
+export type TradeAction = "buy" | "sell";
+
+/** `book` fills orders; `mint` mints sets and sells the other side; `burn` buys the other side and burns sets. */
+export type TradeRoute = "book" | "mint" | "burn";
+
+export interface TradeFill {
+  ref: OutRef;
+  /** Offer units taken from the order. */
+  take: bigint;
+  /** Ask units paid into the order. */
+  give: bigint;
+}
+
+export interface RouteQuote {
+  route: TradeRoute;
+  /** Collateral paid (buy) or received (sell), net; a mint includes its fee. */
+  collateral: bigint;
+  /** Lovelace the trade leaves in outputs (continuation top-ups, a fresh pool's minimum). */
+  lovelace: bigint;
+  fills: TradeFill[];
+}
+
+export interface RouteUnavailable {
+  route: TradeRoute;
+  error: string;
+}
+
+export type RouteOption = RouteQuote | RouteUnavailable;
+
+export interface TradeQuote {
+  action: TradeAction;
+  side: Side;
+  qty: bigint;
+  /** The route a trade takes now, or null when none can fill it. */
+  chosen: RouteQuote | null;
+  /** Every route considered, chosen one included. */
+  options: RouteOption[];
+  /** Why nothing can fill it, when `chosen` is null. */
+  error: string | null;
+}
+
+/** What placing an order locks, before it is signed. */
+export interface OrderPreview {
+  /** Offer locked: tokens for an ask, collateral for a bid. */
+  locks: bigint;
+  /** Lovelace locked with the order, returned when it is cancelled. */
+  lovelace: bigint;
+  /** When it expires (the cutoff at the latest). */
+  validUntil: PosixMs | null;
+}
+
+// ------------------------------------------------------------------ resolution evidence
+
+/** Each source's close (USD per ADA) at an observation, or null where it has none. */
+export interface Observation {
+  kraken: number | null;
+  coinbase: number | null;
+}
+
+/** What a resolution step stated about its sources. */
+export interface Evidence {
+  /** `propose`, `veto` or `decide` (from a CIP-20 message), or `stage` (the stage record). */
+  action: string;
+  /** The outcome the step states (for the stage record: what its observation gives). */
+  outcome: Outcome | null;
+  /** The market it is about. */
+  marketId: Hex;
+  observation: Observation;
+  source: "metadata" | "stage";
+  /** The transaction that carried it, when it is on chain. */
+  txHash: TxHash | null;
+  threshold: string | null;
+  observeAt: PosixMs | null;
+}
+
+export interface EvidenceSet {
+  /** Evidence found in CIP-20 messages of the market's resolution transactions. */
+  onChain: Evidence[];
+  /** The stage record's observation of this market, when it has one. */
+  stage: Evidence | null;
+  /** Transactions whose messages were read. */
+  checkedTxs: TxHash[];
+  /** Why some evidence could not be read. */
+  notes: string[];
+}
+
 /** Lifecycle phases (spec C.1). */
 export type Phase =
   | "Trading"

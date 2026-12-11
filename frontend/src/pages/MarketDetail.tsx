@@ -1,4 +1,7 @@
 import { ActionPanel } from "../components/ActionPanel";
+import { OrderBookCard } from "../components/OrderBook";
+import { QuestionPanel } from "../components/QuestionPanel";
+import { TradePanel } from "../components/TradePanel";
 import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
 import { PhaseBadge } from "../components/PhaseBadge";
@@ -79,6 +82,11 @@ export function MarketDetailPage({ id }: { id: string }) {
     () => (actor.ctx ? client.balancesOf(actor.ctx.address) : Promise.resolve(null)),
     [client, actor.ctx?.address, version],
   );
+  const venue = client.venueStatus();
+  const bookQ = useQuery(
+    () => (venue.deployed ? client.orderBook(id, actor.ctx?.address ?? null) : Promise.resolve(undefined)),
+    [client, id, actor.ctx?.address, version, venue.deployed],
+  );
 
   if (mq.error) return <div className="card err">{mq.error}</div>;
   if (mq.loading && !mq.data) return <div className="card muted">Loading market…</div>;
@@ -95,6 +103,17 @@ export function MarketDetailPage({ id }: { id: string }) {
   const nd = nextDeadline(d, now);
   const position = pq.data?.find((p) => p.marketId === d.marketId) ?? null;
   const total = m.pools.reduce((s, p) => s + p.collateral, 0n);
+  // Keyed by market: a check run on one market must not show on the next.
+  const question = <QuestionPanel key={`question:${d.marketId}`} m={m} now={now} />;
+  const book = (
+    <OrderBookCard
+      venue={venue}
+      book={bookQ.data}
+      error={bookQ.error}
+      loading={bookQ.loading}
+      trading={info.phase === "Trading"}
+    />
+  );
 
   return (
     <section>
@@ -114,26 +133,20 @@ export function MarketDetailPage({ id }: { id: string }) {
 
       <div className="detail-grid">
         <div className="stack">
-          {m.question && (
-            <div className="card">
-              <h2>Question</h2>
-              <p>{m.question.description}</p>
-              <dl className="kv">
-                <div><dt>Sources</dt><dd>{m.question.sources.join("; ")}</dd></div>
-                <div><dt>Void rule</dt><dd>{m.question.voidRule}</dd></div>
-                <div>
-                  <dt>Question hash</dt>
-                  <dd>
-                    <Copy value={d.questionHash} display={shortHex(d.questionHash)} />{" "}
-                    {m.questionVerified ? <span className="ok small">matches document</span> : <span className="warn small">unverified</span>}
-                  </dd>
-                </div>
-              </dl>
-            </div>
+          {info.phase === "Trading" ? (
+            <>
+              {book}
+              {question}
+            </>
+          ) : (
+            <>
+              {question}
+              {book}
+            </>
           )}
 
           <div className="card">
-            <h2>Resolution</h2>
+            <h2>Resolver, guardian and timeline</h2>
             <dl className="kv">
               <div>
                 <dt>Resolver{m.labels.resolver ? ` · ${m.labels.resolver}` : ""}</dt>
@@ -185,13 +198,22 @@ export function MarketDetailPage({ id }: { id: string }) {
           </div>
         </div>
 
-        <div className="stack sticky">
+        <div className="stack sticky side-col">
           <ActionPanel
             key={d.marketId}
             market={m}
             info={info}
             position={position}
             collateralBalance={bq.data?.collateral ?? null}
+          />
+          <TradePanel
+            key={`trade:${d.marketId}`}
+            market={m}
+            info={info}
+            position={position}
+            collateralBalance={bq.data?.collateral ?? null}
+            book={bookQ.data}
+            venue={venue}
           />
         </div>
       </div>

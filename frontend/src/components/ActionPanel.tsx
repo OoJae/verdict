@@ -1,46 +1,16 @@
 import { useState } from "react";
 import { useClient } from "../data/ClientContext";
-import { VerdictError } from "../data/client";
 import { allowedActions, claimableOf, feeOf, payoutOf, type PhaseInfo } from "../data/phase";
 import type { Market, Position } from "../data/types";
 import { formatBps, formatCollateral, formatCount, parseCount } from "../lib/format";
 import { useActor } from "../wallet/useActor";
-import { friendlyWalletError } from "../wallet/errors";
-import { useWallet } from "../wallet/WalletContext";
-import { useNotices } from "./Notices";
+import { useRunner } from "./useRunner";
 
 type Tab = "mint" | "burn" | "redeem" | "merge";
 
 const TAB_LABEL: Record<Tab, string> = { mint: "Mint", burn: "Burn set", redeem: "Redeem", merge: "Merge" };
 
-function useRunner() {
-  const { client, invalidate } = useClient();
-  const { notify } = useNotices();
-  const wallet = useWallet();
-  const [busy, setBusy] = useState(false);
-  const run = async (title: string, fn: () => Promise<string>) => {
-    setBusy(true);
-    try {
-      const txHash = await fn();
-      notify({ kind: "success", title, txHash, simulated: client.mode === "mock" });
-      invalidate();
-      void wallet.refresh();
-      return true;
-    } catch (e) {
-      notify({
-        kind: "error",
-        title: `${title} failed`,
-        detail: e instanceof VerdictError ? e.message : friendlyWalletError(e, "sign"),
-      });
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { run, busy };
-}
-
-function Quote({ rows }: { rows: [string, string, boolean?][] }) {
+export function Quote({ rows }: { rows: [string, string, boolean?][] }) {
   return (
     <dl className="quote">
       {rows.map(([k, v, strong]) => (
