@@ -1,0 +1,202 @@
+// ADA/USD threshold questions and how they resolve. The question document
+// names two public sources and a void rule; `answer` applies exactly that
+// rule, so anyone (the resolver, the guardian, or a browser) can recompute a
+// proposal from the same public data. Browser-safe: plain `fetch`, no Node
+// built-ins, no custom headers in the browser (both sources allow CORS).
+
+import type { Outcome } from "./types.js";
+import type { QuestionDoc } from "./question.js";
+
+export const SOURCES = [
+  "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+  "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60",
+];
+
+const PRICE_RULE =
+  "The price is the mean of the two sources' closes of their latest 1-minute candle that opens " +
+  "before the observation time and at most 10 minutes before it.";
+
+export const VOID_RULE =
+  "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one.";
+
+/** A threshold question on ADA/USD at `observeAt` (POSIX ms, on a minute). */
+export function adaUsdQuestion(threshold: string, observeAt: number): QuestionDoc {
+  const when = new Date(observeAt).toISOString().replace(":00.000Z", " UTC").replace("T", " ");
+  return {
+    title: `Will ADA/USD be at or above ${threshold} USD at ${when}?`,
+    description:
+      `Resolves Yes if the ADA/USD price at ${when} is at or above ${threshold} USD, otherwise No. ` +
+      `${PRICE_RULE} The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.`,
+    sources: SOURCES,
+    voidRule: VOID_RULE,
+  };
+}
+
+export type AdaUsdTerms = { threshold: string; observeAt: number };
+
+const TITLE = /^Will ADA\/USD be at or above ([0-9]+(?:\.[0-9]+)?) USD at (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC\?$/;
+
+/**
+ * The terms of an ADA/USD threshold question in the form `adaUsdQuestion`
+ * writes, or null for any other question (including one whose void rule
+ * differs: the rule applied must be the rule committed).
+ */
+export function adaUsdTerms(q: QuestionDoc): AdaUsdTerms | null {
+  const m = TITLE.exec(q.title);
+  if (!m || q.voidRule !== VOID_RULE) return null;
+  const observeAt = Date.parse(`${m[2]}T${m[3]}:00Z`);
+  return Number.isFinite(observeAt) ? { threshold: m[1]!, observeAt } : null;
+}
+
+/** Each source's close (USD per ADA) for an observation time, or null when it has none. */
+export type Observation = { kraken: number | null; coinbase: number | null };
+
+/** How far before the observation time a candle may open (seconds). */
+export const OBSERVATION_WINDOW_S = 600;
+
+const inBrowser = typeof (globalThis as { window?: unknown }).window !== "undefined";
+const HEADERS: Record<string, string> = inBrowser ? {} : { "User-Agent": "verdict-resolver" };
+
+/** Close of the latest candle with open time in [obs − 10 min, obs). */
+function latestBefore(candles: { t: number; close: number }[], obsS: number): number | null {
+  const ok = candles.filter((c) => c.t < obsS && c.t >= obsS - OBSERVATION_WINDOW_S).sort((a, b) => b.t - a.t);
+  return ok[0]?.close ?? null;
+}
+
+export function krakenUrl(obsS: number): string {
+  return `https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1&since=${obsS - OBSERVATION_WINDOW_S - 60}`;
+}
+
+export function coinbaseUrl(obsS: number): string {
+  const start = new Date((obsS - OBSERVATION_WINDOW_S - 60) * 1000).toISOString();
+  const end = new Date(obsS * 1000).toISOString();
+  return `https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60&start=${start}&end=${end}`;
+}
+
+async function kraken(obsS: number): Promise<number | null> {
+  const r = await fetch(krakenUrl(obsS), { headers: HEADERS });
+  if (!r.ok) return null;
+  const j = (await r.json()) as { error?: unknown[]; result?: Record<string, unknown> };
+  if (j.error?.length) return null;
+  const rows = Object.entries(j.result ?? {}).find(([k]) => k !== "last")?.[1];
+  if (!Array.isArray(rows)) return null;
+  // [time, open, high, low, close, vwap, volume, count]; the last row may still be open.
+  const closed = rows.filter((x: unknown[]) => Number(x[0]) + 60 <= obsS);
+  return latestBefore(closed.map((x: unknown[]) => ({ t: Number(x[0]), close: Number(x[4]) })), obsS);
+}
+
+async function coinbase(obsS: number): Promise<number | null> {
+  const r = await fetch(coinbaseUrl(obsS), { headers: HEADERS });
+  if (!r.ok) return null;
+  const rows = (await r.json()) as unknown;
+  if (!Array.isArray(rows)) return null;
+  // [time, low, high, open, close, volume]
+  return latestBefore(rows.map((x: unknown[]) => ({ t: Number(x[0]), close: Number(x[4]) })), obsS);
+}
+
+/**
+ * Both sources' closes for an observation time (null where a source has none
+ * or fails). Kraken serves 1-minute candles for about the last 12 hours only,
+ * so an observation older than that reads Kraken as null: check old
+ * resolutions against the evidence the proposal carries on chain.
+ */
+export async function observe(observeAt: number): Promise<Observation> {
+  const obsS = Math.floor(observeAt / 1000);
+  const safe = (p: Promise<number | null>) => p.catch(() => null);
+  const [k, c] = await Promise.all([safe(kraken(obsS)), safe(coinbase(obsS))]);
+  return { kraken: Number.isFinite(k) ? k : null, coinbase: Number.isFinite(c) ? c : null };
+}
+
+const DECIMALS = 12;
+
+/** A non-negative decimal as an integer of 10^-12 units (exact for API prices and thresholds). */
+function scaled(x: number | string): bigint {
+  let s = typeof x === "number" ? String(x) : x.trim();
+  if (/e/i.test(s)) s = Number(s).toFixed(DECIMALS);
+  const m = /^(\d+)(?:\.(\d*))?$/.exec(s);
+  if (!m) throw new Error(`Not a non-negative decimal: ${x}`);
+  const frac = (m[2] ?? "").slice(0, DECIMALS).padEnd(DECIMALS, "0");
+  return BigInt(m[1]!) * 10n ** BigInt(DECIMALS) + BigInt(frac);
+}
+
+/**
+ * The outcome the question document's rules give for an observation, in
+ * exact decimal arithmetic: Void when a close is missing or the closes differ
+ * by more than 0.5% of the lower; otherwise Yes when their mean is at or
+ * above the threshold.
+ */
+export function answer(obs: Observation, threshold: string): Outcome {
+  const { kraken: k, coinbase: c } = obs;
+  if (k === null || c === null || !(k > 0) || !(c > 0)) return "Void";
+  const K = scaled(k);
+  const C = scaled(c);
+  const lo = K < C ? K : C;
+  const diff = K > C ? K - C : C - K;
+  if (diff * 1000n > 5n * lo) return "Void";
+  return K + C >= 2n * scaled(threshold) ? "Yes" : "No";
+}
+
+/** The current price (mean of both sources' latest closes), for choosing thresholds. */
+export async function spot(now: number): Promise<number | null> {
+  const o = await observe(now);
+  if (o.kraken === null && o.coinbase === null) return null;
+  if (o.kraken === null) return o.coinbase;
+  if (o.coinbase === null) return o.kraken;
+  return (o.kraken + o.coinbase) / 2;
+}
+
+/**
+ * The evidence lines a resolver's proposal (or a guardian's decision) carries
+ * in its CIP-20 message (metadata label 674), and their parser: anyone can
+ * compare the proposal's stated closes with the sources.
+ */
+export function evidenceLines(p: {
+  action: string;
+  outcome: Outcome;
+  marketId: string;
+  questionHash: string;
+  observation: Observation;
+  terms: AdaUsdTerms;
+}): string[] {
+  const o = p.observation;
+  return [
+    `verdict ${p.action} ${p.outcome}`,
+    `market ${p.marketId}`,
+    `question ${p.questionHash}`,
+    `kraken ${o.kraken ?? "none"} coinbase ${o.coinbase ?? "none"}`,
+    `threshold ${p.terms.threshold} at ${new Date(p.terms.observeAt).toISOString()}`,
+  ];
+}
+
+export type Evidence = {
+  action: string;
+  outcome: Outcome;
+  marketId: string;
+  questionHash: string;
+  observation: Observation;
+  threshold: string;
+  observeAt: number;
+};
+
+/** Parse `evidenceLines` back (null when the lines are not Verdict evidence). */
+export function parseEvidence(lines: string[]): Evidence | null {
+  const [head, market, question, closes, when] = lines;
+  const h = /^verdict (\S+) (Yes|No|Void)$/.exec(head ?? "");
+  const mk = /^market ([0-9a-f]{64})$/.exec(market ?? "");
+  const q = /^question ([0-9a-f]{64})$/.exec(question ?? "");
+  const c = /^kraken (\S+) coinbase (\S+)$/.exec(closes ?? "");
+  const w = /^threshold ([0-9]+(?:\.[0-9]+)?) at (\S+)$/.exec(when ?? "");
+  if (!h || !mk || !q || !c || !w) return null;
+  const num = (s: string) => (s === "none" ? null : Number.isFinite(Number(s)) ? Number(s) : null);
+  const observeAt = Date.parse(w[2]!);
+  if (!Number.isFinite(observeAt)) return null;
+  return {
+    action: h[1]!,
+    outcome: h[2] as Outcome,
+    marketId: mk[1]!,
+    questionHash: q[1]!,
+    observation: { kraken: num(c[1]!), coinbase: num(c[2]!) },
+    threshold: w[1]!,
+    observeAt,
+  };
+}

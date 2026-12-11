@@ -24,25 +24,15 @@ import {
   type Outcome,
   proposeResolutionParts,
   type QuestionDoc,
+  evidenceLines,
   questionText,
   vetoParts,
 } from "../verdict/index.js";
-import { answer, type Observation, observe, VOID_RULE } from "./ada-usd.js";
+import { type AdaUsdTerms, adaUsdTerms, answer, type Observation, observe } from "./ada-usd.js";
 
 const MIN = 60_000;
 
-/** An ADA/USD threshold question in the form `adaUsdQuestion` writes. */
-export type AdaUsdTerms = { threshold: string; observeAt: number };
-
-const TITLE = /^Will ADA\/USD be at or above ([0-9]+(?:\.[0-9]+)?) USD at (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC\?$/;
-
-/** The terms of an ADA/USD threshold question, or null for any other question. */
-export function adaUsdTerms(q: QuestionDoc): AdaUsdTerms | null {
-  const m = TITLE.exec(q.title);
-  if (!m || q.voidRule !== VOID_RULE) return null;
-  const observeAt = Date.parse(`${m[2]}T${m[3]}:00Z`);
-  return Number.isFinite(observeAt) ? { threshold: m[1]!, observeAt } : null;
-}
+export { type AdaUsdTerms, adaUsdTerms };
 
 /** Question documents by question hash (SHA-256 of their canonical text). */
 export function questionsByHash(entries: (string | QuestionDoc)[]): Map<string, QuestionDoc> {
@@ -84,16 +74,16 @@ export async function assess(
   return { market, question, terms, observation, answer: answer(observation, terms.threshold) };
 }
 
-/** The CIP-20 lines a proposal or decision carries as its evidence. */
+/** The CIP-20 lines a proposal or decision carries as its evidence (see `parseEvidence`). */
 export function evidence(a: Assessment, action: string): string[] {
-  const o = a.observation!;
-  return [
-    `verdict ${action} ${a.answer}`,
-    `market ${a.market.datum.marketId}`,
-    `question ${a.market.datum.questionHash}`,
-    `kraken ${o.kraken ?? "none"} coinbase ${o.coinbase ?? "none"}`,
-    `threshold ${a.terms!.threshold} at ${new Date(a.terms!.observeAt).toISOString()}`,
-  ];
+  return evidenceLines({
+    action,
+    outcome: a.answer!,
+    marketId: a.market.datum.marketId,
+    questionHash: a.market.datum.questionHash,
+    observation: a.observation!,
+    terms: a.terms!,
+  });
 }
 
 /** The same action, with a CIP-20 message (its validity window is kept). */
