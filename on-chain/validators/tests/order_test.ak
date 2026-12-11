@@ -419,6 +419,29 @@ test fill_rejects_zero_denominator() {
   !run(d, Fill { out_ix: 0 }, own_ref, base(d, 0, None))
 }
 
+test fill_rejects_zero_price() {
+  // At price 0 the offer would be given away; the validator refuses the fill.
+  let d = OrderDatum { ..ask(None), price_num: 0 }
+  !run(d, Fill { out_ix: 0 }, own_ref, base(d, 0, None))
+}
+
+test fill_rejects_negative_price() {
+  // At a negative price, F3 alone would let a filler take the remaining
+  // offer and the earlier proceeds: 4 YES and 3.72 tUSD.
+  let d = OrderDatum {
+    ..ask(None),
+    price_num: -1_000_000,
+    min_fill: 1,
+    prev_input: Some(oref(tx_b, 3)),
+  }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(4, 3_720_000, min_ada))],
+    [order_output(chained(d, own_ref), order_value(0, 0, min_ada))],
+    None,
+  )
+  !run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
+
 test fill_rejects_lovelace_offer() {
   let d = OrderDatum { ..ask(None), offer: AssetClass { policy: "", name: "" } }
   !run(d, Fill { out_ix: 0 }, own_ref, base(d, 6_200_000, None))

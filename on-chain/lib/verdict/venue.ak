@@ -65,7 +65,9 @@ pub fn fill_ok(
     // F2: only offer decreases, only ask increases, lovelace never decreases.
     without_lovelace(cont.value) == expected,
     lovelace_of(cont.value) >= lovelace_of(own.value),
-    // F3: a positive fill at the order's price or better.
+    // F3: a positive fill at the order's positive price or better. A
+    // non-positive price would let a filler take earlier proceeds.
+    d.price_num > 0,
     d.price_den > 0,
     taken > 0,
     given * d.price_den >= taken * d.price_num,

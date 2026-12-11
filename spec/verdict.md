@@ -177,7 +177,7 @@ A limit order for any two native assets, used to trade YES and NO against the co
 **Fill{out_ix}** (anyone):
 - **F1** Output `out_ix` is at the same full address, has no reference script, and its inline datum is the input's with `prev_input := Some(own_ref)`. Two order inputs can therefore never share one continuation.
 - **F2** Only `offer` decreases and only `ask` increases (exact asset classes, both native, different). Lovelace does not decrease; every other asset is carried over unchanged.
-- **F3** `price_den > 0`, `taken > 0`, and `given · price_den ≥ taken · price_num`.
+- **F3** `price_num > 0`, `price_den > 0`, `taken > 0`, and `given · price_den ≥ taken · price_num`. A positive price makes `given` positive, so a fill can never take the proceeds of earlier fills.
 - **F4** `taken ≥ min_fill`, or nothing of `offer` is left.
 - **F5** If `valid_until = Some(t)`, the transaction's upper bound is finite and at most `t`.
 
