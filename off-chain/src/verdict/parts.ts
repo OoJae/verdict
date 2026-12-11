@@ -190,7 +190,7 @@ export function compose(...actions: Action[]): TxPart[] {
 
 // ------------------------------------------------------------------ windows
 
-function lowerBound(now: number, min?: number): number {
+export function lowerBound(now: number, min?: number): number {
   const from = Math.max(now - FROM_SLACK_MS, min ?? Number.MIN_SAFE_INTEGER);
   if (from > now) {
     throw new Error(`Not valid yet: needs a lower bound of ${new Date(from).toISOString()}`);
@@ -199,7 +199,7 @@ function lowerBound(now: number, min?: number): number {
 }
 
 /** A slot-exact upper bound at most `max`, so the script's `hi` equals it. */
-function upperBound(ctx: VerdictContext, now: number, ttlMs: number, max?: number): number {
+export function upperBound(ctx: VerdictContext, now: number, ttlMs: number, max?: number): number {
   const until = slotStart(ctx.clock, Math.min(now + ttlMs, max ?? Number.MAX_SAFE_INTEGER));
   if (until <= now) {
     throw new Error(`Window closed: the upper bound ${new Date(until).toISOString()} has passed`);

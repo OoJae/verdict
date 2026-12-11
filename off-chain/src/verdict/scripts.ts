@@ -7,7 +7,9 @@
 //   5. outcome         market registry, parameterised by S_M
 //   6. pool            vault + YES/NO policy + accountant, parameterised by outcome and S_M
 //   plus test_usd(max_per_tx), reference_vault and order(nonce), the L1 venue,
-//   which depends on nothing (adding it changed no other hash).
+//   which depends on nothing (adding it changed no other hash), and
+//   resolve_effect, one instance per DAO-resolved market and side, which
+//   depends on outcome and a DAO's proposal validator (nothing depends on it).
 //
 // Pure and browser-safe: no I/O. The blueprint is bundled at build time from
 // ../blueprint/plutus.json; without it every function here throws a clear
@@ -33,8 +35,8 @@ import {
 } from "@contracts-library/meshjs";
 
 import { bundledBlueprint } from "../blueprint.generated.js";
-import { configBoundsToData, credentialToData, outRefToData } from "./codec.js";
-import type { ConfigBounds, Credential, OutRef } from "./types.js";
+import { configBoundsToData, credentialToData, outcomeToData, outRefToData } from "./codec.js";
+import type { ConfigBounds, Credential, OutRef, Outcome, Resolver } from "./types.js";
 
 export const LANGUAGE = "V3" as const;
 
@@ -262,4 +264,43 @@ export function yesName(marketId: string): string {
 /** NO token name: byte 0x00 prepended to the first 31 bytes of the market id. */
 export function noName(marketId: string): string {
   return "00" + marketId.toLowerCase().slice(0, 62);
+}
+
+/** resolve_effect(proposal_policy, outcome_policy, market_id, side): the DAO poll option for one side of one market. */
+export function resolveEffectScript(
+  proposalPolicy: string,
+  outcomePolicy: string,
+  marketId: string,
+  side: Outcome,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { rewardAddress: string; side: Outcome } {
+  const s = apply("resolve_effect.resolve_effect", [
+    proposalPolicy.toLowerCase(),
+    outcomePolicy.toLowerCase(),
+    marketId.toLowerCase(),
+    outcomeToData(side),
+  ]);
+  return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId), side };
+}
+
+/** The three effects of a DAO-resolved market, in poll-option order: Yes, No, Void. */
+export function daoEffects(
+  proposalPolicy: string,
+  outcomePolicy: string,
+  marketId: string,
+  networkId: 0 | 1 = 0,
+): Record<Outcome, ScriptInfo & { rewardAddress: string; side: Outcome }> {
+  const e = (side: Outcome) => resolveEffectScript(proposalPolicy, outcomePolicy, marketId, side, networkId);
+  return { Yes: e("Yes"), No: e("No"), Void: e("Void") };
+}
+
+/** The resolver of a DAO-resolved market: each side's effect as a script credential. */
+export function daoResolver(proposalPolicy: string, outcomePolicy: string, marketId: string): Resolver {
+  const fx = daoEffects(proposalPolicy, outcomePolicy, marketId);
+  return {
+    kind: "perOutcome",
+    yes: { kind: "script", hash: fx.Yes.hash },
+    no: { kind: "script", hash: fx.No.hash },
+    void: { kind: "script", hash: fx.Void.hash },
+  };
 }

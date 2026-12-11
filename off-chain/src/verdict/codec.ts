@@ -18,6 +18,15 @@ import {
   serializeAddressObj,
 } from "@meshsdk/core";
 import { credentialToData, outputRefToData, settingsDatumToData } from "@contracts-library/meshjs";
+import type {
+  DaoSettings,
+  ProposalDatum,
+  ProposalStatus,
+  ProposalThresholds,
+  ProposalTimingConfig,
+  StakePositionDatum,
+  VoteDatum,
+} from "@contracts-library/meshjs";
 
 import type {
   AccountRedeemer,
@@ -576,4 +585,96 @@ export function samePlutusAddress(a: PlutusAddress, b: PlutusAddress): boolean {
   if (!sameCredential(a.payment, b.payment)) return false;
   if (a.stake === null || b.stake === null) return a.stake === b.stake;
   return sameCredential(a.stake, b.stake);
+}
+
+// ------------------------------------------------------- ContractsLibrary DAO
+// Decoders for the DAO datums (the library ships encoders only), mirroring
+// `contracts_library/dao/types.ak` and the encoders in the library's datum.ts.
+
+function decodeThresholds(v: PlutusJson, what = "ProposalThresholds"): ProposalThresholds {
+  const { index, fields } = constr(v, what, 5);
+  if (index !== 0) throw new DecodeError(what);
+  const [create, cosign, accept, vote, execute] = fields.map((f) => int(f, what)) as bigint[];
+  return { create: create!, cosign: cosign!, accept: accept!, vote: vote!, execute: execute! };
+}
+
+function decodeTimings(v: PlutusJson, what = "ProposalTimingConfig"): ProposalTimingConfig {
+  const { index, fields } = constr(v, what, 3);
+  if (index !== 0) throw new DecodeError(what);
+  return {
+    draftLength: num(fields[0]!, what),
+    votingLength: num(fields[1]!, what),
+    tallyLength: num(fields[2]!, what),
+  };
+}
+
+function decodeProposalStatus(v: PlutusJson, what = "ProposalStatus"): ProposalStatus {
+  const { index, fields } = constr(v, what);
+  if (index === 0 && fields.length === 1) return { kind: "Draft", cosigningStake: int(fields[0]!, what) };
+  if (index === 1 && fields.length === 0) return { kind: "Voting" };
+  if (index === 2 && fields.length === 1) {
+    return { kind: "Tally", votes: list(fields[0]!, what).map((x) => int(x, what)) };
+  }
+  throw new DecodeError(`${what}: bad constructor ${index}`);
+}
+
+export function decodeProposalDatum(v: PlutusJson | string, what = "ProposalDatum"): ProposalDatum {
+  const { index, fields } = constr(toJson(v), what, 5);
+  if (index !== 0) throw new DecodeError(what);
+  return {
+    thresholds: decodeThresholds(fields[0]!),
+    timingConfig: decodeTimings(fields[1]!),
+    startTime: num(fields[2]!, `${what}.start_time`),
+    status: decodeProposalStatus(fields[3]!),
+    results: list(fields[4]!, `${what}.results`).map((x) => bytes(x, `${what}.results`)),
+  };
+}
+
+export function decodeStakePositionDatum(v: PlutusJson | string, what = "StakePositionDatum"): StakePositionDatum {
+  const { index, fields } = constr(toJson(v), what, 3);
+  if (index !== 0) throw new DecodeError(what);
+  return {
+    owner: decodeCredential(fields[0]!, `${what}.owner`),
+    delegatee: decodeOption(fields[1]!, `${what}.delegatee`, (x) => decodeCredential(x, `${what}.delegatee`)),
+    locks: list(fields[2]!, `${what}.locks`).map((l) => {
+      const c = constr(l, `${what}.lock`, 3);
+      if (c.index !== 0) throw new DecodeError(`${what}.lock`);
+      return {
+        proposalId: bytes(c.fields[0]!, `${what}.lock`),
+        unlockTime: num(c.fields[1]!, `${what}.lock`),
+        stake: int(c.fields[2]!, `${what}.lock`),
+      };
+    }),
+  };
+}
+
+export function decodeVoteDatum(v: PlutusJson | string, what = "VoteDatum"): VoteDatum {
+  const { index, fields } = constr(toJson(v), what, 4);
+  if (index !== 0) throw new DecodeError(what);
+  return {
+    stakeOwner: decodeCredential(fields[0]!, `${what}.stake_owner`),
+    proposal: bytes(fields[1]!, `${what}.proposal`),
+    votedOption: num(fields[2]!, `${what}.voted_option`),
+    stake: int(fields[3]!, `${what}.stake`),
+  };
+}
+
+/** The `current` value of any contracts-library `SettingsDatum`, undecoded. */
+export function settingsCurrent(v: PlutusJson | string, what = "SettingsDatum"): PlutusJson {
+  const { index, fields } = constr(toJson(v), what, 3);
+  if (index !== 0) throw new DecodeError(what);
+  return fields[0]!;
+}
+
+/** `DaoSettings`, the `current` value of the DAO's Settings datum. */
+export function decodeDaoSettings(v: PlutusJson | string, what = "DaoSettings"): DaoSettings {
+  const { index, fields } = constr(toJson(v), what, 5);
+  if (index !== 0) throw new DecodeError(what);
+  return {
+    thresholds: decodeThresholds(fields[0]!),
+    timings: decodeTimings(fields[1]!),
+    stakeValidator: bytes(fields[2]!, what),
+    proposalValidator: bytes(fields[3]!, what),
+    voteValidator: bytes(fields[4]!, what),
+  };
 }

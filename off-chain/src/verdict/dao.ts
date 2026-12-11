@@ -1,0 +1,642 @@
+// DAO-resolved markets (L2): a ContractsLibrary DAO whose polls resolve
+// Verdict markets through `resolve_effect` (spec §5 resolve_effect).
+//
+// A DAO-resolved market names `PerOutcome { yes, no, void }` as its resolver,
+// one resolve_effect instance per side. A poll on it lists those three
+// hashes as its options. When the poll ends, one transaction burns the
+// proposal (EndProposal { winner }), runs the winning effect as a withdraw-0,
+// and proposes that side on the market: the withdrawal is both the DAO's
+// "execute the winner" and the market's resolver authorization.
+//
+// The DAO itself is the library's (stake, proposal and vote validators, with
+// thresholds and phase lengths in a Settings instance). Nothing here changes
+// a Verdict hash. Pure and browser-safe: no I/O beyond the IFetcher readers.
+
+import {
+  type IFetcher,
+  mint,
+  type NativeScript,
+  type PartEntry,
+  type PlutusScript,
+  referenceInput,
+  resolveNativeScriptHash,
+  resolveScriptHash,
+  serializeAddressObj,
+  pubKeyAddress,
+  serializePlutusScript,
+  type UTxO,
+} from "@meshsdk/core";
+import {
+  acceptDraftParts,
+  createProposalParts,
+  createStakePositionParts,
+  type DaoSettings,
+  daoSettingsToData,
+  endProposalParts,
+  endVotingStageParts,
+  launchParts,
+  nftNameFromRef,
+  type ProposalDatum,
+  type ProposalThresholds,
+  type ProposalTimingConfig,
+  proposalScript,
+  registerWithdrawalScript,
+  SETTINGS_TOKEN_NAME,
+  settingsScript,
+  slotStart,
+  type StakePositionDatum,
+  stakeScript,
+  tallyParts,
+  type VoteDatum,
+  voteParts,
+  voteScript,
+} from "@contracts-library/meshjs";
+
+import {
+  type DecodeError,
+  decodeDaoSettings,
+  decodeProposalDatum,
+  decodeStakePositionDatum,
+  decodeVoteDatum,
+  type PlutusJson,
+  settingsCurrent,
+} from "./codec.js";
+import {
+  type Action,
+  type Clock,
+  createMarketParts,
+  DEFAULT_TTL_MS,
+  FROM_SLACK_MS,
+  lowerBound,
+  proposeResolutionParts,
+  upperBound,
+  type VerdictContext,
+} from "./parts.js";
+import { type MarketUtxo, quantityOf } from "./readers.js";
+import { daoEffects, daoResolver } from "./scripts.js";
+import type { Credential, OutRef, Outcome } from "./types.js";
+
+/** Asset name of the demo governance token, hex of "VGOV". */
+export const GOV_NAME = "56474f56";
+
+/** Poll options, in the order a DAO-resolved market's polls list them. */
+export const POLL_OPTIONS: Outcome[] = ["Yes", "No", "Void"];
+
+export type DaoParams = {
+  networkId: 0 | 1;
+  /** The token staked to vote (a native asset). */
+  stakeToken: { policy: string; name: string };
+  /** The UTxO the DAO Settings launch spends, which makes its NFT unique. */
+  settingsSeed: OutRef;
+  /** Who may propose and apply changes to the thresholds and phase lengths. */
+  settingsAuth: Credential;
+  applyDelay: number;
+};
+
+type Located = { script: PlutusScript; hash: string; address: string };
+
+export type DaoScripts = {
+  params: DaoParams;
+  settings: Located & { nftUnit: string };
+  stake: Located;
+  proposal: Located;
+  vote: Located;
+};
+
+const located = (script: PlutusScript, networkId: number): Located => ({
+  script,
+  hash: resolveScriptHash(script.code, "V3"),
+  address: serializePlutusScript(script, undefined, networkId).address,
+});
+
+/**
+ * Instantiate the DAO: Settings first (its policy parameterizes the three
+ * validators), then stake, proposal and vote. The proposal hash is what each
+ * market's resolve_effect instances are bound to.
+ */
+export function daoScripts(p: DaoParams): DaoScripts {
+  const settings = located(
+    settingsScript({
+      seedUtxo: { txHash: p.settingsSeed.txHash, outputIndex: p.settingsSeed.outputIndex },
+      proposeAuth: p.settingsAuth,
+      applyAuth: p.settingsAuth,
+      applyDelay: p.applyDelay,
+      settingsTokenName: SETTINGS_TOKEN_NAME,
+    }),
+    p.networkId,
+  );
+  const vp = {
+    stakeTokenPolicy: p.stakeToken.policy,
+    stakeTokenName: p.stakeToken.name,
+    settingsPolicy: settings.hash,
+    settingsTokenName: SETTINGS_TOKEN_NAME,
+  };
+  return {
+    params: p,
+    settings: { ...settings, nftUnit: settings.hash + SETTINGS_TOKEN_NAME },
+    stake: located(stakeScript(vp), p.networkId),
+    proposal: located(proposalScript(vp), p.networkId),
+    vote: located(voteScript(vp), p.networkId),
+  };
+}
+
+/** The demo governance token: a native `sig(key)` policy, so only that key mints it. */
+export function govTokenScript(keyHash: string): { script: NativeScript; policy: string; unit: string } {
+  const script: NativeScript = { type: "sig", keyHash };
+  const policy = resolveNativeScriptHash(script);
+  return { script, policy, unit: policy + GOV_NAME };
+}
+
+/** The DAO's thresholds and phase lengths, with its own validator hashes. */
+export function daoSettingsOf(
+  dao: DaoScripts,
+  rules: { thresholds: ProposalThresholds; timings: ProposalTimingConfig },
+): DaoSettings {
+  return {
+    ...rules,
+    stakeValidator: dao.stake.hash,
+    proposalValidator: dao.proposal.hash,
+    voteValidator: dao.vote.hash,
+  };
+}
+
+// ------------------------------------------------------------------ readers
+
+export type DaoSettingsUtxo = { utxo: UTxO; settings: DaoSettings };
+export type PollUtxo = { utxo: UTxO; id: string; datum: ProposalDatum };
+export type PositionUtxo = { utxo: UTxO; id: string; datum: StakePositionDatum; stake: bigint };
+export type VoteUtxo = { utxo: UTxO; datum: VoteDatum };
+
+const hasUnit = (u: UTxO, unit: string) => u.output.amount.some((a) => a.unit === unit && BigInt(a.quantity) === 1n);
+
+/** The one token under `policy` in `u`, or null. */
+function nftUnder(u: UTxO, policy: string): string | null {
+  const names = u.output.amount.filter((a) => a.unit.startsWith(policy) && a.unit.length > 56);
+  return names.length === 1 && names[0]!.quantity === "1" ? names[0]!.unit.slice(56) : null;
+}
+
+function decoded<T>(u: UTxO, f: (d: PlutusJson | string) => T): T | null {
+  if (!u.output.plutusData) return null;
+  try {
+    return f(u.output.plutusData);
+  } catch (e) {
+    if ((e as DecodeError).name === "DecodeError") return null;
+    throw e;
+  }
+}
+
+export async function readDaoSettings(fetcher: IFetcher, dao: DaoScripts): Promise<DaoSettingsUtxo | null> {
+  const utxos = await fetcher.fetchAddressUTxOs(dao.settings.address, dao.settings.nftUnit);
+  for (const u of utxos) {
+    if (!hasUnit(u, dao.settings.nftUnit)) continue;
+    const settings = decoded(u, (d) => decodeDaoSettings(settingsCurrent(d)));
+    if (settings) return { utxo: u, settings };
+  }
+  return null;
+}
+
+export function asPoll(u: UTxO, dao: DaoScripts): PollUtxo | null {
+  if (u.output.address !== dao.proposal.address) return null;
+  const id = nftUnder(u, dao.proposal.hash);
+  const datum = id === null ? null : decoded(u, decodeProposalDatum);
+  return id !== null && datum ? { utxo: u, id, datum } : null;
+}
+
+export async function listPolls(fetcher: IFetcher, dao: DaoScripts): Promise<PollUtxo[]> {
+  const utxos = await fetcher.fetchAddressUTxOs(dao.proposal.address);
+  return utxos.map((u) => asPoll(u, dao)).filter((p): p is PollUtxo => p !== null);
+}
+
+export async function listPositions(fetcher: IFetcher, dao: DaoScripts, owner?: string): Promise<PositionUtxo[]> {
+  const unit = dao.params.stakeToken.policy + dao.params.stakeToken.name;
+  const utxos = await fetcher.fetchAddressUTxOs(dao.stake.address);
+  const out: PositionUtxo[] = [];
+  for (const u of utxos) {
+    const id = nftUnder(u, dao.stake.hash);
+    const datum = id === null ? null : decoded(u, decodeStakePositionDatum);
+    if (id === null || !datum) continue;
+    if (owner && !(datum.owner.kind === "key" && datum.owner.hash === owner.toLowerCase())) continue;
+    out.push({ utxo: u, id, datum, stake: quantityOf(u, unit) });
+  }
+  return out;
+}
+
+export async function listVotes(fetcher: IFetcher, dao: DaoScripts, pollId: string): Promise<VoteUtxo[]> {
+  const utxos = await fetcher.fetchAddressUTxOs(dao.vote.address);
+  const out: VoteUtxo[] = [];
+  for (const u of utxos) {
+    if (nftUnder(u, dao.vote.hash) === null) continue;
+    const datum = decoded(u, decodeVoteDatum);
+    if (datum && datum.proposal === pollId.toLowerCase()) out.push({ utxo: u, datum });
+  }
+  return out;
+}
+
+/** The polls whose options are exactly this market's three effects. */
+export function pollsForMarket(ctx: VerdictContext, dao: DaoScripts, marketId: string, polls: PollUtxo[]): PollUtxo[] {
+  const fx = daoEffects(dao.proposal.hash, ctx.scripts.outcome.hash, marketId);
+  const want = POLL_OPTIONS.map((o) => fx[o].hash);
+  return polls.filter((p) => p.datum.results.length === 3 && p.datum.results.every((h, i) => h === want[i]));
+}
+
+/** Whether a market's resolver is this DAO's effects for that market. */
+export function isDaoMarket(ctx: VerdictContext, dao: DaoScripts, market: MarketUtxo): boolean {
+  const want = daoResolver(dao.proposal.hash, ctx.scripts.outcome.hash, market.datum.marketId);
+  return JSON.stringify(market.datum.resolver) === JSON.stringify(want);
+}
+
+// ------------------------------------------------------------------ phases
+
+export type PollTimes = { start: number; draftEnd: number; votingEnd: number; tallyEnd: number };
+
+export function pollTimes(d: ProposalDatum): PollTimes {
+  const draftEnd = d.startTime + d.timingConfig.draftLength;
+  const votingEnd = draftEnd + d.timingConfig.votingLength;
+  return { start: d.startTime, draftEnd, votingEnd, tallyEnd: votingEnd + d.timingConfig.tallyLength };
+}
+
+export type PollPhase =
+  | "Draft" // waiting to be accepted
+  | "Rejectable" // draft window over without acceptance
+  | "Voting"
+  | "VotingClosed" // voting window over, EndVotingStage due
+  | "Tally" // counting votes
+  | "Ended"; // tally window over: EndProposal due
+
+export function pollPhase(d: ProposalDatum, now: number): PollPhase {
+  const t = pollTimes(d);
+  switch (d.status.kind) {
+    case "Draft":
+      return now < t.draftEnd ? "Draft" : "Rejectable";
+    case "Voting":
+      return now < t.votingEnd ? "Voting" : "VotingClosed";
+    case "Tally":
+      return now < t.tallyEnd ? "Tally" : "Ended";
+  }
+}
+
+/**
+ * The option EndProposal must declare, mirroring the library's `winner`: a
+ * strict, unique maximum with a positive total of at least `execute`. Null
+ * otherwise (a tie, no votes, or below quorum), and then the poll closes
+ * without effect.
+ */
+export function pollWinner(d: ProposalDatum): { index: number; outcome: Outcome; votes: bigint } | null {
+  if (d.status.kind !== "Tally") return null;
+  const votes = d.status.votes;
+  let best = -1;
+  let top = 0n;
+  let tie = false;
+  votes.forEach((v, i) => {
+    if (v > top) {
+      best = i;
+      top = v;
+      tie = false;
+    } else if (v === top) {
+      tie = true;
+    }
+  });
+  if (best < 0 || tie || top <= 0n || top < d.thresholds.execute) return null;
+  return { index: best, outcome: POLL_OPTIONS[best]!, votes: top };
+}
+
+// ------------------------------------------------------------------ parts
+
+/** Launch the DAO's Settings instance, authorized by `auth` (parts for `settingsAuth`). */
+export function launchDaoParts(
+  dao: DaoScripts,
+  p: {
+    seed: UTxO;
+    rules: { thresholds: ProposalThresholds; timings: ProposalTimingConfig };
+    auth: PartEntry[];
+    minUtxoLovelace?: bigint;
+  },
+): Action {
+  if (p.seed.input.txHash !== dao.params.settingsSeed.txHash || p.seed.input.outputIndex !== dao.params.settingsSeed.outputIndex) {
+    throw new Error("launchDaoParts: the seed is not the DAO's settings seed");
+  }
+  return {
+    window: {},
+    parts: [
+      launchParts({
+        script: dao.settings.script,
+        seedUtxo: p.seed,
+        datum: { current: daoSettingsToData(daoSettingsOf(dao, p.rules)), next: null, nextApply: null },
+        authorizer: { manual: true },
+        applyAuth: dao.params.settingsAuth,
+        networkId: dao.params.networkId,
+        // The library default (1.5 ADA) is below min-coin for DaoSettings.
+        minUtxoLovelace: p.minUtxoLovelace ?? 3_000_000n,
+      }),
+      p.auth,
+    ],
+  };
+}
+
+/**
+ * Open a stake position for `owner` holding `amount` of the stake token.
+ * With `mintWith`, the tokens are minted in the same transaction (the demo
+ * distribution: the governance token's key co-signs).
+ */
+export function openPositionParts(
+  dao: DaoScripts,
+  p: { seed: UTxO; owner: string; amount: bigint; mintWith?: NativeScript },
+): Action {
+  if (p.amount <= 0n) throw new Error("A stake position needs a positive amount");
+  const unit = dao.params.stakeToken.policy + dao.params.stakeToken.name;
+  return {
+    window: {},
+    parts: [
+      p.mintWith && mint.native({ script: p.mintWith, assets: { [dao.params.stakeToken.name]: p.amount } }),
+      createStakePositionParts({
+        script: dao.stake.script,
+        seedUtxo: p.seed,
+        owner: { keyHash: p.owner },
+        datum: { owner: { kind: "key", hash: p.owner }, delegatee: null, locks: [] },
+        stakedTokens: [{ unit, quantity: p.amount.toString() }],
+        networkId: dao.params.networkId,
+      }),
+    ],
+  };
+}
+
+/**
+ * Create a DAO-resolved market: its resolver is this DAO's three effects
+ * for the market, which are registered in the same transaction (an
+ * unregistered winner could never end its poll).
+ */
+export function createDaoMarketParts(
+  ctx: VerdictContext,
+  dao: DaoScripts,
+  p: Omit<Parameters<typeof createMarketParts>[1], "knownScriptResolvers" | "allowUnverifiedResolver">,
+): ReturnType<typeof createMarketParts> {
+  const marketId = nftNameFromRef(p.seed.input);
+  const fx = daoEffects(dao.proposal.hash, ctx.scripts.outcome.hash, marketId, ctx.scripts.params.networkId);
+  const resolver = daoResolver(dao.proposal.hash, ctx.scripts.outcome.hash, marketId);
+  const a = createMarketParts(ctx, {
+    ...p,
+    terms: { ...p.terms, resolver },
+    knownScriptResolvers: POLL_OPTIONS.map((o) => fx[o].hash),
+  });
+  return { ...a, parts: [...a.parts, ...POLL_OPTIONS.map((o) => registerWithdrawalScript(fx[o].script))] };
+}
+
+/**
+ * Open a poll on a DAO-resolved market from `position`. Its options are the
+ * market's three effects; it starts `startInMs` after `now` (slot-exact, it
+ * becomes the proposal's start time) and its draft can be accepted until
+ * `start + draftLength`.
+ */
+export function createPollParts(
+  ctx: VerdictContext,
+  dao: DaoScripts,
+  p: {
+    marketId: string;
+    position: PositionUtxo;
+    settings: DaoSettingsUtxo;
+    now: number;
+    startInMs?: number;
+  },
+): Action & { pollId: string } {
+  const s = p.settings.settings;
+  if (p.position.stake < s.thresholds.create) {
+    throw new Error(`Opening a poll needs ${s.thresholds.create} staked; this position has ${p.position.stake}`);
+  }
+  const fx = daoEffects(dao.proposal.hash, ctx.scripts.outcome.hash, p.marketId, ctx.scripts.params.networkId);
+  const pollId = nftNameFromRef(p.position.utxo.input);
+  const from = slotStart(ctx.clock, p.now - FROM_SLACK_MS);
+  const until = slotStart(ctx.clock, p.now + (p.startInMs ?? 2 * 60_000));
+  if (until <= p.now) throw new Error("The poll must start after now");
+  const parts = createProposalParts({
+    proposalScript: dao.proposal.script,
+    stakeScript: dao.stake.script,
+    stakeUtxo: p.position.utxo,
+    // The new draft lock goes first (the validator pushes it); its unlock
+    // time is filled in from `validUntil`.
+    stakeDatum: { ...p.position.datum, locks: [{ proposalId: pollId, unlockTime: 0, stake: p.position.stake }, ...p.position.datum.locks] },
+    settingsUtxo: p.settings.utxo,
+    proposalDatum: {
+      thresholds: s.thresholds,
+      timingConfig: s.timings,
+      startTime: until,
+      status: { kind: "Draft", cosigningStake: p.position.stake },
+      results: POLL_OPTIONS.map((o) => fx[o].hash),
+    },
+    validFrom: from,
+    validUntil: until,
+    networkId: dao.params.networkId,
+  });
+  return { pollId, window: { from, until, fixedUntil: true }, parts };
+}
+
+/** Draft -> Voting, once the draft has enough cosigning stake, before `start + draftLength`. */
+export function acceptPollParts(ctx: VerdictContext, dao: DaoScripts, p: { poll: PollUtxo; now: number }): Action {
+  const d = p.poll.datum;
+  if (d.status.kind !== "Draft") throw new Error("Only a draft poll can be accepted");
+  if (d.status.cosigningStake < d.thresholds.accept) {
+    throw new Error(`The draft has ${d.status.cosigningStake} cosigning stake; accepting needs ${d.thresholds.accept}`);
+  }
+  const until = upperBound(ctx, p.now, DEFAULT_TTL_MS, pollTimes(d).draftEnd);
+  return {
+    window: { until },
+    parts: acceptDraftParts({
+      script: dao.proposal.script,
+      proposalUtxo: p.poll.utxo,
+      datum: d,
+      continuationDatum: { ...d, status: { kind: "Voting" } },
+    }),
+  };
+}
+
+const optionIndex = (o: Outcome) => POLL_OPTIONS.indexOf(o);
+
+/**
+ * Vote `option` with the whole of `position` on a poll in its voting
+ * window. Expired locks are pruned at the transaction's (slot-exact) lower
+ * bound, exactly as the stake validator does.
+ */
+export function votePollParts(
+  ctx: VerdictContext,
+  dao: DaoScripts,
+  p: { poll: PollUtxo; position: PositionUtxo; option: Outcome; settings: DaoSettingsUtxo; now: number },
+): Action {
+  const d = p.poll.datum;
+  if (d.status.kind !== "Voting") throw new Error("The poll is not in its voting stage");
+  const { votingEnd } = pollTimes(d);
+  if (p.position.stake < d.thresholds.vote) {
+    throw new Error(`Voting needs ${d.thresholds.vote} staked; this position has ${p.position.stake}`);
+  }
+  if (p.position.datum.locks.some((l) => l.proposalId === p.poll.id)) {
+    throw new Error("This position already voted on (or opened) this poll; it can vote again once that lock is pruned");
+  }
+  const from = slotStart(ctx.clock, p.now - FROM_SLACK_MS);
+  const until = upperBound(ctx, p.now, DEFAULT_TTL_MS, votingEnd);
+  const locks = [
+    ...p.position.datum.locks.filter((l) => l.unlockTime > from),
+    { proposalId: p.poll.id, unlockTime: votingEnd, stake: p.position.stake },
+  ];
+  return {
+    window: { from, until },
+    parts: voteParts({
+      voteScript: dao.vote.script,
+      stakeScript: dao.stake.script,
+      stakeUtxo: p.position.utxo,
+      stakeDatum: { ...p.position.datum, locks },
+      proposalUtxo: p.poll.utxo,
+      proposalDatum: d,
+      settingsUtxo: p.settings.utxo,
+      voteDatum: {
+        stakeOwner: p.position.datum.owner,
+        proposal: p.poll.id,
+        votedOption: optionIndex(p.option),
+        stake: p.position.stake,
+      },
+      validFrom: from,
+      networkId: dao.params.networkId,
+    }),
+  };
+}
+
+/** Voting -> Tally after the voting window (anyone). */
+export function endVotingParts(ctx: VerdictContext, dao: DaoScripts, p: { poll: PollUtxo; now: number }): Action {
+  const d = p.poll.datum;
+  if (d.status.kind !== "Voting") throw new Error("The poll is not in its voting stage");
+  const from = lowerBound(p.now, pollTimes(d).votingEnd);
+  return {
+    window: { from, until: upperBound(ctx, p.now, DEFAULT_TTL_MS, pollTimes(d).tallyEnd) },
+    parts: endVotingStageParts({
+      script: dao.proposal.script,
+      proposalUtxo: p.poll.utxo,
+      datum: d,
+      continuationDatum: { ...d, status: { kind: "Tally", votes: d.results.map(() => 0n) } },
+      validFrom: from,
+    }),
+  };
+}
+
+/**
+ * Count `votes` into the tally and refund each vote's ada to its staker
+ * (anyone, before `tallyEnd`). `addressOf` maps a staker to the address to
+ * refund; the default is the key's enterprise address.
+ */
+export function tallyPollParts(
+  ctx: VerdictContext,
+  dao: DaoScripts,
+  p: {
+    poll: PollUtxo;
+    votes: VoteUtxo[];
+    settings: DaoSettingsUtxo;
+    now: number;
+    addressOf?: (owner: Credential) => string | undefined;
+  },
+): Action {
+  const d = p.poll.datum;
+  if (d.status.kind !== "Tally") throw new Error("The poll is not in its tally stage");
+  if (p.votes.length === 0) throw new Error("There are no votes to tally");
+  const totals = [...d.status.votes];
+  for (const v of p.votes) {
+    if (v.datum.proposal !== p.poll.id) throw new Error("A vote for another poll");
+    totals[v.datum.votedOption] = (totals[v.datum.votedOption] ?? 0n) + v.datum.stake;
+  }
+  const net = dao.params.networkId;
+  const refund = (c: Credential) =>
+    p.addressOf?.(c) ??
+    (c.kind === "key" ? serializeAddressObj(pubKeyAddress(c.hash), net) : undefined);
+  return {
+    window: { until: upperBound(ctx, p.now, DEFAULT_TTL_MS, pollTimes(d).tallyEnd) },
+    parts: tallyParts({
+      script: dao.proposal.script,
+      proposalUtxo: p.poll.utxo,
+      settingsUtxo: p.settings.utxo,
+      datum: d,
+      continuationDatum: { ...d, status: { kind: "Tally", votes: totals } },
+      voteScript: dao.vote.script,
+      votes: p.votes.map((v) => {
+        const ownerAddress = refund(v.datum.stakeOwner);
+        if (!ownerAddress) throw new Error("No refund address for a script-owned vote");
+        return { voteUtxo: v.utxo, ownerAddress };
+      }),
+    }),
+  };
+}
+
+/**
+ * End a tallied poll and, in the same transaction, propose its winning side
+ * on the market (anyone, after `tallyEnd` and inside the market's resolution
+ * window). The winning effect's withdraw-0 is the market's resolver
+ * authorization, so no other signature is needed.
+ */
+export function resolveByPollParts(
+  ctx: VerdictContext,
+  dao: DaoScripts,
+  p: { market: MarketUtxo; poll: PollUtxo; now: number; ttlMs?: number },
+): Action[] & { outcome: Outcome; finalizeAfter: number } {
+  const d = p.poll.datum;
+  const w = pollWinner(d);
+  if (!w) throw new Error("The poll has no winner above its execute threshold; close it with closePollParts");
+  const fx = daoEffects(dao.proposal.hash, ctx.scripts.outcome.hash, p.market.datum.marketId, ctx.scripts.params.networkId);
+  const effect = fx[w.outcome];
+  if (d.results[w.index] !== effect.hash) throw new Error("This poll is not about this market");
+  const { tallyEnd } = pollTimes(d);
+  const from = lowerBound(p.now, tallyEnd);
+  const propose = proposeResolutionParts(ctx, {
+    market: p.market,
+    outcome: w.outcome,
+    // The winner's withdraw-0 below is the resolver authorization.
+    auth: { kind: "parts", parts: [] },
+    now: p.now,
+    ttlMs: p.ttlMs,
+  });
+  const end: Action = {
+    window: { from },
+    parts: endProposalParts({
+      script: dao.proposal.script,
+      proposalUtxo: p.poll.utxo,
+      datum: d,
+      validFrom: from,
+      winnerEffect: { script: effect.script },
+    }),
+  };
+  return Object.assign([propose, end], { outcome: w.outcome, finalizeAfter: propose.finalizeAfter });
+}
+
+/**
+ * End a tallied poll without proposing (anyone, after `tallyEnd`): when it
+ * has no winner, or when its market can no longer take a proposal (RE2b:
+ * the market is read, not spent).
+ */
+export function closePollParts(
+  ctx: VerdictContext,
+  dao: DaoScripts,
+  p: { poll: PollUtxo; market?: MarketUtxo; now: number },
+): Action {
+  const d = p.poll.datum;
+  const w = pollWinner(d);
+  const { tallyEnd } = pollTimes(d);
+  if (!w) {
+    const from = lowerBound(p.now, tallyEnd);
+    return {
+      window: { from },
+      parts: endProposalParts({ script: dao.proposal.script, proposalUtxo: p.poll.utxo, datum: d, validFrom: from }),
+    };
+  }
+  if (!p.market) throw new Error("The poll has a winner: closing it without proposing needs the market (read)");
+  const md = p.market.datum;
+  const timedOut = md.status.kind === "Open";
+  const from = lowerBound(p.now, timedOut ? Math.max(tallyEnd, md.resolutionTimeout + 1) : tallyEnd);
+  const fx = daoEffects(dao.proposal.hash, ctx.scripts.outcome.hash, md.marketId, ctx.scripts.params.networkId);
+  return {
+    window: { from },
+    parts: [
+      endProposalParts({
+        script: dao.proposal.script,
+        proposalUtxo: p.poll.utxo,
+        datum: d,
+        validFrom: from,
+        winnerEffect: { script: fx[w.outcome].script },
+      }),
+      referenceInput({ utxo: p.market.utxo }),
+    ],
+  };
+}
+

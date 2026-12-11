@@ -36,8 +36,9 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | `test_usd` | mint | `max_per_tx` |
 | `reference_vault` | always fails | none |
 | `order` (L1 venue) | spend | `nonce` |
+| `resolve_effect` (L2) | withdraw, publish | DAO proposal policy, outcome policy, market id, side (`Outcome`) |
 
-The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script.
+The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator; nothing depends on it, so adding it changed no other script either.
 
 ## 4. State
 
@@ -185,6 +186,20 @@ A limit order for any two native assets, used to trade YES and NO against the co
 
 No fee is taken. Proceeds accumulate in the continuation until the owner cancels. An order UTxO without a well-formed inline `OrderDatum` can be spent by nobody, so the SDK only places orders it built itself.
 
+### resolve_effect (L2, DAO-resolved markets)
+
+Lets a ContractsLibrary DAO poll resolve one market. A DAO-resolved market's resolver is `PerOutcome { yes, no, void }`, where each credential is `Script(resolve_effect(proposal_policy, outcome_policy, market_id, side))` for its side. A poll lists the three hashes as its `results`, one option per outcome. When the poll ends, the DAO's proposal validator declares the strict winner (above the `execute` threshold) in `EndProposal { winner }` and requires the winner's withdrawal. That withdrawal is also the resolver credential `outcome` checks in PR3, so ending the poll and proposing the market happen in one transaction.
+
+**withdraw** (anyone may submit):
+- **RE1** `am_i_the_winner(proposal_policy, own_hash)`: exactly one input at the proposal validator's address holding a proposal token is spent, with `EndProposal { winner: Some(own_hash) }`. The proposal validator has already checked that declaration against the tally.
+- **RE2a** The market (the input at the outcome address holding the `(outcome_policy, market_id)` beacon) is spent with `ProposeResolution { outcome: side }`. `outcome` checks the status, the window and the continuation.
+- **RE2b** Or the market is a reference input that can no longer take a proposal: its status is not `Open`, or it is `Open` and the transaction's lower bound is after `resolution_timeout`. This only lets the poll close (the DAO requires the winner's withdrawal to end it); it changes no market.
+- The handler accepts RE1 and (RE2a or RE2b).
+
+**publish:** **RE3** registration only.
+
+Each instance is bound to one market and one side by its parameters, so a winning poll can authorize exactly one action: proposing that side on that market. A poll that names the effects of a different market, or a transaction that proposes the other side, fails. Being a resolver changes nothing else: the challenge window, the guardian's veto and the timeout apply as for any resolver.
+
 ## 6. Invariants
 
 - **I1 Solvency.** `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
@@ -210,8 +225,9 @@ No fee is taken. Proceeds accumulate in the continuation until the owner cancels
   - Markets trust their resolver, bounded by the challenge window, the guardian and the timeout.
   - A guardian majority can misdecide a disputed market.
   - A resolver colluding with the guardian can decide a market arbitrarily.
+  - A DAO-resolved market is decided by the stake that wins its poll. Anyone with the DAO's `create` threshold can open a poll on it, and `EndProposal` is permissionless. If no poll ends inside the resolution window, the market times out to Void.
 - **Single operator on preprod.** The preprod guardian, committee and S_C admin keys are held by one operator. The M-of-N structure is real; the independence is not.
-- **Unrecoverable deposits.** Pool and committee stake deposits are never refunded. Reference scripts in `reference_vault` are locked permanently.
+- **Unrecoverable deposits.** Pool, committee and `resolve_effect` stake deposits are never refunded (three registrations per DAO-resolved market). Reference scripts in `reference_vault` are locked permanently.
 - **Transaction scope.**
   - One market per transaction.
   - The accountant cannot share a transaction with a status change of the same market, because the market UTxO must be a reference input.

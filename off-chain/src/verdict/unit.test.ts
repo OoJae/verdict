@@ -47,7 +47,17 @@ import {
   type PoolUtxo,
   sweepSplit,
 } from "./readers.js";
-import { blueprintHash, noName, orderScript, TUSD_NAME, verdictScripts, yesName } from "./scripts.js";
+import {
+  blueprintHash,
+  daoEffects,
+  daoResolver,
+  noName,
+  orderScript,
+  resolveEffectScript,
+  TUSD_NAME,
+  verdictScripts,
+  yesName,
+} from "./scripts.js";
 import type { MarketConfig, MarketDatum, OrderDatum, Status } from "./types.js";
 
 const h28 = (c: string) => c.repeat(56);
@@ -308,6 +318,28 @@ describe("scripts", () => {
       expect(t[k].hash).toBe(s[k].hash);
     }
     expect(() => orderScript("0")).toThrow(/hex bytes/);
+  });
+
+  it("instantiates one resolve_effect per market and side, bound to the DAO and the outcome policy", () => {
+    const s = verdictScripts(params);
+    const proposal = h28("7");
+    const m = h32("a");
+    const fx = daoEffects(proposal, s.outcome.hash, m);
+    const hashes = [fx.Yes.hash, fx.No.hash, fx.Void.hash];
+    expect(new Set(hashes).size).toBe(3);
+    for (const h of hashes) expect(h).toMatch(/^[0-9a-f]{56}$/);
+    expect(fx.Yes.rewardAddress.startsWith("stake_test")).toBe(true);
+    // Deterministic, and every parameter matters.
+    expect(resolveEffectScript(proposal, s.outcome.hash, m, "Yes").hash).toBe(fx.Yes.hash);
+    expect(daoEffects(proposal, s.outcome.hash, h32("b")).Yes.hash).not.toBe(fx.Yes.hash);
+    expect(daoEffects(h28("8"), s.outcome.hash, m).Yes.hash).not.toBe(fx.Yes.hash);
+    expect(daoEffects(proposal, s.pool.hash, m).Yes.hash).not.toBe(fx.Yes.hash);
+    expect(daoResolver(proposal, s.outcome.hash, m)).toEqual({
+      kind: "perOutcome",
+      yes: { kind: "script", hash: fx.Yes.hash },
+      no: { kind: "script", hash: fx.No.hash },
+      void: { kind: "script", hash: fx.Void.hash },
+    });
   });
 
   it("scriptsFromRecord reproduces every hash and address of deployments/preprod.json", () => {

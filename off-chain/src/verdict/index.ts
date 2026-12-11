@@ -8,3 +8,4 @@ export * from "./parts.js";
 export * from "./deploy.js";
 export * from "./question.js";
 export * from "./resolution.js";
+export * from "./dao.js";
