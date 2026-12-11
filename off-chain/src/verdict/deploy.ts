@@ -266,6 +266,20 @@ async function unspent(fetcher: IFetcher, ref: OutRef): Promise<UTxO | undefined
   }
 }
 
+/**
+ * A just-confirmed output, read back. An indexer can confirm a transaction
+ * before it serves the transaction's outputs, so a miss is retried for up to
+ * about a minute.
+ */
+async function readBack(fetcher: IFetcher, ref: OutRef, tries = 20, waitMs = 3_000): Promise<UTxO | undefined> {
+  for (let i = 0; i < tries; i++) {
+    const u = await unspent(fetcher, ref);
+    if (u) return u;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+  return undefined;
+}
+
 const sameRef = (u: { txHash: string; outputIndex: number }, r: OutRef) =>
   u.txHash === r.txHash && u.outputIndex === r.outputIndex;
 
@@ -335,9 +349,10 @@ export async function runDeploy(
     const outputIndex = built.outputs.findIndex((o) => o.label === `ref:${name}`);
     record.refs[name] = { txHash, outputIndex };
     txs[`refs:${name}`] = txHash;
-    const [fresh] = await io.fetcher.fetchUTxOs(txHash, outputIndex);
-    if (fresh) refs[name] = fresh;
+    // Persist first: the transaction is on chain even if reading it back fails.
     await onRecord(record);
+    const fresh = await readBack(io.fetcher, { txHash, outputIndex });
+    if (fresh) refs[name] = fresh;
   }
   ctx.refs = refs;
 

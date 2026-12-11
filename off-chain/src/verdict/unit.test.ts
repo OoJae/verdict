@@ -310,17 +310,16 @@ describe("scripts", () => {
     expect(() => orderScript("0")).toThrow(/hex bytes/);
   });
 
-  it("scriptsFromRecord reproduces every hash of deployments/preprod.json (a record without order fields)", () => {
+  it("scriptsFromRecord reproduces every hash and address of deployments/preprod.json", () => {
     const rec = loadRecord("preprod");
     expect(rec).not.toBeNull();
-    expect(rec!.params.orderNonce).toBeUndefined();
     const s = scriptsFromRecord(rec!) as unknown as Record<string, { hash: string; address?: string }>;
     expect(Object.keys(rec!.hashes).length).toBeGreaterThanOrEqual(9);
     for (const [name, hash] of Object.entries(rec!.hashes)) expect({ name, hash: s[name]?.hash }).toEqual({ name, hash });
     for (const [name, address] of Object.entries(rec!.addresses)) expect({ name, address: s[name]?.address }).toEqual({ name, address });
     expect(rec!.tusdUnit).toBe((s.testUsd as unknown as { unit: string }).unit);
-    // The order script it adds is the default-nonce instance.
-    expect(s.order!.hash).toBe(orderScript("00").hash);
+    // The order script is the record's nonce instance (the default for a record written before the venue).
+    expect(s.order!.hash).toBe(orderScript(rec!.params.orderNonce ?? "00").hash);
   });
 
   it("isCanonicalPool requires the exact address, datum and value shape", () => {
