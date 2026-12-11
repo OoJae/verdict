@@ -32,7 +32,7 @@ import {
   resolveNetwork,
   topupOnDevnet,
 } from "./node.js";
-import { chainTime, waitForTx } from "./chain.js";
+import { chainTime, koiosSubmitUrl, submitCbor, waitForTx } from "./chain.js";
 import {
   type Action,
   compose,
@@ -309,6 +309,8 @@ export type Connection = {
    * signed transaction again while it is not.
    */
   waitFor: (txHash: string, resubmit?: () => Promise<unknown>) => Promise<void>;
+  /** A second submit path (signed CBOR hex), tried alongside the provider's. */
+  alsoSubmit?: (signedCbor: string) => Promise<unknown>;
   log?: (msg: string) => void;
 };
 
@@ -356,6 +358,17 @@ export async function submitExplained(built: BuiltTx): Promise<void> {
   }
 }
 
+/**
+ * Submit through the provider and, when the connection has one, the second
+ * path as well. Only the provider's refusal is reported: the second path
+ * often refuses a transaction the provider has already relayed.
+ */
+async function submitBoth(conn: Connection, built: BuiltTx): Promise<void> {
+  await submitExplained(built);
+  const cbor = built.signedTx;
+  if (conn.alsoSubmit && cbor) await conn.alsoSubmit(cbor).catch(() => undefined);
+}
+
 /** Deploy (or resume) on an open connection, persisting the record after every step. */
 export async function deployOn(
   conn: Connection,
@@ -374,8 +387,8 @@ export async function deployOn(
         await built.sign({ signers: roleSigners });
       },
       submitAndWait: async (built) => {
-        await submitExplained(built);
-        await conn.waitFor(built.txHash, () => submitExplained(built));
+        await submitBoth(conn, built);
+        await conn.waitFor(built.txHash, () => submitBoth(conn, built));
         return built.txHash;
       },
       now: conn.now,
@@ -401,8 +414,8 @@ export async function runtimeOn(conn: Connection, record: DeploymentRecord): Pro
     send: async (payer, actions, signers = []) => {
       const built = await conn.builder.build(partsOf(actions), { payer: conn.wallets[payer].wallet });
       await built.sign({ signers: signersOf(conn.wallets, [payer, ...signers]) });
-      await submitExplained(built);
-      await conn.waitFor(built.txHash, () => submitExplained(built));
+      await submitBoth(conn, built);
+      await conn.waitFor(built.txHash, () => submitBoth(conn, built));
       return built;
     },
   };
@@ -443,6 +456,10 @@ export async function connectFromEnv(
     wallets,
     now: () => chainTime(provider),
     waitFor: (txHash, resubmit) => waitForTx(provider, txHash, undefined, 180_000, resubmit),
+    alsoSubmit: (() => {
+      const url = network === "devnet" ? undefined : koiosSubmitUrl(network);
+      return url ? (cbor: string) => submitCbor(url, cbor) : undefined;
+    })(),
     log,
   };
 }

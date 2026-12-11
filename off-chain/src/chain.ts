@@ -12,13 +12,21 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export async function chainTime(fetcher: IFetcher): Promise<number> {
   // Blockfrost-compatible APIs (Blockfrost, Demeter, Yaci) serve
-  // blocks/latest; Koios serves its tip at /tip instead.
-  try {
-    const block = await fetcher.get("blocks/latest");
-    if (Number.isFinite(Number(block?.time))) return Number(block.time) * 1000;
-  } catch {
-    // not a Blockfrost-compatible API; try the Koios tip below
+  // blocks/latest; Koios serves its tip at /tip instead. A hosted endpoint can
+  // fail one request in passing, so blocks/latest is asked up to 3 times.
+  let blockfrostLike = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await wait(1500 * attempt);
+    try {
+      const block = await fetcher.get("blocks/latest");
+      if (Number.isFinite(Number(block?.time))) return Number(block.time) * 1000;
+      blockfrostLike = true;
+    } catch (err) {
+      // A 404 means "no such path": not a Blockfrost-compatible API.
+      if (/\b404\b/.test(String((err as { status?: unknown })?.status ?? err))) break;
+    }
   }
+  if (blockfrostLike) throw new Error("The provider returned no latest block time");
   const tip = await fetcher.get("tip");
   const time = Number((Array.isArray(tip) ? tip[0] : tip)?.block_time);
   if (!Number.isFinite(time)) throw new Error("The provider returned no chain tip time");
@@ -88,4 +96,18 @@ export async function waitUntil(fetcher: IFetcher, time: number, timeoutMs = 600
     if (Date.now() > deadline) throw new Error("the chain did not advance in time");
     await wait(2000);
   }
+}
+
+/** Koios's keyless submit endpoint for a public network: a second path to the network. */
+export function koiosSubmitUrl(network: string): string | undefined {
+  if (network === "preprod" || network === "preview") return `https://${network}.koios.rest/api/v1/submittx`;
+  return undefined;
+}
+
+/** POST a signed transaction (CBOR hex) to a submit endpoint that takes application/cbor. */
+export async function submitCbor(url: string, signedCborHex: string): Promise<void> {
+  const bytes = new Uint8Array(signedCborHex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(signedCborHex.slice(2 * i, 2 * i + 2), 16);
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/cbor" }, body: bytes });
+  if (!r.ok) throw new Error(`${url}: ${r.status} ${(await r.text()).slice(0, 300)}`);
 }

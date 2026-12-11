@@ -350,9 +350,10 @@ export async function stageDemo(rt: VerdictRuntime, profile: StageProfile, deps:
   const fails = new Map<string, number>();
   const maxRounds = deps.maxRounds ?? Number.POSITIVE_INFINITY;
   for (let round = 0; round < maxRounds; round++) {
-    const now = await rt.now();
+    let now = 0;
     let step: Step | "done" | null;
     try {
+      now = await rt.now();
       step = await nextStep(rt, profile, deps, rec, await readView(rt, rec), now);
     } catch (err) {
       deps.log(`  could not read the chain: ${errText(err)}`);

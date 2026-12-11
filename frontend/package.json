@@ -16,7 +16,8 @@
     "pretypecheck": "node scripts/prepare-sdk.mjs",
     "typecheck": "tsc -b",
     "pretest": "node scripts/prepare-sdk.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "start": "node server.mjs"
   },
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
