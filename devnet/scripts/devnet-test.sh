@@ -108,6 +108,17 @@ trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
+# yaci-devkit SIGKILLs whatever PID its pid file names, without checking that
+# it is still yaci-cli. A stale file (left by a run that was killed, or
+# restored from a CI cache of ~/.yaci-cli) can name an unrelated process,
+# such as this script, so drop it unless it really names yaci-cli.
+if [ -f "$YACI_PIDFILE" ]; then
+  stale_pid="$(cat "$YACI_PIDFILE")"
+  if ! ps -p "$stale_pid" -o comm= 2>/dev/null | grep -q yaci-cli; then
+    rm -f "$YACI_PIDFILE"
+  fi
+fi
+
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet in its own process group (its PGID is its PID), so
 # stop_devnet can stop all of it at once. `setsid` does this on Linux; job
