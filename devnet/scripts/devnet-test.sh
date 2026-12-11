@@ -119,22 +119,26 @@ if [ -f "$YACI_PIDFILE" ]; then
   fi
 fi
 
-echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet in its own process group (its PGID is its PID), so
 # stop_devnet can stop all of it at once. `setsid` does this on Linux; job
 # control does it elsewhere (macOS), but dash turns job control off when
 # there is no terminal, as in CI.
-if command -v setsid >/dev/null 2>&1; then
-  nohup setsid yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
-else
-  set -m 2>/dev/null
-  nohup yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
-  set +m
-fi
-DEVNET_PID=$!
+start_devnet() {
+  echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
+  if command -v setsid >/dev/null 2>&1; then
+    nohup setsid yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+  else
+    set -m 2>/dev/null
+    nohup yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+    set +m
+  fi
+  DEVNET_PID=$!
+}
 
+wait_ready() {
 echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
 node -e "
+const devnetPid = ${DEVNET_PID};
 const url = '${API_URL}blocks/latest';
 const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
 const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
@@ -146,6 +150,13 @@ let firstHeight;
 let chainReady = false;
 let lastFaucet = 'no response';
 const probe = async () => {
+  // The devnet's process exited (yaci-cli can die while it starts): waiting
+  // longer cannot help.
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  if (!alive(devnetPid) && !alive(-devnetPid)) {
+    console.error('the devnet process exited before the devnet was ready');
+    process.exit(1);
+  }
   try {
     if (!chainReady) {
       const [res, admin] = await Promise.all([
@@ -190,7 +201,19 @@ const probe = async () => {
   setTimeout(probe, 3000);
 };
 probe();
-" || { echo "✗ Devnet did not become ready."; exit 1; }
+"
+}
+
+start_devnet
+# A devnet that does not come up (on CI, yaci-cli has died while starting)
+# gets one fresh start before the test fails.
+if ! wait_ready; then
+  echo "• The devnet did not become ready; restarting it once. Its log so far:"
+  tail -n 40 "$LOG" 2>/dev/null || true
+  stop_devnet
+  start_devnet
+  wait_ready || { echo "✗ Devnet did not become ready."; exit 1; }
+fi
 
 # Devnet is up. Point the test at it explicitly (overrides ../.env) and run the
 # standalone smoke test.

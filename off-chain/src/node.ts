@@ -128,8 +128,32 @@ export function loadEnv(
   };
 }
 
+/**
+ * Mesh's providers set no HTTP timeout, so a request on a dead connection can
+ * wait for minutes. On a devnet run one did: by the time it returned, the
+ * window the next transaction needed had closed. A failed request is better,
+ * because the callers that poll (`waitForTx`, `waitUntil`, `chainTime`) retry.
+ * The admin API's faucet answers once its transaction is in a block, so it
+ * gets longer.
+ */
+const REQUEST_TIMEOUT_MS = 30_000;
+const ADMIN_TIMEOUT_MS = 60_000;
+
+type AxiosHolder = Partial<Record<"_axiosInstance" | "_adminAxiosInstance", { defaults: { timeout?: number } }>>;
+
+function withRequestTimeouts<P extends ChainProvider>(provider: P): P {
+  const holder = provider as unknown as AxiosHolder;
+  if (holder._axiosInstance) holder._axiosInstance.defaults.timeout = REQUEST_TIMEOUT_MS;
+  if (holder._adminAxiosInstance) holder._adminAxiosInstance.defaults.timeout = ADMIN_TIMEOUT_MS;
+  return provider;
+}
+
 /** Construct the chain provider described by the resolved environment. */
 export function createProvider(config: ProviderConfig): ChainProvider {
+  return withRequestTimeouts(providerOf(config));
+}
+
+function providerOf(config: ProviderConfig): ChainProvider {
   switch (config.kind) {
     case "yaci":
       // Two-arg form wires up the faucet/topup admin API when available.
