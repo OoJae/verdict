@@ -21,6 +21,7 @@ import {
 } from "verdict-off-chain";
 import { totalsOf } from "../dao";
 import type {
+  AttestorInfo,
   Credential,
   Market,
   MarketConfig,
@@ -154,6 +155,8 @@ export interface MarketExtras {
   labels: RoleLabels;
   /** Set for a DAO-resolved market (see ./dao.ts). */
   dao?: MarketDao | null;
+  /** Set for an attestor-resolved market (see ./attestor.ts). */
+  attestor?: AttestorInfo | null;
 }
 
 export function marketOf(m: MarketUtxo, extras: MarketExtras, networkId: number): Market {
@@ -169,6 +172,7 @@ export function marketOf(m: MarketUtxo, extras: MarketExtras, networkId: number)
     impliedYes: null,
     createdAt: null,
     dao: extras.dao ?? null,
+    attestor: extras.attestor ?? null,
   };
 }
 

@@ -22,6 +22,7 @@ import { VerdictError } from "../client";
 import { pollPhaseAt } from "../dao";
 import { evidenceFromLines, krakenCovers } from "../resolution";
 import type {
+  AttestationEvidence,
   Balances,
   DaoInfo,
   Evidence,
@@ -526,6 +527,22 @@ export class MockClient implements VerdictClient {
     const resolved = market.datum.status.type !== "Open";
     const notes = resolved && onChain.length === 0 ? ["The resolution transactions carry no Verdict evidence in a CIP-20 message."] : [];
     return { onChain, stage: null, checkedTxs: r.evidence.map((e) => e.txHash), notes };
+  }
+
+  /** The demo group's signature, as the proposing transaction's withdrawal redeemer would carry it. */
+  async attestationOf(market: Market): Promise<AttestationEvidence> {
+    await this.delay();
+    const none = (reason: string): AttestationEvidence => ({ txHash: null, signature: null, outcome: null, reason });
+    if (!market.attestor) return none("this market is not attestor-resolved");
+    if (market.datum.status.type === "Open") return none("nothing has been proposed");
+    const a = this.resolutions.find((x) => x.marketId === market.datum.marketId)?.attestation;
+    if (!a) return none("the proposing transaction was not found");
+    return {
+      txHash: a.txHash,
+      signature: a.signature,
+      outcome: a.outcome,
+      reason: a.signature ? null : "the proposing transaction has no withdrawal redeemer at the group's reward address",
+    };
   }
 
   /** Simulated sources: the fixture's closes, with Kraken's 12-hour history limit applied. */

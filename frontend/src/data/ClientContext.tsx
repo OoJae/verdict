@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { DATA_MODE, NETWORK } from "../env";
 import { deployment } from "../deployments";
 import { useProvider } from "../provider/ProviderContext";
+import { type LoadedAttestor, loadAttestor } from "./chain/attestor";
 import { ChainClient } from "./chain/ChainClient";
 import { type LoadedDao, loadDao } from "./chain/dao";
 import { questionIndex } from "./chain/questions";
@@ -43,6 +44,19 @@ const loadDaoRecord = (): LoadedDao | null => {
   return daoChecked.dao;
 };
 
+// Optional attestor record: deployments/<network>.attestor.json (see
+// ./chain/attestor.ts). It is ignored unless the group's credential, rebuilt
+// from its key, network tag and this deployment's outcome policy, is the one
+// it names; checked once per page load.
+const attestorFiles = import.meta.glob<unknown>("../../../deployments/*.attestor.json", { eager: true, import: "default" });
+let attestorChecked: { attestor: LoadedAttestor | null } | null = null;
+const loadAttestorRecord = (): LoadedAttestor | null => {
+  attestorChecked ??= {
+    attestor: loadAttestor(attestorFiles[`../../../deployments/${NETWORK}.attestor.json`], NETWORK, deployment?.hashes.outcome),
+  };
+  return attestorChecked.attestor;
+};
+
 export function ClientProvider({ children }: { children: ReactNode }) {
   const { provider } = useProvider();
   const [version, setVersion] = useState(0);
@@ -59,6 +73,7 @@ export function ClientProvider({ children }: { children: ReactNode }) {
         questions: loadQuestions,
         stage: loadStage,
         dao: loadDaoRecord,
+        attestor: loadAttestorRecord,
         // Refetch once a submitted transaction is in a block.
         onSettled: () => invalidateRef.current(),
       });

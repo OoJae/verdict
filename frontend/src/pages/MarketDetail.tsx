@@ -1,4 +1,5 @@
 import { ActionPanel } from "../components/ActionPanel";
+import { AttestorPanel } from "../components/AttestorPanel";
 import { DaoPollPanel } from "../components/DaoPollPanel";
 import { OrderBookCard } from "../components/OrderBook";
 import { QuestionPanel } from "../components/QuestionPanel";
@@ -7,6 +8,7 @@ import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
 import { PhaseBadge } from "../components/PhaseBadge";
 import { Timeline } from "../components/Timeline";
+import { groupLabel } from "../data/attestor";
 import { useClient } from "../data/ClientContext";
 import { nextDeadline, phaseOf } from "../data/phase";
 import type { Credential, DaoInfo, Market, Resolver } from "../data/types";
@@ -44,6 +46,17 @@ function PerOutcome({ r, tight }: { r: Extract<Resolver, { type: "PerOutcome" }>
 
 function ResolverView({ m, dao }: { m: Market; dao: DaoInfo | null }) {
   const r = m.datum.resolver;
+  if (m.attestor) {
+    return (
+      <div className="stack tight">
+        <div>Attestor group: any {groupLabel(m.attestor)} attestors sign</div>
+        <details className="hashes">
+          <summary className="muted small">Group credential</summary>
+          <Cred c={r.type === "Single" ? r.credential : { type: "Script", hash: m.attestor.hash }} />
+        </details>
+      </div>
+    );
+  }
   if (r.type === "Single") return <Cred c={r.credential} />;
   if (!m.dao) return <PerOutcome r={r} />;
   return (
@@ -123,7 +136,11 @@ export function MarketDetailPage({ id }: { id: string }) {
   // Keyed by market: a check run on one market must not show on the next.
   const question = <QuestionPanel key={`question:${d.marketId}`} m={m} now={now} />;
   const dao = daoQ.data ?? null;
-  const poll = m.dao ? <DaoPollPanel m={m} dao={dao} now={now} /> : null;
+  const poll = m.dao ? (
+    <DaoPollPanel m={m} dao={dao} now={now} />
+  ) : m.attestor ? (
+    <AttestorPanel key={`attestor:${d.marketId}`} m={m} now={now} />
+  ) : null;
   const book = (
     <OrderBookCard
       venue={venue}
@@ -170,7 +187,7 @@ export function MarketDetailPage({ id }: { id: string }) {
             <h2>Resolver, guardian and timeline</h2>
             <dl className="kv">
               <div>
-                <dt>Resolver{m.labels.resolver && !m.dao ? ` · ${m.labels.resolver}` : ""}</dt>
+                <dt>Resolver{m.labels.resolver && !m.dao && !m.attestor ? ` · ${m.labels.resolver}` : ""}</dt>
                 <dd><ResolverView m={m} dao={dao} /></dd>
               </div>
               <div>
@@ -181,7 +198,9 @@ export function MarketDetailPage({ id }: { id: string }) {
             <p className="muted small">
               {m.dao
                 ? "Ending a DAO poll proposes its winner inside [resolve after, resolution timeout]."
-                : "The resolver proposes inside [resolve after, resolution timeout]."}{" "}
+                : m.attestor
+                  ? "A proposal carrying the attestor group's signature can be submitted by anyone inside [resolve after, resolution timeout]."
+                  : "The resolver proposes inside [resolve after, resolution timeout]."}{" "}
               The proposal becomes final after the challenge window unless the guardian vetoes; a vetoed market is
               Disputed until the guardian arbitrates, or Void if it does not decide in time. With no proposal by the
               timeout, every token pays half a unit.

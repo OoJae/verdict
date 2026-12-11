@@ -75,6 +75,11 @@ export function MarketsPage() {
                       DAO
                     </span>
                   )}
+                  {m.attestor && (
+                    <span className="tag" title={`Resolved by an attestor group: ${m.attestor.threshold} of ${m.attestor.size}`}>
+                      Attestors
+                    </span>
+                  )}
                   {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted small">Closed for claims</span>}
                 </div>
                 <h3>{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h3>

@@ -7,6 +7,7 @@
 
 import type { BrowserWallet } from "@meshsdk/core";
 import type {
+  AttestationEvidence,
   Balances,
   DaoInfo,
   EvidenceSet,
@@ -142,6 +143,14 @@ export interface VerdictClient {
   // DAO-resolved markets (L2). Each market's polls come with the market (`Market.dao`).
   /** The DAO that resolves DAO markets, or null when this build has none. */
   daoInfo(): Promise<DaoInfo | null>;
+
+  // Attestor-resolved markets (L3). The group comes with the market (`Market.attestor`).
+  /**
+   * What the proposing transaction of an attestor-resolved market carries:
+   * the group's signature and the outcome it proposed. `checkAttestation`
+   * (../attestor.ts) verifies it.
+   */
+  attestationOf(market: Market): Promise<AttestationEvidence>;
 }
 
 /** An error whose message is safe and useful to show to a user. */

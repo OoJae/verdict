@@ -1,5 +1,6 @@
 import { adaUsdTerms, questionText } from "verdict-off-chain";
 import { describe, expect, it } from "vitest";
+import { checkAttestation } from "../attestor";
 import { sha256Hex } from "../chain/questions";
 import { phaseOf } from "../phase";
 import { checkResolution, pickEvidence } from "../resolution";
@@ -252,5 +253,35 @@ describe("MockClient DAO markets (L2)", () => {
     expect(d.thresholds.execute).toBe(150n);
     expect(d.validators.map((v) => v.key)).toEqual(["settings", "stake", "proposal", "vote"]);
     expect(d.staked).toEqual({ positions: 3, total: 300n });
+  });
+});
+
+describe("MockClient attestor market (L3)", () => {
+  it("marks exactly the attested fixture as attestor-resolved, its resolver naming the group's credential", async () => {
+    const ms = await client().listMarkets();
+    const attested = ms.filter((m) => m.attestor);
+    expect(attested.map((m) => m.datum.marketId)).toEqual([demoMarketId("attested")]);
+    const m = attested[0]!;
+    expect(m.datum.resolver).toEqual({ type: "Single", credential: { type: "Script", hash: m.attestor!.hash } });
+    expect(m.attestor).toMatchObject({ threshold: 3, size: 5, networkTag: "verdict-demo" });
+    expect(m.labels.resolver).toBe("attestor group, 3 of 5");
+    expect(m.dao).toBeNull();
+    expect(phaseOf(m.datum, NOW).phase).toBe("Challenge");
+  });
+
+  it("serves the proposal's signature, which checks against the group key", async () => {
+    const c = client();
+    const m = (await c.getMarket(demoMarketId("attested")))!;
+    const ev = await c.attestationOf(m);
+    expect(ev).toMatchObject({ outcome: "Yes", reason: null });
+    expect(ev.txHash).toBe((await c.evidenceOf(m)).onChain.find((e) => e.action === "propose")!.txHash);
+    expect(checkAttestation(m.attestor!, m.datum.marketId, m.datum.status, ev).status).toBe("valid");
+  });
+
+  it("has no attestation for other markets", async () => {
+    const c = client();
+    const m = (await c.getMarket(demoMarketId("final")))!;
+    expect(m.attestor).toBeNull();
+    expect((await c.attestationOf(m)).signature).toBeNull();
   });
 });

@@ -4,7 +4,8 @@
 // (the SDK's `adaUsdQuestion`), with simulated source closes and the evidence
 // each resolution step stated. Three more markets are DAO-resolved (L2): one
 // whose poll is voting, one whose poll is being counted, and one the poll
-// already proposed. Nothing here is real chain or market data.
+// already proposed. One is attestor-resolved (L3), with a proposal signed by
+// a demo group. Nothing here is real chain or market data.
 
 import type { UTxO } from "@meshsdk/core";
 import { adaUsdQuestion, type PollUtxo } from "verdict-off-chain";
@@ -15,6 +16,7 @@ import { assetLabel, totalsOf } from "../dao";
 import { feeOf } from "../phase";
 import type {
   AssetClass,
+  AttestorInfo,
   Credential,
   DaoInfo,
   DaoThresholds,
@@ -100,6 +102,38 @@ export function demoDaoInfo(): DaoInfo {
   };
 }
 
+// ------------------------------------------------------------------ the demo attestor group
+//
+// A 3-of-5 group dealt by the SDK's `dealSharing` from DEMO_ATTESTOR_SEED, a
+// public test seed (anyone can rebuild its shares: it is a test vector, not a
+// group). Attestors 1, 3 and 5 signed Yes on the "attested" market
+// (`partialSign`, `combinePartials`) over `attestationMessage("verdict-demo",
+// DEMO_OUTCOME_POLICY, its market id, "Yes")`. ../attestor.test.ts deals the
+// group again and checks the key and the signature.
+
+export const DEMO_ATTESTOR_SEED = "verdict demo attestor group (public test seed)";
+/** The outcome policy the demo group's messages name. */
+export const DEMO_OUTCOME_POLICY = demoHex("outcome-policy", 28);
+const DEMO_GROUP_KEY =
+  "842fe88c3703996763ad053defb8d4f720dda1f4b4b19b0c776cb0c45a9f1e1de9661cdbd0ada6c2869e491729c83b3c03bc4612a17ba088182488a5c9a54ee94dd58f1d260d8f80d6cb1936370b82a783edbc84857c353d6eb5605e9adec0d2";
+/** The group's signature of Yes on the "attested" market. */
+export const DEMO_ATTESTATION_YES =
+  "91a57aca17a69e6013414eb72a58809be89348619a3f7fd6c19e36ed19897e84c1b51c8abfdc8b1ea6d7a7c887ea6d3c";
+
+export function demoAttestorInfo(): AttestorInfo {
+  return {
+    threshold: 3,
+    size: 5,
+    networkTag: "verdict-demo",
+    groupKey: DEMO_GROUP_KEY,
+    outcomePolicy: DEMO_OUTCOME_POLICY,
+    hash: demoHex("attestor", 28),
+    rewardAddress: "stake_test17" + demoHex("attestor-reward", 26).slice(0, 50),
+    registerTx: DEMO_TX("attestor-register"),
+    source: "demo fixtures",
+  };
+}
+
 /** A poll of a demo DAO market, as its datum would hold it. */
 interface DemoPoll {
   start: number;
@@ -173,6 +207,8 @@ interface Spec {
   createdAt: number;
   /** DAO-resolved: the market's polls. Its resolver is then its three demo effects. */
   dao?: { polls: DemoPoll[] };
+  /** Attestor-resolved: its resolver is the demo group's credential; `signature` is the group's on its proposal. */
+  attestor?: { signature: Hex | null };
 }
 
 /** An ADA/USD question observed at `observeAt`, exactly as the keeper writes it. */
@@ -213,9 +249,12 @@ function buildPools(spec: Spec, datum: MarketDatum): Pool[] {
 function toMarket(spec: Spec, now: number): Market {
   const dao = spec.dao ? demoDaoOf(spec.key, spec.dao.polls, now) : null;
   const script = (hash: Hex): Credential => ({ type: "Script", hash });
+  const attestor = spec.attestor ? demoAttestorInfo() : null;
   const resolver: Resolver = dao
     ? { type: "PerOutcome", yes: script(dao.effects.yes), no: script(dao.effects.no), void: script(dao.effects.void) }
-    : (spec.resolver ?? { type: "Single", credential: RESOLVER_KEY });
+    : attestor
+      ? { type: "Single", credential: script(attestor.hash) }
+      : (spec.resolver ?? { type: "Single", credential: RESOLVER_KEY });
   const datum: MarketDatum = {
     marketId: demoHex("market:" + spec.key, 32),
     questionHash: demoHex("question:" + spec.key, 32),
@@ -241,7 +280,11 @@ function toMarket(spec: Spec, now: number): Market {
     question: spec.question,
     questionVerified: true,
     labels: {
-      resolver: dao ? "DAO poll" : (spec.resolverLabel ?? "Price resolver key"),
+      resolver: dao
+        ? "DAO poll"
+        : attestor
+          ? `attestor group, ${attestor.threshold} of ${attestor.size}`
+          : (spec.resolverLabel ?? "Price resolver key"),
       guardian: "Guardian, 2-of-3 native multisig",
     },
     pools: spec.claimDeadline < now ? [] : buildPools(spec, datum),
@@ -249,6 +292,7 @@ function toMarket(spec: Spec, now: number): Market {
     impliedYes: spec.impliedYes,
     createdAt: spec.createdAt,
     dao,
+    attestor,
   };
 }
 
@@ -538,6 +582,30 @@ function demoSpecs(now: number): Spec[] {
       dao: { polls: [] },
     });
   }
+  // Attestor-resolved: the demo group proposed Yes with its signature; the
+  // challenge window is open.
+  {
+    const cutoff = atMinute(now - 8 * HOUR);
+    const q = ada("0.5700", cutoff);
+    const closes = C(0.6031, 0.6027);
+    specs.push({
+      key: "attested",
+      ...q,
+      closes,
+      evidence: [{ action: "propose", outcome: "Yes", observation: closes }],
+      cutoff,
+      resolveAfter: cutoff + 5 * MIN,
+      resolutionTimeout: cutoff + 2 * DAY,
+      claimDeadline: cutoff + 60 * DAY,
+      challengeWindow: 24 * HOUR,
+      status: { type: "Proposed", outcome: "Yes", finalizeAfter: now + 16 * HOUR + 10 * MIN },
+      supply: 330n,
+      pools: 2,
+      impliedYes: null,
+      createdAt: now - 4 * DAY,
+      attestor: { signature: DEMO_ATTESTATION_YES },
+    });
+  }
   return specs;
 }
 
@@ -556,6 +624,8 @@ export interface DemoResolution {
   observeAt: number;
   closes: Observation | null;
   evidence: (DemoEvidence & { txHash: Hex })[];
+  /** The attestor group's signature on the proposal, in the proposing transaction, for an attestor-resolved market. */
+  attestation: { txHash: Hex; signature: Hex | null; outcome: Outcome } | null;
 }
 
 /** Each demo market's observation, true closes and stated evidence. */
@@ -566,7 +636,15 @@ export function demoResolutions(now: number): DemoResolution[] {
     observeAt: s.observeAt,
     closes: s.closes ?? null,
     evidence: (s.evidence ?? []).map((e) => ({ ...e, txHash: DEMO_TX(`${s.key}:${e.action}`) })),
+    attestation: attestationOf(s),
   }));
+}
+
+/** The proposal an attestor-resolved spec's group signed, in the same transaction as its CIP-20 evidence. */
+function attestationOf(s: Spec): DemoResolution["attestation"] {
+  const proposed = s.evidence?.find((e) => e.action === "propose");
+  if (!s.attestor || !proposed) return null;
+  return { txHash: DEMO_TX(`${s.key}:propose`), signature: s.attestor.signature, outcome: proposed.outcome };
 }
 
 /** Starter positions for a demo account: something in every phase. */
@@ -584,6 +662,7 @@ export function demoPositions(markets: Market[]): Map<Hex, { yes: bigint; no: bi
     "dao-voting": [6n, 2n],
     "dao-tally": [0n, 5n],
     "dao-proposed": [3n, 0n],
+    attested: [5n, 1n],
   };
   const live = new Set(markets.map((m) => m.datum.marketId));
   const out = new Map<Hex, { yes: bigint; no: bigint }>();

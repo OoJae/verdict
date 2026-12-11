@@ -10,6 +10,9 @@
 //                   has a DAO record, ./dao.ts); getMarket also reads the
 //                   uncounted ballots (listVotes) of that market's open polls
 //   daoInfo      -> readDaoSettings + listPositions (the DAO's rules and stake)
+//   attestor markets -> the resolver against the build's attestor record
+//                   (./attestor.ts); attestationOf reads the proposing
+//                   transaction's CBOR (fetchTxCbor) for the group's signature
 // Actions (Mesh TxBuilder on the same provider; payer and signer = the CIP-30 wallet):
 //   mint   -> mintSetParts     (S_M and the market as reference inputs; tops up the first canonical pool)
 //   burn   -> burnSetParts     (pays k * unit out of the largest canonical pools)
@@ -41,6 +44,7 @@ import {
   type DeploymentRecord,
   faucetParts,
   getMarket as sdkGetMarket,
+  isAttestedMarket,
   isCanonicalPool,
   listMarkets as sdkListMarkets,
   listOrders,
@@ -92,6 +96,8 @@ import { VerdictError } from "../client";
 import { cip20Lines, evidenceFromLines } from "../resolution";
 import { resolutionTxs, stageEvidence, type StageMarket } from "../stage";
 import type {
+  AttestationEvidence,
+  AttestorInfo,
   Balances,
   DaoInfo,
   Evidence,
@@ -111,6 +117,7 @@ import type {
   VenueStatus,
 } from "../types";
 import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
+import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
 import { DaoResolvers, daoInfoOf, effectsIfDao, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
 import { friendlyChainError } from "./errors";
 import { castVotesOf, marketOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
@@ -134,6 +141,8 @@ export interface ChainClientOptions {
   stage?: () => StageMarket[];
   /** The DAO that resolves DAO markets (deployments/<network>.dao.json, checked), when there is one. */
   dao?: () => LoadedDao | null;
+  /** The attestor group that resolves attestor markets (deployments/<network>.attestor.json, checked), when there is one. */
+  attestor?: () => LoadedAttestor | null;
   /** Fetches both sources' closes (default: the SDK's `observe`, from the browser). */
   observe?: (observeAt: number) => Promise<Observation>;
   /** Called once a submitted transaction is seen in a block. */
@@ -218,6 +227,26 @@ export async function policySupply(provider: ChainProvider, policy: string): Pro
   return out;
 }
 
+/**
+ * A transaction's CBOR (hex), or null when the provider does not know it.
+ * Koios serves tx_cbor by POST; Blockfrost-style providers (Blockfrost,
+ * Demeter) per transaction at txs/{hash}/cbor.
+ */
+export async function fetchTxCbor(provider: ChainProvider, txHash: string): Promise<string | null> {
+  if (provider instanceof KoiosProvider && provider.post) {
+    const rows = (await provider.post("tx_cbor", { _tx_hashes: [txHash] })) as Array<{ tx_hash?: string; cbor?: unknown }>;
+    const row = (Array.isArray(rows) ? rows : []).find((r) => r.tx_hash === txHash);
+    return typeof row?.cbor === "string" && row.cbor.length > 0 ? row.cbor : null;
+  }
+  try {
+    const r = (await provider.get(`txs/${txHash}/cbor`)) as { cbor?: unknown };
+    return typeof r?.cbor === "string" && r.cbor.length > 0 ? r.cbor : null;
+  } catch (e) {
+    if (isNotFound(e)) return null;
+    throw e;
+  }
+}
+
 function supplyOf(supply: PositionSupply, marketId: string): { yes: bigint; no: bigint } {
   return { yes: supply.get(yesName(marketId)) ?? 0n, no: supply.get(noName(marketId)) ?? 0n };
 }
@@ -251,6 +280,9 @@ export class ChainClient implements VerdictClient {
   private questionsP: Promise<Map<string, QuestionDoc>> | null = null;
   private daoLoaded: LoadedDao | null | undefined = undefined;
   private daoBase: DaoBase | null = null;
+  private attestorLoaded: { attestor: LoadedAttestor; info: AttestorInfo } | null | undefined = undefined;
+  /** Resolution transactions read for attestations, by hash (a transaction never changes). */
+  private readonly resolutionTxs = new Map<string, ResolutionTx>();
 
   constructor(readonly options: ChainClientOptions) {}
 
@@ -286,6 +318,29 @@ export class ChainClient implements VerdictClient {
       }
     }
     return this.daoLoaded;
+  }
+
+  /** The build's attestor group, loaded once; null without one, or when it names another outcome policy than the deployment's. */
+  private attestorFor(b: Base): { attestor: LoadedAttestor; info: AttestorInfo } | null {
+    if (this.attestorLoaded === undefined) {
+      let a: LoadedAttestor | null = null;
+      try {
+        a = this.options.attestor?.() ?? null;
+      } catch {
+        a = null;
+      }
+      this.attestorLoaded =
+        a && a.outcomePolicy === b.scripts.outcome.hash
+          ? { attestor: a, info: attestorInfoOf(a, `deployments/${this.options.network}.attestor.json`) }
+          : null;
+    }
+    return this.attestorLoaded;
+  }
+
+  /** The group, when the market's resolver is its credential. */
+  private attestorOf(b: Base, m: MarketUtxo): AttestorInfo | null {
+    const a = this.attestorFor(b);
+    return a && isAttestedMarket(m.datum, a.info) ? { ...a.info } : null;
   }
 
   private daoFor(b: Base): DaoBase | null {
@@ -345,6 +400,8 @@ export class ChainClient implements VerdictClient {
     const q = await this.questions();
     const labels = this.labelsFor(b, m);
     if (dao) labels.resolver = "DAO poll";
+    const attestor = this.attestorOf(b, m);
+    if (attestor) labels.resolver = `attestor group, ${attestor.threshold} of ${attestor.size}`;
     const market = marketOf(
       m,
       {
@@ -353,6 +410,7 @@ export class ChainClient implements VerdictClient {
         question: q.get(m.datum.questionHash) ?? null,
         labels,
         dao,
+        attestor,
       },
       b.networkId,
     );
@@ -921,6 +979,78 @@ export class ChainClient implements VerdictClient {
       notes.push(`The resolution transactions' messages could not be read: ${describeProviderError(e)}`);
     }
     return { onChain, stage: staged ? stageEvidence(staged) : null, checkedTxs, notes };
+  }
+
+  // ------------------------------------------------------------- attestations (L3)
+
+  private async resolutionTx(txHash: string, rewardAddress: string): Promise<ResolutionTx | null> {
+    const known = this.resolutionTxs.get(txHash);
+    if (known) return known;
+    const cbor = await fetchTxCbor(this.provider, txHash);
+    if (cbor === null) return null;
+    const r = readResolutionTx(cbor, rewardAddress);
+    this.resolutionTxs.set(txHash, r);
+    return r;
+  }
+
+  /**
+   * The proposing transaction of an attestor-resolved market, found where
+   * `evidenceOf` looks (the stage record's proposal, else the transaction
+   * that last wrote the market UTxO) and, after a veto or a decision, by
+   * following the market input those steps spent back to the proposal. Its
+   * withdrawal at the group's reward address carries the signature.
+   */
+  async attestationOf(market: Market): Promise<AttestationEvidence> {
+    const none = (reason: string, txHash: string | null = null): AttestationEvidence => ({
+      txHash,
+      signature: null,
+      outcome: null,
+      reason,
+    });
+    const d = market.datum;
+    const a = this.attestorFor(this.resolve());
+    if (!a || !market.attestor || market.attestor.hash !== a.info.hash) return none("this build has no attestor group for this market");
+    if (d.status.type === "Open") return none("nothing has been proposed");
+    const staged = this.options.stage?.().find((s) => s.marketId === d.marketId)?.txs.propose;
+    const starts = [...new Set([staged, market.beaconRef?.txHash].filter(isTxHash))];
+    if (starts.length === 0) return none("the market's transactions are not known");
+    const reward = a.info.rewardAddress;
+    let reason = "the proposing transaction was not found";
+    for (const start of starts) {
+      let h: string | null = start;
+      // Propose, veto, arbitrate: the proposal is at most two steps back.
+      for (let hop = 0; hop < 3 && h; hop++) {
+        let r: ResolutionTx | null;
+        try {
+          r = await this.resolutionTx(h, reward);
+        } catch (e) {
+          reason = `transaction ${h.slice(0, 8)}… could not be read: ${describeProviderError(e)}`;
+          break;
+        }
+        if (!r) {
+          reason = `the provider does not serve transaction ${h.slice(0, 8)}…`;
+          break;
+        }
+        if (r.step?.kind === "ProposeResolution") {
+          if (r.attestation.kind === "bytes") return { txHash: h, signature: r.attestation.hex, outcome: r.step.outcome, reason: null };
+          return {
+            ...none(
+              r.attestation.kind === "none"
+                ? "the proposing transaction has no withdrawal redeemer at the group's reward address"
+                : "the withdrawal redeemer at the group's reward address is not a byte string",
+              h,
+            ),
+            outcome: r.step.outcome,
+          };
+        }
+        if (!r.step || !r.spent) {
+          reason = `transaction ${h.slice(0, 8)}… is not a resolution step of this market`;
+          break;
+        }
+        h = r.spent.txHash;
+      }
+    }
+    return none(reason);
   }
 
   observe(observeAt: number): Promise<Observation> {

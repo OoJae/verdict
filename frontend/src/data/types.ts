@@ -144,6 +144,8 @@ export interface Market {
   createdAt: PosixMs | null;
   /** DAO resolution (L2): set when the resolver is this build's DAO's effects for the market, else null. */
   dao: MarketDao | null;
+  /** Attestor resolution (L3): the group, when the resolver is this build's attestor group's credential, else null. */
+  attestor: AttestorInfo | null;
 }
 
 /** A holder's YES / NO balance in one market. */
@@ -406,6 +408,57 @@ export interface DaoInfo {
   staked: { positions: number; total: bigint } | null;
   /** Where the record came from, for display. */
   source: string;
+}
+
+// ------------------------------------------------------------------ attestor resolution (L3)
+//
+// An attestor-resolved market names `Single(Script(h))` as its resolver, h
+// being a t-of-n BLS attestor group's bls_attestor instance. Proposing its
+// outcome runs that script as a withdraw-0 whose redeemer is the group's
+// 48-byte signature over the network tag, outcome policy, market and outcome.
+
+/** The attestor group of this build (deployments/<network>.attestor.json, checked). */
+export interface AttestorInfo {
+  threshold: number;
+  size: number;
+  /** Text every message of the group starts with, binding it to one network ("verdict-preprod"). */
+  networkTag: string;
+  /** The group's 96-byte compressed G2 public key. */
+  groupKey: Hex;
+  /** The outcome policy the group's messages name: this deployment's. */
+  outcomePolicy: Hex;
+  /** The group's bls_attestor credential hash, which an attestor-resolved market names as its resolver. */
+  hash: Hex;
+  /** The credential's reward address; a proposal withdraws 0 from it. */
+  rewardAddress: string;
+  registerTx: TxHash | null;
+  /** Where the record came from, for display. */
+  source: string;
+}
+
+/** What the proposing transaction of an attestor-resolved market carries (see `VerdictClient.attestationOf`). */
+export interface AttestationEvidence {
+  /** The proposing transaction, when found. */
+  txHash: TxHash | null;
+  /** The redeemer of its withdrawal at the group's reward address, as hex bytes; null when not read. */
+  signature: Hex | null;
+  /** The outcome that transaction proposed (its market spend redeemer), when read. */
+  outcome: Outcome | null;
+  /** Why the signature could not be read. */
+  reason: string | null;
+}
+
+/** The group's signature on a market's proposal, checked in the browser (`checkAttestation`). */
+export interface AttestationCheck {
+  /** `valid` or `invalid` against the group key; `unchecked` (see `reason`); `unproposed` before any proposal. */
+  status: "valid" | "invalid" | "unchecked" | "unproposed";
+  /** The outcome the signature was checked for. */
+  outcome: Outcome | null;
+  txHash: TxHash | null;
+  signature: Hex | null;
+  /** The message checked: blake2b-256 of network tag, outcome policy, market id and outcome tag. */
+  message: Hex | null;
+  reason: string | null;
 }
 
 /** Lifecycle phases (spec C.1). */

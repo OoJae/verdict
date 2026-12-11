@@ -8,19 +8,26 @@ import {
   stakePositionDatumToData,
   voteDatumToData,
 } from "@contracts-library/meshjs";
-import { serializeData, type UTxO } from "@meshsdk/core";
+import { KoiosProvider, serializeData, type UTxO } from "@meshsdk/core";
 import {
   type AssetClass,
+  attestationMessage,
+  attestorResolver,
   blueprintCode,
   canonical,
+  combinePartials,
   daoResolver,
   type DaoParams,
   daoScripts,
+  dealSharing,
   type DeploymentRecord,
   marketDatumToData,
   marketSettingsDatumToData,
   noName,
   orderDatumToData,
+  type Outcome,
+  type OutcomeSpend,
+  partialSign,
   plutusAddressToBech32,
   poolDatumToData,
   type MarketConfig,
@@ -29,8 +36,11 @@ import {
   yesName,
 } from "verdict-off-chain";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { checkAttestation } from "../attestor";
 import { VerdictError } from "../client";
-import { ChainClient, type ChainProvider } from "./ChainClient";
+import type { LoadedAttestor } from "./attestor";
+import { hexBytes, scriptRewardAddress, testTxCbor } from "./attestor.testkit";
+import { ChainClient, type ChainProvider, fetchTxCbor } from "./ChainClient";
 import { checkDaoRecord, type LoadedDao } from "./dao";
 import { questionIndex, sha256Hex } from "./questions";
 import { hasVenue, recordScripts, scriptsFor } from "./scripts";
@@ -609,5 +619,206 @@ describe("DAO markets", () => {
     expect((await client.listMarkets()).find((m) => m.datum.marketId === idA)!.dao).toBeNull();
     expect(await client.daoInfo()).toBeNull();
     expect(reads.get(dao.proposal.address)).toBeUndefined();
+  });
+});
+
+// ------------------------------------------------------------------ attestor markets (L3)
+
+const GROUP = dealSharing(new TextEncoder().encode("frontend ChainClient attestor test"), 3, 5);
+const ATTESTOR = h28("9");
+const REWARD = scriptRewardAddress(ATTESTOR);
+
+function loadedAttestor(outcomePolicy = OUTCOME): LoadedAttestor {
+  return {
+    record: {
+      network: "preprod",
+      networkTag: "verdict-test",
+      threshold: 3,
+      size: 5,
+      groupKey: GROUP.groupKey,
+      hash: ATTESTOR,
+      rewardAddress: REWARD,
+      registerTx: null,
+    },
+    outcomePolicy,
+  };
+}
+
+function groupSign(marketId: string, outcome: Outcome): string {
+  const msg = attestationMessage("verdict-test", OUTCOME, marketId, outcome);
+  return combinePartials([1, 2, 3].map((i) => ({ index: i, signature: partialSign(GROUP.shares[i - 1]!, msg) })));
+}
+
+/** A transaction that spends `from` (the market UTxO) with `step`, and withdraws from the group when it is a proposal. */
+function stepTx(from: { txHash: string; outputIndex: number }, step: OutcomeSpend, signature?: string) {
+  const wallet = { txHash: h32("0"), outputIndex: 5 }; // sorts before every `from` below
+  return testTxCbor({
+    inputs: [from, wallet],
+    spends: [{ index: 1, redeemer: step }],
+    withdrawals: signature ? [{ account: REWARD, index: 0, redeemer: hexBytes(signature) }] : [],
+  });
+}
+
+/**
+ * Markets, each written by the transaction its UTxO names: A proposed Yes by
+ * the group; B has a key resolver; C proposed No and was vetoed; D was
+ * proposed No, vetoed and decided Yes; E proposed Yes with the signature for
+ * A; F is still open.
+ */
+async function attestorWorld(opts: { attestor?: LoadedAttestor | null; missing?: string[]; failing?: string[] } = {}) {
+  const [idA, idB, idC, idD, idE, idF] = ["a", "b", "c", "d", "e", "f"].map(h32);
+  const resolver = attestorResolver(ATTESTOR);
+  const tx = (name: string) => h32(name).slice(0, 62) + "11";
+  const md = async (id: string, status: MarketDatum["status"], r: MarketDatum["resolver"] = resolver) => ({
+    ...(await marketDatum(id)),
+    resolver: r,
+    status,
+  });
+  const at = (txHash: string, id: string, datum: MarketDatum): UTxO => ({
+    input: { txHash, outputIndex: 0 },
+    output: { address: ADDR.outcome, amount: [{ unit: "lovelace", quantity: "4000000" }, { unit: OUTCOME + id, quantity: "1" }], plutusData: cbor(marketDatumToData(datum)) },
+  });
+  const proposed = (outcome: Outcome) => ({ kind: "Proposed" as const, outcome, finalizeAfter: 1_800_000_900_000 });
+  const utxos: UTxO[] = [
+    at(tx("1"), idA, await md(idA, proposed("Yes"))),
+    at(tx("2"), idB, await md(idB, proposed("Yes"), { kind: "single", credential: { kind: "key", hash: ATTESTOR } })),
+    at(tx("4"), idC, await md(idC, { kind: "Disputed", proposed: "No", decideBy: 1_800_001_000_000 })),
+    at(tx("7"), idD, await md(idD, { kind: "Decided", outcome: "Yes" })),
+    at(tx("8"), idE, await md(idE, proposed("Yes"))),
+    at(tx("9"), idF, await md(idF, { kind: "Open" })),
+  ];
+  const ref = (name: string) => ({ txHash: tx(name), outputIndex: 0 });
+  const created = { txHash: h32("c"), outputIndex: 0 };
+  const txs = new Map<string, string>([
+    [tx("1"), stepTx(created, { kind: "ProposeResolution", outcome: "Yes", outIx: 0 }, groupSign(idA, "Yes"))],
+    [tx("3"), stepTx(created, { kind: "ProposeResolution", outcome: "No", outIx: 0 }, groupSign(idC, "No"))],
+    [tx("4"), stepTx(ref("3"), { kind: "Veto", outIx: 0 })],
+    [tx("5"), stepTx(created, { kind: "ProposeResolution", outcome: "No", outIx: 0 }, groupSign(idD, "No"))],
+    [tx("6"), stepTx(ref("5"), { kind: "Veto", outIx: 0 })],
+    [tx("7"), stepTx(ref("6"), { kind: "Arbitrate", outcome: "Yes", outIx: 0 })],
+    [tx("8"), stepTx(created, { kind: "ProposeResolution", outcome: "Yes", outIx: 0 }, groupSign(idA, "Yes"))],
+  ]);
+  const reads = new Map<string, number>();
+  const provider = {
+    async fetchAddressUTxOs(address: string, asset?: string) {
+      return utxos.filter(
+        (u) => u.output.address === address && (asset === undefined || u.output.amount.some((a) => a.unit === asset)),
+      );
+    },
+    async get(url: string) {
+      if (url === "blocks/latest") return { time: NOW / 1000 };
+      if (url.startsWith("assets/policy/")) return [];
+      const m = /^txs\/([0-9a-f]{64})\/cbor$/.exec(url);
+      if (m) {
+        const h = m[1]!;
+        reads.set(h, (reads.get(h) ?? 0) + 1);
+        if (opts.failing?.includes(h)) throw new Error("503 Service Unavailable");
+        if (opts.missing?.includes(h) || !txs.has(h)) throw new Error("404 Not Found");
+        return { cbor: txs.get(h) };
+      }
+      throw new Error(`unexpected GET ${url}`);
+    },
+    async submitTx(): Promise<string> {
+      throw new Error("not in this test");
+    },
+  } as unknown as ChainProvider;
+  const attestor = opts.attestor === undefined ? loadedAttestor() : opts.attestor;
+  const client = new ChainClient({ provider, network: "preprod", deployment: RECORD, attestor: () => attestor });
+  return { client, ids: { idA, idB, idC, idD, idE, idF }, tx, reads };
+}
+
+describe("attestor markets", () => {
+  it("recognises the markets whose resolver is the group's credential", async () => {
+    const { client, ids } = await attestorWorld();
+    const ms = await client.listMarkets();
+    const of = (id: string) => ms.find((m) => m.datum.marketId === id)!;
+    for (const id of [ids.idA, ids.idC, ids.idD, ids.idE, ids.idF]) {
+      expect(of(id).attestor).toMatchObject({ hash: ATTESTOR, threshold: 3, size: 5, rewardAddress: REWARD, outcomePolicy: OUTCOME });
+      expect(of(id).labels.resolver).toBe("attestor group, 3 of 5");
+      expect(of(id).dao).toBeNull();
+    }
+    expect(of(ids.idB).attestor).toBeNull(); // the same hash as a key credential
+    expect(of(ids.idB).labels.resolver).toBe("single key");
+    expect((await client.getMarket(ids.idA))!.attestor?.source).toBe("deployments/preprod.attestor.json");
+  });
+
+  it("without an attestor record, or one for another outcome policy, recognises none", async () => {
+    for (const attestor of [null, loadedAttestor(h28("2"))]) {
+      const { client, ids } = await attestorWorld({ attestor });
+      const a = (await client.getMarket(ids.idA))!;
+      expect(a.attestor).toBeNull();
+      expect((await client.attestationOf(a)).reason).toMatch(/no attestor group/);
+    }
+  });
+
+  it("reads the group's signature from the proposing transaction, and it checks", async () => {
+    const { client, ids, tx, reads } = await attestorWorld();
+    const a = (await client.getMarket(ids.idA))!;
+    const ev = await client.attestationOf(a);
+    expect(ev).toEqual({ txHash: tx("1"), signature: groupSign(ids.idA, "Yes"), outcome: "Yes", reason: null });
+    expect(checkAttestation(a.attestor!, a.datum.marketId, a.datum.status, ev).status).toBe("valid");
+    await client.attestationOf(a);
+    expect(reads.get(tx("1"))).toBe(1); // read once
+  });
+
+  it("follows a veto, and a veto then a decision, back to the proposal", async () => {
+    const { client, ids, tx } = await attestorWorld();
+    const c = (await client.getMarket(ids.idC))!;
+    const evC = await client.attestationOf(c);
+    expect(evC).toMatchObject({ txHash: tx("3"), outcome: "No", reason: null });
+    expect(checkAttestation(c.attestor!, c.datum.marketId, c.datum.status, evC).status).toBe("valid");
+    const d = (await client.getMarket(ids.idD))!;
+    const evD = await client.attestationOf(d);
+    expect(evD).toMatchObject({ txHash: tx("5"), outcome: "No", reason: null });
+    expect(checkAttestation(d.attestor!, d.datum.marketId, d.datum.status, evD)).toMatchObject({ status: "valid", outcome: "No" });
+  });
+
+  it("finds a signature made for another market, which does not check", async () => {
+    const { client, ids } = await attestorWorld();
+    const e = (await client.getMarket(ids.idE))!;
+    const ev = await client.attestationOf(e);
+    expect(ev.signature).toBe(groupSign(ids.idA, "Yes"));
+    expect(checkAttestation(e.attestor!, e.datum.marketId, e.datum.status, ev).status).toBe("invalid");
+  });
+
+  it("says why when nothing was proposed or a transaction cannot be read", async () => {
+    const { client, ids } = await attestorWorld();
+    expect((await client.attestationOf((await client.getMarket(ids.idF))!)).reason).toBe("nothing has been proposed");
+
+    const missing = await attestorWorld({ missing: [h32("1").slice(0, 62) + "11"] });
+    const a = (await missing.client.getMarket(ids.idA))!;
+    expect(await missing.client.attestationOf(a)).toMatchObject({ signature: null, reason: /does not serve transaction/ });
+
+    const failing = await attestorWorld({ failing: [h32("6").slice(0, 62) + "11"] });
+    const d = (await failing.client.getMarket(ids.idD))!;
+    const ev = await failing.client.attestationOf(d);
+    expect(ev).toMatchObject({ signature: null, reason: /could not be read/ });
+    expect(checkAttestation(d.attestor!, d.datum.marketId, d.datum.status, ev).status).toBe("unchecked");
+  });
+});
+
+describe("transaction CBOR", () => {
+  it("is read from Koios by POST tx_cbor and from Blockfrost-style providers at txs/{hash}/cbor", async () => {
+    const posts: unknown[] = [];
+    const koios = Object.assign(Object.create(KoiosProvider.prototype) as KoiosProvider, {
+      async post(url: string, body: unknown) {
+        posts.push([url, body]);
+        return [{ tx_hash: h32("1"), cbor: "84a0" }];
+      },
+    }) as unknown as ChainProvider;
+    expect(await fetchTxCbor(koios, h32("1"))).toBe("84a0");
+    expect(await fetchTxCbor(koios, h32("2"))).toBeNull();
+    expect(posts[0]).toEqual(["tx_cbor", { _tx_hashes: [h32("1")] }]);
+
+    const blockfrost = {
+      async get(url: string) {
+        if (url === `txs/${h32("1")}/cbor`) return { cbor: "84a1" };
+        if (url === `txs/${h32("3")}/cbor`) throw new Error("Request failed with status code 500");
+        throw new Error("Request failed with status code 404");
+      },
+    } as unknown as ChainProvider;
+    expect(await fetchTxCbor(blockfrost, h32("1"))).toBe("84a1");
+    expect(await fetchTxCbor(blockfrost, h32("2"))).toBeNull();
+    await expect(fetchTxCbor(blockfrost, h32("3"))).rejects.toThrow(/500/);
   });
 });
