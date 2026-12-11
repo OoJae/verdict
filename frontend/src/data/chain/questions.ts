@@ -1,8 +1,12 @@
 // Market questions. A market datum stores only `question_hash`, the SHA-256
-// of the question text (what `just market-create "<question>"` hashes). The
-// text itself is listed, optionally, in deployments/<network>.questions.json
-// as an array of strings or of { title, description, sources, voidRule }.
-// A listed question is shown only for the market whose hash it reproduces.
+// of the question text: a plain question (`just market-create "<question>"`)
+// or a document's canonical JSON (`questionText` in the SDK), so a document's
+// sources and void rule are committed on chain with its title. The texts are
+// listed in deployments/<network>.questions.json (written by market-create and
+// stage-demo) as strings or { title, description, sources, voidRule }. A listed
+// question is shown only for the market whose hash it reproduces.
+
+import { questionText } from "verdict-off-chain";
 
 import type { QuestionDoc } from "../types";
 
@@ -23,7 +27,11 @@ export async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Question documents by the SHA-256 (hex) of their title. Malformed entries are skipped. */
+/**
+ * Question documents by the SHA-256 (hex) of the text a market hashes: a
+ * string entry as is, a document entry as its canonical JSON. Malformed
+ * entries are skipped.
+ */
 export async function questionIndex(entries: unknown): Promise<Map<string, QuestionDoc>> {
   const out = new Map<string, QuestionDoc>();
   if (!Array.isArray(entries)) return out;
@@ -31,7 +39,7 @@ export async function questionIndex(entries: unknown): Promise<Map<string, Quest
     const ok = typeof e === "string" || (typeof e === "object" && e !== null && typeof (e as { title?: unknown }).title === "string");
     if (!ok) continue;
     const doc = questionDocOf(e as QuestionEntry);
-    out.set(await sha256Hex(doc.title), doc);
+    out.set(await sha256Hex(typeof e === "string" ? e : questionText(doc)), doc);
   }
   return out;
 }

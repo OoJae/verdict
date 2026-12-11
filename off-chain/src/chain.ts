@@ -31,14 +31,25 @@ export async function chainTime(fetcher: IFetcher): Promise<number> {
  * also wait until that address lists the tx's outputs: a public indexer can
  * serve a tx before its address index catches up, and the next command would
  * see a stale wallet.
+ *
+ * With `resubmit`, the same signed transaction is sent again every
+ * `resubmitEveryMs` while it is not yet visible: a relay can accept a
+ * submission and still drop it before it reaches a block producer. Sending
+ * the same bytes again cannot double-spend. Resubmit errors are expected (the
+ * transaction may already be in the mempool or on chain) and only the last
+ * one is reported if the wait times out.
  */
 export async function waitForTx(
   fetcher: IFetcher,
   txHash: string,
   address?: string,
   timeoutMs = 180_000,
+  resubmit?: () => Promise<unknown>,
+  resubmitEveryMs = 30_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
+  let nextResubmit = Date.now() + resubmitEveryMs;
+  let lastResubmitError = "";
   while (Date.now() < deadline) {
     try {
       if (
@@ -50,9 +61,19 @@ export async function waitForTx(
     } catch {
       // not indexed yet
     }
+    if (resubmit !== undefined && Date.now() >= nextResubmit) {
+      nextResubmit = Date.now() + resubmitEveryMs;
+      try {
+        await resubmit();
+        lastResubmitError = "";
+      } catch (err) {
+        lastResubmitError = err instanceof Error ? err.message : String(err);
+      }
+    }
     await wait(2000);
   }
-  throw new Error(`tx ${txHash} was not confirmed in time`);
+  const why = lastResubmitError === "" ? "" : `; the last resubmission was refused: ${lastResubmitError}`;
+  throw new Error(`tx ${txHash} was not confirmed in time${why}`);
 }
 
 /**

@@ -91,5 +91,11 @@ market-sweep id *args: _install
 market-retire id *args: _install
     npx tsx src/cli.ts market-retire {{id}} {{args}}
 
+# Stage the demo markets (one per lifecycle phase, plus a pause episode) and
+# record them in ../deployments/<network>.stage.json. A keeper: it waits for
+# each deadline, takes about two hours on preprod, and resumes when rerun.
+stage-demo *args: _install
+    npx tsx src/cli.ts stage-demo {{args}}
+
 clean:
     @rm -rf node_modules dist

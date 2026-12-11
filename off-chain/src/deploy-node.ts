@@ -38,6 +38,8 @@ import {
   compose,
   type DeployConfig,
   type DeploymentRecord,
+  type QuestionDoc,
+  questionText,
   refsFromRecord,
   runDeploy,
   type ScriptRefs,
@@ -173,6 +175,35 @@ export function deploymentPath(network: string, dir = DEPLOYMENTS_DIR): string {
   return join(dir, `${network}.json`);
 }
 
+/** deployments/<network>.questions.json: the question documents the frontend shows. */
+export function questionsPath(network: string, dir = DEPLOYMENTS_DIR): string {
+  return join(dir, `${network}.questions.json`);
+}
+
+/**
+ * Add a market's question to deployments/<network>.questions.json (once), so
+ * the frontend can show the text whose hash the market datum holds.
+ */
+export function recordQuestion(network: string, q: string | QuestionDoc, dir = DEPLOYMENTS_DIR): void {
+  const path = questionsPath(network, dir);
+  const list: unknown[] = existsSync(path) ? (JSON.parse(readFileSync(path, "utf-8")) as unknown[]) : [];
+  const text = questionText(q);
+  const known = list.some((e) => {
+    if (typeof e === "string") return e === text;
+    if (e === null || typeof e !== "object") return false;
+    const d = e as Partial<QuestionDoc>;
+    return questionText({
+      title: String(d.title ?? ""),
+      description: String(d.description ?? ""),
+      sources: Array.isArray(d.sources) ? d.sources.map(String) : [],
+      voidRule: String(d.voidRule ?? ""),
+    }) === text;
+  });
+  if (known) return;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify([...list, q], null, 2)}\n`);
+}
+
 export function loadRecord(network: string, dir = DEPLOYMENTS_DIR): DeploymentRecord | null {
   const path = deploymentPath(network, dir);
   return existsSync(path) ? (JSON.parse(readFileSync(path, "utf-8")) as DeploymentRecord) : null;
@@ -229,13 +260,17 @@ export async function checkNetworkMagic(provider: ChainProvider, network: Verdic
   if (network === "devnet") return;
   const expected = network === "preprod" ? 1 : 2;
   let magic: number | undefined;
-  try {
-    // Blockfrost-compatible: { network_magic }; Koios: [{ networkmagic }].
-    const g = await provider.get("genesis");
-    const v = Array.isArray(g) ? (g[0]?.networkmagic ?? g[0]?.network_magic) : g?.network_magic;
-    if (v !== undefined) magic = Number(v);
-  } catch {
-    // reported below
+  // A public endpoint can fail one request in passing, so ask up to 3 times.
+  for (let attempt = 0; attempt < 3 && magic === undefined; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 2000 * attempt));
+    try {
+      // Blockfrost-compatible: { network_magic }; Koios: [{ networkmagic }].
+      const g = await provider.get("genesis");
+      const v = Array.isArray(g) ? (g[0]?.networkmagic ?? g[0]?.network_magic) : g?.network_magic;
+      if (v !== undefined) magic = Number(v);
+    } catch {
+      // retried, then reported below
+    }
   }
   if (magic === undefined) throw new Error("Could not read the network magic from the provider");
   if (magic !== expected) throw new Error(`The provider serves network magic ${magic}, not ${network} (${expected})`);
@@ -269,8 +304,11 @@ export type Connection = {
   builder: TxBuilder;
   wallets: RoleWallets;
   now: () => Promise<number>;
-  /** Wait until `txHash` is visible to the provider. */
-  waitFor: (txHash: string) => Promise<void>;
+  /**
+   * Wait until `txHash` is visible to the provider; `resubmit` sends the same
+   * signed transaction again while it is not.
+   */
+  waitFor: (txHash: string, resubmit?: () => Promise<unknown>) => Promise<void>;
   log?: (msg: string) => void;
 };
 
@@ -337,7 +375,7 @@ export async function deployOn(
       },
       submitAndWait: async (built) => {
         await submitExplained(built);
-        await conn.waitFor(built.txHash);
+        await conn.waitFor(built.txHash, () => submitExplained(built));
         return built.txHash;
       },
       now: conn.now,
@@ -364,7 +402,7 @@ export async function runtimeOn(conn: Connection, record: DeploymentRecord): Pro
       const built = await conn.builder.build(partsOf(actions), { payer: conn.wallets[payer].wallet });
       await built.sign({ signers: signersOf(conn.wallets, [payer, ...signers]) });
       await submitExplained(built);
-      await conn.waitFor(built.txHash);
+      await conn.waitFor(built.txHash, () => submitExplained(built));
       return built;
     },
   };
@@ -404,7 +442,7 @@ export async function connectFromEnv(
     builder,
     wallets,
     now: () => chainTime(provider),
-    waitFor: (txHash) => waitForTx(provider, txHash),
+    waitFor: (txHash, resubmit) => waitForTx(provider, txHash, undefined, 180_000, resubmit),
     log,
   };
 }

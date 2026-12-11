@@ -7,6 +7,7 @@
 //   faucet [amount] [--to role|addr]       mint tUSD (base units, 6 decimals)
 //   markets                                list markets with their phase
 //   market-create <question> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit 2000000] [--resolver role]
+//   market-create --doc question.json …    the same, for a question document (title, description, sources, voidRule)
 //   market-mint <id> <k>                   mint k complete sets
 //   market-burn <id> <k>                   burn k complete sets
 //   market-propose <id> yes|no|void        the resolver proposes
@@ -16,10 +17,21 @@
 //   market-merge <id>                      merge the market's pools into one
 //   market-sweep <id>                      split the residual after the claim deadline
 //   market-retire <id>                     the creator burns the beacon after the claim deadline
+//   stage-demo                             stage the demo markets (see src/stage-demo.ts); rerun to resume
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
-import { type Role, ROLES, deployFromEnv, deploymentPath, runtimeFromEnv, type VerdictRuntime } from "./deploy-node.js";
+import {
+  type Role,
+  ROLES,
+  deployFromEnv,
+  deploymentPath,
+  questionsPath,
+  recordQuestion,
+  runtimeFromEnv,
+  type VerdictRuntime,
+} from "./deploy-node.js";
 import {
   arbitrateParts,
   burnSetParts,
@@ -40,12 +52,15 @@ import {
   type PoolUtxo,
   positionsOf,
   proposeResolutionParts,
+  type QuestionDoc,
+  questionText,
   readConfig,
   redeemParts,
   retireParts,
   sweepParts,
   vetoParts,
 } from "./verdict/index.js";
+import { nodeStageDeps, stageDemo, stagePath, stageProfileFor } from "./stage-demo.js";
 
 export const VERDICT_COMMANDS = [
   "deploy",
@@ -61,6 +76,7 @@ export const VERDICT_COMMANDS = [
   "market-merge",
   "market-sweep",
   "market-retire",
+  "stage-demo",
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -184,7 +200,21 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
     }
 
     case "market-create": {
-      need(args, 1, "market-create <question> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]");
+      const usage = "market-create <question> | --doc <file.json> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]";
+      let question: string | QuestionDoc;
+      if (typeof flags.doc === "string") {
+        const d = JSON.parse(readFileSync(flags.doc, "utf-8")) as Partial<QuestionDoc>;
+        if (typeof d.title !== "string" || d.title === "") throw new Error(`${flags.doc}: a question document needs a title`);
+        question = {
+          title: d.title,
+          description: String(d.description ?? ""),
+          sources: Array.isArray(d.sources) ? d.sources.map(String) : [],
+          voidRule: String(d.voidRule ?? ""),
+        };
+      } else {
+        need(args, 1, usage);
+        question = args[0]!;
+      }
       const creator = as("creator");
       const resolver = roleOf(flags.resolver, "resolver");
       const settings = await readConfig(rt.provider, rt.scripts);
@@ -199,8 +229,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const utxos = await rt.wallets[creator].wallet.getUtxos();
       const seed = utxos.find((u) => u.output.amount.length === 1 && !u.output.scriptRef);
       if (!seed) throw new Error(`${creator} has no ADA-only UTxO to use as the market seed`);
-      // The question hash is SHA-256 of the question text (32 bytes, C4).
-      const questionHash = createHash("sha256").update(args[0]!).digest("hex");
+      // The question hash is SHA-256 of the question text (32 bytes, C4); a
+      // document is hashed as its canonical JSON (see questionText).
+      const questionHash = createHash("sha256").update(questionText(question)).digest("hex");
       const action = createMarketParts(rt.ctx, {
         seed,
         settings,
@@ -216,8 +247,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         ttlMs,
       });
       const built = await rt.send(creator, action, [resolver]);
+      recordQuestion(rt.network, question);
       printTx(`Created market ${action.marketId}.`, built.txHash);
-      console.log(`  question hash ${questionHash}`);
+      console.log(`  question hash ${questionHash} (text in ${questionsPath(rt.network)})`);
       console.log(`  trading until ${fmtTime(timeline.cutoff)}; claim by ${fmtTime(timeline.claimDeadline)}`);
       return;
     }
@@ -332,6 +364,18 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const m = await marketOf(rt, args[0]!);
       const built = await rt.send(who, retireParts(rt.ctx, { market: m, auth: creatorAuth(m.datum), now: await rt.now() }));
       printTx(`Retired ${m.datum.marketId}.`, built.txHash);
+      return;
+    }
+
+    case "stage-demo": {
+      const rec = await stageDemo(rt, stageProfileFor(rt.network), nodeStageDeps(rt.network, log));
+      console.log(`Stage record: ${stagePath(rt.network)}`);
+      for (const m of rec.markets) console.log(`  ${m.label.padEnd(10)} ${m.marketId ?? "(not created)"}`);
+      const failed = Object.entries(rec.failed);
+      if (failed.length > 0) {
+        console.log("Steps given up on:");
+        for (const [k, v] of failed) console.log(`  ${k}: ${v}`);
+      }
       return;
     }
 
