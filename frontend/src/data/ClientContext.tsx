@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { DATA_MODE, NETWORK } from "../env";
 import { deployment } from "../deployments";
 import { useProvider } from "../provider/ProviderContext";
+import { forgetReads } from "../provider/reads";
 import { type LoadedAttestor, loadAttestor } from "./chain/attestor";
 import { ChainClient } from "./chain/ChainClient";
 import { type LoadedDao, loadDao } from "./chain/dao";
@@ -60,7 +61,11 @@ const loadAttestorRecord = (): LoadedAttestor | null => {
 export function ClientProvider({ children }: { children: ReactNode }) {
   const { provider } = useProvider();
   const [version, setVersion] = useState(0);
-  const invalidate = useCallback(() => setVersion((v) => v + 1), []);
+  // Drop the reads the provider kept (./provider/reads.ts) so the refetch reads the chain.
+  const invalidate = useCallback(() => {
+    forgetReads(provider);
+    setVersion((v) => v + 1);
+  }, [provider]);
   const invalidateRef = useRef(invalidate);
   invalidateRef.current = invalidate;
 

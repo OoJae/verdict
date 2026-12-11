@@ -3,6 +3,7 @@
 
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
 import { strictAddressUtxos } from "verdict-off-chain";
+import { shareReads } from "./reads";
 import type { ProviderChoice } from "./resolve";
 
 export type MeshProvider = BlockfrostProvider | KoiosProvider;
@@ -26,9 +27,14 @@ export function koiosNetwork(c: ProviderChoice): KoiosNetwork {
 /**
  * The provider for a choice. Its address reads throw when the provider fails
  * (Mesh answers them with an empty list on any error, so a rate limit would
- * read as "market not found"); see `strictAddressUtxos`.
+ * read as "market not found"); see `strictAddressUtxos`. Identical reads made
+ * together share one request; see `shareReads`.
  */
 export function createMeshProvider(c: ProviderChoice, opts: ProviderOptions = {}): MeshProvider {
+  return shareReads(baseProvider(c, opts));
+}
+
+function baseProvider(c: ProviderChoice, opts: ProviderOptions): MeshProvider {
   switch (c.kind) {
     case "blockfrost-url":
       // Blockfrost-compatible endpoint with any key embedded in the URL

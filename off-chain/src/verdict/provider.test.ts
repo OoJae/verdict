@@ -1,13 +1,15 @@
 // Address reads that fail loudly: Mesh answers fetchAddressUTxOs with [] on
 // any provider error, so a rate limit reads as an empty address; the strict
 // read throws instead, and still treats an address Blockfrost never saw as empty.
+// On Koios, reads made together share one address_info call.
 
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { strictAddressUtxos } from "./provider.js";
+import { KOIOS_BATCH_MAX, strictAddressUtxos } from "./provider.js";
 
 const ADDR = "addr_test1wz0000000000000000000000000000000000000000000000000000";
+const ADDR2 = "addr_test1wz1111111111111111111111111111111111111111111111111111";
 const POLICY = "ab".repeat(28);
 const TX = "cd".repeat(32);
 
@@ -15,17 +17,19 @@ type Reply = { data: unknown; status: number } | { error: number };
 const httpError = (status: number) => Object.assign(new Error(`Request failed with status code ${status}`), { response: { status } });
 
 /** Point a provider at a scripted HTTP client: `replies` answer the calls in order. */
-function scripted<P extends object>(p: P, replies: Reply[]): { p: P; urls: string[] } {
+function scripted<P extends object>(p: P, replies: Reply[]): { p: P; urls: string[]; bodies: unknown[] } {
   const urls: string[] = [];
-  const next = async (url: string) => {
+  const bodies: unknown[] = [];
+  const next = async (url: string, body?: unknown) => {
     urls.push(url);
+    bodies.push(body);
     const r = replies.shift();
     if (!r) throw new Error(`unexpected request ${url}`);
     if ("error" in r) throw httpError(r.error);
     return r;
   };
   (p as unknown as { _axiosInstance: unknown })._axiosInstance = { get: next, post: next };
-  return { p, urls };
+  return { p, urls, bodies };
 }
 
 const koios = () => new (KoiosProvider as unknown as new (n: string) => KoiosProvider)("preprod");
@@ -71,6 +75,56 @@ describe("strict address reads", () => {
       { unit: `${POLICY}01`, quantity: "1" },
     ]);
     expect(await p.fetchAddressUTxOs(ADDR)).toEqual([]); // an unused address
+  });
+
+  it("Koios: reads made together share one call; each caller gets its own UTxOs", async () => {
+    const answer = {
+      data: [
+        { address: ADDR, utxo_set: [koiosRow(0, true), koiosRow(1, false)] },
+        { address: ADDR2, utxo_set: [koiosRow(2, false)] },
+      ],
+      status: 200,
+    };
+    const s = scripted(koios(), [answer]);
+    const p = strictAddressUtxos(s.p, "koios");
+    const unseen = "addr_test1wz2222222222222222222222222222222222222222222222222222";
+    const [a, b, held, again, none] = await Promise.all([
+      p.fetchAddressUTxOs(ADDR),
+      p.fetchAddressUTxOs(ADDR2),
+      p.fetchAddressUTxOs(ADDR, `${POLICY}01`),
+      p.fetchAddressUTxOs(ADDR),
+      p.fetchAddressUTxOs(unseen),
+    ]);
+    expect(s.urls).toEqual(["address_info"]);
+    expect(s.bodies).toEqual([{ _addresses: [ADDR, ADDR2, unseen] }]); // ADDR asked for once
+    expect(a.map((u) => u.input.outputIndex)).toEqual([0, 1]);
+    expect(b.map((u) => [u.input.outputIndex, u.output.address])).toEqual([[2, ADDR2]]);
+    expect(held.map((u) => u.input.outputIndex)).toEqual([0]);
+    expect(again).toEqual(a);
+    expect(again[0]).not.toBe(a[0]);
+    expect(none).toEqual([]);
+  });
+
+  it("Koios: a failed shared call fails every read in it; large batches split", async () => {
+    const p = strictAddressUtxos(scripted(koios(), [{ error: 429 }]).p, "koios");
+    const both = [p.fetchAddressUTxOs(ADDR), p.fetchAddressUTxOs(ADDR2)];
+    await expect(both[0]).rejects.toThrow(/429/);
+    await expect(both[1]).rejects.toThrow(/429/);
+
+    // Several addresses and a row that does not say which one it is: refuse.
+    const vague = strictAddressUtxos(scripted(koios(), [{ data: [{ utxo_set: [koiosRow(0, false)] }], status: 200 }]).p, "koios");
+    const two = [vague.fetchAddressUTxOs(ADDR), vague.fetchAddressUTxOs(ADDR2)];
+    await expect(two[0]).rejects.toThrow(/unexpected answer/);
+    await expect(two[1]).rejects.toThrow(/unexpected answer/);
+
+    const many = Array.from({ length: KOIOS_BATCH_MAX + 1 }, (_, k) => `addr_test1wz${String(k).padStart(54, "0")}`);
+    const s = scripted(koios(), [
+      { data: [], status: 200 },
+      { data: [], status: 200 },
+    ]);
+    const big = strictAddressUtxos(s.p, "koios");
+    expect(await Promise.all(many.map((a) => big.fetchAddressUTxOs(a)))).toEqual(many.map(() => []));
+    expect(s.bodies.map((b) => (b as { _addresses: string[] })._addresses.length)).toEqual([KOIOS_BATCH_MAX, 1]);
   });
 
   it("Blockfrost: pages until empty; 404 is an empty address; any other failure throws", async () => {

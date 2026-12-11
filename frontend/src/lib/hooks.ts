@@ -16,9 +16,22 @@ export interface QueryState<T> {
   loading: boolean;
 }
 
+/** Longest wait between refreshes after repeated failures. */
+export const MAX_BACKOFF_MS = 5 * 60_000;
+
+/** Wait before the next refresh: `intervalMs`, doubled for each failure in a row, at most MAX_BACKOFF_MS. */
+export function nextDelay(intervalMs: number, failures: number): number {
+  return Math.min(intervalMs * 2 ** Math.min(failures, 16), Math.max(intervalMs, MAX_BACKOFF_MS));
+}
+
+const hidden = () => typeof document !== "undefined" && document.hidden;
+
 /**
- * Runs `fn` when `deps` change and then every `intervalMs` (reads are polled
- * no more often than every 20 s). Keeps the last data while refetching.
+ * Runs `fn` when `deps` change and then `intervalMs` after each run ends
+ * (reads are refreshed no more often than every 20 s). Keeps the last data
+ * while refetching. While the tab is hidden nothing is read; a refresh that
+ * fell due meanwhile runs when it is shown again. After a failure (a rate
+ * limit, say) the wait doubles, up to MAX_BACKOFF_MS, until a read succeeds.
  */
 export function useQuery<T>(fn: () => Promise<T>, deps: unknown[], intervalMs = 20_000): QueryState<T> {
   const [state, setState] = useState<QueryState<T>>({ data: undefined, error: null, loading: true });
@@ -27,20 +40,35 @@ export function useQuery<T>(fn: () => Promise<T>, deps: unknown[], intervalMs = 
 
   useEffect(() => {
     let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    let due = false;
     const run = async () => {
+      due = false;
       setState((s) => ({ ...s, loading: true }));
       try {
         const data = await fnRef.current();
+        failures = 0;
         if (live) setState({ data, error: null, loading: false });
       } catch (e) {
+        failures += 1;
         if (live) setState((s) => ({ data: s.data, error: e instanceof Error ? e.message : String(e), loading: false }));
       }
+      if (live && intervalMs > 0) timer = setTimeout(tick, nextDelay(intervalMs, failures));
     };
-    run();
-    const id = intervalMs > 0 ? setInterval(run, intervalMs) : undefined;
+    const tick = () => {
+      if (hidden()) due = true;
+      else void run();
+    };
+    const onVisibility = () => {
+      if (due && !hidden()) void run();
+    };
+    if (intervalMs > 0 && typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    void run();
     return () => {
       live = false;
-      if (id) clearInterval(id);
+      if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);

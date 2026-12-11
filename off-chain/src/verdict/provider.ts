@@ -6,7 +6,10 @@
 // provider would make a market "not exist" and a pool "hold nothing".
 // strictAddressUtxos re-implements that one read on the provider's own HTTP
 // client so a failed read throws. An address Blockfrost has never seen (404)
-// is still empty. Browser-safe.
+// is still empty. On Koios, address reads made within a few milliseconds of
+// each other share one address_info call (it takes a list of addresses): a
+// page that reads five script addresses at once costs one request, not five.
+// Browser-safe.
 
 import type { UTxO } from "@meshsdk/core";
 
@@ -39,14 +42,8 @@ export function strictAddressUtxos<P extends object>(p: P, kind: AddressReadKind
   const toUTxO = i.toUTxO?.bind(p);
   if (!http || !toUTxO) return p;
   if (kind === "koios") {
-    i.fetchAddressUTxOs = async (address, asset) => {
-      const { data } = await http.post("address_info", { _addresses: [address] });
-      if (!Array.isArray(data)) throw new Error("Koios address_info: unexpected answer");
-      const utxos = await Promise.all(
-        (data as { utxo_set?: unknown[] }[]).flatMap((x) => x.utxo_set ?? []).map((u) => toUTxO(u, address)),
-      );
-      return withAsset(utxos, asset);
-    };
+    const read = koiosAddressReader(http, toUTxO);
+    i.fetchAddressUTxOs = async (address, asset) => withAsset(await read(address), asset);
   } else {
     i.fetchAddressUTxOs = async (address, asset) => {
       const url = `addresses/${address}/utxos` + (asset !== undefined ? `/${asset}` : "");
@@ -66,4 +63,59 @@ export function strictAddressUtxos<P extends object>(p: P, kind: AddressReadKind
     };
   }
   return p;
+}
+
+/** Address reads queued within this many ms share one Koios call. */
+export const KOIOS_BATCH_MS = 10;
+/** Most addresses in one Koios address_info call. */
+export const KOIOS_BATCH_MAX = 50;
+
+type Waiter = { resolve: (u: UTxO[]) => void; reject: (e: unknown) => void };
+type KoiosRow = { address?: unknown; utxo_set?: unknown[] };
+
+/**
+ * Reads of the addresses requested within KOIOS_BATCH_MS go out as one
+ * address_info call (KOIOS_BATCH_MAX addresses at most); a repeated address is
+ * read once. Every caller gets its own UTxO objects. If the call fails, every
+ * read in it fails. An address Koios has not seen is absent from the answer:
+ * empty.
+ */
+function koiosAddressReader(http: Http, toUTxO: NonNullable<Internals["toUTxO"]>): (address: string) => Promise<UTxO[]> {
+  let queue = new Map<string, Waiter[]>();
+
+  const send = async (batch: [string, Waiter[]][]) => {
+    const addresses = batch.map(([a]) => a);
+    let rows: KoiosRow[];
+    try {
+      const { data } = await http.post("address_info", { _addresses: addresses });
+      if (!Array.isArray(data)) throw new Error("Koios address_info: unexpected answer");
+      rows = data as KoiosRow[];
+      // With one address every row is its own (as Mesh reads it); with several,
+      // each row must say which address it is.
+      if (addresses.length > 1 && rows.some((r) => typeof r.address !== "string")) {
+        throw new Error("Koios address_info: unexpected answer");
+      }
+    } catch (e) {
+      for (const [, ws] of batch) for (const w of ws) w.reject(e);
+      return;
+    }
+    for (const [address, ws] of batch) {
+      const mine = rows.filter((r) => addresses.length === 1 || r.address === address).flatMap((r) => r.utxo_set ?? []);
+      for (const w of ws) Promise.all(mine.map((u) => toUTxO(u, address))).then(w.resolve, w.reject);
+    }
+  };
+
+  const flush = () => {
+    const all = [...queue.entries()];
+    queue = new Map();
+    for (let k = 0; k < all.length; k += KOIOS_BATCH_MAX) void send(all.slice(k, k + KOIOS_BATCH_MAX));
+  };
+
+  return (address) =>
+    new Promise<UTxO[]>((resolve, reject) => {
+      if (queue.size === 0) setTimeout(flush, KOIOS_BATCH_MS);
+      const ws = queue.get(address);
+      if (ws) ws.push({ resolve, reject });
+      else queue.set(address, [{ resolve, reject }]);
+    });
 }
