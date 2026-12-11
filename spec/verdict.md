@@ -194,6 +194,7 @@ This is the ContractsLibrary `settings/reference` body (one-shot NFT, timelocked
 - **Transaction scope.**
   - One market per transaction.
   - The accountant cannot share a transaction with a status change of the same market, because the market UTxO must be a reference input.
+- **Stray UTxOs.** A UTxO sent directly to the pool address without an inline `PoolDatum` can never be spent: the accountant rejects every transaction that includes it. Funds sent there by mistake are lost.
 - **Griefing.** Touching pools and planting dust pools cost the attacker fees and affect liveness only. Off-chain readers filter non-canonical pools.
 - **Collateral.** `tUSD` is a test asset. A real stablecoin issuer can freeze assets held by pools.
 - **Regulation.** Any mainnet deployment is the deployer's regulatory responsibility.
