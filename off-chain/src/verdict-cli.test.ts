@@ -14,8 +14,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type Connection, deployOn, questionsPath, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
-import { adaUsdQuestion } from "./keepers/ada-usd.js";
+import { type Connection, deployOn, questionsPath, recordQuestion, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
+import { adaUsdTerms } from "./keepers/ada-usd.js";
 import type { ChainProvider } from "./node.js";
 import { fmtPrice, parseOutRef, parsePrice, runVerdictCommand } from "./verdict-cli.js";
 import {
@@ -26,13 +26,14 @@ import {
   listOrders,
   marketTimeline,
   positionsOf,
+  type QuestionDoc,
   questionText,
   readConfig,
 } from "./verdict/index.js";
 
 vi.mock("./deploy-node.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./deploy-node.js")>();
-  return { ...actual, runtimeFromEnv: vi.fn(), questionsPath: vi.fn(actual.questionsPath) };
+  return { ...actual, runtimeFromEnv: vi.fn(), questionsPath: vi.fn(actual.questionsPath), recordQuestion: vi.fn() };
 });
 
 // Both price sources answer 0.13 USD.
@@ -182,36 +183,6 @@ describe("keeper commands (emulator)", () => {
     const rt = await runtimeOn(conn, record);
     vi.mocked(runtimeFromEnv).mockResolvedValue(rt);
 
-    // "ADA/USD at or above 0.1250 at the cutoff?", published in a temporary questions file.
-    const settings = (await readConfig(em, rt.scripts))!;
-    const tl = marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 2 * 60_000 });
-    const cutoff = Math.ceil(tl.cutoff / 60_000) * 60_000;
-    const doc = adaUsdQuestion("0.1250", cutoff);
-    const file = join(mkdtempSync(join(tmpdir(), "verdict-q-")), "devnet.questions.json");
-    writeFileSync(file, JSON.stringify([doc]));
-    vi.mocked(questionsPath).mockReturnValue(file);
-    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
-    const create = createMarketParts(rt.ctx, {
-      seed,
-      settings,
-      terms: {
-        questionHash: createHash("sha256").update(questionText(doc)).digest("hex"),
-        collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
-        unit: 1_000_000n,
-        ...tl,
-        cutoff,
-        resolveAfter: cutoff,
-        resolutionTimeout: cutoff + 10 * 60_000,
-        claimDeadline: cutoff + 60 * 60_000,
-        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
-        creator: wallets.creator.address,
-      },
-      now: em.time,
-      ttlMs: 60_000,
-    });
-    await rt.send("creator", create, ["resolver"]);
-    const id = create.marketId;
-
     const out: string[] = [];
     vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void out.push(a.map(String).join(" ")));
     const run = async (...argv: string[]) => {
@@ -219,6 +190,22 @@ describe("keeper commands (emulator)", () => {
       await runVerdictCommand(argv[0]!, argv.slice(1));
       return out.join("\n");
     };
+
+    // "ADA/USD at or above 0.1250 at the cutoff?", observed at the cutoff on a whole minute.
+    const created = await run("market-create", "--ada-usd", "0.1250", "--trading", "2m", "--resolution", "10m", "--unit", "1000000");
+    const id = /Created market ([0-9a-f]{64})/.exec(created)![1]!;
+    const doc = vi.mocked(recordQuestion).mock.calls.at(-1)![1] as QuestionDoc;
+    const md = (await getMarket(em, rt.scripts, id))!.datum;
+    expect(md.cutoff % 60_000).toBe(0);
+    expect(md.resolveAfter).toBe(md.cutoff);
+    expect(adaUsdTerms(doc)).toEqual({ threshold: "0.1250", observeAt: md.cutoff });
+    expect(md.questionHash).toBe(createHash("sha256").update(questionText(doc)).digest("hex"));
+    await expect(run("market-create", "--ada-usd", "abc")).rejects.toThrow(/--ada-usd takes a threshold/);
+    // The keepers read it from a temporary questions file.
+    const file = join(mkdtempSync(join(tmpdir(), "verdict-q-")), "devnet.questions.json");
+    writeFileSync(file, JSON.stringify([doc]));
+    vi.mocked(questionsPath).mockReturnValue(file);
+    const cutoff = md.cutoff;
 
     // Before resolve_after the resolver has nothing to do.
     expect(await run("resolver-run")).toMatch(/resolver \(resolver\): nothing to do/);

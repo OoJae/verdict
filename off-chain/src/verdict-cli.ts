@@ -8,6 +8,7 @@
 //   markets                                list markets with their phase
 //   market-create <question> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit 2000000] [--resolver role]
 //   market-create --doc question.json …    the same, for a question document (title, description, sources, voidRule)
+//   market-create --ada-usd 0.13 …         the standard ADA/USD question, observed at the cutoff (rounded up to the minute)
 //   market-mint <id> <k>                   mint k complete sets
 //   market-burn <id> <k>                   burn k complete sets
 //   market-propose <id> yes|no|void        the resolver proposes
@@ -50,6 +51,7 @@ import {
 } from "./deploy-node.js";
 import {
   type Action,
+  adaUsdQuestion,
   arbitrateParts,
   bestBidAsk,
   burnSetParts,
@@ -348,9 +350,13 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
     }
 
     case "market-create": {
-      const usage = "market-create <question> | --doc <file.json> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]";
-      let question: string | QuestionDoc;
-      if (typeof flags.doc === "string") {
+      const usage =
+        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]";
+      let question: string | QuestionDoc | null = null;
+      const adaUsd = typeof flags["ada-usd"] === "string" ? flags["ada-usd"] : undefined;
+      if (adaUsd !== undefined) {
+        if (!/^[0-9]+(\.[0-9]+)?$/.test(adaUsd)) throw new Error(`--ada-usd takes a threshold in USD, like 0.1250`);
+      } else if (typeof flags.doc === "string") {
         const d = JSON.parse(readFileSync(flags.doc, "utf-8")) as Partial<QuestionDoc>;
         if (typeof d.title !== "string" || d.title === "") throw new Error(`${flags.doc}: a question document needs a title`);
         question = {
@@ -368,12 +374,24 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const settings = await readConfig(rt.provider, rt.scripts);
       if (!settings) throw new Error("S_M is not on chain: deploy first");
       const now = await rt.now();
-      const timeline = marketTimeline(settings.datum.current, now, {
+      let timeline = marketTimeline(settings.datum.current, now, {
         ttlMs,
         tradingMs: typeof flags.trading === "string" ? parseDuration(flags.trading) : undefined,
         resolutionMs: typeof flags.resolution === "string" ? parseDuration(flags.resolution) : undefined,
         claimMs: typeof flags.claim === "string" ? parseDuration(flags.claim) : undefined,
       });
+      if (adaUsd !== undefined) {
+        // Observe at the cutoff, on a whole minute, so nobody trades after the observed minute.
+        const shift = Math.ceil(timeline.cutoff / 60_000) * 60_000 - timeline.cutoff;
+        timeline = {
+          cutoff: timeline.cutoff + shift,
+          resolveAfter: timeline.resolveAfter + shift,
+          resolutionTimeout: timeline.resolutionTimeout + shift,
+          claimDeadline: timeline.claimDeadline + shift,
+        };
+        question = adaUsdQuestion(adaUsd, timeline.cutoff);
+      }
+      if (question === null) throw new Error(`usage: ${usage}`);
       const utxos = await rt.wallets[creator].wallet.getUtxos();
       const seed = utxos.find((u) => u.output.amount.length === 1 && !u.output.scriptRef);
       if (!seed) throw new Error(`${creator} has no ADA-only UTxO to use as the market seed`);
