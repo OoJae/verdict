@@ -1,0 +1,200 @@
+import { ActionPanel } from "../components/ActionPanel";
+import { Copy } from "../components/Copy";
+import { Countdown } from "../components/Countdown";
+import { PhaseBadge } from "../components/PhaseBadge";
+import { Timeline } from "../components/Timeline";
+import { useClient } from "../data/ClientContext";
+import { nextDeadline, phaseOf } from "../data/phase";
+import type { Credential, Market, Resolver } from "../data/types";
+import {
+  credentialKind,
+  formatBps,
+  formatCollateral,
+  formatCount,
+  formatDateTime,
+  formatWindow,
+  shortAddress,
+  shortHex,
+} from "../lib/format";
+import { useNow, useQuery } from "../lib/hooks";
+import { href } from "../lib/router";
+import { useActor } from "../wallet/useActor";
+
+function Cred({ c }: { c: Credential }) {
+  return (
+    <span>
+      <span className="tag">{credentialKind(c)}</span> <Copy value={c.hash} display={shortHex(c.hash)} />
+    </span>
+  );
+}
+
+function ResolverView({ r }: { r: Resolver }) {
+  if (r.type === "Single") return <Cred c={r.credential} />;
+  return (
+    <div className="stack">
+      <div>Yes: <Cred c={r.yes} /></div>
+      <div>No: <Cred c={r.no} /></div>
+      <div>Void: <Cred c={r.void} /></div>
+    </div>
+  );
+}
+
+function Terms({ m }: { m: Market }) {
+  const d = m.datum;
+  const rows: [string, React.ReactNode][] = [
+    ["Unit", formatCollateral(d.unit)],
+    ["Collateral asset", <Copy key="c" value={d.collateral.policy + d.collateral.name} display={`${shortHex(d.collateral.policy)}.tUSD`} />],
+    ["Mint fee", formatBps(d.mintFeeBps)],
+    ["Creator share of residual", formatBps(d.creatorShareBps)],
+    ["Cutoff", formatDateTime(d.cutoff)],
+    ["Resolve after", formatDateTime(d.resolveAfter)],
+    ["Resolution timeout", formatDateTime(d.resolutionTimeout)],
+    ["Challenge window", formatWindow(d.challengeWindow)],
+    ["Claim deadline", formatDateTime(d.claimDeadline)],
+    ["Creator", <Copy key="cr" value={d.creator} display={shortAddress(d.creator)} />],
+    ["Fee address", <Copy key="fa" value={d.feeAddress} display={shortAddress(d.feeAddress)} />],
+  ];
+  return (
+    <dl className="kv">
+      {rows.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function MarketDetailPage({ id }: { id: string }) {
+  const { client, version } = useClient();
+  const now = useNow(1000);
+  const actor = useActor();
+  const mq = useQuery(() => client.getMarket(id), [client, id, version]);
+  const pq = useQuery(
+    () => (actor.ctx ? client.positionsOf(actor.ctx.address) : Promise.resolve([])),
+    [client, actor.ctx?.address, version],
+  );
+  const bq = useQuery(
+    () => (actor.ctx ? client.balancesOf(actor.ctx.address) : Promise.resolve(null)),
+    [client, actor.ctx?.address, version],
+  );
+
+  if (mq.error) return <div className="card err">{mq.error}</div>;
+  if (mq.loading && !mq.data) return <div className="card muted">Loading market…</div>;
+  const m = mq.data;
+  if (!m) {
+    return (
+      <div className="card">
+        Market not found. <a href={href.markets}>Back to markets</a>
+      </div>
+    );
+  }
+  const d = m.datum;
+  const info = phaseOf(d, now);
+  const nd = nextDeadline(d, now);
+  const position = pq.data?.find((p) => p.marketId === d.marketId) ?? null;
+  const total = m.pools.reduce((s, p) => s + p.collateral, 0n);
+
+  return (
+    <section>
+      <a href={href.markets} className="back">← Markets</a>
+      <div className="page-head">
+        <div>
+          <div className="row gap wrap">
+            <PhaseBadge phase={info.phase} effective={info.effective} />
+            {nd && <Countdown at={nd.at} now={now} label={nd.label} />}
+          </div>
+          <h1>{m.question?.title ?? "Untitled market"}</h1>
+          <div className="muted small">
+            Market <Copy value={d.marketId} display={shortHex(d.marketId, 10, 8)} />
+          </div>
+        </div>
+      </div>
+
+      <div className="detail-grid">
+        <div className="stack">
+          {m.question && (
+            <div className="card">
+              <h2>Question</h2>
+              <p>{m.question.description}</p>
+              <dl className="kv">
+                <div><dt>Sources</dt><dd>{m.question.sources.join("; ")}</dd></div>
+                <div><dt>Void rule</dt><dd>{m.question.voidRule}</dd></div>
+                <div>
+                  <dt>Question hash</dt>
+                  <dd>
+                    <Copy value={d.questionHash} display={shortHex(d.questionHash)} />{" "}
+                    {m.questionVerified ? <span className="ok small">matches document</span> : <span className="warn small">unverified</span>}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          )}
+
+          <div className="card">
+            <h2>Resolution</h2>
+            <dl className="kv">
+              <div>
+                <dt>Resolver{m.labels.resolver ? ` · ${m.labels.resolver}` : ""}</dt>
+                <dd><ResolverView r={d.resolver} /></dd>
+              </div>
+              <div>
+                <dt>Guardian{m.labels.guardian ? ` · ${m.labels.guardian}` : ""}</dt>
+                <dd><Cred c={d.guardian} /></dd>
+              </div>
+            </dl>
+            <p className="muted small">
+              The resolver proposes inside [resolve after, resolution timeout]. The proposal becomes final after the
+              challenge window unless the guardian vetoes; a vetoed market is Disputed until the guardian arbitrates, or
+              Void if it does not decide in time. With no proposal by the timeout, every token pays half a unit.
+            </p>
+            <Timeline m={d} now={now} createdAt={m.createdAt} />
+          </div>
+
+          <div className="card">
+            <h2>Terms</h2>
+            <Terms m={m} />
+          </div>
+
+          <div className="card">
+            <h2>Pools</h2>
+            <div className="row gap wrap stats">
+              <div><div className="muted small">Collateral</div><div className="mono">{formatCollateral(total)}</div></div>
+              <div><div className="muted small">YES supply</div><div className="mono">{formatCount(m.supply.yes)}</div></div>
+              <div><div className="muted small">NO supply</div><div className="mono">{formatCount(m.supply.no)}</div></div>
+              <div><div className="muted small">Pool UTxOs</div><div className="mono">{m.pools.length}</div></div>
+            </div>
+            {m.pools.length > 0 ? (
+              <table className="table">
+                <thead>
+                  <tr><th>UTxO</th><th className="num">Collateral</th></tr>
+                </thead>
+                <tbody>
+                  {m.pools.map((p) => (
+                    <tr key={`${p.ref.txHash}#${p.ref.outputIndex}`}>
+                      <td className="mono">{shortHex(p.ref.txHash)}#{p.ref.outputIndex}</td>
+                      <td className="num mono">{formatCollateral(p.collateral)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="muted small">No pools: the market has been swept.</p>
+            )}
+          </div>
+        </div>
+
+        <div className="stack sticky">
+          <ActionPanel
+            key={d.marketId}
+            market={m}
+            info={info}
+            position={position}
+            collateralBalance={bq.data?.collateral ?? null}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}

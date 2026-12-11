@@ -1,0 +1,158 @@
+import { useState } from "react";
+import { Countdown } from "../components/Countdown";
+import { PhaseBadge } from "../components/PhaseBadge";
+import { useNotices } from "../components/Notices";
+import { useClient } from "../data/ClientContext";
+import { VerdictError } from "../data/client";
+import { claimableOf, phaseOf } from "../data/phase";
+import type { Market, Position } from "../data/types";
+import { formatCollateral, formatCount } from "../lib/format";
+import { useNow, useQuery } from "../lib/hooks";
+import { href } from "../lib/router";
+import { useActor } from "../wallet/useActor";
+import { friendlyWalletError } from "../wallet/errors";
+
+export function PortfolioPage() {
+  const { client, version, invalidate } = useClient();
+  const { notify } = useNotices();
+  const actor = useActor();
+  const now = useNow(1000);
+  const address = actor.ctx?.address ?? null;
+  const mq = useQuery(() => client.listMarkets(), [client, version]);
+  const pq = useQuery(() => (address ? client.positionsOf(address) : Promise.resolve([])), [client, address, version]);
+  const bq = useQuery(() => (address ? client.balancesOf(address) : Promise.resolve(null)), [client, address, version]);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  if (!actor.ctx) {
+    return (
+      <section>
+        <h1>Portfolio</h1>
+        <div className="card">{actor.blocked ?? "Connect a wallet to see your positions."}</div>
+      </section>
+    );
+  }
+
+  const markets = new Map<string, Market>((mq.data ?? []).map((m) => [m.datum.marketId, m]));
+  const rows = (pq.data ?? [])
+    .map((p) => ({ p, m: markets.get(p.marketId) }))
+    .filter((r): r is { p: Position; m: Market } => !!r.m)
+    .map((r) => {
+      const info = phaseOf(r.m.datum, now);
+      return { ...r, info, claim: claimableOf(info, r.m.datum.unit, r.p.yes, r.p.no) };
+    })
+    .sort((a, b) => (b.claim.now > a.claim.now ? 1 : b.claim.now < a.claim.now ? -1 : 0));
+
+  const totalNow = rows.reduce((s, r) => s + r.claim.now, 0n);
+
+  const act = async (r: (typeof rows)[number]) => {
+    const ctx = actor.ctx!;
+    const id = r.m.datum.marketId;
+    setBusy(id);
+    try {
+      let tx: string;
+      let title: string;
+      if (r.claim.allClaimable && r.info.phase !== "Expired" && (r.info.effective.type !== "Pending")) {
+        tx = await client.redeem(ctx, { marketId: id, yes: r.p.yes, no: r.p.no });
+        title = `Redeemed ${formatCollateral(r.claim.now)}`;
+      } else {
+        tx = await client.burn(ctx, { marketId: id, sets: r.claim.sets });
+        title = `Burned ${formatCount(r.claim.sets)} set(s)`;
+      }
+      notify({ kind: "success", title, txHash: tx, simulated: client.mode === "mock" });
+      invalidate();
+    } catch (e) {
+      notify({ kind: "error", title: "Action failed", detail: e instanceof VerdictError ? e.message : friendlyWalletError(e, "sign") });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section>
+      <div className="page-head">
+        <div>
+          <h1>Portfolio</h1>
+          <p className="muted">
+            {actor.isDemoAccount ? "Demo account. " : ""}Complete sets are always worth one unit; unpaired tokens are worth
+            their payout once the market is final. Nothing is payable after a market's claim deadline.
+          </p>
+        </div>
+      </div>
+
+      <div className="row gap wrap summary">
+        <div className="card stat">
+          <div className="muted small">Claimable now</div>
+          <div className="big mono">{formatCollateral(totalNow)}</div>
+        </div>
+        <div className="card stat">
+          <div className="muted small">Wallet tUSD</div>
+          <div className="big mono">{bq.data ? formatCollateral(bq.data.collateral) : "—"}</div>
+        </div>
+        <div className="card stat">
+          <div className="muted small">Markets held</div>
+          <div className="big mono">{rows.length}</div>
+        </div>
+      </div>
+
+      {pq.error && <div className="card err">{pq.error}</div>}
+      {(pq.loading || mq.loading) && !pq.data && <div className="card muted">Loading positions…</div>}
+      {pq.data && rows.length === 0 && (
+        <div className="card muted">
+          No positions yet. Mint a set on a <a href={href.markets}>trading market</a>.
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <div className="card table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Market</th>
+                <th>Phase</th>
+                <th className="num">YES</th>
+                <th className="num">NO</th>
+                <th className="num">Claimable now</th>
+                <th>Claim deadline</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const id = r.m.datum.marketId;
+                const final = r.info.effective.type !== "Pending" && r.info.phase !== "Expired";
+                const canAct = r.claim.now > 0n;
+                return (
+                  <tr key={id}>
+                    <td className="title-cell">
+                      <a href={href.market(id)}>{r.m.question?.title ?? id.slice(0, 16)}</a>
+                      {!r.claim.allClaimable && r.info.phase !== "Expired" && (r.claim.unpairedYes > 0n || r.claim.unpairedNo > 0n) && (
+                        <div className="muted small">
+                          {formatCount(r.claim.unpairedYes + r.claim.unpairedNo)} unpaired, pays once final
+                        </div>
+                      )}
+                    </td>
+                    <td><PhaseBadge phase={r.info.phase} effective={r.info.effective} /></td>
+                    <td className="num mono">{formatCount(r.p.yes)}</td>
+                    <td className="num mono">{formatCount(r.p.no)}</td>
+                    <td className="num mono">{formatCollateral(r.claim.now)}</td>
+                    <td className="small">
+                      {r.info.phase === "Expired" ? <span className="muted">passed</span> : <Countdown at={r.m.datum.claimDeadline} now={now} />}
+                    </td>
+                    <td className="num">
+                      {canAct && (
+                        <button type="button" className="btn small" disabled={busy !== null} onClick={() => act(r)}>
+                          {busy === id ? "Working…" : final ? "Redeem all" : `Burn ${formatCount(r.claim.sets)} set(s)`}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {actor.note && <p className="muted small">{actor.note}</p>}
+    </section>
+  );
+}

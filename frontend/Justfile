@@ -1,0 +1,26 @@
+# Frontend component (Vite + React 19 + MeshJS BrowserWallet)
+# Part of verdict
+#
+# Reads chain data through a provider chosen at runtime: a key saved in the
+# app's Settings, then VITE_* variables in frontend/.env (see .env.example),
+# then public keyless Koios. VITE_DATA=mock serves demo fixtures.
+
+# Install dependencies only when node_modules is missing or package.json is
+# newer than it.
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Type-check and build the static site into dist/.
+build: _install
+    @npm run --silent build
+
+# Unit tests (phase, payout, fee, provider selection, demo client).
+test: _install
+    @npm run --silent test
+
+# Start the dev server (http://localhost:5173). Also proxies Koios.
+dev:
+    npm install --no-fund --no-audit --loglevel=error && npm run dev
+
+clean:
+    @rm -rf node_modules dist coverage

@@ -1,0 +1,110 @@
+import { useMemo, useState } from "react";
+import { Countdown } from "../components/Countdown";
+import { PhaseBadge } from "../components/PhaseBadge";
+import { useClient } from "../data/ClientContext";
+import { nextDeadline, phaseOf } from "../data/phase";
+import { PHASES, type Market, type Phase } from "../data/types";
+import { formatCollateral, formatCount, formatPercent } from "../lib/format";
+import { useNow, useQuery } from "../lib/hooks";
+import { href } from "../lib/router";
+
+function poolTotal(m: Market): bigint {
+  return m.pools.reduce((s, p) => s + p.collateral, 0n);
+}
+
+export function MarketsPage() {
+  const { client, version } = useClient();
+  const now = useNow(1000);
+  const q = useQuery(() => client.listMarkets(), [client, version]);
+  const [filter, setFilter] = useState<Phase | "All">("All");
+
+  const rows = useMemo(
+    () => (q.data ?? []).map((m) => ({ m, info: phaseOf(m.datum, now) })),
+    [q.data, now],
+  );
+  const counts = useMemo(() => {
+    const c = new Map<Phase, number>();
+    for (const r of rows) c.set(r.info.phase, (c.get(r.info.phase) ?? 0) + 1);
+    return c;
+  }, [rows]);
+  const shown = rows.filter((r) => filter === "All" || r.info.phase === filter);
+
+  return (
+    <section>
+      <div className="page-head">
+        <div>
+          <h1>Markets</h1>
+          <p className="muted">
+            Binary markets settled as conditional tokens. Lock one unit of collateral to mint 1 YES + 1 NO; a complete set
+            always burns back for one unit.
+          </p>
+        </div>
+      </div>
+
+      <div className="chips" role="tablist">
+        <button type="button" className={`chip ${filter === "All" ? "active" : ""}`} onClick={() => setFilter("All")}>
+          All <span className="count">{rows.length}</span>
+        </button>
+        {PHASES.map((p) => (
+          <button
+            key={p}
+            type="button"
+            className={`chip ${filter === p ? "active" : ""}`}
+            onClick={() => setFilter(p)}
+            disabled={!counts.get(p)}
+          >
+            {p === "TimedOut" ? "Timed out" : p} <span className="count">{counts.get(p) ?? 0}</span>
+          </button>
+        ))}
+      </div>
+
+      {q.error && <div className="card err">{q.error}</div>}
+      {q.loading && !q.data && <div className="card muted">Loading markets…</div>}
+      {q.data && shown.length === 0 && <div className="card muted">No markets in this phase.</div>}
+
+      <div className="market-list">
+        {shown.map(({ m, info }) => {
+          const nd = nextDeadline(m.datum, now);
+          return (
+            <a key={m.datum.marketId} className="card market-row" href={href.market(m.datum.marketId)}>
+              <div className="market-main">
+                <div className="row gap wrap">
+                  <PhaseBadge phase={info.phase} effective={info.effective} />
+                  {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted small">Closed for claims</span>}
+                </div>
+                <h3>{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h3>
+              </div>
+              <div className="market-stats">
+                <div>
+                  <div className="muted small">Implied YES</div>
+                  {m.impliedYes !== null && (info.phase === "Trading" || info.phase === "Closed") ? (
+                    <div className="prob">
+                      <div className="prob-bar">
+                        <span style={{ width: `${m.impliedYes * 100}%` }} />
+                      </div>
+                      <span className="mono">{formatPercent(m.impliedYes)}</span>
+                    </div>
+                  ) : (
+                    <div className="muted" title="Needs a price from an external venue">—</div>
+                  )}
+                </div>
+                <div>
+                  <div className="muted small">Open sets</div>
+                  <div className="mono">{formatCount(m.supply.yes < m.supply.no ? m.supply.yes : m.supply.no)}</div>
+                </div>
+                <div>
+                  <div className="muted small">Collateral</div>
+                  <div className="mono">{formatCollateral(poolTotal(m))}</div>
+                </div>
+              </div>
+            </a>
+          );
+        })}
+      </div>
+      <p className="muted small">
+        Implied probability is indicative and comes from an external venue when one is available; Verdict itself has no
+        pricing.
+      </p>
+    </section>
+  );
+}
