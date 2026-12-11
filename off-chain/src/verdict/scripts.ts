@@ -6,7 +6,8 @@
 //   4. S_M             verdict_settings: bounded MarketConfig Settings, governed by committee
 //   5. outcome         market registry, parameterised by S_M
 //   6. pool            vault + YES/NO policy + accountant, parameterised by outcome and S_M
-//   plus test_usd(max_per_tx) and reference_vault.
+//   plus test_usd(max_per_tx), reference_vault and order(nonce), the L1 venue,
+//   which depends on nothing (adding it changed no other hash).
 //
 // Pure and browser-safe: no I/O. The blueprint is bundled at build time from
 // ../blueprint/plutus.json; without it every function here throws a clear
@@ -113,6 +114,8 @@ export type VerdictParams = {
   bounds: ConfigBounds;
   /** test_usd mint limit per transaction. */
   tusdMaxPerTx: bigint;
+  /** Distinguishes order (L1 venue) instances; hex bytes. Default "00". */
+  orderNonce?: string;
 };
 
 export type ScriptInfo = {
@@ -139,6 +142,8 @@ export type VerdictScripts = {
   pool: ScriptInfo & { address: string; rewardAddress: string };
   testUsd: ScriptInfo & { unit: string };
   referenceVault: ScriptInfo & { address: string };
+  /** order(nonce): the L1 venue's limit orders. */
+  order: ScriptInfo & { address: string; nonce: string };
 };
 
 function plutus(code: string): ScriptInfo {
@@ -200,6 +205,7 @@ export function verdictScripts(p: VerdictParams): VerdictScripts {
   const pool = apply("pool.pool", [outcome.hash, sm.hash, SETTINGS_TOKEN_NAME]);
   const testUsd = testUsdScript(p.tusdMaxPerTx);
   const referenceVault = plutus(applyCborEncoding(blueprintCode("reference_vault.reference_vault")));
+  const order = orderScript(p.orderNonce ?? DEFAULT_ORDER_NONCE, net);
 
   return {
     params: p,
@@ -216,7 +222,22 @@ export function verdictScripts(p: VerdictParams): VerdictScripts {
     },
     testUsd,
     referenceVault: { ...referenceVault, address: scriptAddr(referenceVault.script, net) },
+    order,
   };
+}
+
+/** The order nonce of a deployment that names none (every record before the venue). */
+export const DEFAULT_ORDER_NONCE = "00";
+
+/** order(nonce) alone: it reads no market, pool or Settings state, so it depends on nothing. */
+export function orderScript(
+  nonce: string = DEFAULT_ORDER_NONCE,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { address: string; nonce: string } {
+  const n = nonce.toLowerCase();
+  if (!/^([0-9a-f]{2})*$/.test(n)) throw new Error(`The order nonce must be hex bytes, got "${nonce}"`);
+  const s = apply("order.order", [n]);
+  return { ...s, address: scriptAddr(s.script, networkId), nonce: n };
 }
 
 /** test_usd(max_per_tx) alone: its policy depends on nothing else, so configs can name it first. */

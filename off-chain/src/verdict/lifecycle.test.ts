@@ -10,30 +10,39 @@ import {
   applyConfigParts,
   arbitrateParts,
   burnSetParts,
+  buyParts,
+  cancelOrderParts,
   createMarketParts,
   creatorAuth,
+  fillOrderParts,
   marketTimeline,
   mergePoolsParts,
   mintSetParts,
+  orderNextLabel,
+  placeOrderParts,
   proposeConfigParts,
   proposeResolutionParts,
   pureBurnParts,
   redeemParts,
   retireParts,
+  sellParts,
   sweepParts,
   vetoParts,
 } from "./parts.js";
-import { fee, listMarkets, phaseOf, readConfig, sweepSplit } from "./readers.js";
+import { bestBidAsk, fee, listMarkets, listOrders, phaseOf, readConfig, readOrder, sweepSplit } from "./readers.js";
 import {
   createMarket,
   faucet,
   guardians,
+  keyCred,
   market,
   mintSets,
+  orders,
   poolTotal,
   pools,
   positions,
   questionHash,
+  sides,
   TTL,
   tusdOf,
   UNIT,
@@ -326,5 +335,162 @@ describe("Verdict lifecycle on the TxEmulator", () => {
     w.advanceTo(m.datum.resolutionTimeout + 2000);
     await w.send(trader, redeemParts(w.ctx, { market: m, pools: await pools(w, marketId), yes: 3n, no: 0n, now: w.now(), ttlMs: TTL }));
     expect(tusdOf(w, trader) - before).toBe(UNIT + (3n * UNIT) / 2n);
+  });
+  it("E11 (venue): mm quotes a YES ask and a NO bid; alice buys YES in one transaction by minting and filling the NO bid; bob partly fills the ask; mm cancels for the proceeds", async () => {
+    const w = await base.fork();
+    const [mm, alice, bob] = w.traders as [typeof w.traders[0], typeof w.traders[0], typeof w.traders[0]];
+    for (const k of [mm, alice, bob]) await faucet(w, k, 100_000_000n);
+    // unit 1 tUSD, as the demo markets: a price in tUSD is the probability.
+    const { marketId } = await createMarket(w, { unit: 1_000_000n });
+    const md = (await market(w, marketId)).datum;
+    const { yes, no } = sides(w, marketId);
+    await mintSets(w, mm, marketId, 10n);
+    const mmStart = { tusd: tusdOf(w, mm), ...positions(w, mm, marketId) };
+
+    // An ask of 10 YES at 0.62 (fills of 2 or more) and a bid for 4 NO at 0.40.
+    const ask = placeOrderParts(w.ctx, {
+      owner: keyCred(mm),
+      offer: yes,
+      amount: 10n,
+      ask: w.tusd,
+      price: { num: 620_000n, den: 1n },
+      minFill: 2n,
+      market: md,
+      now: w.now(),
+      label: "yesAsk",
+    });
+    const bid = placeOrderParts(w.ctx, {
+      owner: keyCred(mm),
+      offer: w.tusd,
+      amount: 4n * 400_000n,
+      ask: no,
+      price: { num: 1n, den: 400_000n },
+      minFill: 400_000n,
+      market: md,
+      now: w.now(),
+      label: "noBid",
+    });
+    expect(ask.datum.validUntil).toBe(md.cutoff);
+    await w.send(mm, [ask, bid]);
+    let book = await orders(w, marketId);
+    expect(book).toHaveLength(2);
+    const top = bestBidAsk(book, marketId);
+    expect(top.yes.ask).toMatchObject({ price: { num: 620_000n, den: 1n }, size: 10n });
+    expect(top.no.bid).toMatchObject({ price: { num: 400_000n, den: 1n }, size: 4n });
+    expect(top.yes.bid).toBeNull();
+    expect(top.no.ask).toBeNull();
+    const bidUtxo = top.no.bid!.order.utxo;
+
+    // alice buys 4 YES. Minting 4 sets (4.02 tUSD with the fee) and selling the
+    // 4 NO into the bid (1.60) costs 2.42; the ask would cost 2.48.
+    const settings = await w.config();
+    const aliceStart = tusdOf(w, alice);
+    const buy = buyParts(w.ctx, {
+      market: await market(w, marketId),
+      side: "Yes",
+      qty: 4n,
+      orders: book,
+      settings: settings.utxo,
+      pools: await pools(w, marketId),
+      now: w.now(),
+      ttlMs: TTL,
+    });
+    expect(buy.route).toBe("mint");
+    expect(buy.collateral).toBe(4n * 1_000_000n + fee(4n, 1_000_000n, md.mintFeeBps) - 1_600_000n);
+    expect(buy.options.find((o) => o.route === "book")).toMatchObject({ collateral: 2_480_000n });
+    const poolBefore = await poolTotal(w, marketId);
+    const built = await w.send(alice, buy); // one transaction, signed by alice alone
+    expect(positions(w, alice, marketId)).toEqual({ yes: 4n, no: 0n });
+    expect(aliceStart - tusdOf(w, alice)).toBe(2_420_000n);
+    expect((await poolTotal(w, marketId)) - poolBefore).toBe(4_020_000n);
+    // The bid is filled out: it holds mm's 4 NO and has left the book.
+    const bidRef = { txHash: built.txHash, outputIndex: built.outputs.findIndex((o) => o.label === orderNextLabel(bidUtxo)) };
+    const filledBid = (await readOrder(w.em, w.scripts, bidRef))!;
+    expect(filledBid).toMatchObject({ offered: 0n, proceeds: 4n });
+    expect(filledBid.datum.prevInput).toEqual(bidUtxo.input);
+    book = await orders(w, marketId);
+    expect(book.map((o) => o.book?.kind)).toEqual(["ask"]);
+
+    // bob buys 3 YES: no NO bid is left, so he fills part of the ask (min_fill 2 < 10).
+    const bobStart = tusdOf(w, bob);
+    const buy2 = buyParts(w.ctx, {
+      market: await market(w, marketId),
+      side: "Yes",
+      qty: 3n,
+      orders: book,
+      settings: settings.utxo,
+      pools: await pools(w, marketId),
+      now: w.now(),
+      ttlMs: TTL,
+    });
+    expect(buy2.route).toBe("book");
+    expect(buy2.options.find((o) => o.route === "mint")).toMatchObject({ error: expect.stringMatching(/No bids buy 0 of 3/) });
+    expect(buy2.fills.map((f) => [f.take, f.give])).toEqual([[3n, 1_860_000n]]);
+    await w.send(bob, buy2);
+    expect(positions(w, bob, marketId)).toEqual({ yes: 3n, no: 0n });
+    expect(bobStart - tusdOf(w, bob)).toBe(1_860_000n);
+    const [rest] = await orders(w, marketId);
+    expect(rest).toMatchObject({ offered: 7n, proceeds: 1_860_000n });
+    expect(rest!.datum.prevInput).toEqual(top.yes.ask!.order.utxo.input);
+    // A fill below min_fill that leaves some behind is refused (F4); a whole fill is not.
+    expect(() => fillOrderParts(w.ctx, { order: rest!, take: 1n, now: w.now() })).toThrow(/min_fill/);
+    expect(fillOrderParts(w.ctx, { order: rest!, take: 7n, now: w.now() }).give).toBe(7n * 620_000n);
+    // Selling YES back: no YES bid and no NO ask, so neither route exists.
+    const [m, ps] = [await market(w, marketId), await pools(w, marketId)];
+    expect(() => sellParts(w.ctx, { market: m, side: "Yes", qty: 1n, orders: book, pools: ps, now: w.now() })).toThrow(/No route sells/);
+
+    // mm cancels both: back come the ask's 7 YES and 1.86 tUSD, and the bid's 4 NO.
+    const mine = await listOrders(w.em, w.scripts, { owner: keyCred(mm) });
+    expect(mine).toHaveLength(1);
+    await w.send(mm, cancelOrderParts(w.ctx, { orders: [rest!, filledBid] }));
+    expect(await orders(w, marketId)).toHaveLength(0);
+    expect(await readOrder(w.em, w.scripts, bidRef)).toBeNull();
+    // mm sold 3 YES at 0.62 and bought 4 NO at 0.40, and holds the rest again.
+    expect(tusdOf(w, mm) - mmStart.tusd).toBe(1_860_000n - 1_600_000n);
+    expect(positions(w, mm, marketId)).toEqual({ yes: mmStart.yes - 3n, no: mmStart.no + 4n });
+  });
+  it("E12 (venue): selling YES takes the better of the YES bid and buying NO to burn sets", async () => {
+    const w = await base.fork();
+    const [mm, alice] = w.traders as [typeof w.traders[0], typeof w.traders[0]];
+    for (const k of [mm, alice]) await faucet(w, k, 100_000_000n);
+    const { marketId } = await createMarket(w, { unit: 1_000_000n });
+    const md = (await market(w, marketId)).datum;
+    const { yes, no } = sides(w, marketId);
+    await mintSets(w, mm, marketId, 10n);
+    await mintSets(w, alice, marketId, 5n);
+    // A bid for 5 YES at 0.55 and an ask of 5 NO at 0.40.
+    await w.send(mm, [
+      placeOrderParts(w.ctx, { owner: keyCred(mm), offer: w.tusd, amount: 5n * 550_000n, ask: yes, price: { num: 1n, den: 550_000n }, market: md, now: w.now(), label: "yesBid" }),
+      placeOrderParts(w.ctx, { owner: keyCred(mm), offer: no, amount: 5n, ask: w.tusd, price: { num: 400_000n, den: 1n }, market: md, now: w.now(), label: "noAsk" }),
+    ]);
+    const sell = async (qty: bigint, extra: Partial<Parameters<typeof sellParts>[1]> = {}) =>
+      sellParts(w.ctx, {
+        market: await market(w, marketId),
+        side: "Yes",
+        qty,
+        orders: await orders(w, marketId),
+        pools: await pools(w, marketId),
+        now: w.now(),
+        ttlMs: TTL,
+        ...extra,
+      });
+
+    // 2 YES: the bid pays 1.10; buying 2 NO (0.80) and burning 2 sets (2.00) nets 1.20.
+    const s1 = await sell(2n);
+    expect(s1.route).toBe("burn");
+    expect(s1.collateral).toBe(1_200_000n);
+    expect(s1.options.find((o) => o.route === "book")).toMatchObject({ collateral: 1_100_000n });
+    await expect(sell(2n, { minPrice: { num: 610_000n, den: 1n } })).rejects.toThrow(/No route sells 2 Yes/);
+    const start = { tusd: tusdOf(w, alice), ...positions(w, alice, marketId) };
+    await w.send(alice, s1);
+    expect(tusdOf(w, alice) - start.tusd).toBe(1_200_000n);
+    expect(positions(w, alice, marketId)).toEqual({ yes: start.yes - 2n, no: start.no });
+
+    // 3 YES into the bid alone.
+    const s2 = await sell(3n, { route: "book" });
+    expect(s2.fills.map((f) => [f.take, f.give])).toEqual([[1_650_000n, 3n]]);
+    await w.send(alice, s2);
+    expect(tusdOf(w, alice) - start.tusd).toBe(1_200_000n + 1_650_000n);
+    expect(positions(w, alice, marketId)).toEqual({ yes: 0n, no: start.no });
   });
 });

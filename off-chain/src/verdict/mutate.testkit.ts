@@ -2,11 +2,11 @@
 // labelled parts. Shared by the TxEmulator suite and the devnet suite.
 // Test-only (excluded from the library build).
 
-import { mConStr0, mint, output, type PartEntry, type TxPart } from "@meshsdk/core";
+import { mConStr0, mint, output, type PartEntry, spend, type TxPart } from "@meshsdk/core";
 
-import { poolDatumToData } from "./codec.js";
-import type { Action, VerdictContext } from "./parts.js";
-import { canonical, collateralUnit } from "./readers.js";
+import { orderDatumToData, orderRedeemerToData, poolDatumToData } from "./codec.js";
+import { type Action, orderLabel, orderNextLabel, type VerdictContext } from "./parts.js";
+import { assetUnit, canonical, collateralUnit, type OrderUtxo } from "./readers.js";
 import { noName, yesName } from "./scripts.js";
 import type { MarketDatum } from "./types.js";
 
@@ -58,5 +58,36 @@ export function poolOut(ctx: VerdictContext, md: MarketDatum, collateral: bigint
     address: ctx.scripts.pool.address,
     value: collateral > 0n ? { [collateralUnit(md.collateral)]: collateral } : {},
     datum: { type: "inline", data: poolDatumToData(canonical(md)) },
+  });
+}
+
+/** A Fill of `order` whose redeemer names the output labelled `target`, labelled like the builder's own spend. */
+export function fillSpendTo(ctx: VerdictContext, order: OrderUtxo, target: string): TxPart {
+  return spend.plutus({
+    utxo: order.utxo,
+    script: ctx.refs?.order ? { reference: ctx.refs.order } : ctx.scripts.order.script,
+    redeemer: { data: (tx) => orderRedeemerToData({ kind: "Fill", outIx: tx.output(target) }) },
+    datum: "inline",
+    label: orderLabel(order.utxo),
+  });
+}
+
+/**
+ * The continuation of `order` after `take` of its offer for `give` of its ask,
+ * with no checks, labelled like the builder's own (so `swap` can replace it).
+ */
+export function orderNext(order: OrderUtxo, take: bigint, give: bigint): TxPart {
+  const d = order.datum;
+  const value: Record<string, bigint> = {};
+  for (const a of order.utxo.output.amount) value[a.unit] = (value[a.unit] ?? 0n) + BigInt(a.quantity);
+  value[assetUnit(d.offer)] = (value[assetUnit(d.offer)] ?? 0n) - take;
+  value[assetUnit(d.ask)] = (value[assetUnit(d.ask)] ?? 0n) + give;
+  for (const k of Object.keys(value)) if (value[k] === 0n) delete value[k];
+  const prevInput = { txHash: order.utxo.input.txHash, outputIndex: order.utxo.input.outputIndex };
+  return output({
+    label: orderNextLabel(order.utxo),
+    address: order.utxo.output.address,
+    value,
+    datum: { type: "inline", data: orderDatumToData({ ...d, prevInput }) },
   });
 }

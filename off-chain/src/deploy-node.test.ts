@@ -24,6 +24,7 @@ import type { ChainProvider } from "./node.js";
 import { describeProvider, providerFromEnv } from "./node.js";
 import {
   createMarketParts,
+  type DeploymentRecord,
   faucetParts,
   getMarket,
   listMarkets,
@@ -90,12 +91,37 @@ describe("deploy with role wallets (emulator)", () => {
     const dir = mkdtempSync(join(tmpdir(), "verdict-deploy-"));
     const { record } = await deployOn(conn, { save: (r) => saveRecord(r, dir) });
     expect(loadRecord("devnet", dir)).toEqual(record);
-    expect(Object.keys(record.refs).sort()).toEqual(["committee", "outcome", "pool", "sm", "testUsd"]);
+    expect(Object.keys(record.refs).sort()).toEqual(["committee", "order", "outcome", "pool", "sm", "testUsd"]);
     expect(record.txs.faucet).toBeDefined();
+    expect(record.params.orderNonce).toBe("00");
+    expect(record.hashes.order).toMatch(/^[0-9a-f]{56}$/);
 
     // Resuming with the record submits nothing new.
     const again = await deployOn(conn, { prev: record });
     expect(again.record.txs).toEqual(record.txs);
+
+    // A record written before the venue (no order nonce, hash, address, ref or
+    // step) resumes by publishing the order reference script alone, and every
+    // other field stays as it was.
+    const old = structuredClone(record) as DeploymentRecord;
+    delete old.params.orderNonce;
+    delete old.hashes.order;
+    delete old.addresses.order;
+    delete old.refs.order;
+    delete old.txs["refs:order"];
+    const steps: string[] = [];
+    const resumed = await deployOn({ ...conn, log: (m) => steps.push(m.slice(0, m.lastIndexOf(": "))) }, { prev: old });
+    expect(steps).toEqual(["refs:order"]);
+    const r = resumed.record;
+    expect(r).toEqual({
+      ...old,
+      params: { ...old.params, orderNonce: "00" },
+      hashes: { ...old.hashes, order: record.hashes.order },
+      addresses: { ...old.addresses, order: record.addresses.order },
+      refs: { ...old.refs, order: r.refs.order },
+      txs: { ...old.txs, "refs:order": r.txs["refs:order"] },
+    });
+    expect(r.refs.order?.txHash).toBe(r.txs["refs:order"]);
 
     const rt = await runtimeOn(conn, record);
     const settings = await readConfig(em, rt.scripts);

@@ -18,6 +18,16 @@
 //   market-sweep <id>                      split the residual after the claim deadline
 //   market-retire <id>                     the creator burns the beacon after the claim deadline
 //   stage-demo                             stage the demo markets (see src/stage-demo.ts); rerun to resume
+//
+// The L1 venue (limit orders on YES/NO against the market's collateral).
+// Prices are tUSD per token (6 decimals): for a market whose unit is 1 tUSD,
+// that is the probability.
+//   orders <id>                            the YES and NO books
+//   order-place <id> yes|no ask|bid <qty> <price> [--min-fill n] [--until 1h]   (default --as mm)
+//   order-cancel <txHash#ix>               the owner cancels, taking back what is left and the proceeds
+//   buy <id> yes|no <qty> [--max-price p]  the cheaper of the asks and mint-and-sell-the-other-side
+//   sell <id> yes|no <qty> [--min-price p] the better of the bids and buy-the-other-side-and-burn
+//   mm-quote <id> [--mid 0.5] [--spread 0.04] [--size 10]   YES and NO asks and bids in one transaction
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -33,8 +43,12 @@ import {
   type VerdictRuntime,
 } from "./deploy-node.js";
 import {
+  type Action,
   arbitrateParts,
+  bestBidAsk,
   burnSetParts,
+  buyParts,
+  cancelOrderParts,
   createMarketParts,
   creatorAuth,
   faucetParts,
@@ -42,23 +56,34 @@ import {
   guardianAuth,
   isCanonicalPool,
   listMarkets,
+  listOrders,
   listPools,
   marketTimeline,
   type MarketUtxo,
   mergePoolsParts,
   mintSetParts,
+  noName,
+  type OrderUtxo,
   type Outcome,
   phaseOf,
+  placeOrderParts,
   type PoolUtxo,
   positionsOf,
   proposeResolutionParts,
   type QuestionDoc,
   questionText,
+  type Rational,
   readConfig,
+  readOrder,
   redeemParts,
   retireParts,
+  sellParts,
+  type Side,
   sweepParts,
+  type TradeOption,
+  type TradeQuote,
   vetoParts,
+  yesName,
 } from "./verdict/index.js";
 import { nodeStageDeps, stageDemo, stagePath, stageProfileFor } from "./stage-demo.js";
 
@@ -77,6 +102,12 @@ export const VERDICT_COMMANDS = [
   "market-sweep",
   "market-retire",
   "stage-demo",
+  "orders",
+  "order-place",
+  "order-cancel",
+  "buy",
+  "sell",
+  "mm-quote",
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -146,6 +177,82 @@ async function canonicalPools(rt: VerdictRuntime, m: MarketUtxo): Promise<PoolUt
 }
 
 const fmtTime = (ms: number) => new Date(ms).toISOString();
+
+// ------------------------------------------------------------------ venue helpers
+
+/** tUSD (and every venue price) has 6 decimals: "0.62" is 620000 base units. */
+const PRICE_DECIMALS = 6;
+
+/** A positive decimal price ("0.62") as collateral base units per token. */
+export function parsePrice(s: string): bigint {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(s.trim());
+  if (!m || (m[2] ?? "").length > PRICE_DECIMALS) {
+    throw new Error(`Not a price: ${s} (tUSD per token, at most ${PRICE_DECIMALS} decimals, e.g. 0.62)`);
+  }
+  const base = BigInt(m[1]!) * 10n ** BigInt(PRICE_DECIMALS) + BigInt((m[2] ?? "").padEnd(PRICE_DECIMALS, "0") || "0");
+  if (base <= 0n) throw new Error(`The price must be positive: ${s}`);
+  return base;
+}
+
+/** Collateral base units (or a rational of them) as a decimal tUSD amount. */
+export function fmtPrice(v: bigint | Rational): string {
+  const r = typeof v === "bigint" ? { num: v, den: 1n } : v;
+  const scale = 10n ** BigInt(PRICE_DECIMALS);
+  const neg = r.num < 0n;
+  const n = neg ? -r.num : r.num;
+  const q = (n + r.den / 2n) / r.den; // whole base units (6 decimals), rounded
+  const whole = q / scale;
+  const frac = (q % scale).toString().padStart(PRICE_DECIMALS, "0").replace(/0+$/, "");
+  return `${neg ? "-" : ""}${whole}${frac ? "." + frac : ""}`;
+}
+
+function sideOf(s: string | undefined): Side {
+  switch ((s ?? "").toLowerCase()) {
+    case "yes":
+      return "Yes";
+    case "no":
+      return "No";
+    default:
+      throw new Error("The side must be yes or no");
+  }
+}
+
+function positiveInt(s: string | undefined, what: string): bigint {
+  if (s === undefined || !/^\d+$/.test(s) || BigInt(s) <= 0n) throw new Error(`${what} must be a positive whole number`);
+  return BigInt(s);
+}
+
+/** "<txHash>#<index>" as an out ref. */
+export function parseOutRef(s: string): { txHash: string; outputIndex: number } {
+  const m = /^([0-9a-fA-F]{64})#(\d+)$/.exec(s.trim());
+  if (!m) throw new Error(`Not an out ref: ${s} (expected <txHash>#<index>)`);
+  return { txHash: m[1]!.toLowerCase(), outputIndex: Number(m[2]) };
+}
+
+const refText = (o: OrderUtxo) => `${o.utxo.input.txHash}#${o.utxo.input.outputIndex}`;
+
+/** A market's book, with exact asset classes against its own collateral. */
+async function marketOrders(rt: VerdictRuntime, m: MarketUtxo): Promise<OrderUtxo[]> {
+  return listOrders(rt.provider, rt.scripts, { marketId: m.datum.marketId, collateral: m.datum.collateral });
+}
+
+function roleName(rt: VerdictRuntime, o: OrderUtxo): string {
+  const owner = o.datum.owner;
+  const role = owner.kind === "key" ? ROLES.find((r) => rt.wallets[r].pkh === owner.hash) : undefined;
+  return role ?? `${owner.kind}:${owner.hash.slice(0, 12)}…`;
+}
+
+function printQuote(q: TradeQuote & { options: TradeOption[] }): void {
+  const per = { num: q.collateral, den: q.qty };
+  console.log(`  route ${q.route}: ${fmtPrice(q.collateral)} tUSD (${fmtPrice(per)} per token), ${q.lovelace} lovelace left in outputs`);
+  for (const f of q.fills) {
+    console.log(`  fill ${f.order.utxo.input.txHash}#${f.order.utxo.input.outputIndex}: takes ${f.take}, gives ${f.give}`);
+  }
+  for (const o of q.options) {
+    if (o.route === q.route) continue;
+    console.log(`  (${o.route}: ${"error" in o ? o.error : `${fmtPrice(o.collateral)} tUSD, ${o.lovelace} lovelace`})`);
+  }
+}
 
 function printTx(label: string, txHash: string): void {
   console.log(`${label}`);
@@ -375,6 +482,139 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       if (failed.length > 0) {
         console.log("Steps given up on:");
         for (const [k, v] of failed) console.log(`  ${k}: ${v}`);
+      }
+      return;
+    }
+
+    case "orders": {
+      need(args, 1, "orders <marketId>");
+      const m = await marketOf(rt, args[0]!);
+      const book = await marketOrders(rt, m);
+      const top = bestBidAsk(book, m.datum.marketId);
+      const now = await rt.now();
+      console.log(`${m.datum.marketId}  ${phaseOf(m.datum, now)}; unit ${fmtPrice(m.datum.unit)} tUSD; prices in tUSD per token`);
+      for (const [label, s] of [["YES", top.yes], ["NO", top.no]] as const) {
+        const best = (l: typeof s.bid) => (l ? `${fmtPrice(l.price)} x ${l.size}` : "-");
+        console.log(`${label}  bid ${best(s.bid)}  |  ask ${best(s.ask)}`);
+        for (const [kind, levels] of [["ask", s.asks], ["bid", s.bids]] as const) {
+          for (const l of levels) {
+            const until = l.order.datum.validUntil === null ? "" : `  until ${fmtTime(l.order.datum.validUntil)}`;
+            console.log(`  ${kind} ${fmtPrice(l.price).padEnd(9)} x ${String(l.size).padEnd(6)} ${refText(l.order)}  ${roleName(rt, l.order)}${until}`);
+          }
+        }
+      }
+      if (book.length === 0) console.log("  (no orders)");
+      return;
+    }
+
+    case "order-place": {
+      const usage = "order-place <marketId> yes|no ask|bid <qty> <price> [--min-fill n] [--until 1h] [--as role]";
+      need(args, 5, usage);
+      const who = as("mm");
+      const m = await marketOf(rt, args[0]!);
+      const side = sideOf(args[1]);
+      const kind = (args[2] ?? "").toLowerCase();
+      if (kind !== "ask" && kind !== "bid") throw new Error(`usage: ${usage}`);
+      const qty = positiveInt(args[3], "The quantity");
+      const price = parsePrice(args[4]!);
+      const minFill = typeof flags["min-fill"] === "string" ? positiveInt(flags["min-fill"], "--min-fill") : 1n;
+      const now = await rt.now();
+      const md = m.datum;
+      const token = { policy: rt.scripts.pool.hash, name: side === "Yes" ? yesName(md.marketId) : noName(md.marketId) };
+      const owner = { kind: "key" as const, hash: rt.wallets[who].pkh };
+      const common = {
+        owner,
+        market: md,
+        now,
+        validUntil: typeof flags.until === "string" ? now + parseDuration(flags.until) : undefined,
+      };
+      const action =
+        kind === "ask"
+          ? placeOrderParts(rt.ctx, { ...common, offer: token, amount: qty, ask: md.collateral, price: { num: price, den: 1n }, minFill })
+          : placeOrderParts(rt.ctx, { ...common, offer: md.collateral, amount: qty * price, ask: token, price: { num: 1n, den: price }, minFill: minFill * price });
+      const built = await rt.send(who, action);
+      const ix = built.outputs.findIndex((o) => o.label === "order");
+      printTx(`Placed a ${side} ${kind}: ${qty} at ${fmtPrice(price)} tUSD as ${who} (order ${built.txHash}#${ix}).`, built.txHash);
+      console.log(`  min fill ${minFill} token(s); valid until ${action.datum.validUntil === null ? "cancelled" : fmtTime(action.datum.validUntil)}; ${action.lovelace} lovelace locked`);
+      return;
+    }
+
+    case "order-cancel": {
+      need(args, 1, "order-cancel <txHash#ix> [--as role]");
+      const who = as("mm");
+      const ref = parseOutRef(args[0]!);
+      const order = await readOrder(rt.provider, rt.scripts, ref);
+      if (!order) throw new Error(`${args[0]} is not an open order on ${rt.network}`);
+      if (order.datum.owner.kind !== "key" || order.datum.owner.hash !== rt.wallets[who].pkh) {
+        throw new Error(`${args[0]} belongs to ${roleName(rt, order)}, not ${who}`);
+      }
+      const built = await rt.send(who, cancelOrderParts(rt.ctx, { orders: order }));
+      printTx(`Cancelled ${args[0]} as ${who}: ${order.offered} offered and ${order.proceeds} proceeds returned.`, built.txHash);
+      return;
+    }
+
+    case "buy":
+    case "sell": {
+      const limitFlag = command === "buy" ? "max-price" : "min-price";
+      need(args, 3, `${command} <marketId> yes|no <qty> [--${limitFlag} p] [--as role]`);
+      const who = as("alice");
+      const m = await marketOf(rt, args[0]!);
+      const side = sideOf(args[1]);
+      const qty = positiveInt(args[2], "The quantity");
+      const limit = typeof flags[limitFlag] === "string" ? { num: parsePrice(flags[limitFlag] as string), den: 1n } : undefined;
+      const orders = await marketOrders(rt, m);
+      const pools = await canonicalPools(rt, m);
+      const now = await rt.now();
+      let action;
+      if (command === "buy") {
+        const settings = await readConfig(rt.provider, rt.scripts);
+        action = buyParts(rt.ctx, { market: m, side, qty, orders, settings: settings?.utxo, pools, maxPrice: limit, now, ttlMs });
+      } else {
+        action = sellParts(rt.ctx, { market: m, side, qty, orders, pools, minPrice: limit, now, ttlMs });
+      }
+      const built = await rt.send(who, action);
+      printTx(`${command === "buy" ? "Bought" : "Sold"} ${qty} ${side} of ${m.datum.marketId} as ${who}.`, built.txHash);
+      printQuote(action);
+      return;
+    }
+
+    case "mm-quote": {
+      need(args, 1, "mm-quote <marketId> [--mid 0.5] [--spread 0.04] [--size 10] [--as mm]");
+      const who = as("mm");
+      const m = await marketOf(rt, args[0]!);
+      const md = m.datum;
+      // YES at mid ± spread/2, NO at (unit − mid) ± spread/2, all in collateral base units.
+      const mid = typeof flags.mid === "string" ? parsePrice(flags.mid) : md.unit / 2n;
+      const spread = typeof flags.spread === "string" ? parsePrice(flags.spread) : 40_000n;
+      const size = typeof flags.size === "string" ? positiveInt(flags.size, "--size") : 10n;
+      if (mid >= md.unit) throw new Error(`--mid must be below the unit (${fmtPrice(md.unit)} tUSD)`);
+      const half = spread / 2n;
+      const prices = { Yes: { ask: mid + half, bid: mid - half }, No: { ask: md.unit - mid + half, bid: md.unit - mid - half } };
+      if (prices.Yes.bid <= 0n || prices.No.bid <= 0n) throw new Error("The spread puts a bid at or below zero");
+      const now = await rt.now();
+      const held = positionsOf(await rt.wallets[who].wallet.getUtxos(), rt.scripts, md.marketId);
+      const short = [size - held.yes, size - held.no, 0n].reduce((a, b) => (b > a ? b : a));
+      const actions: Action[] = [];
+      if (short > 0n) {
+        // Mint the missing sets in the same transaction.
+        const settings = await readConfig(rt.provider, rt.scripts);
+        if (!settings) throw new Error("S_M is not on chain");
+        actions.push(mintSetParts(rt.ctx, { market: m, settings: settings.utxo, pools: await canonicalPools(rt, m), k: short, now, ttlMs }));
+      }
+      const owner = { kind: "key" as const, hash: rt.wallets[who].pkh };
+      for (const side of ["Yes", "No"] as const) {
+        const token = { policy: rt.scripts.pool.hash, name: side === "Yes" ? yesName(md.marketId) : noName(md.marketId) };
+        const p = prices[side];
+        actions.push(
+          placeOrderParts(rt.ctx, { owner, market: md, now, offer: token, amount: size, ask: md.collateral, price: { num: p.ask, den: 1n }, label: `${side}-ask` }),
+          placeOrderParts(rt.ctx, { owner, market: md, now, offer: md.collateral, amount: size * p.bid, ask: token, price: { num: 1n, den: p.bid }, label: `${side}-bid` }),
+        );
+      }
+      const built = await rt.send(who, actions);
+      printTx(`Quoted ${md.marketId} as ${who}${short > 0n ? ` (minted ${short} set(s))` : ""}:`, built.txHash);
+      for (const side of ["Yes", "No"] as const) {
+        const ix = (kind: string) => built.outputs.findIndex((o) => o.label === `${side}-${kind}`);
+        console.log(`  ${side.toUpperCase().padEnd(3)} bid ${fmtPrice(prices[side].bid)} x ${size} (#${ix("bid")})  ask ${fmtPrice(prices[side].ask)} x ${size} (#${ix("ask")})`);
       }
       return;
     }

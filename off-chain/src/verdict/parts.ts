@@ -17,6 +17,7 @@ import {
   type Data,
   guard,
   mConStr0,
+  minCoin,
   mint,
   type NativeScript,
   output,
@@ -42,25 +43,40 @@ import {
 
 import {
   accountRedeemerToData,
+  decodeMarketSettingsDatum,
   marketConfigToData,
   marketDatumToData,
+  orderDatumToData,
+  orderRedeemerToData,
   outcomeMintToData,
   outcomeSpendToData,
   plutusAddressFromBech32,
   plutusAddressToBech32,
   poolDatumToData,
+  sameAssetClass,
   sameCredential,
   tagToData,
 } from "./codec.js";
 import {
+  askFor,
+  asOrder,
+  assetUnit,
   canonical,
+  classifyOrder,
   collateralUnit,
   effective,
   fee,
+  inMarket,
   type MarketUtxo,
+  offerFor,
+  type OrderUtxo,
   payoutOf,
   type PoolUtxo,
   quantityOf,
+  quoteMint,
+  rankOrders,
+  type Rational,
+  type Side,
   sweepSplit,
 } from "./readers.js";
 import { noName, TUSD_NAME, type VerdictScripts, yesName } from "./scripts.js";
@@ -70,7 +86,9 @@ import type {
   MarketConfig,
   MarketDatum,
   MarketSettingsDatum,
+  OrderDatum,
   Outcome,
+  OutRef,
   PlutusAddress,
   Resolver,
   WalletConfig,
@@ -82,13 +100,15 @@ import type {
 export type Clock = { slotAt(time: number): number; timeAt(slot: number): number };
 
 /** Reference-script UTxOs, by script, published at deploy. Absent ones are attached inline. */
-export type ScriptRefs = Partial<Record<"outcome" | "pool" | "sm" | "committee" | "testUsd", UTxO>>;
+export type ScriptRefs = Partial<Record<"outcome" | "pool" | "sm" | "committee" | "testUsd" | "order", UTxO>>;
 
 export type VerdictContext = {
   scripts: VerdictScripts;
   /** The network's slot clock: datum fields written from `hi` must be slot-exact. */
   clock: Clock;
   refs?: ScriptRefs;
+  /** Lovelace per output byte (protocol parameter); default DEFAULT_COINS_PER_UTXO_SIZE. */
+  coinsPerUtxoSize?: number;
 };
 
 /** The validity window an action needs. `fixedUntil`: a datum depends on the exact upper bound. */
@@ -791,6 +811,536 @@ export function creatorAuth(md: MarketDatum): AuthSpec {
     throw new Error("The creator is a script: authorize it with AuthSpec 'parts'");
   }
   return { kind: "key", keyHash: md.creator.payment.hash };
+}
+
+// ------------------------------------------------------------------ the L1 venue (order)
+
+/** Lovelace per output byte; the same on every Cardano network today. */
+export const DEFAULT_COINS_PER_UTXO_SIZE = 4310;
+
+/** The largest token quantity an output can hold: sizes a continuation's worst case. */
+const MAX_QUANTITY = 2n ** 63n - 1n;
+
+const cpus = (ctx: VerdictContext) => ctx.coinsPerUtxoSize ?? DEFAULT_COINS_PER_UTXO_SIZE;
+
+const refOf = (u: UTxO): OutRef => ({ txHash: u.input.txHash, outputIndex: u.input.outputIndex });
+
+/** Label of an order's spend part (its redeemer, in failures). */
+export const orderLabel = (u: UTxO) => `order:${u.input.txHash}#${u.input.outputIndex}`;
+
+/** Label of the continuation output a Fill of this order pays into. */
+export const orderNextLabel = (u: UTxO) => `orderNext:${u.input.txHash}#${u.input.outputIndex}`;
+
+const lowerAsset = (a: AssetClass): AssetClass => ({ policy: a.policy.toLowerCase(), name: a.name.toLowerCase() });
+
+function checkAssets(offer: AssetClass, ask: AssetClass): void {
+  for (const a of [offer, ask]) {
+    if (a.policy === "") throw new Error("Both assets must be native tokens: lovelace can be neither offered nor asked");
+    if (!/^[0-9a-f]{56}$/.test(a.policy) || !/^([0-9a-f]{2}){0,32}$/.test(a.name)) {
+      throw new Error(`Not an asset class: ${a.policy}.${a.name}`);
+    }
+  }
+  if (sameAssetClass(offer, ask)) throw new Error("The offered and the asked asset must differ");
+}
+
+/**
+ * Place a limit order (spec §5, order): `amount` of `offer` for `ask` at
+ * `price` (units of `ask` per unit of `offer`). The SDK only places orders it
+ * builds itself, since an order without a well-formed datum can be spent by
+ * nobody. It refuses lovelace or identical assets, a non-positive price, a
+ * `minFill` outside 1..amount, and the pool script as owner (anyone can
+ * satisfy it, K17). An order on a position token needs its market, and
+ * expires at the market's cutoff at the latest.
+ *
+ * The order locks enough lovelace for its fullest continuation (both assets
+ * and a chained datum), so a fill never has to top it up.
+ */
+export function placeOrderParts(
+  ctx: VerdictContext,
+  p: {
+    owner: Credential;
+    offer: AssetClass;
+    amount: bigint;
+    ask: AssetClass;
+    price: Rational;
+    /** Smallest `offer` amount one fill may take, unless it takes all (default 1). */
+    minFill?: bigint;
+    /** Last POSIX time (ms) a fill may be valid until; capped at the cutoff for positions. */
+    validUntil?: number | null;
+    /** The market, when either asset is a position token. */
+    market?: MarketDatum;
+    now: number;
+    /** Lovelace locked with the order (default: the fullest continuation's minimum). */
+    lovelace?: bigint;
+    label?: string;
+  },
+): Action & { datum: OrderDatum; lovelace: bigint } {
+  const s = ctx.scripts;
+  const offer = lowerAsset(p.offer);
+  const ask = lowerAsset(p.ask);
+  checkAssets(offer, ask);
+  if (p.price.num <= 0n || p.price.den <= 0n) throw new Error("The price must be positive");
+  if (p.amount <= 0n) throw new Error("The amount must be positive");
+  const minFill = p.minFill ?? 1n;
+  if (minFill < 1n || minFill > p.amount) throw new Error(`min_fill must be within 1..${p.amount}`);
+  if (sameCredential(p.owner, { kind: "script", hash: s.pool.hash })) {
+    throw new Error("The pool script may not own an order: anyone can satisfy it (K17)");
+  }
+  if (sameCredential(p.owner, { kind: "script", hash: s.order.hash })) {
+    throw new Error("The order script may not own an order: it has no withdraw handler, so it could never cancel");
+  }
+
+  let validUntil = p.validUntil ?? null;
+  const positions = [offer, ask].filter((a) => a.policy === s.pool.hash);
+  if (positions.length > 0) {
+    const md = p.market;
+    if (!md) throw new Error("An order on a position token needs its market (it expires at the cutoff)");
+    for (const a of positions) {
+      if (a.name !== yesName(md.marketId) && a.name !== noName(md.marketId)) {
+        throw new Error(`${a.name} is not a position token of market ${md.marketId}`);
+      }
+    }
+    validUntil = validUntil === null ? md.cutoff : Math.min(validUntil, md.cutoff);
+  }
+  if (validUntil !== null && validUntil <= p.now) {
+    throw new Error(`The order would expire at ${new Date(validUntil).toISOString()}, which has passed`);
+  }
+
+  const datum: OrderDatum = {
+    owner: p.owner,
+    offer,
+    ask,
+    priceNum: p.price.num,
+    priceDen: p.price.den,
+    minFill,
+    validUntil,
+    prevInput: null,
+  };
+  const fullest = output({
+    address: s.order.address,
+    value: { [assetUnit(offer)]: p.amount, [assetUnit(ask)]: MAX_QUANTITY },
+    datum: {
+      type: "inline",
+      data: orderDatumToData({ ...datum, prevInput: { txHash: "ff".repeat(32), outputIndex: 65_535 } }),
+    },
+  });
+  const lovelace = p.lovelace ?? minCoin(fullest, { coinsPerUtxoSize: cpus(ctx) });
+  return {
+    datum,
+    lovelace,
+    window: {},
+    parts: [
+      output({
+        label: p.label ?? "order",
+        address: s.order.address,
+        value: { lovelace, [assetUnit(offer)]: p.amount },
+        datum: { type: "inline", data: orderDatumToData(datum) },
+      }),
+    ],
+  };
+}
+
+/**
+ * Fill (F1-F5): take `take` of the order's offer and pay `give` of its ask
+ * (default: the least the price allows, rounded up) into the order's own
+ * continuation, whose datum names the spent input. `out_ix` is the
+ * continuation's real index, fixed once Mesh has ordered the outputs. The
+ * continuation keeps the order's lovelace, topped up to its minimum if needed
+ * (`lovelaceAdded`, paid by the filler).
+ */
+export function fillOrderParts(
+  ctx: VerdictContext,
+  p: { order: OrderUtxo; take: bigint; give?: bigint; now: number; ttlMs?: number },
+): Action & { take: bigint; give: bigint; lovelaceAdded: bigint } {
+  const u = p.order.utxo;
+  const d = p.order.datum;
+  if (u.output.address !== ctx.scripts.order.address) {
+    throw new Error(`${orderLabel(u)} is not at this deployment's order address`);
+  }
+  checkAssets(d.offer, d.ask);
+  if (d.priceNum <= 0n || d.priceDen <= 0n) throw new Error(`${orderLabel(u)} has no positive price`);
+  const offerUnit = assetUnit(d.offer);
+  const askUnit = assetUnit(d.ask);
+  const offered = quantityOf(u, offerUnit);
+  if (p.take <= 0n || p.take > offered) throw new Error(`Take must be within 1..${offered}`);
+  if (p.take < d.minFill && p.take !== offered) {
+    throw new Error(`A fill takes at least min_fill ${d.minFill} unless it takes all ${offered} (F4)`);
+  }
+  const give = p.give ?? askFor(d, p.take);
+  if (give * d.priceDen < p.take * d.priceNum) throw new Error("The payment is below the order's price (F3)");
+
+  const window: Window =
+    d.validUntil === null ? {} : { until: upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, d.validUntil) };
+
+  const value: Record<string, bigint> = {};
+  for (const a of u.output.amount) {
+    if (a.unit !== "lovelace") value[a.unit] = (value[a.unit] ?? 0n) + BigInt(a.quantity);
+  }
+  value[offerUnit] = (value[offerUnit] ?? 0n) - p.take;
+  value[askUnit] = (value[askUnit] ?? 0n) + give;
+  for (const k of Object.keys(value)) if (value[k] === 0n) delete value[k];
+  const datum = { type: "inline" as const, data: orderDatumToData({ ...d, prevInput: refOf(u) }) };
+  const own = quantityOf(u, "lovelace");
+  const min = minCoin(output({ address: u.output.address, value, datum }), { coinsPerUtxoSize: cpus(ctx) });
+  const lovelace = own >= min ? own : min;
+  const next = orderNextLabel(u);
+  return {
+    take: p.take,
+    give,
+    lovelaceAdded: lovelace - own,
+    window,
+    parts: [
+      spend.plutus({
+        utxo: u,
+        script: src(ctx, "order"),
+        redeemer: { data: (tx) => orderRedeemerToData({ kind: "Fill", outIx: tx.output(next) }) },
+        datum: "inline",
+        label: orderLabel(u),
+      }),
+      output({ label: next, address: u.output.address, value: { ...value, lovelace }, datum }),
+    ],
+  };
+}
+
+/** The owner's key, as the AuthSpec Cancel needs (key-owned orders). */
+export function orderAuth(d: OrderDatum): AuthSpec {
+  if (d.owner.kind !== "key") throw new Error("The owner is a script: authorize it with AuthSpec 'parts'");
+  return { kind: "key", keyHash: d.owner.hash };
+}
+
+/**
+ * Cancel (F6): the owner takes back one or more orders, remaining offer and
+ * proceeds, into the payer's change. Key owners sign (one guard per key);
+ * script owners need `auth`.
+ */
+export function cancelOrderParts(
+  ctx: VerdictContext,
+  p: { orders: OrderUtxo | OrderUtxo[]; auth?: AuthSpec },
+): Action {
+  const orders = [p.orders].flat();
+  if (orders.length === 0) throw new Error("Nothing to cancel");
+  const keys = new Set<string>();
+  const auth: PartEntry[] = [];
+  if (p.auth) auth.push(authParts(ctx, p.auth));
+  else {
+    for (const o of orders) {
+      const a = orderAuth(o.datum) as { kind: "key"; keyHash: string };
+      if (!keys.has(a.keyHash)) auth.push(authParts(ctx, a));
+      keys.add(a.keyHash);
+    }
+  }
+  return {
+    window: {},
+    parts: [
+      ...orders.map((o) =>
+        spend.plutus({
+          utxo: o.utxo,
+          script: src(ctx, "order"),
+          redeemer: { data: orderRedeemerToData({ kind: "Cancel" }) },
+          datum: "inline",
+          label: orderLabel(o.utxo),
+        }),
+      ),
+      ...auth,
+    ],
+  };
+}
+
+/** One order a trade fills: `take` of its offer for `give` of its ask. */
+export type Fill = { order: OrderUtxo; take: bigint; give: bigint };
+
+export type TradeRoute = "book" | "mint" | "burn";
+
+export type TradeQuote = {
+  route: TradeRoute;
+  side: Side;
+  qty: bigint;
+  /** Collateral base units paid (buy) or received (sell), net; a mint includes its fee. */
+  collateral: bigint;
+  /** Lovelace the trade leaves behind: continuation top-ups, a fresh pool's minimum. */
+  lovelace: bigint;
+  fills: Fill[];
+};
+
+/** A route that was considered: its quote, or why it cannot be taken. */
+export type TradeOption = TradeQuote | { route: TradeRoute; error: string };
+
+/** Collateral base units an ADA is counted at when routes are compared (1 tUSD). */
+export const DEFAULT_ADA_PRICE = 1_000_000n;
+
+type Book = Record<Side, { asks: OrderUtxo[]; bids: OrderUtxo[] }>;
+
+/**
+ * The market's book from `orders`, each re-read from its UTxO: every order
+ * must trade this market's exact YES or NO against its exact collateral
+ * (A31b), else it is refused. Orders that can no longer be filled (past
+ * valid_until) are left out.
+ */
+function marketBook(ctx: VerdictContext, md: MarketDatum, orders: OrderUtxo[], now: number): Book {
+  const book: Book = { Yes: { asks: [], bids: [] }, No: { asks: [], bids: [] } };
+  for (const o of orders) {
+    const fresh = asOrder(o.utxo, ctx.scripts, md.collateral);
+    const entry = fresh && classifyOrder(fresh.datum, fresh.offered, ctx.scripts, md.collateral);
+    if (!fresh || !entry || !inMarket(entry, md.marketId)) {
+      throw new Error(
+        `Refusing ${orderLabel(o.utxo)}: it does not trade market ${md.marketId}'s exact YES or NO ` +
+          "against its exact collateral (a look-alike policy, another market, or not an order)",
+      );
+    }
+    const d = fresh.datum;
+    if (d.validUntil !== null && slotStart(ctx.clock, d.validUntil) <= now) continue;
+    const ranked = { ...fresh, book: entry };
+    (entry.kind === "ask" ? book[entry.side].asks : book[entry.side].bids).push(ranked);
+  }
+  for (const s of ["Yes", "No"] as const) {
+    book[s].asks = rankOrders(book[s].asks, "ask");
+    book[s].bids = rankOrders(book[s].bids, "bid");
+  }
+  return book;
+}
+
+/** Take `qty` tokens from asks (best first), never more: what each fill takes and pays. */
+function takeFromAsks(asks: OrderUtxo[], qty: bigint): { fills: Fill[]; got: bigint; paid: bigint } {
+  const fills: Fill[] = [];
+  let need = qty;
+  let paid = 0n;
+  for (const o of asks) {
+    if (need === 0n) break;
+    const take = need < o.offered ? need : o.offered;
+    if (take < o.datum.minFill && take !== o.offered) continue; // F4: too small a part of this order
+    const give = askFor(o.datum, take);
+    fills.push({ order: o, take, give });
+    need -= take;
+    paid += give;
+  }
+  return { fills, got: qty - need, paid };
+}
+
+/** Sell `qty` tokens into bids (best first): what each fill takes (collateral) for the tokens it gets. */
+function sellToBids(bids: OrderUtxo[], qty: bigint): { fills: Fill[]; sold: bigint; received: bigint } {
+  const fills: Fill[] = [];
+  let left = qty;
+  let received = 0n;
+  for (const o of bids) {
+    if (left === 0n) break;
+    const d = o.datum;
+    // Tokens that buy the whole bid; a fill that takes it all needs no more.
+    const whole = askFor(d, o.offered);
+    let give = left < whole ? left : whole;
+    let take = offerFor(d, give);
+    if (take > o.offered) take = o.offered;
+    if (take <= 0n || (take < d.minFill && take !== o.offered)) continue;
+    if (take === o.offered) give = askFor(d, take);
+    fills.push({ order: o, take, give });
+    left -= give;
+    received += take;
+  }
+  return { fills, sold: qty - left, received };
+}
+
+function mergeActions(actions: Action[]): Action {
+  let from: number | undefined;
+  let until: number | undefined;
+  for (const a of actions) {
+    if (a.window.from !== undefined) from = from === undefined ? a.window.from : Math.max(from, a.window.from);
+    if (a.window.until !== undefined) until = until === undefined ? a.window.until : Math.min(until, a.window.until);
+  }
+  return {
+    parts: actions.flatMap((a) => a.parts),
+    window: { ...(from !== undefined ? { from } : {}), ...(until !== undefined ? { until } : {}) },
+  };
+}
+
+type Built = TradeQuote & { action: Action };
+
+function fillAll(ctx: VerdictContext, fills: Fill[], now: number, ttlMs?: number): { actions: Action[]; lovelace: bigint } {
+  const actions = fills.map((f) => fillOrderParts(ctx, { order: f.order, take: f.take, give: f.give, now, ttlMs }));
+  return { actions, lovelace: actions.reduce((s, a) => s + a.lovelaceAdded, 0n) };
+}
+
+function errorOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function pick(
+  options: (Built | { route: TradeRoute; error: string })[],
+  ok: (q: Built) => boolean,
+  score: (q: Built) => bigint,
+  what: string,
+): Action & TradeQuote & { options: TradeOption[] } {
+  const strip = (o: Built | { route: TradeRoute; error: string }): TradeOption => {
+    if ("error" in o) return o;
+    const { action: _a, ...q } = o;
+    return q;
+  };
+  const viable = options.filter((o): o is Built => !("error" in o)).filter(ok);
+  if (viable.length === 0) {
+    const why = options.map((o) => ("error" in o ? `${o.route}: ${o.error}` : `${o.route}: outside the price limit (${o.collateral})`));
+    throw new Error(`No route ${what}: ${why.join("; ")}`);
+  }
+  // Highest score; on a tie, the first (the book: fewer moving parts).
+  const best = viable.reduce((a, b) => (score(b) > score(a) ? b : a));
+  const { action, ...quote } = best;
+  return { ...action, ...quote, options: options.map(strip) };
+}
+
+const otherSide = (s: Side): Side => (s === "Yes" ? "No" : "Yes");
+
+/**
+ * Buy `qty` YES (or NO) by the cheaper route, in one transaction:
+ * - `book`: fill the best asks of that side;
+ * - `mint`: mint `qty` complete sets (K1, fee included) and sell the
+ *   opposite side into its best bids ("buy YES in one signature").
+ * Routes are compared on the collateral paid plus the lovelace left behind
+ * (continuation top-ups, a fresh pool's minimum) at `adaPrice` collateral
+ * units per ADA. `maxPrice` bounds the average collateral paid per token.
+ */
+export function buyParts(
+  ctx: VerdictContext,
+  p: {
+    market: MarketUtxo;
+    side: Side;
+    qty: bigint;
+    /** The market's book (`listOrders` with the market filter); any other order is refused. */
+    orders: OrderUtxo[];
+    /** S_M, for the mint route. */
+    settings?: UTxO;
+    /** The market's canonical pools, for the mint route (the first is topped up). */
+    pools?: PoolUtxo[];
+    /** Most collateral base units per token, on average. */
+    maxPrice?: Rational;
+    now: number;
+    ttlMs?: number;
+    adaPrice?: bigint;
+    /** Only consider this route. */
+    route?: "book" | "mint";
+  },
+): Action & TradeQuote & { options: TradeOption[] } {
+  const md = p.market.datum;
+  if (p.qty <= 0n) throw new Error("Buy a positive quantity");
+  const book = marketBook(ctx, md, p.orders, p.now);
+  const options: (Built | { route: TradeRoute; error: string })[] = [];
+
+  if (p.route !== "mint") {
+    try {
+      const { fills, got, paid } = takeFromAsks(book[p.side].asks, p.qty);
+      if (got < p.qty) throw new Error(`the ${p.side} asks sell ${got} of ${p.qty}`);
+      const { actions, lovelace } = fillAll(ctx, fills, p.now, p.ttlMs);
+      options.push({ route: "book", side: p.side, qty: p.qty, collateral: paid, lovelace, fills, action: mergeActions(actions) });
+    } catch (e) {
+      options.push({ route: "book", error: errorOf(e) });
+    }
+  }
+  if (p.route !== "book") {
+    try {
+      if (!p.settings) throw new Error("no S_M settings UTxO given");
+      if (p.settings.output.plutusData && decodeMarketSettingsDatum(p.settings.output.plutusData).current.paused) {
+        throw new Error("the protocol is paused");
+      }
+      const pools = p.pools ?? [];
+      const mintAction = mintSetParts(ctx, { market: p.market, settings: p.settings, pools, k: p.qty, now: p.now, ttlMs: p.ttlMs });
+      const other = otherSide(p.side);
+      const { fills, sold, received } = sellToBids(book[other].bids, p.qty);
+      if (sold < p.qty) throw new Error(`the ${other} bids buy ${sold} of ${p.qty}`);
+      const { actions, lovelace } = fillAll(ctx, fills, p.now, p.ttlMs);
+      const freshPool =
+        pools.length === 0
+          ? minCoin(poolOutput(ctx, md, quoteMint(md, p.qty).deposit) as Parameters<typeof minCoin>[0], { coinsPerUtxoSize: cpus(ctx) })
+          : 0n;
+      options.push({
+        route: "mint",
+        side: p.side,
+        qty: p.qty,
+        collateral: quoteMint(md, p.qty).deposit - received,
+        lovelace: lovelace + freshPool,
+        fills,
+        action: mergeActions([mintAction, ...actions]),
+      });
+    } catch (e) {
+      options.push({ route: "mint", error: errorOf(e) });
+    }
+  }
+
+  const ada = p.adaPrice ?? DEFAULT_ADA_PRICE;
+  const max = p.maxPrice;
+  return pick(
+    options,
+    (q) => max === undefined || q.collateral * max.den <= p.qty * max.num,
+    (q) => -(q.collateral * 1_000_000n + q.lovelace * ada),
+    `buys ${p.qty} ${p.side}${max ? ` at or below ${max.num}/${max.den} per token` : ""}`,
+  );
+}
+
+/**
+ * Sell `qty` YES (or NO) by the better route, in one transaction:
+ * - `book`: fill the best bids of that side;
+ * - `burn`: buy `qty` of the opposite side from its best asks and burn the
+ *   complete sets (K4) for `qty · unit`.
+ * `minPrice` bounds the average collateral received per token.
+ */
+export function sellParts(
+  ctx: VerdictContext,
+  p: {
+    market: MarketUtxo;
+    side: Side;
+    qty: bigint;
+    orders: OrderUtxo[];
+    /** The market's canonical pools, for the burn route. */
+    pools?: PoolUtxo[];
+    /** Least collateral base units per token, on average. */
+    minPrice?: Rational;
+    now: number;
+    ttlMs?: number;
+    adaPrice?: bigint;
+    route?: "book" | "burn";
+  },
+): Action & TradeQuote & { options: TradeOption[] } {
+  const md = p.market.datum;
+  if (p.qty <= 0n) throw new Error("Sell a positive quantity");
+  const book = marketBook(ctx, md, p.orders, p.now);
+  const options: (Built | { route: TradeRoute; error: string })[] = [];
+
+  if (p.route !== "burn") {
+    try {
+      const { fills, sold, received } = sellToBids(book[p.side].bids, p.qty);
+      if (sold < p.qty) throw new Error(`the ${p.side} bids buy ${sold} of ${p.qty}`);
+      const { actions, lovelace } = fillAll(ctx, fills, p.now, p.ttlMs);
+      options.push({ route: "book", side: p.side, qty: p.qty, collateral: received, lovelace, fills, action: mergeActions(actions) });
+    } catch (e) {
+      options.push({ route: "book", error: errorOf(e) });
+    }
+  }
+  if (p.route !== "book") {
+    try {
+      const other = otherSide(p.side);
+      const { fills, got, paid } = takeFromAsks(book[other].asks, p.qty);
+      if (got < p.qty) throw new Error(`the ${other} asks sell ${got} of ${p.qty}`);
+      const received = p.qty * md.unit - paid;
+      if (received <= 0n) throw new Error(`the ${other} asks cost ${paid}, at least the ${p.qty * md.unit} the sets pay`);
+      const burn = burnSetParts(ctx, { market: p.market, pools: p.pools ?? [], k: p.qty, now: p.now, ttlMs: p.ttlMs });
+      const { actions, lovelace } = fillAll(ctx, fills, p.now, p.ttlMs);
+      options.push({
+        route: "burn",
+        side: p.side,
+        qty: p.qty,
+        collateral: received,
+        lovelace,
+        fills,
+        action: mergeActions([burn, ...actions]),
+      });
+    } catch (e) {
+      options.push({ route: "burn", error: errorOf(e) });
+    }
+  }
+
+  const ada = p.adaPrice ?? DEFAULT_ADA_PRICE;
+  const min = p.minPrice;
+  return pick(
+    options,
+    (q) => min === undefined || q.collateral * min.den >= p.qty * min.num,
+    (q) => q.collateral * 1_000_000n - q.lovelace * ada,
+    `sells ${p.qty} ${p.side}${min ? ` at or above ${min.num}/${min.den} per token` : ""}`,
+  );
 }
 
 // ------------------------------------------------------------------ governance

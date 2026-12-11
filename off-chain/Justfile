@@ -97,5 +97,35 @@ market-retire id *args: _install
 stage-demo *args: _install
     npx tsx src/cli.ts stage-demo {{args}}
 
+# ---------------------------------------------------------------- L1 venue
+# Limit orders on YES/NO against the market's collateral. Prices are tUSD per
+# token (6 decimals); for a market whose unit is 1 tUSD that is the probability.
+
+# The YES and NO order books of <id>.
+orders id *args: _install
+    npx tsx src/cli.ts orders {{id}} {{args}}
+
+# `just order-place <id> yes ask 10 0.62 --min-fill 2 --until 1h` (default --as mm).
+order-place id side kind qty price *args: _install
+    npx tsx src/cli.ts order-place {{id}} {{side}} {{kind}} {{qty}} {{price}} {{args}}
+
+# The owner cancels <txHash#ix>, taking back what is left and the proceeds.
+order-cancel ref *args: _install
+    npx tsx src/cli.ts order-cancel {{quote(ref)}} {{args}}
+
+# Buy <qty> YES or NO by the cheaper route: the asks, or minting sets and
+# selling the other side into its bids, in one transaction (`--max-price p`).
+buy id side qty *args: _install
+    npx tsx src/cli.ts buy {{id}} {{side}} {{qty}} {{args}}
+
+# Sell <qty> YES or NO by the better route: the bids, or buying the other side
+# and burning sets, in one transaction (`--min-price p`).
+sell id side qty *args: _install
+    npx tsx src/cli.ts sell {{id}} {{side}} {{qty}} {{args}}
+
+# Quote both sides of <id> from mm's sets and tUSD: `--mid 0.5 --spread 0.04 --size 10`.
+mm-quote id *args: _install
+    npx tsx src/cli.ts mm-quote {{id}} {{args}}
+
 clean:
     @rm -rf node_modules dist

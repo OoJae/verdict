@@ -19,6 +19,10 @@
 //   M  Y2  no proposal, timeout, singles pay u/2 (E7)
 //      Y5  A14 (a redeem whose window straddles the claim deadline)
 //      Y3  after the claim deadline: sweep by role, retire (E9)
+//   V  L1 venue, once the rest is done: mm quotes a YES ask and a NO bid,
+//      alice buys YES in one signature (mint + a fill of the NO bid), bob
+//      fills part of the ask (and A31's short payment fails evaluation),
+//      mm cancels both for the proceeds
 //
 // Every must-reject pair submits the base transaction, which lands, and builds
 // its mutation from the same chain state, which fails script evaluation twice:
@@ -52,16 +56,21 @@ import {
 } from "../deploy-node.js";
 import { waitUntil } from "../chain.js";
 import { decodeTag, plutusAddressToBech32 } from "./codec.js";
-import { positionsPart, swap } from "./mutate.testkit.js";
+import { orderNext, positionsPart, swap } from "./mutate.testkit.js";
 import {
   type Action,
   burnSetParts,
+  buyParts,
+  cancelOrderParts,
   compose,
   createMarketParts,
   creatorAuth,
   faucetParts,
   guardianAuth,
   mintSetParts,
+  orderLabel,
+  orderNextLabel,
+  placeOrderParts,
   proposeResolutionParts,
   redeemParts,
   retireParts,
@@ -69,10 +78,12 @@ import {
   vetoParts,
 } from "./parts.js";
 import {
+  bestBidAsk,
   fee,
   getMarket,
   isCanonicalPool,
   listMarkets,
+  listOrders,
   listPools,
   type MarketUtxo,
   phaseOf,
@@ -81,9 +92,10 @@ import {
   quantityOf,
   readCommittee,
   readConfig,
+  readOrder,
   sweepSplit,
 } from "./readers.js";
-import { hasBundledBlueprint, TUSD_NAME } from "./scripts.js";
+import { hasBundledBlueprint, noName, TUSD_NAME, yesName } from "./scripts.js";
 import type { Outcome } from "./types.js";
 
 for (const path of ["../.env", ".env.local", ".env"]) {
@@ -297,11 +309,13 @@ const state = { mintFees: 0n, decideByC: 0 };
     const { record } = await deployOn(conn, { save: (r) => saveRecord(r, dir) });
     expect(loadRecord("devnet", dir)).toEqual(record);
     rt = await runtimeOn(conn, record);
+    // Order continuations are sized on the chain's own min-UTxO price.
+    rt.ctx.coinsPerUtxoSize = (await rt.builder.chain()).params.coinsPerUtxoSize;
     chainBuilder = new TxBuilder({ network: rt.networkInput, provider: rt.provider, evaluator: rt.provider });
   }, 600_000);
 
   it("deploys through the Node path; a resumed deploy submits nothing", async () => {
-    expect(Object.keys(rt.refs).sort()).toEqual(["committee", "outcome", "pool", "sm", "testUsd"]);
+    expect(Object.keys(rt.refs).sort()).toEqual(["committee", "order", "outcome", "pool", "sm", "testUsd"]);
     const sm = await readConfig(rt.provider, rt.scripts);
     expect(sm?.datum.current.guardian).toEqual({ kind: "script", hash: rt.scripts.gNs.hash });
     expect(sm?.datum.current.paused).toBe(false);
@@ -491,4 +505,70 @@ const state = { mintFees: 0n, decideByC: 0 };
     expect(listed).not.toContain(ids.M);
     expect(listed).toEqual(expect.arrayContaining([ids.A, ids.C]));
   }, 180_000);
+  it("Venue (V): place, buy YES in one signature (mint + NO bid), fill part of the ask (a short payment fails evaluation), cancel", async () => {
+    await send("faucet mm", "mm", faucetParts(rt.ctx, { amount: 100_000_000n }));
+    const t = await rt.now();
+    const V = await createMarket("V", { cutoff: t + 150 * S, resolutionTimeout: t + 170 * S, claimDeadline: t + 330 * S });
+    await mint("mint V (mm)", "mm", V, 10n);
+    const md = (await market(V)).datum;
+    const yes = { policy: rt.scripts.pool.hash, name: yesName(V) };
+    const no = { policy: rt.scripts.pool.hash, name: noName(V) };
+    const tusd = md.collateral;
+    const owner = { kind: "key" as const, hash: rt.wallets.mm.pkh };
+    const book = () => listOrders(rt.provider, rt.scripts, { marketId: V, collateral: tusd });
+
+    // With u = 2 tUSD: an ask of 10 YES at 1.24 (fills of 2 or more), a bid for 4 NO at 0.80.
+    const now = await rt.now();
+    await send("place V orders", "mm", {
+      window: {},
+      parts: [
+        placeOrderParts(rt.ctx, { owner, offer: yes, amount: 10n, ask: tusd, price: { num: 1_240_000n, den: 1n }, minFill: 2n, market: md, now, label: "yesAsk" }),
+        placeOrderParts(rt.ctx, { owner, offer: tusd, amount: 4n * 800_000n, ask: no, price: { num: 1n, den: 800_000n }, minFill: 800_000n, market: md, now, label: "noBid" }),
+      ].flatMap((a) => a.parts),
+    });
+    let orders = await book();
+    const top = bestBidAsk(orders, V);
+    expect(top.yes.ask).toMatchObject({ price: { num: 1_240_000n, den: 1n }, size: 10n });
+    expect(top.no.bid).toMatchObject({ price: { num: 800_000n, den: 1n }, size: 4n });
+    const bidUtxo = top.no.bid!.order.utxo;
+
+    // alice buys 4 YES: minting 4 sets (8.04) and selling 4 NO into the bid (3.20)
+    // costs 4.84, the ask 4.96. One transaction, alice's signature alone.
+    const aliceStart = await tusdOf("alice");
+    const settings = (await readConfig(rt.provider, rt.scripts))!;
+    const m = await market(V);
+    const buy = buyParts(rt.ctx, { market: m, side: "Yes", qty: 4n, orders, settings: settings.utxo, pools: await pools(m), now: await rt.now(), ttlMs: TTL });
+    expect(buy.route).toBe("mint");
+    expect(buy.collateral).toBe(4n * UNIT + fee(4n, UNIT, md.mintFeeBps) - 3_200_000n);
+    const built = await send("buy YES (mint + NO bid)", "alice", buy);
+    expect(await positions("alice", V)).toEqual({ yes: 4n, no: 0n });
+    expect(aliceStart - (await tusdOf("alice"))).toBe(buy.collateral);
+    const bidRef = { txHash: built.txHash, outputIndex: built.outputs.findIndex((o) => o.label === orderNextLabel(bidUtxo)) };
+    expect(await readOrder(rt.provider, rt.scripts, bidRef, tusd)).toMatchObject({ offered: 0n, proceeds: 4n });
+
+    // bob buys 3 YES from the ask (the bid is gone). Paying one base unit short
+    // fails evaluation in both evaluators, on the order's own spend.
+    orders = await book();
+    expect(orders.map((o) => o.book?.kind)).toEqual(["ask"]);
+    const fill = buyParts(rt.ctx, { market: m, side: "Yes", qty: 3n, orders, now: await rt.now(), ttlMs: TTL });
+    expect(fill).toMatchObject({ route: "book", collateral: 3_720_000n });
+    const [askOrder] = orders;
+    const short = swap(fill, orderNextLabel(askOrder!.utxo), [orderNext(askOrder!, 3n, 3_720_000n - 1n)]);
+    const r = await rejected("bob", short);
+    expect(r.failures.some((f) => f.tag === "SPEND" && f.label === orderLabel(askOrder!.utxo))).toBe(true);
+    const bobStart = await tusdOf("bob");
+    await send("fill YES ask (bob)", "bob", fill);
+    expect(await positions("bob", V)).toEqual({ yes: 3n, no: 0n });
+    expect(bobStart - (await tusdOf("bob"))).toBe(3_720_000n);
+
+    // mm cancels both orders and takes back 7 YES, 3.72 tUSD and 4 NO.
+    const [rest] = await book();
+    expect(rest).toMatchObject({ offered: 7n, proceeds: 3_720_000n });
+    const filledBid = (await readOrder(rt.provider, rt.scripts, bidRef, tusd))!;
+    const mmStart = { tusd: await tusdOf("mm"), ...(await positions("mm", V)) };
+    await send("cancel V orders (mm)", "mm", cancelOrderParts(rt.ctx, { orders: [rest!, filledBid] }));
+    expect(await book()).toHaveLength(0);
+    expect((await tusdOf("mm")) - mmStart.tusd).toBe(3_720_000n);
+    expect(await positions("mm", V)).toEqual({ yes: mmStart.yes + 7n, no: mmStart.no + 4n });
+  }, 300_000);
 });

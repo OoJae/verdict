@@ -4,7 +4,7 @@
 // DUPLICATE_PART). The base is submitted on a fork of the same ledger the
 // mutation is evaluated on.
 
-import { output } from "@meshsdk/core";
+import { guard, mint, type NativeScript, output, resolveNativeScriptHash } from "@meshsdk/core";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { plutusAddressToBech32, tagToData } from "./codec.js";
@@ -13,21 +13,31 @@ import {
   type Action,
   accountantParts,
   burnSetParts,
+  buyParts,
+  cancelOrderParts,
+  fillOrderParts,
   mergePoolsParts,
   mintSetParts,
+  orderLabel,
+  orderNextLabel,
+  placeOrderParts,
   proposeResolutionParts,
   pureBurnParts,
   redeemParts,
   sweepParts,
 } from "./parts.js";
-import { flat, poolOut, positionsPart, swap } from "./mutate.testkit.js";
-import { collateralUnit } from "./readers.js";
+import { fillSpendTo, flat, orderNext, poolOut, positionsPart, swap } from "./mutate.testkit.js";
+import { bestBidAsk, collateralUnit, listOrders, type OrderUtxo } from "./readers.js";
+import { TUSD_NAME } from "./scripts.js";
 import {
   createMarket,
   faucet,
+  keyCred,
   market,
   mintSets,
+  orders,
   pools,
+  sides,
   TTL,
   UNIT,
 } from "./scenario.testkit.js";
@@ -52,6 +62,40 @@ async function pair(w: World, payer: Key, ok: Action, bad: Action): Promise<Fail
 }
 
 const accountant = (f: Failure[]) => f.some((x) => x.tag === "REWARD" && x.label === "accountant");
+/** The order input's own redeemer failed (the venue's spend validator). */
+const orderSpend = (f: Failure[], o: OrderUtxo) => f.some((x) => x.tag === "SPEND" && x.label === orderLabel(o.utxo));
+
+/** Both parts lists in one action (one validity window: the earliest upper bound). */
+const both = (a: Action, b: Action): Action => ({
+  parts: [...a.parts, ...b.parts],
+  window: { until: Math.min(a.window.until ?? Infinity, b.window.until ?? Infinity) },
+});
+
+/** A market (unit 1 tUSD) where trader 0 (mm) holds 10 sets and quotes YES asks of `qty` at 0.62. */
+async function venueMarket(w: World, asks: { qty: bigint; minFill?: bigint; validUntil?: number }[]) {
+  const mm = w.traders[0]!;
+  const { marketId } = await createMarket(w, { unit: 1_000_000n });
+  const md = (await market(w, marketId)).datum;
+  await mintSets(w, mm, marketId, 10n);
+  const placed = asks.map((a, i) =>
+    placeOrderParts(w.ctx, {
+      owner: keyCred(mm),
+      offer: sides(w, marketId).yes,
+      amount: a.qty,
+      ask: w.tusd,
+      price: { num: 620_000n, den: 1n },
+      minFill: a.minFill,
+      validUntil: a.validUntil,
+      market: md,
+      now: w.now(),
+      label: `ask${i}`,
+    }),
+  );
+  await w.send(mm, placed);
+  const book = await orders(w, marketId);
+  expect(book).toHaveLength(asks.length);
+  return { marketId, md, mm, book };
+}
 
 describe("Must-reject pairs on the TxEmulator", () => {
   it("A9 (K2): minting 10 YES with 9 NO is rejected", async () => {
@@ -255,5 +299,121 @@ describe("Must-reject pairs on the TxEmulator", () => {
     const f = await pair(w, t, ok, bad);
     expect(f.some((x) => x.tag === "SPEND" || x.tag === "MINT")).toBe(true);
     void accountantParts;
+  });
+  it("A31 (F1): two order inputs paying into one continuation are rejected; each with its own lands", async () => {
+    const w = await base.fork();
+    const taker = w.traders[1]!;
+    // Two asks with the same terms: 5 YES at 0.62, all or nothing.
+    const { book } = await venueMarket(w, [{ qty: 5n, minFill: 5n }, { qty: 5n, minFill: 5n }]);
+    const [o1, o2] = book as [OrderUtxo, OrderUtxo];
+    const ok = both(
+      fillOrderParts(w.ctx, { order: o1, take: 5n, now: w.now(), ttlMs: TTL }),
+      fillOrderParts(w.ctx, { order: o2, take: 5n, now: w.now(), ttlMs: TTL }),
+    );
+    // Order 2 names order 1's continuation (chained to order 1, paid once) and
+    // has none of its own: its 5 YES would go to the taker for nothing.
+    const bad = swap(swap(ok, orderNextLabel(o2.utxo), []), orderLabel(o2.utxo), [fillSpendTo(w.ctx, o2, orderNextLabel(o1.utxo))]);
+    const f = await pair(w, taker, ok, bad);
+    expect(orderSpend(f, o2)).toBe(true);
+    expect(orderSpend(f, o1)).toBe(false);
+  });
+
+  it("A31 (F3): a fill paying one base unit below the price is rejected", async () => {
+    const w = await base.fork();
+    const taker = w.traders[1]!;
+    const { book } = await venueMarket(w, [{ qty: 10n, minFill: 2n }]);
+    const [o] = book as [OrderUtxo];
+    const ok = fillOrderParts(w.ctx, { order: o, take: 3n, now: w.now(), ttlMs: TTL });
+    expect(ok.give).toBe(1_860_000n);
+    const bad = swap(ok, orderNextLabel(o.utxo), [orderNext(o, 3n, ok.give - 1n)]);
+    expect(orderSpend(await pair(w, taker, ok, bad), o)).toBe(true);
+    // The SDK refuses to build it in the first place.
+    expect(() => fillOrderParts(w.ctx, { order: o, take: 3n, give: ok.give - 1n, now: w.now() })).toThrow(/below the order's price/);
+  });
+
+  it("A31b: a counterfeit-policy order is not in the book and buyParts refuses it; the venue alone would fill it", async () => {
+    const w = await base.fork();
+    const [mm, alice, attacker] = w.traders as [Key, Key, Key];
+    const { marketId, md } = await venueMarket(w, [{ qty: 10n }]);
+    const { yes, no } = sides(w, marketId);
+    // The attacker's own policy mints tokens named like this market's YES and like tUSD.
+    const policy: NativeScript = { type: "sig", keyHash: attacker.pkh };
+    const fake = resolveNativeScriptHash(policy);
+    await w.send(attacker, {
+      window: {},
+      parts: [
+        mint.native({ script: policy, assets: { [yes.name]: 10n, [TUSD_NAME]: 10_000_000n } }),
+        guard.pubKey({ keyHash: attacker.pkh }),
+      ],
+    });
+    // A cheap "YES" ask, and a rich bid for real NO paid in "tUSD".
+    await w.send(attacker, [
+      placeOrderParts(w.ctx, { owner: keyCred(attacker), offer: { policy: fake, name: yes.name }, amount: 10n, ask: w.tusd, price: { num: 100_000n, den: 1n }, now: w.now(), label: "fakeYes" }),
+      placeOrderParts(w.ctx, { owner: keyCred(attacker), offer: { policy: fake, name: TUSD_NAME }, amount: 9_000_000n, ask: no, price: { num: 1n, den: 900_000n }, market: md, now: w.now(), label: "fakeTusd" }),
+    ]);
+    const all = await listOrders(w.em, w.scripts);
+    expect(all).toHaveLength(3);
+    const counterfeit = all.filter((o) => o.book === null);
+    expect(counterfeit.map((o) => o.datum.offer.policy)).toEqual([fake, fake]);
+
+    // Out of the book: the market filter, and bestBidAsk even over every order.
+    const book = await orders(w, marketId);
+    expect(book.map((o) => o.datum.owner)).toEqual([keyCred(mm)]);
+    const top = bestBidAsk(all, marketId);
+    expect(top.yes.ask?.price).toEqual({ num: 620_000n, den: 1n });
+    expect(top.no.bid).toBeNull();
+
+    // buyParts refuses either counterfeit outright, whichever route it would take.
+    const m = await market(w, marketId);
+    const settings = (await w.config()).utxo;
+    const ps = await pools(w, marketId);
+    for (const o of counterfeit) {
+      expect(() =>
+        buyParts(w.ctx, { market: m, side: "Yes", qty: 2n, orders: [...book, o], settings, pools: ps, now: w.now(), ttlMs: TTL }),
+      ).toThrow(/Refusing .*look-alike/);
+    }
+    const honest = buyParts(w.ctx, { market: m, side: "Yes", qty: 2n, orders: book, now: w.now(), ttlMs: TTL });
+    expect(honest).toMatchObject({ route: "book", collateral: 1_240_000n });
+
+    // Control: the venue checks only the order's own terms, so a raw fill of
+    // the counterfeit lands, and the buyer is left with worthless tokens.
+    const raw = fillOrderParts(w.ctx, { order: counterfeit.find((o) => o.datum.ask.policy === w.tusd.policy)!, take: 2n, now: w.now(), ttlMs: TTL });
+    const f = await w.fork();
+    await f.send(alice, raw);
+    expect(f.em.utxos({ address: alice.address }).some((u) => u.output.amount.some((a) => a.unit === fake + yes.name))).toBe(true);
+  });
+
+  it("A31c (F5): a fill whose window ends after valid_until, or has no end, is rejected; one ending by it lands", async () => {
+    const w = await base.fork();
+    const taker = w.traders[1]!;
+    const validUntil = w.now() + 30_000;
+    const { book, marketId } = await venueMarket(w, [{ qty: 10n, validUntil }]);
+    const [o] = book as [OrderUtxo];
+    expect(o.datum.validUntil).toBe(validUntil);
+    const ok = fillOrderParts(w.ctx, { order: o, take: 2n, now: w.now(), ttlMs: TTL });
+    expect(ok.window.until).toBeLessThanOrEqual(validUntil);
+    const late = { ...ok, window: { until: ok.window.until! + 1000 } };
+    expect(late.window.until).toBeGreaterThan(validUntil);
+    expect(orderSpend(await pair(w, taker, ok, late), o)).toBe(true);
+    expect(orderSpend(await w.reject(taker, { ...ok, window: {} }), o)).toBe(true);
+    // Past valid_until the SDK builds no fill, and the book routes skip the order.
+    w.advanceTo(validUntil + 1000);
+    expect(() => fillOrderParts(w.ctx, { order: o, take: 2n, now: w.now() })).toThrow(/Window closed/);
+    const m = await market(w, marketId);
+    expect(() => buyParts(w.ctx, { market: m, side: "Yes", qty: 2n, orders: book, now: w.now(), route: "book" })).toThrow(
+      /the Yes asks sell 0 of 2/,
+    );
+  });
+
+  it("A31 (F6): only the owner cancels", async () => {
+    const w = await base.fork();
+    const taker = w.traders[1]!;
+    const { book, mm, marketId } = await venueMarket(w, [{ qty: 10n }]);
+    const [o] = book as [OrderUtxo];
+    const f = await w.fork();
+    await f.send(mm, cancelOrderParts(f.ctx, { orders: o }));
+    expect(await orders(f, marketId)).toHaveLength(0);
+    const bad = cancelOrderParts(w.ctx, { orders: o, auth: { kind: "key", keyHash: taker.pkh } });
+    expect(orderSpend(await w.reject(taker, bad), o)).toBe(true);
   });
 });

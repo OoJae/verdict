@@ -4,7 +4,9 @@
 // it wrote so far.
 //
 //   seeds      two one-shot seed outputs (S_C, S_M), fixed before any hash
-//   refs       one reference script per transaction (outcome, pool, S_M, committee, test_usd)
+//   refs       one reference script per transaction (outcome, pool, S_M, committee,
+//              test_usd, order). A record written before the venue lacks the order
+//              ref, so resuming it publishes only that one.
 //   register   stake credentials of A_ns, G_ns, committee and pool
 //   launch-sc  S_C holding the committee WalletConfig (A_ns auth)
 //   launch-sm  S_M holding the initial MarketConfig (committee auth)
@@ -36,7 +38,13 @@ import {
   type VerdictContext,
 } from "./parts.js";
 import { readCommittee, readConfig } from "./readers.js";
-import { type Multisig, type VerdictParams, type VerdictScripts, verdictScripts } from "./scripts.js";
+import {
+  DEFAULT_ORDER_NONCE,
+  type Multisig,
+  type VerdictParams,
+  type VerdictScripts,
+  verdictScripts,
+} from "./scripts.js";
 import type { ConfigBounds, MarketConfig, OutRef, WalletConfig } from "./types.js";
 
 export type DeployConfig = {
@@ -61,6 +69,8 @@ export type DeployConfig = {
   refsTo: string | "vault";
   /** tUSD to mint to the deployer at the end; 0 to skip. */
   initialTusd: bigint;
+  /** order (L1 venue) nonce, hex bytes; default "00". A resumed record keeps its own. */
+  orderNonce?: string;
 };
 
 /** What a deploy writes to deployments/<network>.json. */
@@ -77,13 +87,17 @@ export type DeploymentRecord = {
     committeeNonce: string;
     bounds: ConfigBounds;
     tusdMaxPerTx: string;
+    /** Absent in records written before the venue: they use DEFAULT_ORDER_NONCE. */
+    orderNonce?: string;
   };
+  /** Every script hash by name; `order` is absent in records written before the venue. */
   hashes: Record<string, string>;
   addresses: Record<string, string>;
   rewardAddresses: Record<string, string>;
   policyIds: { outcome: string; pool: string; testUsd: string; sc: string; sm: string };
   settingsNfts: { sc: string; sm: string };
   tusdUnit: string;
+  /** Reference scripts by name; `order` is absent in records written before the venue. */
   refs: Partial<Record<keyof ScriptRefs, OutRef>>;
   txs: Record<string, string | string[]>;
 };
@@ -103,10 +117,10 @@ export type DeployIO = {
   log?: (msg: string) => void;
 };
 
-const REF_NAMES: (keyof ScriptRefs)[] = ["outcome", "pool", "sm", "committee", "testUsd"];
+const REF_NAMES: (keyof ScriptRefs)[] = ["outcome", "pool", "sm", "committee", "testUsd", "order"];
 
 /** Scripts and deployment record fields from deploy parameters. */
-export function paramsOf(cfg: DeployConfig, scSeed: OutRef, smSeed: OutRef): VerdictParams {
+export function paramsOf(cfg: DeployConfig, scSeed: OutRef, smSeed: OutRef, orderNonce?: string): VerdictParams {
   return {
     networkId: cfg.networkId,
     admin: cfg.admin,
@@ -118,10 +132,15 @@ export function paramsOf(cfg: DeployConfig, scSeed: OutRef, smSeed: OutRef): Ver
     smApplyDelay: cfg.smApplyDelay,
     bounds: cfg.bounds,
     tusdMaxPerTx: cfg.tusdMaxPerTx,
+    orderNonce: orderNonce ?? cfg.orderNonce ?? DEFAULT_ORDER_NONCE,
   };
 }
 
-/** Rebuild the scripts a deployment record describes. */
+/**
+ * Rebuild the scripts a deployment record describes. A record written before
+ * the venue has no order nonce and gets DEFAULT_ORDER_NONCE; every other hash
+ * is unchanged (order depends on nothing).
+ */
 export function scriptsFromRecord(rec: DeploymentRecord): VerdictScripts {
   return verdictScripts({
     networkId: rec.networkId,
@@ -134,6 +153,7 @@ export function scriptsFromRecord(rec: DeploymentRecord): VerdictScripts {
     committeeNonce: rec.params.committeeNonce,
     bounds: rec.params.bounds,
     tusdMaxPerTx: BigInt(rec.params.tusdMaxPerTx),
+    orderNonce: rec.params.orderNonce ?? DEFAULT_ORDER_NONCE,
   });
 }
 
@@ -164,6 +184,7 @@ function recordOf(cfg: DeployConfig, s: VerdictScripts, prev?: DeploymentRecord)
       committeeNonce: p.committeeNonce,
       bounds: p.bounds,
       tusdMaxPerTx: p.tusdMaxPerTx.toString(),
+      orderNonce: s.order.nonce,
     },
     hashes: {
       aNs: s.aNs.hash,
@@ -175,6 +196,7 @@ function recordOf(cfg: DeployConfig, s: VerdictScripts, prev?: DeploymentRecord)
       pool: s.pool.hash,
       testUsd: s.testUsd.hash,
       referenceVault: s.referenceVault.hash,
+      order: s.order.hash,
     },
     addresses: {
       sc: s.sc.address,
@@ -182,6 +204,7 @@ function recordOf(cfg: DeployConfig, s: VerdictScripts, prev?: DeploymentRecord)
       outcome: s.outcome.address,
       pool: s.pool.address,
       referenceVault: s.referenceVault.address,
+      order: s.order.address,
     },
     rewardAddresses: {
       aNs: s.aNs.rewardAddress,
@@ -284,9 +307,12 @@ export async function runDeploy(
   }
   reserved.push(seeds.sc, seeds.sm);
 
-  const scripts = verdictScripts(paramsOf(cfg, seeds.sc, seeds.sm));
+  const scripts = verdictScripts(paramsOf(cfg, seeds.sc, seeds.sm, prev?.params.orderNonce));
   if (prev && prev.hashes.pool !== undefined && prev.hashes.pool !== scripts.pool.hash) {
     throw new Error("The deployment record does not match these parameters (pool hash differs)");
+  }
+  if (prev && prev.hashes.order !== undefined && prev.hashes.order !== scripts.order.hash) {
+    throw new Error("The deployment record does not match these parameters (order hash differs)");
   }
   const ctx: VerdictContext = { scripts, clock: io.builder };
   let record = recordOf(cfg, scripts, prev ?? undefined);

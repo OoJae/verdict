@@ -1,0 +1,147 @@
+// The venue commands of verdict-cli.ts on the TxEmulator: `runtimeFromEnv` is
+// replaced by an emulator runtime (deployed by `deployOn`), so the commands run
+// exactly as from the shell, with no network access and nothing written under
+// deployments/.
+
+import { ready } from "@cardano-sdk/crypto";
+import { MeshWallet, TxBuilder } from "@meshsdk/core";
+import { TxEmulator } from "@meshsdk/tx-emulator";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { type Connection, deployOn, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
+import type { ChainProvider } from "./node.js";
+import { fmtPrice, parseOutRef, parsePrice, runVerdictCommand } from "./verdict-cli.js";
+import {
+  bestBidAsk,
+  createMarketParts,
+  faucetParts,
+  getMarket,
+  listOrders,
+  marketTimeline,
+  positionsOf,
+  readConfig,
+} from "./verdict/index.js";
+
+vi.mock("./deploy-node.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./deploy-node.js")>();
+  return { ...actual, runtimeFromEnv: vi.fn() };
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("venue CLI helpers", () => {
+  it("parses and prints tUSD prices and out refs", () => {
+    expect(parsePrice("0.62")).toBe(620_000n);
+    expect(parsePrice("1")).toBe(1_000_000n);
+    expect(parsePrice("0.000001")).toBe(1n);
+    expect(() => parsePrice("0.0000001")).toThrow(/at most 6 decimals/);
+    expect(() => parsePrice("0")).toThrow(/positive/);
+    expect(() => parsePrice("-1")).toThrow(/Not a price/);
+    expect(fmtPrice(620_000n)).toBe("0.62");
+    expect(fmtPrice(1_000_000n)).toBe("1");
+    expect(fmtPrice({ num: 2_420_000n, den: 4n })).toBe("0.605");
+    expect(parseOutRef(`${"ab".repeat(32)}#3`)).toEqual({ txHash: "ab".repeat(32), outputIndex: 3 });
+    expect(() => parseOutRef("ab#3")).toThrow(/out ref/);
+  });
+});
+
+describe("venue commands (emulator)", () => {
+  it("mm-quote, orders, buy, sell, order-place and order-cancel", async () => {
+    await ready();
+    const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+    const provider = em as unknown as ChainProvider;
+    const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
+    const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+    em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+    for (const r of ["creator", "mm", "alice"] as const) em.fund(wallets[r].address, { lovelace: 500_000_000n });
+    const conn: Connection = {
+      network: "devnet",
+      provider,
+      networkInput: "preprod",
+      builder,
+      wallets,
+      now: async () => em.time,
+      waitFor: async () => {},
+    };
+    const { record } = await deployOn(conn);
+    const rt = await runtimeOn(conn, record);
+    vi.mocked(runtimeFromEnv).mockResolvedValue(rt);
+
+    for (const r of ["mm", "alice"] as const) {
+      await rt.send(r, faucetParts(rt.ctx, { amount: 100_000_000n, to: wallets[r].address }));
+    }
+    // A market with unit 1 tUSD, created directly (market-create writes deployments/).
+    const settings = (await readConfig(em, rt.scripts))!;
+    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const create = createMarketParts(rt.ctx, {
+      seed,
+      settings,
+      terms: {
+        questionHash: "cd".repeat(32),
+        collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+        unit: 1_000_000n,
+        ...marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 600_000 }),
+        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
+        creator: wallets.creator.address,
+      },
+      now: em.time,
+      ttlMs: 60_000,
+    });
+    await rt.send("creator", create, ["resolver"]);
+    const id = create.marketId;
+
+    const out: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void out.push(a.map(String).join(" ")));
+    const run = async (...argv: string[]) => {
+      out.length = 0;
+      await runVerdictCommand(argv[0]!, argv.slice(1));
+      return out.join("\n");
+    };
+    const held = async (r: "mm" | "alice") => positionsOf(await wallets[r].wallet.getUtxos(), rt.scripts, id);
+
+    // mm quotes YES 0.58 / 0.62 and NO 0.38 / 0.42, minting the 5 sets it lacks.
+    expect(await run("mm-quote", id, "--mid", "0.6", "--size", "5")).toMatch(/minted 5 set/);
+    const book = await listOrders(em, rt.scripts, { marketId: id });
+    expect(book).toHaveLength(4);
+    const top = bestBidAsk(book, id);
+    expect([top.yes.bid?.price, top.yes.ask?.price, top.no.bid?.price, top.no.ask?.price]).toEqual([
+      { num: 580_000n, den: 1n },
+      { num: 620_000n, den: 1n },
+      { num: 380_000n, den: 1n },
+      { num: 420_000n, den: 1n },
+    ]);
+    expect(await held("mm")).toEqual({ yes: 0n, no: 0n });
+    const listing = await run("orders", id);
+    expect(listing).toMatch(/YES {2}bid 0\.58 x 5 {2}\| {2}ask 0\.62 x 5/);
+    expect(listing).toMatch(/NO {2}bid 0\.38 x 5 {2}\| {2}ask 0\.42 x 5/);
+    expect(listing).toMatch(/ask 0\.62 +x 5 +[0-9a-f]{64}#\d+ {2}mm/);
+
+    // alice buys 2 YES: the ask (1.24) beats minting and selling NO at 0.38 (2.01 − 0.76 = 1.25).
+    const bought = await run("buy", id, "yes", "2", "--max-price", "0.63", "--as", "alice");
+    expect(bought).toMatch(/route book: 1\.24 tUSD \(0\.62 per token\)/);
+    expect(bought).toMatch(/\(mint: 1\.25 tUSD/);
+    expect(await held("alice")).toEqual({ yes: 2n, no: 0n });
+    await expect(run("buy", id, "yes", "1", "--max-price", "0.5", "--as", "alice")).rejects.toThrow(/No route buys 1 Yes/);
+
+    // alice sells 1 YES back: the bid pays 0.58; buying NO at 0.42 and burning pays the same, so the book wins.
+    const sold = await run("sell", id, "yes", "1", "--as", "alice");
+    expect(sold).toMatch(/route book: 0\.58 tUSD/);
+    expect(await held("alice")).toEqual({ yes: 1n, no: 0n });
+
+    // mm places a NO bid (3 at 0.35, fills of 2 or more) with a 5 minute expiry, then cancels it.
+    const placed = await run("order-place", id, "no", "bid", "3", "0.35", "--min-fill", "2", "--until", "5m");
+    const ref = /order ([0-9a-f]{64}#\d+)/.exec(placed)![1]!;
+    expect(placed).toMatch(/min fill 2 token\(s\); valid until /);
+    const bid = (await listOrders(em, rt.scripts, { marketId: id })).find((o) => `${o.utxo.input.txHash}#${o.utxo.input.outputIndex}` === ref)!;
+    expect(bid.datum).toMatchObject({ minFill: 700_000n, priceNum: 1n, priceDen: 350_000n, validUntil: em.time + 300_000 });
+    expect(bid.offered).toBe(1_050_000n);
+    expect(bid.book).toMatchObject({ side: "No", kind: "bid", size: 3n });
+    await expect(run("order-cancel", ref, "--as", "alice")).rejects.toThrow(/belongs to mm, not alice/);
+    expect(await run("order-cancel", ref)).toMatch(/Cancelled .* 1050000 offered and 0 proceeds returned/);
+    expect(await listOrders(em, rt.scripts, { marketId: id })).toHaveLength(4);
+    await expect(run("order-cancel", ref)).rejects.toThrow(/not an open order/);
+    expect((await getMarket(em, rt.scripts, id))?.datum.status.kind).toBe("Open");
+  }, 120_000);
+});

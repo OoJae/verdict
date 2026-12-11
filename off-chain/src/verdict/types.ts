@@ -118,3 +118,23 @@ export type MarketSettingsDatum = {
 
 /** The S_C Settings datum: the committee's `WalletConfig`. */
 export type WalletConfig = { members: string[]; threshold: number };
+
+/**
+ * `venue.OrderDatum` (the L1 venue): a limit order. The price of one `offer`
+ * unit is `priceNum / priceDen` units of `ask`. `minFill` is in `offer` units.
+ */
+export type OrderDatum = {
+  owner: Credential;
+  offer: AssetClass;
+  ask: AssetClass;
+  priceNum: bigint;
+  priceDen: bigint;
+  minFill: bigint;
+  /** Last POSIX time (ms) a fill may be valid until; null: no limit. */
+  validUntil: number | null;
+  /** The order input this continuation came from; null when placed. */
+  prevInput: OutRef | null;
+};
+
+/** `venue.OrderRedeemer`: Fill (F1-F5, `outIx` is the continuation) or Cancel (F6). */
+export type OrderRedeemer = { kind: "Fill"; outIx: number } | { kind: "Cancel" };

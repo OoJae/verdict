@@ -17,13 +17,16 @@ import {
 import {
   getMarket,
   isCanonicalPool,
+  listOrders,
   listPools,
   type MarketUtxo,
+  type OrderUtxo,
   type PoolUtxo,
   positionsOf,
   quantityOf,
 } from "./readers.js";
-import type { Resolver } from "./types.js";
+import { noName, yesName } from "./scripts.js";
+import type { AssetClass, Credential, Resolver } from "./types.js";
 
 export const UNIT = 2_000_000n;
 export const TTL = 60_000;
@@ -111,3 +114,18 @@ export async function mintSets(w: World, who: Key, marketId: string, k: bigint):
 export function guardians(w: World) {
   return guardianAuth(w.ctx, w.guardians.slice(0, 2).map((g) => g.pkh));
 }
+
+/** A market's book: well-formed orders on its exact YES/NO against tUSD. */
+export async function orders(w: World, marketId: string): Promise<OrderUtxo[]> {
+  return listOrders(w.em, w.scripts, { marketId, collateral: w.tusd });
+}
+
+/** The exact YES and NO asset classes of a market. */
+export function sides(w: World, marketId: string): { yes: AssetClass; no: AssetClass } {
+  return {
+    yes: { policy: w.scripts.pool.hash, name: yesName(marketId) },
+    no: { policy: w.scripts.pool.hash, name: noName(marketId) },
+  };
+}
+
+export const keyCred = (k: Key): Credential => ({ kind: "key", hash: k.pkh });

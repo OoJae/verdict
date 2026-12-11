@@ -156,7 +156,8 @@ export async function setupWorld(opts: { refs?: boolean } = {}): Promise<World> 
   const feeKey = makeKey();
   const resolver = makeKey();
   const creator = makeKey();
-  const traders = [makeKey(), makeKey()];
+  // Three traders: the venue cases need a market maker and two takers.
+  const traders = [makeKey(), makeKey(), makeKey()];
   for (const k of [deployer, creator, resolver, ...traders, guardians[0]!, committee[0]!]) {
     em.fund(k.address, { lovelace: 2_000_000_000n });
     em.fund(k.address, { lovelace: 500_000_000n });

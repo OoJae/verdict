@@ -11,6 +11,8 @@ import {
   decodeMarketConfig,
   decodeMarketDatum,
   decodeMarketSettingsDatum,
+  decodeOrderDatum,
+  decodeOrderRedeemer,
   decodeOutcomeMint,
   decodeOutcomeSpend,
   decodePlutusAddress,
@@ -20,6 +22,8 @@ import {
   marketConfigToData,
   marketDatumToData,
   marketSettingsDatumToData,
+  orderDatumToData,
+  orderRedeemerToData,
   outcomeMintToData,
   outcomeSpendToData,
   plutusAddressFromBech32,
@@ -28,8 +32,12 @@ import {
   poolDatumToData,
   tagToData,
 } from "./codec.js";
-import { type Action, compose } from "./parts.js";
+import { loadRecord } from "../deploy-node.js";
+import { scriptsFromRecord } from "./deploy.js";
+import { type Action, compose, placeOrderParts, type VerdictContext } from "./parts.js";
 import {
+  asOrder,
+  bestBidAsk,
   canonical,
   effective,
   fee,
@@ -39,8 +47,8 @@ import {
   type PoolUtxo,
   sweepSplit,
 } from "./readers.js";
-import { blueprintHash, noName, verdictScripts, yesName } from "./scripts.js";
-import type { MarketConfig, MarketDatum, Status } from "./types.js";
+import { blueprintHash, noName, orderScript, TUSD_NAME, verdictScripts, yesName } from "./scripts.js";
+import type { MarketConfig, MarketDatum, OrderDatum, Status } from "./types.js";
 
 const h28 = (c: string) => c.repeat(56);
 const h32 = (c: string) => c.repeat(64);
@@ -146,6 +154,48 @@ describe("codec", () => {
     }
   });
 
+  it("round-trips OrderDatum and OrderRedeemer with the Aiken constructor indices", () => {
+    const d: OrderDatum = {
+      owner: { kind: "key", hash: h28("1") },
+      offer: { policy: h28("2"), name: "01" + h32("a").slice(0, 62) },
+      ask: { policy: h28("c"), name: "74555344" },
+      priceNum: 620_000n,
+      priceDen: 1n,
+      minFill: 2n,
+      validUntil: null,
+      prevInput: null,
+    };
+    expect(decodeOrderDatum(cbor(orderDatumToData(d)))).toEqual(d);
+    const chained: OrderDatum = {
+      ...d,
+      owner: { kind: "script", hash: h28("3") },
+      validUntil: 1_800_000_000_000,
+      prevInput: { txHash: h32("e"), outputIndex: 7 },
+    };
+    expect(decodeOrderDatum(cbor(orderDatumToData(chained)))).toEqual(chained);
+    // Option: Some = Constr0, None = Constr1; OutputReference = Constr0[id, ix].
+    expect(cbor(orderDatumToData(chained))).toBe(
+      cbor(
+        mConStr0([
+          { alternative: 1, fields: [h28("3")] },
+          mConStr0([h28("2"), d.offer.name]),
+          mConStr0([h28("c"), "74555344"]),
+          620_000,
+          1,
+          2,
+          mConStr0([1_800_000_000_000]),
+          mConStr0([mConStr0([h32("e"), 7])]),
+        ]),
+      ),
+    );
+    // Fill { out_ix } = Constr0[out_ix]; Cancel = Constr1[].
+    expect(cbor(orderRedeemerToData({ kind: "Fill", outIx: 2 }))).toBe("d8799f02ff");
+    expect(cbor(orderRedeemerToData({ kind: "Cancel" }))).toBe("d87a80");
+    expect(decodeOrderRedeemer(cbor(orderRedeemerToData({ kind: "Fill", outIx: 3 })))).toEqual({ kind: "Fill", outIx: 3 });
+    expect(decodeOrderRedeemer("d87a80")).toEqual({ kind: "Cancel" });
+    expect(() => decodeOrderDatum(cbor(mConStr0([1, 2])))).toThrow(/Malformed/);
+  });
+
   it("rejects malformed data", () => {
     expect(() => decodeMarketDatum(cbor(mConStr0([1, 2])))).toThrow(/Malformed/);
     expect(() => decodeTag(cbor(mConStr0([])))).toThrow(/Malformed/);
@@ -247,6 +297,32 @@ describe("scripts", () => {
     expect(s.pool.rewardAddress.startsWith("stake_test")).toBe(true);
   });
 
+  it("instantiates order(nonce) without touching any other hash", () => {
+    const s = verdictScripts(params);
+    expect(s.order.nonce).toBe("00");
+    expect(s.order.hash).toBe(orderScript("00").hash);
+    expect(s.order.address.startsWith("addr_test")).toBe(true);
+    const t = verdictScripts({ ...params, orderNonce: "01" });
+    expect(t.order.hash).not.toBe(s.order.hash);
+    for (const k of ["aNs", "gNs", "sc", "committee", "sm", "outcome", "pool", "testUsd", "referenceVault"] as const) {
+      expect(t[k].hash).toBe(s[k].hash);
+    }
+    expect(() => orderScript("0")).toThrow(/hex bytes/);
+  });
+
+  it("scriptsFromRecord reproduces every hash of deployments/preprod.json (a record without order fields)", () => {
+    const rec = loadRecord("preprod");
+    expect(rec).not.toBeNull();
+    expect(rec!.params.orderNonce).toBeUndefined();
+    const s = scriptsFromRecord(rec!) as unknown as Record<string, { hash: string; address?: string }>;
+    expect(Object.keys(rec!.hashes).length).toBeGreaterThanOrEqual(9);
+    for (const [name, hash] of Object.entries(rec!.hashes)) expect({ name, hash: s[name]?.hash }).toEqual({ name, hash });
+    for (const [name, address] of Object.entries(rec!.addresses)) expect({ name, address: s[name]?.address }).toEqual({ name, address });
+    expect(rec!.tusdUnit).toBe((s.testUsd as unknown as { unit: string }).unit);
+    // The order script it adds is the default-nonce instance.
+    expect(s.order!.hash).toBe(orderScript("00").hash);
+  });
+
   it("isCanonicalPool requires the exact address, datum and value shape", () => {
     const s = verdictScripts(params);
     const md = { ...MD, collateral: { policy: s.testUsd.hash, name: "74555344" } };
@@ -267,5 +343,109 @@ describe("scripts", () => {
     expect(isCanonicalPool(mk({}, { ...canonical(md), creatorShareBps: 1 }), md, s)).toBe(false);
     expect(isCanonicalPool(mk({ scriptRef: "00" }), md, s)).toBe(false);
     expect(isCanonicalPool(mk({ amount: [{ unit: "lovelace", quantity: "2000000" }, { unit: h28("9") + "00", quantity: "1" }] }), md, s)).toBe(false);
+  });
+});
+
+describe("venue (pure)", () => {
+  const params = {
+    networkId: 0 as const,
+    admin: { keys: [h28("1"), h28("2"), h28("3")], threshold: 2 },
+    guardian: { keys: [h28("4"), h28("5"), h28("6")], threshold: 2 },
+    scSeed: { txHash: h32("0"), outputIndex: 0 },
+    scApplyDelay: 20_000,
+    committeeNonce: "00",
+    smSeed: { txHash: h32("0"), outputIndex: 1 },
+    smApplyDelay: 20_000,
+    bounds: { floorChallenge: 10_000, floorClaim: 30_000, floorWindow: 10_000 },
+    tusdMaxPerTx: 1_000_000_000n,
+  };
+  const s = verdictScripts(params);
+  const clock = { slotAt: (t: number) => Math.floor(t / 1000), timeAt: (slot: number) => slot * 1000 };
+  const ctx: VerdictContext = { scripts: s, clock };
+  const md: MarketDatum = { ...MD, status: { kind: "Open" }, collateral: { policy: s.testUsd.hash, name: TUSD_NAME } };
+  const m = md.marketId;
+  const yes = { policy: s.pool.hash, name: yesName(m) };
+  const no = { policy: s.pool.hash, name: noName(m) };
+  const tusd = md.collateral;
+  const owner = { kind: "key" as const, hash: h28("9") };
+  const now = md.cutoff - 600_000;
+  const base = { owner, offer: yes, amount: 10n, ask: tusd, price: { num: 620_000n, den: 1n }, market: md, now };
+
+  it("placeOrderParts validates its inputs", () => {
+    const ok = placeOrderParts(ctx, base);
+    expect(ok.datum).toMatchObject({ minFill: 1n, prevInput: null, validUntil: md.cutoff });
+    expect(ok.lovelace).toBeGreaterThan(1_000_000n);
+    // valid_until is capped at the cutoff, and kept when earlier.
+    expect(placeOrderParts(ctx, { ...base, validUntil: md.cutoff + 1 }).datum.validUntil).toBe(md.cutoff);
+    expect(placeOrderParts(ctx, { ...base, validUntil: now + 1000 }).datum.validUntil).toBe(now + 1000);
+    expect(() => placeOrderParts(ctx, { ...base, now: md.cutoff })).toThrow(/has passed/);
+    expect(() => placeOrderParts(ctx, { ...base, market: undefined })).toThrow(/needs its market/);
+    expect(() => placeOrderParts(ctx, { ...base, offer: { policy: s.pool.hash, name: yesName(h32("b")) } })).toThrow(/not a position token/);
+    expect(() => placeOrderParts(ctx, { ...base, ask: { policy: "", name: "" } })).toThrow(/native/);
+    expect(() => placeOrderParts(ctx, { ...base, ask: yes })).toThrow(/differ/);
+    expect(() => placeOrderParts(ctx, { ...base, price: { num: 0n, den: 1n } })).toThrow(/positive/);
+    expect(() => placeOrderParts(ctx, { ...base, price: { num: 1n, den: 0n } })).toThrow(/positive/);
+    expect(() => placeOrderParts(ctx, { ...base, minFill: 0n })).toThrow(/min_fill/);
+    expect(() => placeOrderParts(ctx, { ...base, minFill: 11n })).toThrow(/min_fill/);
+    expect(() => placeOrderParts(ctx, { ...base, owner: { kind: "script", hash: s.pool.hash } })).toThrow(/pool script/);
+    // Any two native assets trade without a market: no expiry is imposed.
+    const other = placeOrderParts(ctx, { ...base, offer: { policy: h28("d"), name: "aa" }, market: undefined });
+    expect(other.datum.validUntil).toBeNull();
+  });
+
+  const utxoOf = (d: OrderDatum, assets: { unit: string; quantity: string }[], ix = 0) => ({
+    input: { txHash: h32("f"), outputIndex: ix },
+    output: {
+      address: s.order.address,
+      amount: [{ unit: "lovelace", quantity: "2000000" }, ...assets],
+      plutusData: cbor(orderDatumToData(d)),
+    },
+  });
+  const ask = (price: bigint, qty: bigint, offer = yes, ix = 0) =>
+    utxoOf(
+      { owner, offer, ask: tusd, priceNum: price, priceDen: 1n, minFill: 1n, validUntil: null, prevInput: null },
+      [{ unit: offer.policy + offer.name, quantity: String(qty) }],
+      ix,
+    );
+  const bid = (price: bigint, qty: bigint, token = no, ix = 0, collateral = tusd) =>
+    utxoOf(
+      { owner, offer: collateral, ask: token, priceNum: 1n, priceDen: price, minFill: 1n, validUntil: null, prevInput: null },
+      [{ unit: collateral.policy + collateral.name, quantity: String(price * qty) }],
+      ix,
+    );
+
+  it("asOrder keeps exact, well-formed orders and classifies them; look-alikes are out of the book", () => {
+    const a = asOrder(ask(620_000n, 10n), s)!;
+    expect(a.book).toMatchObject({ side: "Yes", kind: "ask", price: { num: 620_000n, den: 1n }, size: 10n });
+    const b = asOrder(bid(380_000n, 4n), s)!;
+    expect(b.book).toMatchObject({ side: "No", kind: "bid", price: { num: 380_000n, den: 1n }, size: 4n });
+    // A look-alike policy on either side: well formed, but in no book.
+    expect(asOrder(ask(100_000n, 10n, { policy: h28("e"), name: yesName(m) }), s)!.book).toBeNull();
+    expect(asOrder(bid(380_000n, 4n, no, 0, { policy: h28("e"), name: TUSD_NAME }), s)!.book).toBeNull();
+    // Not well formed: a third asset, no offered asset left, another address, a bad datum.
+    const third = ask(620_000n, 10n);
+    third.output.amount.push({ unit: h28("e") + "00", quantity: "1" });
+    expect(asOrder(third, s)).toBeNull();
+    expect(asOrder(ask(620_000n, 0n), s)).toBeNull();
+    expect(asOrder({ ...ask(620_000n, 10n), output: { ...ask(620_000n, 10n).output, address: s.pool.address } }, s)).toBeNull();
+    expect(asOrder({ ...ask(620_000n, 10n), output: { ...ask(620_000n, 10n).output, plutusData: cbor(mConStr0([])) } }, s)).toBeNull();
+  });
+
+  it("bestBidAsk ranks each side of one market", () => {
+    const orders = [
+      asOrder(ask(640_000n, 5n, yes, 0), s)!,
+      asOrder(ask(620_000n, 5n, yes, 1), s)!,
+      asOrder(bid(380_000n, 4n, no, 2), s)!,
+      asOrder(bid(390_000n, 2n, no, 3), s)!,
+      asOrder(ask(100_000n, 5n, { policy: h28("e"), name: yesName(m) }, 4), s)!,
+      asOrder(ask(500_000n, 5n, { policy: s.pool.hash, name: yesName(h32("b")) }, 5), s)!,
+    ];
+    const b = bestBidAsk(orders, m);
+    expect(b.yes.ask?.price).toEqual({ num: 620_000n, den: 1n });
+    expect(b.yes.asks.map((l) => l.order.utxo.input.outputIndex)).toEqual([1, 0]);
+    expect(b.yes.bid).toBeNull();
+    expect(b.no.bid?.price).toEqual({ num: 390_000n, den: 1n });
+    expect(b.no.bids.map((l) => l.size)).toEqual([2n, 4n]);
+    expect(b.no.ask).toBeNull();
   });
 });

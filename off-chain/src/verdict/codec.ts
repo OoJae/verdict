@@ -27,6 +27,8 @@ import type {
   MarketConfig,
   MarketDatum,
   MarketSettingsDatum,
+  OrderDatum,
+  OrderRedeemer,
   Outcome,
   OutcomeMint,
   OutcomeSpend,
@@ -168,6 +170,30 @@ export function outcomeSpendToData(r: OutcomeSpend): Data {
 
 export function accountRedeemerToData(r: AccountRedeemer): Data {
   return mConStr0([r.markets]);
+}
+
+/** Plutus `Option<T>`: Some = Constr0[t], None = Constr1[]. */
+function optionToData<T>(v: T | null, wrap: (x: T) => Data): Data {
+  return v === null ? mConStr1([]) : mConStr0([wrap(v)]);
+}
+
+/** `venue.OrderDatum`, field for field. */
+export function orderDatumToData(d: OrderDatum): Data {
+  return mConStr0([
+    credentialToData(d.owner),
+    assetClassToData(d.offer),
+    assetClassToData(d.ask),
+    d.priceNum,
+    d.priceDen,
+    d.minFill,
+    optionToData(d.validUntil, (t) => t),
+    optionToData(d.prevInput, outputRefToData),
+  ]);
+}
+
+/** `venue.OrderRedeemer`: Fill { out_ix } = Constr0[out_ix], Cancel = Constr1[]. */
+export function orderRedeemerToData(r: OrderRedeemer): Data {
+  return r.kind === "Fill" ? mConStr0([r.outIx]) : mConStr1([]);
 }
 
 export function marketSettingsDatumToData(d: MarketSettingsDatum): Data {
@@ -471,6 +497,36 @@ export function decodeOutcomeSpend(v: PlutusJson | string): OutcomeSpend {
   throw new DecodeError("OutcomeSpend");
 }
 
+/** A V3 `OutputReference`: Constr0[tx id bytes, index]. */
+export function decodeOutRef(v: PlutusJson, what = "OutputReference"): OutRef {
+  const r = constr(v, what, 2);
+  if (r.index !== 0) throw new DecodeError(what);
+  return { txHash: bytes(r.fields[0]!, `${what}.transaction_id`), outputIndex: num(r.fields[1]!, `${what}.output_index`) };
+}
+
+export function decodeOrderDatum(v: PlutusJson | string): OrderDatum {
+  const what = "OrderDatum";
+  const { index, fields: f } = constr(toJson(v), what, 8);
+  if (index !== 0) throw new DecodeError(what);
+  return {
+    owner: decodeCredential(f[0]!, "owner"),
+    offer: decodeAssetClass(f[1]!, "offer"),
+    ask: decodeAssetClass(f[2]!, "ask"),
+    priceNum: int(f[3]!, "price_num"),
+    priceDen: int(f[4]!, "price_den"),
+    minFill: int(f[5]!, "min_fill"),
+    validUntil: decodeOption(f[6]!, "valid_until", (x) => num(x, "valid_until")),
+    prevInput: decodeOption(f[7]!, "prev_input", (x) => decodeOutRef(x, "prev_input")),
+  };
+}
+
+export function decodeOrderRedeemer(v: PlutusJson | string): OrderRedeemer {
+  const { index, fields } = constr(toJson(v), "OrderRedeemer");
+  if (index === 0 && fields.length === 1) return { kind: "Fill", outIx: num(fields[0]!, "out_ix") };
+  if (index === 1 && fields.length === 0) return { kind: "Cancel" };
+  throw new DecodeError("OrderRedeemer");
+}
+
 export function decodeAccountRedeemer(v: PlutusJson | string): AccountRedeemer {
   const { index, fields } = constr(toJson(v), "AccountRedeemer", 1);
   if (index !== 0) throw new DecodeError("AccountRedeemer");
@@ -509,6 +565,11 @@ export function plutusAddressToBech32(a: PlutusAddress, networkId: number): stri
 
 export function sameCredential(a: Credential, b: Credential): boolean {
   return a.kind === b.kind && a.hash.toLowerCase() === b.hash.toLowerCase();
+}
+
+/** Exact asset class equality: policy AND name. */
+export function sameAssetClass(a: AssetClass, b: AssetClass): boolean {
+  return a.policy.toLowerCase() === b.policy.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase();
 }
 
 export function samePlutusAddress(a: PlutusAddress, b: PlutusAddress): boolean {
