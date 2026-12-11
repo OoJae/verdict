@@ -1,14 +1,21 @@
-// The venue commands of verdict-cli.ts on the TxEmulator: `runtimeFromEnv` is
-// replaced by an emulator runtime (deployed by `deployOn`), so the commands run
-// exactly as from the shell, with no network access and nothing written under
-// deployments/.
+// The venue and keeper commands of verdict-cli.ts on the TxEmulator:
+// `runtimeFromEnv` is replaced by an emulator runtime (deployed by `deployOn`),
+// so the commands run exactly as from the shell, with no network access and
+// nothing written under deployments/ (the keepers read a temporary questions
+// file and a stubbed price source).
 
 import { ready } from "@cardano-sdk/crypto";
 import { MeshWallet, TxBuilder } from "@meshsdk/core";
 import { TxEmulator } from "@meshsdk/tx-emulator";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { type Connection, deployOn, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
+import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { type Connection, deployOn, questionsPath, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
+import { adaUsdQuestion } from "./keepers/ada-usd.js";
 import type { ChainProvider } from "./node.js";
 import { fmtPrice, parseOutRef, parsePrice, runVerdictCommand } from "./verdict-cli.js";
 import {
@@ -19,12 +26,19 @@ import {
   listOrders,
   marketTimeline,
   positionsOf,
+  questionText,
   readConfig,
 } from "./verdict/index.js";
 
 vi.mock("./deploy-node.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./deploy-node.js")>();
-  return { ...actual, runtimeFromEnv: vi.fn() };
+  return { ...actual, runtimeFromEnv: vi.fn(), questionsPath: vi.fn(actual.questionsPath) };
+});
+
+// Both price sources answer 0.13 USD.
+vi.mock("./keepers/ada-usd.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./keepers/ada-usd.js")>();
+  return { ...actual, observe: vi.fn(async () => ({ kraken: 0.13, coinbase: 0.13 })) };
 });
 
 afterEach(() => {
@@ -143,5 +157,79 @@ describe("venue commands (emulator)", () => {
     expect(await listOrders(em, rt.scripts, { marketId: id })).toHaveLength(4);
     await expect(run("order-cancel", ref)).rejects.toThrow(/not an open order/);
     expect((await getMarket(em, rt.scripts, id))?.datum.status.kind).toBe("Open");
+  }, 120_000);
+});
+
+describe("keeper commands (emulator)", () => {
+  it("resolver-run proposes the observed answer and guardian-watch checks it", async () => {
+    await ready();
+    const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+    const provider = em as unknown as ChainProvider;
+    const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
+    const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+    em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+    for (const r of ["creator", "resolver", "g1"] as const) em.fund(wallets[r].address, { lovelace: 300_000_000n });
+    const conn: Connection = {
+      network: "devnet",
+      provider,
+      networkInput: "preprod",
+      builder,
+      wallets,
+      now: async () => em.time,
+      waitFor: async () => {},
+    };
+    const { record } = await deployOn(conn);
+    const rt = await runtimeOn(conn, record);
+    vi.mocked(runtimeFromEnv).mockResolvedValue(rt);
+
+    // "ADA/USD at or above 0.1250 at the cutoff?", published in a temporary questions file.
+    const settings = (await readConfig(em, rt.scripts))!;
+    const tl = marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 2 * 60_000 });
+    const cutoff = Math.ceil(tl.cutoff / 60_000) * 60_000;
+    const doc = adaUsdQuestion("0.1250", cutoff);
+    const file = join(mkdtempSync(join(tmpdir(), "verdict-q-")), "devnet.questions.json");
+    writeFileSync(file, JSON.stringify([doc]));
+    vi.mocked(questionsPath).mockReturnValue(file);
+    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const create = createMarketParts(rt.ctx, {
+      seed,
+      settings,
+      terms: {
+        questionHash: createHash("sha256").update(questionText(doc)).digest("hex"),
+        collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+        unit: 1_000_000n,
+        ...tl,
+        cutoff,
+        resolveAfter: cutoff,
+        resolutionTimeout: cutoff + 10 * 60_000,
+        claimDeadline: cutoff + 60 * 60_000,
+        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
+        creator: wallets.creator.address,
+      },
+      now: em.time,
+      ttlMs: 60_000,
+    });
+    await rt.send("creator", create, ["resolver"]);
+    const id = create.marketId;
+
+    const out: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void out.push(a.map(String).join(" ")));
+    const run = async (...argv: string[]) => {
+      out.length = 0;
+      await runVerdictCommand(argv[0]!, argv.slice(1));
+      return out.join("\n");
+    };
+
+    // Before resolve_after the resolver has nothing to do.
+    expect(await run("resolver-run")).toMatch(/resolver \(resolver\): nothing to do/);
+    em.advanceTo({ time: cutoff + 2 * 60_000 });
+    expect(await run("resolver-run", "--dry-run")).toMatch(/would propose Yes on /);
+    expect((await getMarket(em, rt.scripts, id))!.datum.status.kind).toBe("Open");
+    const proposed = await run("resolver-run");
+    expect(proposed).toMatch(/resolver \(resolver\): propose Yes on /);
+    expect(proposed).toMatch(/tx: [0-9a-f]{64}/);
+    expect((await getMarket(em, rt.scripts, id))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "Yes" });
+    // The guardian sees the same prices and agrees.
+    expect(await run("guardian-watch", "--veto")).toMatch(/guardian \(g1\+g2\): agrees Yes on /);
   }, 120_000);
 });

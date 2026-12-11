@@ -97,6 +97,18 @@ market-retire id *args: _install
 stage-demo *args: _install
     npx tsx src/cli.ts stage-demo {{args}}
 
+# ------------------------------------------------- resolution as a service
+# Both read ../deployments/<network>.questions.json and fetch the sources the
+# question names. One round, or `--every 1m` to keep watching.
+# The resolver proposes the answer on its open markets (try --dry-run first).
+resolver-run *args: _install
+    npx tsx src/cli.ts resolver-run {{args}}
+
+# The guardian (g1 + g2) checks every live proposal; --veto vetoes one that
+# differs from its own answer, --arbitrate decides disputed markets.
+guardian-watch *args: _install
+    npx tsx src/cli.ts guardian-watch {{args}}
+
 # ---------------------------------------------------------------- L1 venue
 # Limit orders on YES/NO against the market's collateral. Prices are tUSD per
 # token (6 decimals); for a market whose unit is 1 tUSD that is the probability.

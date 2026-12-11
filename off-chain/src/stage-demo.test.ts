@@ -48,7 +48,7 @@ describe("stage-demo (emulator)", () => {
     const questions: QuestionDoc[] = [];
     const log: string[] = [];
     const deps = {
-      sleep: async (ms: number) => em.advanceTo({ time: em.time + ms }),
+      sleep: async (ms: number) => void em.advanceTo({ time: em.time + ms }),
       // Both sources agree on 0.1300: above every threshold but M-ARB's (0.1305).
       observe: async () => ({ kraken: 0.13, coinbase: 0.1301 }),
       spot: async () => 0.13,

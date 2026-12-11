@@ -19,6 +19,12 @@
 //   market-retire <id>                     the creator burns the beacon after the claim deadline
 //   stage-demo                             stage the demo markets (see src/stage-demo.ts); rerun to resume
 //
+// Resolution as a service (src/keepers/watch.ts). Each reads the question
+// documents in deployments/<network>.questions.json and fetches the sources
+// itself. One round by default; --every 1m keeps watching.
+//   resolver-run [--dry-run] [--every 1m]  the resolver proposes the answer on its open markets
+//   guardian-watch [--veto] [--arbitrate] [--every 1m]   g1 + g2 check every live proposal
+//
 // The L1 venue (limit orders on YES/NO against the market's collateral).
 // Prices are tUSD per token (6 decimals): for a market whose unit is 1 tUSD,
 // that is the probability.
@@ -30,7 +36,7 @@
 //   mm-quote <id> [--mid 0.5] [--spread 0.04] [--size 10]   YES and NO asks and bids in one transaction
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import {
   type Role,
@@ -86,6 +92,7 @@ import {
   yesName,
 } from "./verdict/index.js";
 import { nodeStageDeps, stageDemo, stagePath, stageProfileFor } from "./stage-demo.js";
+import { guardianRound, type KeeperEvent, questionsByHash, resolverRound } from "./keepers/watch.js";
 
 export const VERDICT_COMMANDS = [
   "deploy",
@@ -102,6 +109,8 @@ export const VERDICT_COMMANDS = [
   "market-sweep",
   "market-retire",
   "stage-demo",
+  "resolver-run",
+  "guardian-watch",
   "orders",
   "order-place",
   "order-cancel",
@@ -257,6 +266,38 @@ function printQuote(q: TradeQuote & { options: TradeOption[] }): void {
 function printTx(label: string, txHash: string): void {
   console.log(`${label}`);
   console.log(`  tx: ${txHash}`);
+}
+
+/** The question documents published for this network. */
+function loadQuestions(network: string): Map<string, QuestionDoc> {
+  const path = questionsPath(network);
+  if (!existsSync(path)) return new Map();
+  return questionsByHash(JSON.parse(readFileSync(path, "utf-8")) as (string | QuestionDoc)[]);
+}
+
+function printEvents(who: string, events: KeeperEvent[]): void {
+  const stamp = new Date().toISOString().slice(0, 19) + "Z";
+  if (events.length === 0) console.log(`${stamp}  ${who}: nothing to do`);
+  for (const e of events) {
+    const outcome = e.outcome ? ` ${e.outcome}` : "";
+    const note = e.note ? ` (${e.note})` : "";
+    console.log(`${stamp}  ${who}: ${e.action}${outcome} on ${e.marketId.slice(0, 16)}…${note}`);
+    if (e.txHash) console.log(`  tx: ${e.txHash}`);
+  }
+}
+
+/** Run `round` once, or every `--every` until interrupted. A failed round is reported and retried. */
+async function keeperLoop(every: number | undefined, round: () => Promise<void>): Promise<void> {
+  for (;;) {
+    try {
+      await round();
+    } catch (e) {
+      if (every === undefined) throw e;
+      console.log(`round failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (every === undefined) return;
+    await new Promise((r) => setTimeout(r, every));
+  }
 }
 
 export async function runVerdictCommand(command: string, argv: string[]): Promise<void> {
@@ -483,6 +524,29 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         console.log("Steps given up on:");
         for (const [k, v] of failed) console.log(`  ${k}: ${v}`);
       }
+      return;
+    }
+
+    case "resolver-run": {
+      const who = as("resolver");
+      const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
+      await keeperLoop(every, async () => {
+        const events = await resolverRound(rt, loadQuestions(rt.network), { as: who, dryRun: flags["dry-run"] === true, ttlMs });
+        printEvents(`resolver (${who})`, events);
+      });
+      return;
+    }
+
+    case "guardian-watch": {
+      const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
+      await keeperLoop(every, async () => {
+        const events = await guardianRound(rt, loadQuestions(rt.network), {
+          veto: flags.veto === true,
+          arbitrate: flags.arbitrate === true,
+          ttlMs,
+        });
+        printEvents("guardian (g1+g2)", events);
+      });
       return;
     }
 
