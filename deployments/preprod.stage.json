@@ -1,0 +1,258 @@
+{
+  "network": "preprod",
+  "start": "2026-12-11T11:03:11.000Z",
+  "txs": {
+    "faucet:alice": "37dd982e31c1ee4b0825072fbf60778b8224282b7b592e4cc9de9b97b5a3ff02",
+    "faucet:bob": "923d0dd89d59fa87f91c153bda9f3bc6e186bfe51347e271ca45bd6a5fa1a027",
+    "faucet:mm": "57ba46d65538b2944b105a20cdef5cb4a4e3b3c34c715304873ab673f6f11097",
+    "paused:burn": "8a608e35326f295f1bf3c6277f3cd99592d281e4a554b5caac30f47005201634",
+    "paused:redeem": "990087849deee7effcd24646cfb6bef2893a219d5cbeb999611c44c5da9f58b6"
+  },
+  "governance": {
+    "long-cw:propose": "ed6efddd1385322e5163f270e7f37ef6a02c6dc84255ec09dff79839d5208f07",
+    "long-cw:apply": "bbebd132b4010c279cd2f1adf7998d48245e74fef8ba48a9980381d4b3248548",
+    "pause:propose": "b63b96ffb36a8109d5e9667cf5acbff686f84514d41b308558f614a2ae3e4e5e",
+    "pause:apply": "7ec21c4f4bcd7955db55efb2bdd6539fe1e307328bd1bf45a805fe85f814e709",
+    "unpause:propose": "5a72d7376ace1fbe48dc73e4d88256d98f993a48c3b7e4d4eaf2c5280788758c",
+    "unpause:apply": "ae31ea76a181bd7df6dbd45a0132bb96f815adc26fdec52a0cfdce28dc3cf55e"
+  },
+  "failed": {},
+  "markets": [
+    {
+      "label": "M-FINAL",
+      "target": "final",
+      "txs": {
+        "create": "fcb383c28f87fd152b63f9b17de6e0576b2227bc99c99b3882e540a57338dff5",
+        "mint:alice": "a0b4508f4dec514ea3fabb0664254b2a1114b50e8531ab99f5999e781e14d547",
+        "mint:bob": "34ba5fa14df058506ba4719d8317346bda5af1de38040d214ca9175138febf8c",
+        "propose": "dd385f10168457f0a4bff5682f5b3f13fabdb37f9c16abcab7ac06e81d480a41",
+        "redeem:bob": "8aaaedcc5ffff8af7e0446a42ee0043e488b70d53250d913a9738ba7b68d519d"
+      },
+      "threshold": "0.1248",
+      "marketId": "a42638fd48ddd0a035b1b39572f8dd291cd8c46742104dc7ef00dfd6b5864034",
+      "question": {
+        "title": "Will ADA/USD be at or above 0.1248 USD at 2026-12-11 11:49 UTC?",
+        "description": "Resolves Yes if the ADA/USD price at 2026-12-11 11:49 UTC is at or above 0.1248 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.",
+        "sources": [
+          "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+          "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+        ],
+        "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+      },
+      "questionHash": "81d921e8d15778ec725595c7fc1818ab08e097af0472af3f4e3cd7f4b3848410",
+      "timeline": {
+        "cutoff": "2026-12-11T11:49:00.000Z",
+        "observeAt": "2026-12-11T11:49:00.000Z",
+        "resolveAfter": "2026-12-11T11:49:00.000Z",
+        "resolutionTimeout": "2026-12-11T12:19:00.000Z",
+        "claimDeadline": "2027-03-31T00:00:00.000Z"
+      },
+      "observation": {
+        "kraken": 0.125488,
+        "coinbase": 0.12546,
+        "outcome": "Yes"
+      },
+      "proposed": "Yes"
+    },
+    {
+      "label": "M-VOID",
+      "target": "void",
+      "txs": {
+        "create": "c15ec80f4ef1880bdb2eabbd567254a25a991022bea01cf9ef2b770e694b4b4b",
+        "mint:alice": "31cc803923f1a9729833b6f1c52410f0d26fe6dbe754a23997842b5c8ffb79d5",
+        "mint:bob": "4053b8cd7657767777103756674fa8d6e92f42843e5012b8b0761129c08ce444",
+        "propose": "433e03ebc98a8549065ee5ebd89818985d9cc87f5dfafc9d6c2c9e08563e1360",
+        "veto": "2d07c483de3ce740454ae441ece0ec1d180032bed504c1de695b4274ad56f1c1",
+        "redeem:bob": "242e97bec543a51be45dd41f97c33d14d4443f3dc3e74d5454d63a38e244e65c"
+      },
+      "threshold": "0.1258",
+      "marketId": "527eb457cdc388b0a06f8669dc967afd4058aa9d8172a9ec7265b4006eaaa2c8",
+      "question": {
+        "title": "Will ADA/USD be at or above 0.1258 USD at 2026-12-11 11:49 UTC?",
+        "description": "Resolves Yes if the ADA/USD price at 2026-12-11 11:49 UTC is at or above 0.1258 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.",
+        "sources": [
+          "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+          "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+        ],
+        "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+      },
+      "questionHash": "9a3d1766d2d986fdfba1a848ee70bd96c6fd51df788bd7af1e73732d3805b01b",
+      "timeline": {
+        "cutoff": "2026-12-11T11:49:00.000Z",
+        "observeAt": "2026-12-11T11:49:00.000Z",
+        "resolveAfter": "2026-12-11T11:49:00.000Z",
+        "resolutionTimeout": "2026-12-11T12:19:00.000Z",
+        "claimDeadline": "2027-03-31T00:00:00.000Z"
+      },
+      "observation": {
+        "kraken": 0.125488,
+        "coinbase": 0.12546,
+        "outcome": "No"
+      },
+      "proposed": "Yes"
+    },
+    {
+      "label": "M-ARB",
+      "target": "arbitrated",
+      "txs": {
+        "create": "d975fa510ddbe7118d04b2e24b9843a6203c82f27247c765ce9392f955570b4c",
+        "mint:alice": "3b78d7e43ae7095939839d41298f05f295cbe4b3512d909bc30420200c01e8bd",
+        "mint:bob": "5a292554a0add2407252eff739cddba52d956f74a76f120c3c586f1952c4c0e4",
+        "propose": "234d5f08438d1c3fa4d16c5137355dddaf6e6074d51ff9225d3a3f029ddc45f3",
+        "veto": "889c89fb4776e74d28d57fc5d18890d16346b3db7383e0c1bf09e193048ccad2",
+        "arbitrate": "a80a04da470807e561907508622f986347fbcf65baedba04ab5aa6b80c0d51a9",
+        "redeem:bob": "9693148d52dc14ff63f496069c8602bcdc2a0c83a05fd8eff869f4d74291e37f"
+      },
+      "threshold": "0.1262",
+      "marketId": "dc6435fc2c76b8dc8e784ecbb5bc71c0ee184b4dd99ea2eeb36c6196b89716a9",
+      "question": {
+        "title": "Will ADA/USD be at or above 0.1262 USD at 2026-12-11 11:49 UTC?",
+        "description": "Resolves Yes if the ADA/USD price at 2026-12-11 11:49 UTC is at or above 0.1262 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.",
+        "sources": [
+          "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+          "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+        ],
+        "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+      },
+      "questionHash": "ff322103e3315fc5c5da25d5eba81545e6df718319f7b85b5e2f84dc90300a2b",
+      "timeline": {
+        "cutoff": "2026-12-11T11:49:00.000Z",
+        "observeAt": "2026-12-11T11:49:00.000Z",
+        "resolveAfter": "2026-12-11T11:49:00.000Z",
+        "resolutionTimeout": "2026-12-11T12:19:00.000Z",
+        "claimDeadline": "2027-03-31T00:00:00.000Z"
+      },
+      "observation": {
+        "kraken": 0.125488,
+        "coinbase": 0.12546,
+        "outcome": "No"
+      },
+      "proposed": "Yes",
+      "decided": "No"
+    },
+    {
+      "label": "M-TIMEOUT",
+      "target": "timeout",
+      "txs": {
+        "create": "2ac18cd0377904ecad481320bc4a36458e9168b0e2ac2f12b6b20a8de91c58d0",
+        "mint:alice": "112f871b95ac3a0d0d6bf98ad10255afc83ce3d75f57ef4b97439c55659e15ca",
+        "mint:bob": "12627529113d624514ce5f77ffe6cf59c5066b5ccf7ca807d7bbeddf1c8e30e7",
+        "redeem:bob": "990087849deee7effcd24646cfb6bef2893a219d5cbeb999611c44c5da9f58b6"
+      },
+      "threshold": "0.1257",
+      "marketId": "5c255a0cb1f003eeac07486aa136f17b4f567d9c539c454f54d8be71e44cc0b0",
+      "question": {
+        "title": "Will ADA/USD be at or above 0.1257 USD at 2026-12-11 11:49 UTC?",
+        "description": "Resolves Yes if the ADA/USD price at 2026-12-11 11:49 UTC is at or above 0.1257 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.",
+        "sources": [
+          "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+          "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+        ],
+        "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+      },
+      "questionHash": "7e15f66e3d5312146bd8b4106969c66e2def401900b6cc8c0a628922082b6f1b",
+      "timeline": {
+        "cutoff": "2026-12-11T11:49:00.000Z",
+        "observeAt": "2026-12-11T11:49:00.000Z",
+        "resolveAfter": "2026-12-11T11:49:00.000Z",
+        "resolutionTimeout": "2026-12-11T11:54:00.000Z",
+        "claimDeadline": "2027-03-31T00:00:00.000Z"
+      }
+    },
+    {
+      "label": "M-SWEPT",
+      "target": "swept",
+      "txs": {
+        "create": "89bf081fa9642606fd3ea4c9693ddd3ee1f7d19bf8366d80d00bf7d46f391a29",
+        "mint:alice": "38eaebb42801c7192dc535684c238bcf214832239e45959f91f4637e2b5ce142",
+        "mint:bob": "3594159347f6ff34208639461f44cf649fd060241963d87b3292afbb7973394b",
+        "propose": "814209a267529311a5e361e9413398e0258537027f3f959bb9af4648b101b057",
+        "redeem:bob": "3d2ce21ca763bfd798cc46117e10fe4b42db22355a4a77d6f98064729fa665ef",
+        "sweep:1": "ad8c9b1ce2c646fd0274eb1314a76534ee2e18e7e011fc5bbf09155e6218b4b8",
+        "retire": "7171232dcd1c4480b92617c2888688896300a151f344578e35f6cd8ec940aa3c",
+        "sweep:2": "1c1b2aa781cee4de5dcad06134accbd8b9e8d6a8dd5c03c8db1e1add8b2900c5"
+      },
+      "threshold": "0.1252",
+      "marketId": "56efb972463d2bd93c3d83783369657a2775814202081cfa15409f4f9552a68b",
+      "question": {
+        "title": "Will ADA/USD be at or above 0.1252 USD at 2026-12-11 11:49 UTC?",
+        "description": "Resolves Yes if the ADA/USD price at 2026-12-11 11:49 UTC is at or above 0.1252 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.",
+        "sources": [
+          "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+          "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+        ],
+        "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+      },
+      "questionHash": "645654e102f8424783be93ab4312b016c88a746741b874a0d211b04137e316f3",
+      "timeline": {
+        "cutoff": "2026-12-11T11:49:00.000Z",
+        "observeAt": "2026-12-11T11:49:00.000Z",
+        "resolveAfter": "2026-12-11T11:49:00.000Z",
+        "resolutionTimeout": "2026-12-11T11:59:00.000Z",
+        "claimDeadline": "2026-12-11T12:45:00.000Z"
+      },
+      "observation": {
+        "kraken": 0.125488,
+        "coinbase": 0.12546,
+        "outcome": "Yes"
+      },
+      "proposed": "Yes"
+    },
+    {
+      "label": "M-OPEN",
+      "target": "open",
+      "txs": {
+        "create": "a4dd0485a116609c3aef21f33a6c092a0578964d388c0289c1b67319ba4a6ca6",
+        "mint:mm": "c4a6e4fecc8299f28d3d7464f5b999c95a352abca7370694a80feb39d797cb67",
+        "mint:alice": "744cb95c092520ce5bc7c4ad9448a362659832bc141c53bb17b6c087c9f3c376"
+      },
+      "threshold": "0.1300",
+      "marketId": "9962d97c599971a55e68ac996b5df1642baa1e35a3221e09b65debf6a4395e45",
+      "question": {
+        "title": "Will ADA/USD be at or above 0.1300 USD at 2026-12-31 00:00 UTC?",
+        "description": "Resolves Yes if the ADA/USD price at 2026-12-31 00:00 UTC is at or above 0.1300 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.",
+        "sources": [
+          "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+          "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+        ],
+        "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+      },
+      "questionHash": "cb4a210e4f203e0d6a8ba65e7839bb8f24aea35956c499621bd1ec2a8745afe9",
+      "timeline": {
+        "cutoff": "2026-12-30T00:00:00.000Z",
+        "observeAt": "2026-12-31T00:00:00.000Z",
+        "resolveAfter": "2026-12-31T00:05:00.000Z",
+        "resolutionTimeout": "2027-01-07T00:00:00.000Z",
+        "claimDeadline": "2027-03-31T00:00:00.000Z"
+      }
+    },
+    {
+      "label": "M-CLOSED",
+      "target": "closed",
+      "txs": {
+        "create": "89bd7c0a29e49a159eb7f689ff658085a582c73ca06452613bf69625207cc14f",
+        "mint:alice": "eed27309cd141a3333e67b3d7859ec5a10f9011348fa3d61dbcede1115c70cb6",
+        "mint:bob": "6bf3ed58c0455d3fe40a2b10f8792793f868d7aca632b9359b3cdc649f6d9607"
+      },
+      "threshold": "0.1200",
+      "marketId": "2bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00",
+      "question": {
+        "title": "Will ADA/USD be at or above 0.1200 USD at 2026-12-16 00:00 UTC?",
+        "description": "Resolves Yes if the ADA/USD price at 2026-12-16 00:00 UTC is at or above 0.1200 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.",
+        "sources": [
+          "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+          "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+        ],
+        "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+      },
+      "questionHash": "4e64451504e6e609b4b2245cd31559c607e83bf0b8fb675031a63254e2e22690",
+      "timeline": {
+        "cutoff": "2026-12-13T12:00:00.000Z",
+        "observeAt": "2026-12-16T00:00:00.000Z",
+        "resolveAfter": "2026-12-16T00:05:00.000Z",
+        "resolutionTimeout": "2026-12-20T00:00:00.000Z",
+        "claimDeadline": "2027-03-31T00:00:00.000Z"
+      }
+    }
+  ]
+}

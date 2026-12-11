@@ -1,13 +1,13 @@
-// Regenerates the preprod deployment table in README.md from
-// deployments/preprod.json (between the deployments:begin/end markers).
+// Regenerates two generated blocks of README.md:
+//   deployments:begin/end  the preprod deployment, from deployments/preprod.json
+//   staged:begin/end       the staged demo markets, from deployments/preprod.stage.json
 // `node scripts/gen-readme.mjs --check` fails if the README is out of date.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 const root = new URL("..", import.meta.url).pathname;
 const readmePath = root + "README.md";
 const recordPath = root + "deployments/preprod.json";
-const begin = "<!-- deployments:begin -->";
-const end = "<!-- deployments:end -->";
+const stagePath = root + "deployments/preprod.stage.json";
 
 const tx = (h) => `[\`${h.slice(0, 10)}…\`](https://preprod.cardanoscan.io/transaction/${h})`;
 const addr = (a) => `[\`${a}\`](https://preprod.cardanoscan.io/address/${a})`;
@@ -22,6 +22,10 @@ function table(d) {
   rows.push(`| \`committee\` (M-of-N credential) | \`${d.hashes.committee}\` | — |`);
   rows.push(`| \`test_usd\` (tUSD test collateral) | \`${d.hashes.testUsd}\` | — |`);
   rows.push(`| \`reference_vault\` | \`${d.hashes.referenceVault}\` | ${addr(d.addresses.referenceVault)} |`);
+  if (d.hashes.order) {
+    const a = d.addresses?.order ? addr(d.addresses.order) : "—";
+    rows.push(`| \`order\` (L1 venue: limit orders) | \`${d.hashes.order}\` | ${a} |`);
+  }
   rows.push(`| Guardian native script \`G_ns\` (2-of-3) | \`${d.hashes.gNs}\` | — |`);
   rows.push(`| S_C admin native script \`A_ns\` (2-of-3) | \`${d.hashes.aNs}\` | — |`);
   rows.push("");
@@ -37,21 +41,100 @@ function table(d) {
   return rows.join("\n");
 }
 
+const PHASE = {
+  final: "Final: the proposal stood",
+  void: "Void: vetoed, never decided",
+  arbitrated: "Decided by the guardian",
+  timeout: "Timed out: ½ per token",
+  swept: "Swept and retired",
+  open: "Trading (24 h challenge window)",
+  closed: "Trading closed (24 h challenge window)",
+};
+
+const STEPS = [
+  ["create", "create"],
+  ["propose", "propose"],
+  ["veto", "veto"],
+  ["arbitrate", "decide"],
+  ["redeem:bob", "redeem"],
+  ["sweep:1", "sweep"],
+  ["retire", "retire"],
+  ["sweep:2", "sweep rest"],
+];
+
+const isTx = (h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h);
+const link = (label, h) => `[${label}](https://preprod.cardanoscan.io/transaction/${h})`;
+
+function staged(st) {
+  const rows = [];
+  rows.push("| Market | Phase | Question | Observed (Kraken / Coinbase) | Resolution | Transactions |");
+  rows.push("|---|---|---|---|---|---|");
+  for (const m of st.markets) {
+    if (!m.marketId) continue;
+    const obs = m.observation
+      ? `${m.observation.kraken ?? "none"} / ${m.observation.coinbase ?? "none"} → ${m.observation.outcome}`
+      : "—";
+    const res = [
+      m.proposed ? `proposed ${m.proposed}` : "",
+      m.decided ? `decided ${m.decided}` : "",
+    ].filter(Boolean).join(", ") || "—";
+    const txs = STEPS.filter(([k]) => isTx(m.txs?.[k])).map(([k, label]) => link(label, m.txs[k])).join(" · ");
+    const id = `\`${m.marketId.slice(0, 10)}…\``;
+    rows.push(`| **${m.label}** ${id} | ${PHASE[m.target] ?? m.target} | ${m.question?.title ?? "—"} | ${obs} | ${res} | ${txs} |`);
+  }
+  const gov = Object.entries(st.governance ?? {}).filter(([, h]) => isTx(h));
+  const paused = ["paused:burn", "paused:redeem"].filter((k) => isTx(st.txs?.[k]));
+  if (gov.length || paused.length) {
+    rows.push("");
+    rows.push("| Governance and exits while paused | Transaction |", "|---|---|");
+    const names = {
+      "long-cw:propose": "Committee proposes a 24 h challenge window",
+      "long-cw:apply": "Committee applies it after the delay",
+      "pause:propose": "Committee proposes pausing S_M (15 min window restored)",
+      "pause:apply": "Committee applies the pause",
+      "unpause:propose": "Committee proposes unpausing",
+      "unpause:apply": "Committee applies the unpause",
+    };
+    for (const [k, h] of gov) rows.push(`| ${names[k] ?? k} | ${link(h.slice(0, 10) + "…", h)} |`);
+    if (isTx(st.txs?.["paused:burn"])) rows.push(`| Burn of a complete set while S_M is paused | ${link(st.txs["paused:burn"].slice(0, 10) + "…", st.txs["paused:burn"])} |`);
+    if (isTx(st.txs?.["paused:redeem"])) rows.push(`| Redemption while S_M is paused | ${link(st.txs["paused:redeem"].slice(0, 10) + "…", st.txs["paused:redeem"])} |`);
+  }
+  return rows.join("\n");
+}
+
+/** Replace the block between `<!-- name:begin -->` and `<!-- name:end -->`, if present. */
+function fill(text, name, body, required) {
+  const begin = `<!-- ${name}:begin -->`;
+  const end = `<!-- ${name}:end -->`;
+  const i = text.indexOf(begin);
+  const j = text.indexOf(end);
+  if (i < 0 || j < i) {
+    if (required) throw new Error(`README.md is missing the ${name} markers`);
+    return text;
+  }
+  return text.slice(0, i + begin.length) + "\n" + body + "\n" + text.slice(j);
+}
+
 const readme = readFileSync(readmePath, "utf8");
-const i = readme.indexOf(begin);
-const j = readme.indexOf(end);
-if (i < 0 || j < i) throw new Error("README.md is missing the deployments markers");
-const body = existsSync(recordPath)
-  ? table(JSON.parse(readFileSync(recordPath, "utf8")))
-  : "_Not deployed yet._";
-const next = readme.slice(0, i + begin.length) + "\n" + body + "\n" + readme.slice(j);
+let next = fill(
+  readme,
+  "deployments",
+  existsSync(recordPath) ? table(JSON.parse(readFileSync(recordPath, "utf8"))) : "_Not deployed yet._",
+  true,
+);
+next = fill(
+  next,
+  "staged",
+  existsSync(stagePath) ? staged(JSON.parse(readFileSync(stagePath, "utf8"))) : "_Not staged yet._",
+  false,
+);
 if (process.argv.includes("--check")) {
   if (next !== readme) {
-    console.error("README.md deployment table is out of date: run `node scripts/gen-readme.mjs`");
+    console.error("README.md generated tables are out of date: run `node scripts/gen-readme.mjs`");
     process.exit(1);
   }
-  console.log("README.md deployment table matches deployments/preprod.json");
+  console.log("README.md generated tables match deployments/");
 } else {
   writeFileSync(readmePath, next);
-  console.log("README.md deployment table updated");
+  console.log("README.md generated tables updated");
 }

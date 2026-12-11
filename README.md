@@ -26,6 +26,8 @@ Prediction and event markets need two things that are hard to get right on a UTx
   - Burning complete sets and redeeming after resolution never read the governed configuration.
   - Pausing the protocol or closing its Settings can stop new markets and new mints, but never an exit.
 - **Fees.** Mint fees and unclaimed collateral accrue in the pools. After the claim deadline they are swept, split between the protocol and the market creator by an on-chain rule.
+- **Trading.** An on-chain limit-order venue (`order`) quotes YES and NO against the collateral. "Buy YES" is one signature: the SDK compares filling the YES asks with minting a set and selling the NO into the bids, and takes the cheaper route.
+- **Resolution as a service.** Each market commits to a question document: title, rules, sources and a void rule. A resolver keeper proposes from those sources and attaches its evidence to the transaction. An independent guardian keeper recomputes the answer and vetoes a wrong proposal. The frontend re-checks a resolution in the browser.
 
 Verdict implements the conditional-token design explored by ContractsLibrary (issues #7 and #26), using the library's own Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities rather than re-implementing them.
 
@@ -72,6 +74,14 @@ just market-create "Will ADA/USD close above 1.00 on 2026-12-31?" --trading 1h -
 just market-mint <market-id> 5 --as alice
 just market-propose <market-id> yes --as resolver
 just market-redeem <market-id> --as alice
+
+just mm-quote <market-id> --mid 0.6 --spread 0.04 --size 10   # market maker: YES and NO bids and asks
+just orders <market-id>                                       # the YES and NO books
+just buy <market-id> yes 2 --max-price 0.65 --as alice        # cheaper of the asks and mint-and-sell-NO
+just sell <market-id> yes 1 --as alice
+
+just resolver-run --dry-run                     # what the resolver would propose, from the question's sources
+just guardian-watch --veto --arbitrate --every 1m
 ```
 
 Each role (deployer, creator, resolver, guardians g1–g3, committee c1–c3, alice, bob, …) is an account index of the one mnemonic.
@@ -90,6 +100,7 @@ Source: [`deployments/preprod.json`](deployments/preprod.json). This table is ge
 | `committee` (M-of-N credential) | `8327516aac67780d408defc42ae2f17431cece52046c0e585b1fb799` | — |
 | `test_usd` (tUSD test collateral) | `7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c` | — |
 | `reference_vault` | `22c9a103ed3f2fa97c982d76d6e2af50c5d54ac306983b196c8fcdab` | [`addr_test1wq3vnggra5ljl2tunqkhd4hz4agvt422cvrfswcedj8um2cwsu3l3`](https://preprod.cardanoscan.io/address/addr_test1wq3vnggra5ljl2tunqkhd4hz4agvt422cvrfswcedj8um2cwsu3l3) |
+| `order` (L1 venue: limit orders) | `214383f237b79f5ae60b8e7f34cc4bd2b420ee90acf11efe86ce6d8f` | [`addr_test1wqs58qljx7me7khxpw887dxvf0ftgg8wjzk0z8h7sm8xmrc0j99mq`](https://preprod.cardanoscan.io/address/addr_test1wqs58qljx7me7khxpw887dxvf0ftgg8wjzk0z8h7sm8xmrc0j99mq) |
 | Guardian native script `G_ns` (2-of-3) | `09d55433a09fbcfda2920b20f75cba1511708dd7f354c45db4ae2862` | — |
 | S_C admin native script `A_ns` (2-of-3) | `db763e589a497a140c398ce161e5cc4620eab90a02e2138c00352cd2` | — |
 
@@ -102,24 +113,26 @@ Source: [`deployments/preprod.json`](deployments/preprod.json). This table is ge
 | Reward address `gNs` (registered) | `stake_test17qya24pn5z0meldzjg9jpa6uhg23zuyd6le4f3zakjhzscsw7shnn` |
 | Reward address `committee` (registered) | `stake_test17zpjw5t243nhsr2q3hhug2hz796rrnkw2gzxcrjctv0m0xg22lmvf` |
 | Reward address `pool` (registered) | `stake_test17patlexyxdzayccvg5glf9pfwprenrphwjnka4jth7895sq3r60tc` |
-| Reference script `outcome` | [`567433825a…`](https://preprod.cardanoscan.io/transaction/567433825af0b468a2fec3338c4702b42a11d52c719ff5857c828bb0d433c787)#0 |
-| Reference script `pool` | [`bd2b772742…`](https://preprod.cardanoscan.io/transaction/bd2b77274232586dcf40848ecd902fc5bcfc3e88855c71b336557560e8864ffa)#0 |
-| Reference script `sm` | [`d70d44909a…`](https://preprod.cardanoscan.io/transaction/d70d44909a2dba3a5d2592d246d811b2242ee55c6a92490892d72f621ba9f3ae)#0 |
-| Reference script `committee` | [`7c6a919711…`](https://preprod.cardanoscan.io/transaction/7c6a9197115cdc628025cda35603515a6ae22726d2d72507f99cd3095a44fe89)#0 |
-| Reference script `testUsd` | [`6187648eb0…`](https://preprod.cardanoscan.io/transaction/6187648eb0201f3b1f87e994139c7c5b99603e3eae16a8aa116786d415a4acec)#0 |
+| Reference script `outcome` | [`7f1bb3b8bf…`](https://preprod.cardanoscan.io/transaction/7f1bb3b8bf7714b79d6aa7e74f55a58b0801092dfe8d03e6462e0c0a49b6097f)#0 |
+| Reference script `pool` | [`e506977f8a…`](https://preprod.cardanoscan.io/transaction/e506977f8a3fd4fc82b3fff488df438272a91ab3cfafa91665901316165a52f2)#0 |
+| Reference script `sm` | [`47c60f0fce…`](https://preprod.cardanoscan.io/transaction/47c60f0fceb9348aa0dc804b49dd8bde0af833b22cdeb4f1b9960c34b1483809)#0 |
+| Reference script `committee` | [`11742870c9…`](https://preprod.cardanoscan.io/transaction/11742870c90e059b7ba58ef8b22eb5de5aa5eace71bfab4ff8109285b8046588)#0 |
+| Reference script `testUsd` | [`e911b70c8a…`](https://preprod.cardanoscan.io/transaction/e911b70c8aa4158b69f3fda867197f8dbbd80b7661b9b62050313fca42973d0f)#0 |
+| Reference script `order` | [`d7ca3dc9e3…`](https://preprod.cardanoscan.io/transaction/d7ca3dc9e33b6463c70598faee7279d46d530a9272609c44b6b4a7971eaeabd3)#0 |
 
 | Deploy step | Transaction |
 |---|---|
 | seeds | [`9e4c985d9d…`](https://preprod.cardanoscan.io/transaction/9e4c985d9dac29bd12ca30186327350efd0492251505cd0f46c9ec946aae4914) |
-| refs:outcome | [`567433825a…`](https://preprod.cardanoscan.io/transaction/567433825af0b468a2fec3338c4702b42a11d52c719ff5857c828bb0d433c787) |
-| refs:pool | [`bd2b772742…`](https://preprod.cardanoscan.io/transaction/bd2b77274232586dcf40848ecd902fc5bcfc3e88855c71b336557560e8864ffa) |
-| refs:sm | [`d70d44909a…`](https://preprod.cardanoscan.io/transaction/d70d44909a2dba3a5d2592d246d811b2242ee55c6a92490892d72f621ba9f3ae) |
-| refs:committee | [`7c6a919711…`](https://preprod.cardanoscan.io/transaction/7c6a9197115cdc628025cda35603515a6ae22726d2d72507f99cd3095a44fe89) |
-| refs:testUsd | [`6187648eb0…`](https://preprod.cardanoscan.io/transaction/6187648eb0201f3b1f87e994139c7c5b99603e3eae16a8aa116786d415a4acec) |
+| refs:outcome | [`7f1bb3b8bf…`](https://preprod.cardanoscan.io/transaction/7f1bb3b8bf7714b79d6aa7e74f55a58b0801092dfe8d03e6462e0c0a49b6097f) |
+| refs:pool | [`e506977f8a…`](https://preprod.cardanoscan.io/transaction/e506977f8a3fd4fc82b3fff488df438272a91ab3cfafa91665901316165a52f2) |
+| refs:sm | [`47c60f0fce…`](https://preprod.cardanoscan.io/transaction/47c60f0fceb9348aa0dc804b49dd8bde0af833b22cdeb4f1b9960c34b1483809) |
+| refs:committee | [`11742870c9…`](https://preprod.cardanoscan.io/transaction/11742870c90e059b7ba58ef8b22eb5de5aa5eace71bfab4ff8109285b8046588) |
+| refs:testUsd | [`e911b70c8a…`](https://preprod.cardanoscan.io/transaction/e911b70c8aa4158b69f3fda867197f8dbbd80b7661b9b62050313fca42973d0f) |
 | register | [`7d967abb63…`](https://preprod.cardanoscan.io/transaction/7d967abb633ecb86bdaa230ed6b08b0a1104777e37689c6f750662600ed07847) |
 | launch-sc | [`770b1fd4cf…`](https://preprod.cardanoscan.io/transaction/770b1fd4cf438d47b82476e3f82df6884c70384364b5566315526197b4c40b74) |
 | launch-sm | [`fd18e45e62…`](https://preprod.cardanoscan.io/transaction/fd18e45e6219eff5052224583c0e28f46d3086c6b155d0959ef32237807ede73) |
 | faucet | [`7f7b13dd3b…`](https://preprod.cardanoscan.io/transaction/7f7b13dd3b20eabbfa913751d83f699872bd1dd39f45dfe295a423e9fc8e9b00) |
+| refs:order | [`d7ca3dc9e3…`](https://preprod.cardanoscan.io/transaction/d7ca3dc9e33b6463c70598faee7279d46d530a9272609c44b6b4a7971eaeabd3) |
 <!-- deployments:end -->
 
 Preprod parameters:
@@ -138,6 +151,83 @@ Preprod parameters:
 
 On preprod, all guardian, committee and admin keys are held by one operator. The M-of-N structure is real; the independence of the signers is not.
 
+Every reference script sits at `reference_vault`, a script that always fails, so no key (ours included) can remove or replace one.
+
+## Staged markets on preprod
+
+`just stage-demo` (a keeper in [`off-chain/src/stage-demo.ts`](off-chain/src/stage-demo.ts)) staged one market in each phase of the lifecycle on preprod. Every market asks whether ADA/USD is at or above a threshold at a given minute, and resolves from public Kraken and Coinbase candles. The rows below are generated from [`deployments/preprod.stage.json`](deployments/preprod.stage.json). The question documents are in [`deployments/preprod.questions.json`](deployments/preprod.questions.json).
+
+<!-- staged:begin -->
+| Market | Phase | Question | Observed (Kraken / Coinbase) | Resolution | Transactions |
+|---|---|---|---|---|---|
+| **M-FINAL** `a42638fd48…` | Final: the proposal stood | Will ADA/USD be at or above 0.1248 USD at 2026-12-11 11:49 UTC? | 0.125488 / 0.12546 → Yes | proposed Yes | [create](https://preprod.cardanoscan.io/transaction/fcb383c28f87fd152b63f9b17de6e0576b2227bc99c99b3882e540a57338dff5) · [propose](https://preprod.cardanoscan.io/transaction/dd385f10168457f0a4bff5682f5b3f13fabdb37f9c16abcab7ac06e81d480a41) · [redeem](https://preprod.cardanoscan.io/transaction/8aaaedcc5ffff8af7e0446a42ee0043e488b70d53250d913a9738ba7b68d519d) |
+| **M-VOID** `527eb457cd…` | Void: vetoed, never decided | Will ADA/USD be at or above 0.1258 USD at 2026-12-11 11:49 UTC? | 0.125488 / 0.12546 → No | proposed Yes | [create](https://preprod.cardanoscan.io/transaction/c15ec80f4ef1880bdb2eabbd567254a25a991022bea01cf9ef2b770e694b4b4b) · [propose](https://preprod.cardanoscan.io/transaction/433e03ebc98a8549065ee5ebd89818985d9cc87f5dfafc9d6c2c9e08563e1360) · [veto](https://preprod.cardanoscan.io/transaction/2d07c483de3ce740454ae441ece0ec1d180032bed504c1de695b4274ad56f1c1) · [redeem](https://preprod.cardanoscan.io/transaction/242e97bec543a51be45dd41f97c33d14d4443f3dc3e74d5454d63a38e244e65c) |
+| **M-ARB** `dc6435fc2c…` | Decided by the guardian | Will ADA/USD be at or above 0.1262 USD at 2026-12-11 11:49 UTC? | 0.125488 / 0.12546 → No | proposed Yes, decided No | [create](https://preprod.cardanoscan.io/transaction/d975fa510ddbe7118d04b2e24b9843a6203c82f27247c765ce9392f955570b4c) · [propose](https://preprod.cardanoscan.io/transaction/234d5f08438d1c3fa4d16c5137355dddaf6e6074d51ff9225d3a3f029ddc45f3) · [veto](https://preprod.cardanoscan.io/transaction/889c89fb4776e74d28d57fc5d18890d16346b3db7383e0c1bf09e193048ccad2) · [decide](https://preprod.cardanoscan.io/transaction/a80a04da470807e561907508622f986347fbcf65baedba04ab5aa6b80c0d51a9) · [redeem](https://preprod.cardanoscan.io/transaction/9693148d52dc14ff63f496069c8602bcdc2a0c83a05fd8eff869f4d74291e37f) |
+| **M-TIMEOUT** `5c255a0cb1…` | Timed out: ½ per token | Will ADA/USD be at or above 0.1257 USD at 2026-12-11 11:49 UTC? | — | — | [create](https://preprod.cardanoscan.io/transaction/2ac18cd0377904ecad481320bc4a36458e9168b0e2ac2f12b6b20a8de91c58d0) · [redeem](https://preprod.cardanoscan.io/transaction/990087849deee7effcd24646cfb6bef2893a219d5cbeb999611c44c5da9f58b6) |
+| **M-SWEPT** `56efb97246…` | Swept and retired | Will ADA/USD be at or above 0.1252 USD at 2026-12-11 11:49 UTC? | 0.125488 / 0.12546 → Yes | proposed Yes | [create](https://preprod.cardanoscan.io/transaction/89bf081fa9642606fd3ea4c9693ddd3ee1f7d19bf8366d80d00bf7d46f391a29) · [propose](https://preprod.cardanoscan.io/transaction/814209a267529311a5e361e9413398e0258537027f3f959bb9af4648b101b057) · [redeem](https://preprod.cardanoscan.io/transaction/3d2ce21ca763bfd798cc46117e10fe4b42db22355a4a77d6f98064729fa665ef) · [sweep](https://preprod.cardanoscan.io/transaction/ad8c9b1ce2c646fd0274eb1314a76534ee2e18e7e011fc5bbf09155e6218b4b8) · [retire](https://preprod.cardanoscan.io/transaction/7171232dcd1c4480b92617c2888688896300a151f344578e35f6cd8ec940aa3c) · [sweep rest](https://preprod.cardanoscan.io/transaction/1c1b2aa781cee4de5dcad06134accbd8b9e8d6a8dd5c03c8db1e1add8b2900c5) |
+| **M-OPEN** `9962d97c59…` | Trading (24 h challenge window) | Will ADA/USD be at or above 0.1300 USD at 2026-12-31 00:00 UTC? | — | — | [create](https://preprod.cardanoscan.io/transaction/a4dd0485a116609c3aef21f33a6c092a0578964d388c0289c1b67319ba4a6ca6) |
+| **M-CLOSED** `2bfdfc02d9…` | Trading closed (24 h challenge window) | Will ADA/USD be at or above 0.1200 USD at 2026-12-16 00:00 UTC? | — | — | [create](https://preprod.cardanoscan.io/transaction/89bd7c0a29e49a159eb7f689ff658085a582c73ca06452613bf69625207cc14f) |
+
+| Governance and exits while paused | Transaction |
+|---|---|
+| Committee proposes a 24 h challenge window | [ed6efddd13…](https://preprod.cardanoscan.io/transaction/ed6efddd1385322e5163f270e7f37ef6a02c6dc84255ec09dff79839d5208f07) |
+| Committee applies it after the delay | [bbebd132b4…](https://preprod.cardanoscan.io/transaction/bbebd132b4010c279cd2f1adf7998d48245e74fef8ba48a9980381d4b3248548) |
+| Committee proposes pausing S_M (15 min window restored) | [b63b96ffb3…](https://preprod.cardanoscan.io/transaction/b63b96ffb36a8109d5e9667cf5acbff686f84514d41b308558f614a2ae3e4e5e) |
+| Committee applies the pause | [7ec21c4f4b…](https://preprod.cardanoscan.io/transaction/7ec21c4f4bcd7955db55efb2bdd6539fe1e307328bd1bf45a805fe85f814e709) |
+| Committee proposes unpausing | [5a72d7376a…](https://preprod.cardanoscan.io/transaction/5a72d7376ace1fbe48dc73e4d88256d98f993a48c3b7e4d4eaf2c5280788758c) |
+| Committee applies the unpause | [ae31ea76a1…](https://preprod.cardanoscan.io/transaction/ae31ea76a181bd7df6dbd45a0132bb96f815adc26fdec52a0cfdce28dc3cf55e) |
+| Burn of a complete set while S_M is paused | [8a608e3532…](https://preprod.cardanoscan.io/transaction/8a608e35326f295f1bf3c6277f3cd99592d281e4a554b5caac30f47005201634) |
+| Redemption while S_M is paused | [990087849d…](https://preprod.cardanoscan.io/transaction/990087849deee7effcd24646cfb6bef2893a219d5cbeb999611c44c5da9f58b6) |
+<!-- staged:end -->
+
+### The venue and the keepers, live
+
+These ran on preprod with the commands shown, after staging. M-OPEN keeps its book open until its cutoff, so anyone can trade against it in the app.
+
+| Step | Command | Transaction |
+|---|---|---|
+| The market maker quotes M-OPEN: YES 0.33 / 0.37 and NO 0.63 / 0.67, 10 each, four orders in one transaction | `just mm-quote <M-OPEN> --mid 0.35 --spread 0.04 --size 10 --as mm` | [`9bc1787059…`](https://preprod.cardanoscan.io/transaction/9bc178705937858aa77e49fc3ab5d495e92eb5a745d7a4e420495cb2e36c623b) |
+| Bob bids 0.66 for 3 NO | `just order-place <M-OPEN> no bid 3 0.66 --as bob` | [`836eacca58…`](https://preprod.cardanoscan.io/transaction/836eacca585a19d6079e228a24efd107f4ff36243f3395faad533855cc2b075b) |
+| Alice buys 3 YES in one signature. The router mints 3 sets and sells the NO into Bob's bid: 1.035 tUSD, against 1.11 from the asks | `just buy <M-OPEN> yes 3 --max-price 0.37 --as alice` | [`4e09f1bd38…`](https://preprod.cardanoscan.io/transaction/4e09f1bd3816bf5a8a3a58aaed9117f77927886d996c57664187ab191d8b0d67) |
+| Alice sells 2 NO into the market maker's bid, a partial fill. The continuation is tagged with the order it replaces | `just sell <M-OPEN> no 2 --min-price 0.6 --as alice` | [`dddd50f5de…`](https://preprod.cardanoscan.io/transaction/dddd50f5ded6d75fccf513587bfdf327ab819aed10a9b52ea1d6971d100a742f) |
+| Bob collects his filled order: 3 NO | `just order-cancel <order> --as bob` | [`d45077e44c…`](https://preprod.cardanoscan.io/transaction/d45077e44c33c39a78448ef0c688a21de2d7275a87d5a66d79e6210d3f7f8941) |
+| M-KEEPER is created with the standard ADA/USD question, observed at its cutoff | `just market-create --ada-usd 0.1250 --trading 20m --resolution 30m --claim 90d --unit 1000000` | [`2665980203…`](https://preprod.cardanoscan.io/transaction/26659802039cd5b67284e8c735bf6ba557fdb294b9fdfb4aff3796ae32482a9a) |
+<!-- keeper-rows -->
+
+## Trading: the L1 order venue
+
+[`order.ak`](on-chain/validators/order.ak) is a ratio-fill limit order:
+- The datum holds `owner`, `offer`, `ask`, a price `price_num / price_den` (ask units per offer unit), `min_fill`, an optional `valid_until` and `prev_input`.
+- **Fill** may take part or all of the offer. Its continuation output must sit at the same address with no reference script. It must hold exactly the order's assets minus what was taken plus what was paid, and its datum must name the spent order in `prev_input`. Tagging the continuation with its order means two orders can never be satisfied by one output.
+- The price must be positive, and the payment must meet it: `paid × den ≥ taken × num`. So a fill can never take the proceeds of earlier fills. Each fill takes at least `min_fill`, or everything left. Orders expire at `valid_until`.
+- **Cancel** needs the owner's authorization through ContractsLibrary's `is_authorized`, so a key, a native multisig or a script credential can own an order.
+
+**What the SDK checks.** The validator knows nothing about markets. A "YES" token minted by some other policy can be offered just as well, so the SDK reads only orders whose tokens are the exact pool policy and market id and whose collateral is the exact asset class. The must-reject suite shows a look-alike order that fills on chain but never reaches the book. When placing an order, the SDK also refuses owners that could never cancel, and caps a position order's expiry at the market's cutoff.
+
+**One-signature trades.** `buyParts` and `sellParts` in [`off-chain/src/verdict/parts.ts`](off-chain/src/verdict/parts.ts) compare two routes:
+- the book: fill the asks, or sell into the bids;
+- the mint: mint complete sets and sell the other side, or buy the other side and burn sets.
+
+The cost of each route includes the mint fee and the ADA left in outputs. The cheaper route is built as one transaction with one signature. A market maker quotes both sides with `just mm-quote`.
+
+## Resolution as a service
+
+A market's `question_hash` is the SHA-256 of its question. A question is plain text, or a document `{title, description, sources, voidRule}` hashed as canonical JSON. The rules a resolver must follow are therefore committed on chain when the market is created. The documents are published in `deployments/<network>.questions.json`, and the frontend shows a document only if it reproduces the market's hash.
+
+**The ADA/USD rule** ([`off-chain/src/verdict/resolution.ts`](off-chain/src/verdict/resolution.ts)):
+- Take the mean of the Kraken and Coinbase closes of the latest 1-minute candle that opens in the ten minutes before the observation time.
+- **Void** if either close is missing, or if the two differ by more than 0.5% of the lower one.
+- Otherwise **Yes** if the mean is at or above the threshold.
+- The rule is computed in exact decimal arithmetic.
+
+**Keepers** ([`off-chain/src/keepers/watch.ts`](off-chain/src/keepers/watch.ts)):
+- `just resolver-run` proposes the answer on every open market the resolver key serves, once the observation time has passed. The transaction carries its evidence (both closes, the threshold and the observation time) as a CIP-20 message.
+- `just guardian-watch` fetches the sources itself and checks every live proposal against its own answer. With `--veto` it vetoes a proposal that differs, inside the challenge window. With `--arbitrate` it decides a disputed market.
+- Neither keeper trusts the other.
+- In the frontend, **Check the resolution** re-fetches both sources in the browser and compares them with the proposal and its evidence. Kraken serves 1-minute candles for only about 12 hours, so for older markets the check compares the Coinbase close and the stated evidence.
+
+The full procedure is in [`spec/verdict.md` §8](spec/verdict.md#8-resolution-as-a-service-off-chain-procedure).
+
 ## Architecture
 
 ```
@@ -148,8 +238,12 @@ on-chain/validators/
   committee.ak         M-of-N credential (ContractsLibrary signed_m_of_n)
   test_usd.ak          preprod/devnet test collateral
   reference_vault.ak   always-fails holder for frozen reference scripts
-on-chain/lib/verdict/  pure modules: types, tokens, phase (time + payouts), config, accountant
-off-chain/src/verdict/ SDK: scripts, codec, Mesh 2 part builders, readers, deploy plan
+  order.ak             L1 venue: ratio-fill limit orders tagged with prev_input
+on-chain/lib/verdict/  pure modules: types, tokens, phase (time + payouts), config, accountant, venue
+off-chain/src/verdict/ SDK: scripts, codec, Mesh 2 part builders, readers, deploy plan,
+                       venue routing, question documents, resolution rules (browser-safe)
+off-chain/src/keepers/ resolver and guardian keepers
+off-chain/src/stage-demo.ts  stages the preprod demo markets (a resumable keeper)
 frontend/              Vite + React dApp (CIP-30 via Mesh BrowserWallet)
 spec/verdict.md        protocol specification: rules, case table, invariants, limitations
 ```
@@ -211,12 +305,13 @@ These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-kno
 
 | Layer | What | Command |
 |---|---|---|
-| Aiken unit + property tests | Case table, fees, payouts, phases, config bounds, token names, address well-formedness | `just test-on-chain` |
-| Aiken validator tests | 177 paired tests: a valid base transaction accepted and single-field mutations rejected, for `outcome` and `pool` | `just test-on-chain` |
-| Off-chain unit | Codecs (exact constructor bytes), `compose()`, phase/payout vectors, canonical pools | `just test-off-chain` |
-| TxEmulator lifecycle | Create, mint, burn, pure burn, propose → final → redeem, veto → Void, veto → arbitrate, timeout, merge, sweep + retire, pause then exit | `just test-off-chain` |
-| TxEmulator must-reject | Paired cases: the base is accepted and the mutation fails script evaluation at the expected redeemer | `just test-off-chain` |
-| Devnet integration | Yaci DevKit devnet started and stopped by `just test` | `just test-integration` |
+| Aiken unit + property tests | 26 in `verdict/props` (11 properties with label coverage): case table, fees, payouts, phases, config bounds, token names, address well-formedness | `just test-on-chain` |
+| Aiken validator tests | 209 paired tests: a valid base transaction accepted and single-field mutations rejected. 87 for `outcome`, 90 for `pool`, and 32 for `order` (including a fill-iff-price property) | `just test-on-chain` |
+| Off-chain unit | Codecs (exact constructor bytes), `compose()`, phase/payout vectors, canonical pools, venue checks, the resolution rule and evidence | `just test-off-chain` |
+| TxEmulator lifecycle | Create, mint, burn, pure burn, propose → final → redeem, veto → Void, veto → arbitrate, timeout, merge, sweep + retire, pause then exit; venue: quote, one-signature buy, partial fill, sell routing, cancel | `just test-off-chain` |
+| TxEmulator must-reject | Paired cases: the base is accepted and the mutation fails script evaluation at the expected redeemer. Includes double satisfaction of two orders, short payment, expired fill, non-owner cancel and look-alike orders | `just test-off-chain` |
+| Keepers and staging | Resolver and guardian rounds (propose, agree, veto, decide) and the whole stage-demo plan, on the TxEmulator with stubbed price sources; the venue and keeper CLI commands | `just test-off-chain` |
+| Devnet integration | Yaci DevKit devnet started and stopped by `just test`: create, mint, burn, final → redeem, veto → Void, timeout, sweep + retire, and the venue (place, one-signature buy, rejected short fill, fill, cancel), against a real node | `just test-integration` |
 | Frontend | Phase/payout mirror, provider resolution, client | `just -f frontend/Justfile test` |
 
 CI runs `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test` on every push. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).

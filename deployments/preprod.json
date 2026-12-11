@@ -34,7 +34,8 @@
       "floorClaim": 900000,
       "floorWindow": 300000
     },
-    "tusdMaxPerTx": "10000000000"
+    "tusdMaxPerTx": "10000000000",
+    "orderNonce": "00"
   },
   "hashes": {
     "aNs": "db763e589a497a140c398ce161e5cc4620eab90a02e2138c00352cd2",
@@ -45,14 +46,16 @@
     "outcome": "5c16061190d6494c25abe32813905289da671cdbd3c3caaee2063f01",
     "pool": "7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40",
     "testUsd": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c",
-    "referenceVault": "22c9a103ed3f2fa97c982d76d6e2af50c5d54ac306983b196c8fcdab"
+    "referenceVault": "22c9a103ed3f2fa97c982d76d6e2af50c5d54ac306983b196c8fcdab",
+    "order": "214383f237b79f5ae60b8e7f34cc4bd2b420ee90acf11efe86ce6d8f"
   },
   "addresses": {
     "sc": "addr_test1wrga4wwuzsyggpqf23yvhyl0shxt6k22aa0f9uazwgw248ch6h4mj",
     "sm": "addr_test1wzjjkzmmeenchppgw7rw65g2f9gswd55tcuzdlhd6vk43cqdvvlsr",
     "outcome": "addr_test1wpwpvps3jrtyjnp9403jsyus22ya5ecum0fu8j4wugrr7qgqtfyhu",
     "pool": "addr_test1wpatlexyxdzayccvg5glf9pfwprenrphwjnka4jth7895sq3tyhuj",
-    "referenceVault": "addr_test1wq3vnggra5ljl2tunqkhd4hz4agvt422cvrfswcedj8um2cwsu3l3"
+    "referenceVault": "addr_test1wq3vnggra5ljl2tunqkhd4hz4agvt422cvrfswcedj8um2cwsu3l3",
+    "order": "addr_test1wqs58qljx7me7khxpw887dxvf0ftgg8wjzk0z8h7sm8xmrc0j99mq"
   },
   "rewardAddresses": {
     "aNs": "stake_test17rdhv0jcnfyh59qv8xxwzc09e3rzp64epgpwyyuvqq6je5s7ed646",
@@ -74,36 +77,41 @@
   "tusdUnit": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c74555344",
   "refs": {
     "outcome": {
-      "txHash": "567433825af0b468a2fec3338c4702b42a11d52c719ff5857c828bb0d433c787",
+      "txHash": "7f1bb3b8bf7714b79d6aa7e74f55a58b0801092dfe8d03e6462e0c0a49b6097f",
       "outputIndex": 0
     },
     "pool": {
-      "txHash": "bd2b77274232586dcf40848ecd902fc5bcfc3e88855c71b336557560e8864ffa",
+      "txHash": "e506977f8a3fd4fc82b3fff488df438272a91ab3cfafa91665901316165a52f2",
       "outputIndex": 0
     },
     "sm": {
-      "txHash": "d70d44909a2dba3a5d2592d246d811b2242ee55c6a92490892d72f621ba9f3ae",
+      "txHash": "47c60f0fceb9348aa0dc804b49dd8bde0af833b22cdeb4f1b9960c34b1483809",
       "outputIndex": 0
     },
     "committee": {
-      "txHash": "7c6a9197115cdc628025cda35603515a6ae22726d2d72507f99cd3095a44fe89",
+      "txHash": "11742870c90e059b7ba58ef8b22eb5de5aa5eace71bfab4ff8109285b8046588",
       "outputIndex": 0
     },
     "testUsd": {
-      "txHash": "6187648eb0201f3b1f87e994139c7c5b99603e3eae16a8aa116786d415a4acec",
+      "txHash": "e911b70c8aa4158b69f3fda867197f8dbbd80b7661b9b62050313fca42973d0f",
+      "outputIndex": 0
+    },
+    "order": {
+      "txHash": "d7ca3dc9e33b6463c70598faee7279d46d530a9272609c44b6b4a7971eaeabd3",
       "outputIndex": 0
     }
   },
   "txs": {
     "seeds": "9e4c985d9dac29bd12ca30186327350efd0492251505cd0f46c9ec946aae4914",
-    "refs:outcome": "567433825af0b468a2fec3338c4702b42a11d52c719ff5857c828bb0d433c787",
-    "refs:pool": "bd2b77274232586dcf40848ecd902fc5bcfc3e88855c71b336557560e8864ffa",
-    "refs:sm": "d70d44909a2dba3a5d2592d246d811b2242ee55c6a92490892d72f621ba9f3ae",
-    "refs:committee": "7c6a9197115cdc628025cda35603515a6ae22726d2d72507f99cd3095a44fe89",
-    "refs:testUsd": "6187648eb0201f3b1f87e994139c7c5b99603e3eae16a8aa116786d415a4acec",
+    "refs:outcome": "7f1bb3b8bf7714b79d6aa7e74f55a58b0801092dfe8d03e6462e0c0a49b6097f",
+    "refs:pool": "e506977f8a3fd4fc82b3fff488df438272a91ab3cfafa91665901316165a52f2",
+    "refs:sm": "47c60f0fceb9348aa0dc804b49dd8bde0af833b22cdeb4f1b9960c34b1483809",
+    "refs:committee": "11742870c90e059b7ba58ef8b22eb5de5aa5eace71bfab4ff8109285b8046588",
+    "refs:testUsd": "e911b70c8aa4158b69f3fda867197f8dbbd80b7661b9b62050313fca42973d0f",
     "register": "7d967abb633ecb86bdaa230ed6b08b0a1104777e37689c6f750662600ed07847",
     "launch-sc": "770b1fd4cf438d47b82476e3f82df6884c70384364b5566315526197b4c40b74",
     "launch-sm": "fd18e45e6219eff5052224583c0e28f46d3086c6b155d0959ef32237807ede73",
-    "faucet": "7f7b13dd3b20eabbfa913751d83f699872bd1dd39f45dfe295a423e9fc8e9b00"
+    "faucet": "7f7b13dd3b20eabbfa913751d83f699872bd1dd39f45dfe295a423e9fc8e9b00",
+    "refs:order": "d7ca3dc9e33b6463c70598faee7279d46d530a9272609c44b6b4a7971eaeabd3"
   }
 }
