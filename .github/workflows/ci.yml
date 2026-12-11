@@ -1,0 +1,49 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Root .env targets preprod with no local endpoints
+        run: |
+          grep -qx 'CARDANO_NETWORK=preprod' .env
+          grep -qx 'INDEXER_URL=' .env
+      - name: No key material committed
+        run: |
+          ! git ls-files | grep -E '\.(mnemonic|skey|key)$|(^|/)keys/'
+
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: aiken-lang/setup-aiken@v1
+        with:
+          version: v1.1.24
+      - uses: extractions/setup-just@v2
+      - name: Install Yaci DevKit
+        run: npm install -g @bloxbean/yaci-devkit@0.12.0
+      - name: Cache Yaci DevKit components
+        uses: actions/cache@v4
+        with:
+          path: ~/.yaci-cli
+          key: yaci-0.12.0-${{ runner.os }}
+      - name: Install off-chain dependencies
+        run: npm ci
+        working-directory: off-chain
+      - name: Build
+        run: just build
+      - name: Test (strict, devnet required)
+        env:
+          CARDANO_INIT_REQUIRE_DEVNET: "1"
+        run: just test
