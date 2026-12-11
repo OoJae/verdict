@@ -9,7 +9,7 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Conventions
 
-- One document per protocol or feature (e.g. `giftcard.md`). Add new ones next
+- One document per protocol or feature (e.g. `verdict.md`). Add new ones next
   to it and list them below.
 - Each document describes **actors**, **assets**, **validators** (parameters,
   datum, redeemer, and the rules they enforce), **transactions** (inputs,
@@ -24,5 +24,3 @@ against: if the code and the spec disagree, one of them is wrong.
 - [`verdict.md`](verdict.md): the Verdict conditional-token market protocol
   (actors, scripts, transactions, the accountant case table, invariants and
   known limitations).
-- [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project (to be removed with the example).

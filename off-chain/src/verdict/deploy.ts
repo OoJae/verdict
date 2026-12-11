@@ -204,8 +204,31 @@ function recordOf(cfg: DeployConfig, s: VerdictScripts, prev?: DeploymentRecord)
 }
 
 async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
+  // A Blockfrost-compatible account says whether it is registered with
+  // `active` (or `active_epoch`). Yaci Store answers 200 for any credential
+  // with neither field, which Mesh's YaciProvider reads as active, so the raw
+  // answer is checked first; without either field the credential counts as
+  // unregistered.
+  try {
+    const raw = (await fetcher.get(`accounts/${rewardAddress}`)) as Record<string, unknown> | null;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      if (typeof raw.active === "boolean") return raw.active;
+      if ("active_epoch" in raw) return raw.active_epoch !== null && raw.active_epoch !== undefined;
+      if ("stake_address" in raw) return false;
+    }
+  } catch {
+    // not a Blockfrost-compatible account endpoint; ask the fetcher below
+  }
   try {
     return (await fetcher.fetchAccountInfo(rewardAddress)).active === true;
+  } catch {
+    return false;
+  }
+}
+
+async function onChain(fetcher: IFetcher, txHash: string): Promise<boolean> {
+  try {
+    return (await fetcher.fetchUTxOs(txHash)).length > 0;
   } catch {
     return false;
   }
@@ -290,13 +313,19 @@ export async function runDeploy(
   }
   ctx.refs = refs;
 
-  // register
-  const need = {
-    aNs: !(await registered(io.fetcher, scripts.aNs.rewardAddress)),
-    gNs: !(await registered(io.fetcher, scripts.gNs.rewardAddress)),
-    committee: !(await registered(io.fetcher, scripts.committee.rewardAddress)),
-    pool: !(await registered(io.fetcher, scripts.pool.rewardAddress)),
-  };
+  // register. Not every indexer can tell a registered credential from an
+  // unregistered one (Yaci Store cannot), so the step also trusts its own
+  // recorded transaction once it is on chain: the pool and committee
+  // credentials can never be deregistered, and A_ns/G_ns only with their keys.
+  const recorded = typeof txs.register === "string" && (await onChain(io.fetcher, txs.register));
+  const need = recorded
+    ? { aNs: false, gNs: false, committee: false, pool: false }
+    : {
+        aNs: !(await registered(io.fetcher, scripts.aNs.rewardAddress)),
+        gNs: !(await registered(io.fetcher, scripts.gNs.rewardAddress)),
+        committee: !(await registered(io.fetcher, scripts.committee.rewardAddress)),
+        pool: !(await registered(io.fetcher, scripts.pool.rewardAddress)),
+      };
   if (need.aNs || need.gNs || need.committee || need.pool) {
     // Native-script certificates need the scripts' signatures; listing the
     // signers as required keys lets the fee count their witnesses.

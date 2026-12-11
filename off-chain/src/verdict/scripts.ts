@@ -45,6 +45,11 @@ export const TUSD_NAME = "74555344";
 
 type BlueprintValidator = { title: string; compiledCode: string; hash?: string };
 
+/** Whether a blueprint was bundled into this build. */
+export function hasBundledBlueprint(): boolean {
+  return bundledBlueprint !== null;
+}
+
 /** Compiled code of a blueprint validator by its `<module>.<validator>` prefix. */
 export function blueprintCode(name: string): string {
   if (bundledBlueprint === null) {

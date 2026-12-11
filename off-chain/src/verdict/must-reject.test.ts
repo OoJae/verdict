@@ -4,10 +4,10 @@
 // DUPLICATE_PART). The base is submitted on a fork of the same ledger the
 // mutation is evaluated on.
 
-import { mConStr0, mint, output, type PartEntry, type TxPart } from "@meshsdk/core";
+import { output } from "@meshsdk/core";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { poolDatumToData, tagToData } from "./codec.js";
+import { plutusAddressToBech32, tagToData } from "./codec.js";
 import { setupWorld, type Key, type World } from "./emulator.testkit.js";
 import {
   type Action,
@@ -19,9 +19,9 @@ import {
   pureBurnParts,
   redeemParts,
   sweepParts,
-  type VerdictContext,
 } from "./parts.js";
-import { canonical, collateralUnit } from "./readers.js";
+import { flat, poolOut, positionsPart, swap } from "./mutate.testkit.js";
+import { collateralUnit } from "./readers.js";
 import {
   createMarket,
   faucet,
@@ -31,9 +31,6 @@ import {
   TTL,
   UNIT,
 } from "./scenario.testkit.js";
-import { noName, yesName } from "./scripts.js";
-import type { MarketDatum } from "./types.js";
-import { plutusAddressToBech32 } from "./codec.js";
 
 let base: World;
 
@@ -52,54 +49,6 @@ async function pair(w: World, payer: Key, ok: Action, bad: Action): Promise<Fail
   const failures = await w.reject(payer, bad);
   expect(failures.length).toBeGreaterThan(0);
   return failures;
-}
-
-function flat(a: Action): TxPart[] {
-  const out: TxPart[] = [];
-  const walk = (e: PartEntry) => {
-    if (!e) return;
-    if (Array.isArray(e)) e.forEach(walk);
-    else out.push(e as TxPart);
-  };
-  a.parts.forEach(walk);
-  return out;
-}
-
-/** The action with parts labelled `label` replaced (or dropped when `by` is empty). */
-function swap(a: Action, label: string, by: PartEntry[]): Action {
-  let done = false;
-  const parts: PartEntry[] = [];
-  for (const p of flat(a)) {
-    if (p.label === label && !done) {
-      parts.push(...by);
-      done = true;
-    } else if (p.label !== label) {
-      parts.push(p);
-    }
-  }
-  if (!done) throw new Error(`no part labelled ${label}`);
-  return { ...a, parts };
-}
-
-function positionsPart(ctx: VerdictContext, m: string, yes: bigint, no: bigint): TxPart {
-  const assets: Record<string, bigint> = {};
-  if (yes !== 0n) assets[yesName(m)] = yes;
-  if (no !== 0n) assets[noName(m)] = no;
-  return mint.plutus({
-    script: ctx.refs?.pool ? { reference: ctx.refs.pool } : ctx.scripts.pool.script,
-    redeemer: { data: mConStr0([]) },
-    assets,
-    label: "positions",
-  });
-}
-
-function poolOut(ctx: VerdictContext, md: MarketDatum, collateral: bigint): TxPart {
-  return output({
-    label: "pool",
-    address: ctx.scripts.pool.address,
-    value: collateral > 0n ? { [collateralUnit(md.collateral)]: collateral } : {},
-    datum: { type: "inline", data: poolDatumToData(canonical(md)) },
-  });
 }
 
 const accountant = (f: Failure[]) => f.some((x) => x.tag === "REWARD" && x.label === "accountant");

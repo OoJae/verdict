@@ -1,13 +1,11 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// Library entry point, browser-safe: the Verdict SDK and the chain-time
+// helpers it is driven with.
 //
-//   import { GiftCardContract, ProtocolSettings } from "verdict-off-chain";
+//   import { createMarketParts, readConfig, chainTime } from "verdict-off-chain";
 //
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables, persisting the Settings deployment) live behind the
-// "verdict-off-chain/node" subpath so they never reach a browser
+// Node-only helpers (environment, provider and wallet wiring, role wallets and
+// deployment records) live behind the "verdict-off-chain/node" and
+// "verdict-off-chain/deploy-node" subpaths so they never reach a browser
 // bundle.
-export * from "./contract.js";
-export * from "./settings.js";
-// The Verdict prediction-market SDK.
+export * from "./chain.js";
 export * from "./verdict/index.js";

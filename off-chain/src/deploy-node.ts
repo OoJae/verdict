@@ -25,15 +25,14 @@ import {
   type ChainProvider,
   createProvider,
   describeProvider,
-  type GiftCardEnv,
+  type ChainEnv,
   loadEnv,
   type Network,
   providerFromEnv,
   resolveNetwork,
   topupOnDevnet,
-  waitForTx,
 } from "./node.js";
-import { chainTime } from "./settings.js";
+import { chainTime, waitForTx } from "./chain.js";
 import {
   type Action,
   compose,
@@ -284,6 +283,41 @@ function partsOf(actions: Action | Action[] | TxPart[]): TxPart[] {
 
 const signersOf = (w: RoleWallets, roles: Role[]) => [...new Set(roles)].map((r) => w[r].wallet);
 
+/**
+ * The provider's own words for a failure: Mesh keeps them as the error's
+ * `cause`, often a JSON string ({ data, status }) that error printers skip.
+ */
+export function causeText(err: unknown): string {
+  const parts: string[] = [];
+  let e: unknown = (err as { cause?: unknown })?.cause;
+  for (let depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
+    if (typeof e === "string") {
+      try {
+        const j = JSON.parse(e) as { data?: unknown; status?: unknown };
+        parts.push(j && typeof j === "object" && "data" in j ? `${j.status ?? ""} ${JSON.stringify(j.data)}`.trim() : e);
+      } catch {
+        parts.push(e);
+      }
+      break;
+    }
+    if (e instanceof Error) parts.push(e.message);
+    else parts.push(JSON.stringify(e));
+    e = (e as { cause?: unknown }).cause;
+  }
+  return parts.join(" <- ");
+}
+
+/** Submit, and on failure rethrow with the provider's reason in the message. */
+export async function submitExplained(built: BuiltTx): Promise<void> {
+  try {
+    await built.submit();
+  } catch (err) {
+    const why = causeText(err);
+    if (!why) throw err;
+    throw new Error(`${err instanceof Error ? err.message : String(err)}\n  provider: ${why}`, { cause: err });
+  }
+}
+
 /** Deploy (or resume) on an open connection, persisting the record after every step. */
 export async function deployOn(
   conn: Connection,
@@ -302,7 +336,7 @@ export async function deployOn(
         await built.sign({ signers: roleSigners });
       },
       submitAndWait: async (built) => {
-        await built.submit();
+        await submitExplained(built);
         await conn.waitFor(built.txHash);
         return built.txHash;
       },
@@ -329,7 +363,7 @@ export async function runtimeOn(conn: Connection, record: DeploymentRecord): Pro
     send: async (payer, actions, signers = []) => {
       const built = await conn.builder.build(partsOf(actions), { payer: conn.wallets[payer].wallet });
       await built.sign({ signers: signersOf(conn.wallets, [payer, ...signers]) });
-      await built.submit();
+      await submitExplained(built);
       await conn.waitFor(built.txHash);
       return built;
     },
@@ -339,15 +373,24 @@ export async function runtimeOn(conn: Connection, record: DeploymentRecord): Pro
 /**
  * Open a connection from the environment: the network guard, the provider
  * (by `providerFromEnv` precedence), the role wallets and a TxBuilder.
+ * `opts.mnemonic` replaces MNEMONIC (a throwaway devnet wallet, for example).
  */
-export async function connectFromEnv(networkArg?: string, log?: (msg: string) => void): Promise<Connection> {
+export async function connectFromEnv(
+  networkArg?: string,
+  log?: (msg: string) => void,
+  opts: { mnemonic?: string[] } = {},
+): Promise<Connection> {
   const network = networkArg ?? defaultNetwork();
   checkTarget(network, rootIndexerUrl());
   const loaded = loadEnv();
-  if (!loaded.ok) throw new Error(`Missing required configuration: ${loaded.missing.join(", ")}. See .env.example.`);
+  const mnemonic = opts.mnemonic ?? (loaded.ok ? loaded.env.mnemonic : undefined);
+  if (mnemonic === undefined) {
+    const missing = loaded.ok ? ["MNEMONIC"] : loaded.missing;
+    throw new Error(`Missing required configuration: ${missing.join(", ")}. See .env.example.`);
+  }
   const cardanoNetwork: Network = network === "devnet" ? "preprod" : network;
   const providerConfig = providerFromEnv(process.env, cardanoNetwork);
-  const env: GiftCardEnv = { ...loaded.env, network: cardanoNetwork, networkId: 0, provider: providerConfig };
+  const env: ChainEnv = { mnemonic, network: cardanoNetwork, networkId: 0, provider: providerConfig };
   const provider = createProvider(providerConfig);
   log?.(`network: ${network} via ${describeProvider(providerConfig)}`);
   await checkNetworkMagic(provider, network);
@@ -366,19 +409,48 @@ export async function connectFromEnv(networkArg?: string, log?: (msg: string) =>
   };
 }
 
+/** The roles that pay for market commands (g1 pays veto/arbitrate). */
+export const PAYING_ROLES = ["creator", "resolver", "g1", "mm", "alice", "bob"] as const;
+
+/**
+ * On a local devnet, fund the deployer (10,000 ADA) and the paying roles
+ * (1,000 ADA each) from the faucet, then wait until the provider lists every
+ * top-up. Returns false (and does nothing) on any other provider.
+ */
+export async function fundRolesOnDevnet(conn: Connection): Promise<boolean> {
+  const w = conn.wallets;
+  const plan: [Role, string][] = [["deployer", "10000"], ...PAYING_ROLES.map((r): [Role, string] => [r, "1000"])];
+  const count = async (role: Role) => {
+    try {
+      return (await conn.provider.fetchAddressUTxOs(w[role].address)).length;
+    } catch {
+      return 0; // an address the indexer has never seen
+    }
+  };
+  const before = new Map<Role, number>();
+  for (const [role] of plan) before.set(role, await count(role));
+  for (const [role, ada] of plan) {
+    if (!(await topupOnDevnet(conn.provider, w[role].address, ada))) return false;
+  }
+  // The faucet answers once its transaction is in a block; the indexer may
+  // list the new output a moment later.
+  const deadline = Date.now() + 60_000;
+  for (const [role] of plan) {
+    while ((await count(role)) <= before.get(role)!) {
+      if (Date.now() > deadline) throw new Error(`The devnet faucet's top-up of ${role} did not show up`);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  conn.log?.("funded the deployer and the market roles from the devnet faucet");
+  return true;
+}
+
 /** `just deploy`: guard, fund on devnet, deploy or resume, write the record. */
 export async function deployFromEnv(
   opts: { network?: string; vault?: boolean; log?: (msg: string) => void } = {},
 ): Promise<DeploymentRecord> {
   const conn = await connectFromEnv(opts.network, opts.log);
-  const w = conn.wallets;
-  if (await topupOnDevnet(conn.provider, w.deployer.address, "10000")) {
-    // The roles that pay for market commands get ADA too (g1 pays veto/arbitrate).
-    for (const role of ["creator", "resolver", "g1", "mm", "alice", "bob"] as const) {
-      await topupOnDevnet(conn.provider, w[role].address, "1000");
-    }
-    opts.log?.("funded the deployer and the market roles from the devnet faucet");
-  }
+  await fundRolesOnDevnet(conn);
   const prev = loadRecord(conn.network);
   const { record } = await deployOn(conn, { vault: opts.vault, prev, save: (rec) => saveRecord(rec) });
   saveRecord(record);
