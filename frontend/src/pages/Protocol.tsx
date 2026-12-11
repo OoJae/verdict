@@ -169,6 +169,84 @@ function DaoSection() {
   );
 }
 
+/** The attestor group that resolves attestor markets (L3), when this build has one. */
+function AttestorSection() {
+  const { client } = useClient();
+  const q = useQuery(() => client.attestorInfo(), [client]);
+  const g = q.data;
+  if (g === undefined) {
+    return (
+      <div className="card">
+        <h2>Attestor group</h2>
+        {q.error ? <p className="err">{q.error}</p> : <p className="muted">Loading…</p>}
+      </div>
+    );
+  }
+  if (g === null) {
+    return (
+      <div className="card">
+        <h2>Attestor group</h2>
+        <p className="muted small">
+          No usable attestor record for {NETWORK} is bundled in this build (deployments/{NETWORK}.attestor.json), so no
+          market is shown as attestor-resolved and markets cannot be opened here.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="card">
+      <div className="row between wrap">
+        <h2>Attestor group</h2>
+        <span className="muted small">From {g.source}</span>
+      </div>
+      <p className="muted small">
+        Resolves attestor markets, including those opened on the Create page. Its {g.size} members hold shares of one BLS
+        key; any {g.threshold} partial signatures combine into the group's signature on (network tag, outcome policy,
+        market, outcome), which bls_attestor checks on chain with one pairing. This build rebuilt the credential from the
+        group key, the network tag and the deployment's outcome policy, and it matches the record.
+      </p>
+      <dl className="kv">
+        <div>
+          <dt>Threshold</dt>
+          <dd>
+            {g.threshold} of {g.size}
+          </dd>
+        </div>
+        <div>
+          <dt>Group key (G2)</dt>
+          <dd>
+            <Copy value={g.groupKey} display={shortHex(g.groupKey, 10, 8)} />
+          </dd>
+        </div>
+        <div>
+          <dt>Network tag</dt>
+          <dd className="mono">{g.networkTag}</dd>
+        </div>
+        <div>
+          <dt>Credential</dt>
+          <dd>
+            <Copy value={g.hash} display={shortHex(g.hash, 10, 8)} />
+          </dd>
+        </div>
+        <div>
+          <dt>Reward address</dt>
+          <dd>
+            <Copy value={g.rewardAddress} display={shortAddress(g.rewardAddress)} />
+          </dd>
+        </div>
+        {g.registerTx && (
+          <div>
+            <dt>Registered in</dt>
+            <dd>
+              <Copy value={g.registerTx} display={shortHex(g.registerTx, 8, 6)} />
+            </dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  );
+}
+
 function Faucet() {
   const { client, invalidate } = useClient();
   const { notify } = useNotices();
@@ -330,6 +408,7 @@ export function ProtocolPage() {
           </div>
 
           <DaoSection />
+          <AttestorSection />
         </div>
 
         <div className="stack sticky">
