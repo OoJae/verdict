@@ -17,7 +17,11 @@ export function PhaseBadge({ phase, effective }: { phase: Phase; effective?: Eff
       ? `Final · ${effective.outcome}`
       : phase === "TimedOut"
         ? "Timed out"
-        : phase;
+        : phase === "Expired" && effective?.type === "Final"
+          ? `Expired · ${effective.outcome}`
+          : phase === "Expired" && effective?.type === "TimedOut"
+            ? "Expired · timed out"
+            : phase;
   return (
     <span className={`badge phase-${phase.toLowerCase()}`} title={`${HINT[phase]}${effective ? ` (${effectiveLabel(effective)})` : ""}`}>
       {label}

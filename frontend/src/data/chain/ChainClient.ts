@@ -208,17 +208,39 @@ export async function chainTime(provider: ChainProvider): Promise<number> {
   return Date.now() - 20_000;
 }
 
-/** Circulating supply of every asset under `policy`, by asset name (hex). Best effort. */
+const KOIOS_PAGE = 1000;
+
+/**
+ * Circulating supply of every asset under `policy`, by asset name (hex). Best effort.
+ * On Koios it is the sum of every holder's balance (policy_asset_addresses, read from
+ * the UTxO set): policy_asset_info's total_supply comes from a cache that was seen
+ * lagging burns by more than an hour on preprod. That cache is the fallback.
+ */
 export async function policySupply(provider: ChainProvider, policy: string): Promise<Map<string, bigint>> {
   const out = new Map<string, bigint>();
   try {
     if (provider instanceof KoiosProvider) {
-      const rows = (await provider.get(`policy_asset_info?_asset_policy=${policy}`)) as Array<{
-        asset_name?: string;
-        total_supply?: string;
-      }>;
-      for (const r of rows ?? []) {
-        if (r.asset_name !== undefined && r.total_supply !== undefined) out.set(r.asset_name, BigInt(r.total_supply));
+      try {
+        for (let offset = 0; offset < 20 * KOIOS_PAGE; offset += KOIOS_PAGE) {
+          const rows = (await provider.get(
+            `policy_asset_addresses?_asset_policy=${policy}&limit=${KOIOS_PAGE}&offset=${offset}`,
+          )) as Array<{ asset_name?: string; quantity?: string }>;
+          for (const r of rows ?? []) {
+            if (r.asset_name !== undefined && r.quantity !== undefined) {
+              out.set(r.asset_name, (out.get(r.asset_name) ?? 0n) + BigInt(r.quantity));
+            }
+          }
+          if (!Array.isArray(rows) || rows.length < KOIOS_PAGE) break;
+        }
+      } catch {
+        out.clear();
+        const rows = (await provider.get(`policy_asset_info?_asset_policy=${policy}`)) as Array<{
+          asset_name?: string;
+          total_supply?: string;
+        }>;
+        for (const r of rows ?? []) {
+          if (r.asset_name !== undefined && r.total_supply !== undefined) out.set(r.asset_name, BigInt(r.total_supply));
+        }
       }
     } else {
       for (let page = 1; page <= 20; page++) {

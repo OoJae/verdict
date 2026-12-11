@@ -43,7 +43,7 @@ import { checkAttestation } from "../attestor";
 import { VerdictError } from "../client";
 import type { LoadedAttestor } from "./attestor";
 import { hexBytes, scriptRewardAddress, testTxCbor } from "./attestor.testkit";
-import { ChainClient, type ChainProvider, fetchTxCbor } from "./ChainClient";
+import { ChainClient, type ChainProvider, fetchTxCbor, policySupply } from "./ChainClient";
 import { checkDaoRecord, type LoadedDao } from "./dao";
 import { questionIndex, sha256Hex } from "./questions";
 import { hasVenue, recordScripts, scriptsFor } from "./scripts";
@@ -823,6 +823,40 @@ describe("transaction CBOR", () => {
     expect(await fetchTxCbor(blockfrost, h32("1"))).toBe("84a1");
     expect(await fetchTxCbor(blockfrost, h32("2"))).toBeNull();
     await expect(fetchTxCbor(blockfrost, h32("3"))).rejects.toThrow(/500/);
+  });
+});
+
+describe("position supply", () => {
+  const koiosWith = (get: (url: string) => Promise<unknown>) =>
+    Object.assign(Object.create(KoiosProvider.prototype) as KoiosProvider, { get }) as unknown as ChainProvider;
+
+  it("sums Koios holders' balances across pages, not the cached total_supply", async () => {
+    const urls: string[] = [];
+    const page = (n: number, name: string) =>
+      Array.from({ length: n }, (_, i) => ({ asset_name: name, payment_address: `addr${i}`, quantity: "2" }));
+    const koios = koiosWith(async (url) => {
+      urls.push(url);
+      if (url.startsWith("policy_asset_addresses") && url.endsWith("offset=0")) return page(1000, "00aa");
+      if (url.startsWith("policy_asset_addresses") && url.endsWith("offset=1000")) return [...page(3, "00aa"), ...page(1, "01aa")];
+      // A stale cache that still counts burned tokens.
+      return [{ asset_name: "00aa", total_supply: "9999" }];
+    });
+    const supply = await policySupply(koios, "pp");
+    expect(supply.get("00aa")).toBe(2006n);
+    expect(supply.get("01aa")).toBe(2n);
+    expect(supply.has("00bb")).toBe(false);
+    expect(urls).toEqual([
+      "policy_asset_addresses?_asset_policy=pp&limit=1000&offset=0",
+      "policy_asset_addresses?_asset_policy=pp&limit=1000&offset=1000",
+    ]);
+  });
+
+  it("falls back to policy_asset_info when the holder list cannot be read", async () => {
+    const koios = koiosWith(async (url) => {
+      if (url.startsWith("policy_asset_addresses")) throw new Error("Request failed with status code 500");
+      return [{ asset_name: "00aa", total_supply: "4" }];
+    });
+    expect((await policySupply(koios, "pp")).get("00aa")).toBe(4n);
   });
 });
 
