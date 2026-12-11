@@ -26,6 +26,16 @@
 //   resolver-run [--dry-run] [--every 1m]  the resolver proposes the answer on its open markets
 //   guardian-watch [--veto] [--arbitrate] [--every 1m]   g1 + g2 check every live proposal
 //
+// DAO-resolved markets (L2, src/dao-node.ts): a ContractsLibrary DAO whose
+// polls resolve markets through resolve_effect. Record: deployments/<network>.dao.json.
+//   dao-deploy [--execute 150] [--draft 2m] [--voting 6m] [--tally 6m]   launch the DAO (A_ns governs it)
+//   dao-stake <amount> [--as role]         open a stake position; the deployer's key mints the VGOV
+//   market-create ... --dao                the market's resolver is the DAO (no resolver key)
+//   dao-poll <marketId> [--as creator] [--start 1m]   open and accept a poll on a DAO-resolved market
+//   dao-vote <marketId> yes|no|void [--as role]       vote the role's whole stake
+//   dao-polls                              every poll, its phase and tally
+//   dao-advance [--every 1m] [--as role]   accept, end voting, tally, then end + propose (or close)
+//
 // The L1 venue (limit orders on YES/NO against the market's collateral).
 // Prices are tUSD per token (6 decimals): for a market whose unit is 1 tUSD,
 // that is the probability.
@@ -57,8 +67,14 @@ import {
   burnSetParts,
   buyParts,
   cancelOrderParts,
+  createDaoMarketParts,
   createMarketParts,
   creatorAuth,
+  listPolls,
+  pollPhase,
+  pollsForMarket,
+  pollTimes,
+  pollWinner,
   faucetParts,
   getMarket,
   guardianAuth,
@@ -95,6 +111,16 @@ import {
 } from "./verdict/index.js";
 import { nodeStageDeps, stageDemo, stagePath, stageProfileFor } from "./stage-demo.js";
 import { guardianRound, type KeeperEvent, questionsByHash, resolverRound } from "./keepers/watch.js";
+import {
+  castVote,
+  daoPath,
+  daoRound,
+  DEFAULT_DAO_RULES,
+  deployDao,
+  openPoll,
+  requireDao,
+  stakeVgov,
+} from "./dao-node.js";
 
 export const VERDICT_COMMANDS = [
   "deploy",
@@ -119,6 +145,12 @@ export const VERDICT_COMMANDS = [
   "buy",
   "sell",
   "mm-quote",
+  "dao-deploy",
+  "dao-stake",
+  "dao-poll",
+  "dao-vote",
+  "dao-polls",
+  "dao-advance",
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -351,7 +383,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
 
     case "market-create": {
       const usage =
-        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]";
+        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role | --dao]";
       let question: string | QuestionDoc | null = null;
       const adaUsd = typeof flags["ada-usd"] === "string" ? flags["ada-usd"] : undefined;
       if (adaUsd !== undefined) {
@@ -398,7 +430,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       // The question hash is SHA-256 of the question text (32 bytes, C4); a
       // document is hashed as its canonical JSON (see questionText).
       const questionHash = createHash("sha256").update(questionText(question)).digest("hex");
-      const action = createMarketParts(rt.ctx, {
+      const create = {
         seed,
         settings,
         terms: {
@@ -406,15 +438,19 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
           unit: BigInt(typeof flags.unit === "string" ? flags.unit : "2000000"),
           ...timeline,
-          resolver: { kind: "single", credential: { kind: "key", hash: rt.wallets[resolver].pkh } },
+          resolver: { kind: "single" as const, credential: { kind: "key" as const, hash: rt.wallets[resolver].pkh } },
           creator: rt.wallets[creator].address,
         },
         now,
         ttlMs,
-      });
-      const built = await rt.send(creator, action, [resolver]);
+      };
+      // --dao: the resolver is the DAO's three effects for this market
+      // (registered in the same transaction), so no resolver key signs.
+      const dao = flags.dao === true;
+      const action = dao ? createDaoMarketParts(rt.ctx, requireDao(rt.network), create) : createMarketParts(rt.ctx, create);
+      const built = await rt.send(creator, action, dao ? [] : [resolver]);
       recordQuestion(rt.network, question);
-      printTx(`Created market ${action.marketId}.`, built.txHash);
+      printTx(`Created ${dao ? "DAO-resolved " : ""}market ${action.marketId}.`, built.txHash);
       console.log(`  question hash ${questionHash} (text in ${questionsPath(rt.network)})`);
       console.log(`  trading until ${fmtTime(timeline.cutoff)}; claim by ${fmtTime(timeline.claimDeadline)}`);
       return;
@@ -564,6 +600,93 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           ttlMs,
         });
         printEvents("guardian (g1+g2)", events);
+      });
+      return;
+    }
+
+    case "dao-deploy": {
+      const d = DEFAULT_DAO_RULES;
+      const rec = await deployDao(
+        rt,
+        {
+          thresholds: { ...d.thresholds, execute: typeof flags.execute === "string" ? BigInt(flags.execute) : d.thresholds.execute },
+          timings: {
+            draftLength: typeof flags.draft === "string" ? parseDuration(flags.draft) : d.timings.draftLength,
+            votingLength: typeof flags.voting === "string" ? parseDuration(flags.voting) : d.timings.votingLength,
+            tallyLength: typeof flags.tally === "string" ? parseDuration(flags.tally) : d.timings.tallyLength,
+          },
+        },
+        undefined,
+        log,
+      );
+      console.log(`DAO record: ${daoPath(rt.network)}`);
+      console.log(`  proposal validator (the policy every market's effects are bound to): ${rec.hashes.proposal}`);
+      console.log(`  stake token: ${rec.stakeUnit} (VGOV)`);
+      return;
+    }
+
+    case "dao-stake": {
+      need(args, 1, "dao-stake <amount> [--as role]");
+      const who = as("alice");
+      const tx = await stakeVgov(rt, requireDao(rt.network), who, positiveInt(args[0], "amount"));
+      printTx(`Staked ${args[0]} VGOV as ${who}.`, tx);
+      return;
+    }
+
+    case "dao-poll": {
+      need(args, 1, "dao-poll <marketId> [--as creator] [--start 1m]");
+      const who = as("creator");
+      const m = await marketOf(rt, args[0]!);
+      const start = typeof flags.start === "string" ? parseDuration(flags.start) : 60_000;
+      const r = await openPoll(rt, requireDao(rt.network), who, m.datum.marketId, start);
+      const t = pollTimes(r.poll.datum);
+      printTx(`Opened poll ${r.pollId} on ${m.datum.marketId} as ${who}.`, r.create);
+      printTx(`Accepted it: voting until ${fmtTime(t.votingEnd)}, tally until ${fmtTime(t.tallyEnd)}.`, r.accept);
+      return;
+    }
+
+    case "dao-vote": {
+      need(args, 2, "dao-vote <marketId> yes|no|void [--as role]");
+      const who = as("alice");
+      const m = await marketOf(rt, args[0]!);
+      const tx = await castVote(rt, requireDao(rt.network), who, m.datum.marketId, outcomeOf(args[1]));
+      printTx(`${who} voted ${args[1]} on ${m.datum.marketId}.`, tx);
+      return;
+    }
+
+    case "dao-polls": {
+      const dao = requireDao(rt.network);
+      const polls = await listPolls(rt.provider, dao);
+      const now = await rt.now();
+      if (polls.length === 0) console.log(`No polls on ${rt.network}.`);
+      const markets = await listMarkets(rt.provider, rt.scripts);
+      for (const p of polls) {
+        const m = markets.find((x) => pollsForMarket(rt.ctx, dao, x.datum.marketId, [p]).length === 1);
+        const t = pollTimes(p.datum);
+        const w = pollWinner(p.datum);
+        console.log(`${p.id}  ${pollPhase(p.datum, now)}  market ${m?.datum.marketId ?? "(not found)"}`);
+        console.log(`  voting until ${fmtTime(t.votingEnd)}, tally until ${fmtTime(t.tallyEnd)}`);
+        if (p.datum.status.kind === "Tally") {
+          const [y, n, v] = p.datum.status.votes;
+          console.log(`  tally: Yes ${y}, No ${n}, Void ${v}; winner ${w ? w.outcome : "none (tie or below quorum)"}`);
+        }
+      }
+      return;
+    }
+
+    case "dao-advance": {
+      const who = as("resolver");
+      const dao = requireDao(rt.network);
+      const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
+      await keeperLoop(every, async () => {
+        const events = await daoRound(rt, dao, who);
+        const stamp = new Date().toISOString().slice(0, 19) + "Z";
+        if (events.length === 0) console.log(`${stamp}  dao keeper (${who}): nothing to do`);
+        for (const e of events) {
+          const on = e.marketId ? ` on ${e.marketId.slice(0, 16)}…` : "";
+          console.log(`${stamp}  dao keeper (${who}): ${e.action}${e.outcome ? ` ${e.outcome}` : ""} poll ${e.pollId.slice(0, 16)}…${on}${e.note ? ` (${e.note})` : ""}`);
+          if (e.txHash) console.log(`  tx: ${e.txHash}`);
+        }
       });
       return;
     }

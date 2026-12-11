@@ -79,6 +79,9 @@ import type { Credential, OutRef, Outcome } from "./types.js";
 /** Asset name of the demo governance token, hex of "VGOV". */
 export const GOV_NAME = "56474f56";
 
+/** Lovelace locked with a DAO-resolved market's beacon (its resolver datum is larger). */
+export const DAO_MARKET_LOVELACE = 4_000_000n;
+
 /** Poll options, in the order a DAO-resolved market's polls list them. */
 export const POLL_OPTIONS: Outcome[] = ["Yes", "No", "Void"];
 
@@ -375,6 +378,8 @@ export function createDaoMarketParts(
   const resolver = daoResolver(dao.proposal.hash, ctx.scripts.outcome.hash, marketId);
   const a = createMarketParts(ctx, {
     ...p,
+    // Three script credentials make the datum larger than a key resolver's.
+    marketLovelace: p.marketLovelace ?? DAO_MARKET_LOVELACE,
     terms: { ...p.terms, resolver },
     knownScriptResolvers: POLL_OPTIONS.map((o) => fx[o].hash),
   });

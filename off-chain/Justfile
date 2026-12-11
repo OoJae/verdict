@@ -139,5 +139,34 @@ sell id side qty *args: _install
 mm-quote id *args: _install
     npx tsx src/cli.ts mm-quote {{id}} {{args}}
 
+# ------------------------------------------- DAO-resolved markets (L2)
+# A ContractsLibrary DAO whose polls resolve markets through resolve_effect.
+# Record: ../deployments/<network>.dao.json. Create a market with
+# `just market-create "<question>" --dao`, then open a poll on it.
+
+# Launch the DAO: VGOV is staked, A_ns governs its thresholds and phase lengths.
+dao-deploy *args: _install
+    npx tsx src/cli.ts dao-deploy {{args}}
+
+# Open a stake position of <amount> VGOV for --as <role> (the deployer's key mints it).
+dao-stake amount *args: _install
+    npx tsx src/cli.ts dao-stake {{amount}} {{args}}
+
+# Open and accept a poll on a DAO-resolved market (default --as creator).
+dao-poll id *args: _install
+    npx tsx src/cli.ts dao-poll {{id}} {{args}}
+
+# Vote the role's whole stake: yes, no or void.
+dao-vote id outcome *args: _install
+    npx tsx src/cli.ts dao-vote {{id}} {{outcome}} {{args}}
+
+# Every poll, its phase and tally.
+dao-polls *args: _install
+    npx tsx src/cli.ts dao-polls {{args}}
+
+# Move every poll along: accept, end voting, tally, then end + propose (or close). Try --every 1m.
+dao-advance *args: _install
+    npx tsx src/cli.ts dao-advance {{args}}
+
 clean:
     @rm -rf node_modules dist
