@@ -35,12 +35,15 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | `pool` | mint (YES/NO), spend (vault), withdraw (accountant), publish | outcome policy, S_M policy, S_M token name |
 | `test_usd` | mint | `max_per_tx` |
 | `reference_vault` | always fails | none |
+| `order` (L1 venue) | spend | `nonce` |
 
-The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`.
+The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script.
 
 ## 4. State
 
 **Market UTxO.** It sits at the `outcome` address and holds lovelace plus one beacon, which is named `market_id = blake2b_256(serialise(seed))`. Its datum is a `MarketDatum`: immutable terms plus `status`.
+
+**Question.** `question_hash` is the SHA-256 of the question's text. For a question document (title, description, sources, void rule), that text is the document's canonical JSON: those four keys in that order, without whitespace (`questionText` in the SDK). The sources and the void rule are therefore fixed when the market opens, and anyone can check a proposal against them. The chain stores only the hash; the texts are published in `deployments/<network>.questions.json`.
 
 **Pool UTxO.** It sits at the `pool` address with no stake credential. It holds lovelace plus the exact collateral asset, and its datum is the `PoolDatum` snapshot of the market terms. A market may have several pools, and their collateral is summed.
 
@@ -165,6 +168,23 @@ This is the ContractsLibrary `settings/reference` body (one-shot NFT, timelocked
 - **withdraw:** `signed_m_of_n` over the members in its own Settings instance (S_C).
 - **publish:** registration only.
 
+### order (L1 venue)
+
+A limit order for any two native assets, used to trade YES and NO against the collateral. It reads no market, pool or Settings state.
+
+`OrderDatum{owner: Credential, offer, ask: AssetClass, price_num, price_den, min_fill, valid_until: Option<Int>, prev_input: Option<OutputReference>}`. The price of one `offer` unit is `price_num / price_den` units of `ask`.
+
+**Fill{out_ix}** (anyone):
+- **F1** Output `out_ix` is at the same full address, has no reference script, and its inline datum is the input's with `prev_input := Some(own_ref)`. Two order inputs can therefore never share one continuation.
+- **F2** Only `offer` decreases and only `ask` increases (exact asset classes, both native, different). Lovelace does not decrease; every other asset is carried over unchanged.
+- **F3** `price_den > 0`, `taken > 0`, and `given · price_den ≥ taken · price_num`.
+- **F4** `taken ≥ min_fill`, or nothing of `offer` is left.
+- **F5** If `valid_until = Some(t)`, the transaction's upper bound is finite and at most `t`.
+
+**Cancel** (owner): **F6** `is_authorized(owner)`.
+
+No fee is taken. Proceeds accumulate in the continuation until the owner cancels. An order UTxO without a well-formed inline `OrderDatum` can be spent by nobody, so the SDK only places orders it built itself.
+
 ## 6. Invariants
 
 - **I1 Solvency.** `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
@@ -181,6 +201,7 @@ This is the ContractsLibrary `settings/reference` body (one-shot NFT, timelocked
 - **I12 Time partition.** Cutoff, timeout, `f`, `d` and the claim deadline are strict boundaries.
 - **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
+- **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
 
 ## 7. Known limitations and inherited trust
 
