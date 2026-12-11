@@ -35,6 +35,25 @@ Verdict implements the conditional-token design explored by ContractsLibrary (is
 
 > **Status:** not audited. ContractsLibrary is a 0.x preview and is not audited either. Verdict runs on preprod and on a local devnet only. `tUSD` is a test token.
 
+## Business model
+
+Verdict earns from use, by rules its validators enforce:
+
+| Source | Rule | Preprod setting | Bound in the config |
+|---|---|---|---|
+| Mint fee | A share of the collateral locked by every mint stays in the market's pool | 0.50% | at most 2% |
+| Residual sweep | After the claim deadline, the pool's residual (mint fees and unclaimed collateral) is split between the protocol and the market's creator | 30% to the creator | at most 50% to the creator |
+| Creation fee | Each new market pays the protocol's fee address | 2 ADA | at most 100 ADA |
+
+Burning complete sets and redeeming never pay a fee. At the preprod settings the protocol keeps 0.35% of minted volume, about $3,500 for every $1M minted, plus 70% of collateral left unclaimed.
+
+**Who pays:**
+- Applications that need a payout conditional on an event: parametric cover, grants released on a milestone, hedges on a price or a protocol event. They hold YES and NO as ordinary native tokens and use Verdict's resolvers instead of writing their own escrow and oracle code.
+- Market creators, who earn the creator share of their markets' fees, so opening and promoting a market pays.
+- Resolution as a service: an attestor group or a DAO poll can be offered to other applications, which require its `Credential` the way a market does. Pricing that service is an off-chain agreement; the validators do not enforce it.
+
+**Context** (DefiLlama, Dec 11, 2026): prediction-market protocols hold about $305M across all chains, and the one listed on Cardano holds under $1K. Cardano DeFi holds $37.6M and Cardano stablecoins $55.6M. Stablecoin collateral such as USDCx is an entry in the governed collateral allow-list, not a code change.
+
 ## Quick start
 
 **Requirements:**
