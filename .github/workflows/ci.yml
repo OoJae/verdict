@@ -51,7 +51,7 @@ jobs:
         run: just test
       - name: Attack report matches the rejection suites
         run: |
-          just -f off-chain/Justfile attack-report
+          just attack-report
           if [ -n "$(git status --porcelain -- reports/attacks)" ]; then
             git status --short -- reports/attacks
             echo "reports/attacks is out of date: run just attack-report in off-chain/"

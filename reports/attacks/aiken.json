@@ -1,0 +1,1081 @@
+{
+  "suite": "aiken",
+  "source": "on-chain/validators/tests",
+  "modules": [
+    {
+      "module": "tests/bls_attestor_test",
+      "source": "on-chain/validators/tests/bls_attestor_test.ak",
+      "tests": [
+        {
+          "title": "ba_group_signature_proposes",
+          "status": "pass"
+        },
+        {
+          "title": "ba_each_outcome_with_its_own_signature",
+          "status": "pass"
+        },
+        {
+          "title": "ba_three_of_five_partials_combine",
+          "status": "pass"
+        },
+        {
+          "title": "ba_any_three_of_five_combine",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_two_of_five_partials_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_one_attestor_share_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_signature_for_another_outcome_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_signature_for_another_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_signature_for_another_network_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_signature_for_another_deployment_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_another_group_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_instance_of_another_group_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_malformed_signature_fails",
+          "status": "pass"
+        },
+        {
+          "title": "ba2_g2_point_as_signature_fails",
+          "status": "pass"
+        },
+        {
+          "title": "ba1_no_proposal_fails",
+          "status": "pass"
+        },
+        {
+          "title": "ba1_market_only_read_fails",
+          "status": "pass"
+        },
+        {
+          "title": "ba1_two_proposals_fail",
+          "status": "pass"
+        },
+        {
+          "title": "ba1_datum_naming_another_market_fails",
+          "status": "pass"
+        },
+        {
+          "title": "ba1_lookalike_beacon_fails",
+          "status": "pass"
+        },
+        {
+          "title": "ba1_market_off_the_outcome_address_fails",
+          "status": "pass"
+        },
+        {
+          "title": "ba3_register",
+          "status": "pass"
+        },
+        {
+          "title": "ba3_deregister_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ba3_delegate_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "composed_attestation_resolves_market",
+          "status": "pass"
+        },
+        {
+          "title": "composed_market_rejects_proposal_without_attestor",
+          "status": "pass"
+        },
+        {
+          "title": "composed_key_resolver_ignores_attestor",
+          "status": "pass"
+        }
+      ]
+    },
+    {
+      "module": "tests/order_test",
+      "source": "on-chain/validators/tests/order_test.ak",
+      "tests": [
+        {
+          "title": "fill_full_at_price",
+          "status": "pass"
+        },
+        {
+          "title": "fill_better_price",
+          "status": "pass"
+        },
+        {
+          "title": "fill_adds_lovelace",
+          "status": "pass"
+        },
+        {
+          "title": "fill_partial_above_min_fill",
+          "status": "pass"
+        },
+        {
+          "title": "fill_refill_keeps_proceeds",
+          "status": "pass"
+        },
+        {
+          "title": "fill_ends_at_valid_until",
+          "status": "pass"
+        },
+        {
+          "title": "fill_bid_for_no",
+          "status": "pass"
+        },
+        {
+          "title": "cancel_by_owner_key",
+          "status": "pass"
+        },
+        {
+          "title": "cancel_by_owner_script",
+          "status": "pass"
+        },
+        {
+          "title": "a31_two_fills_one_continuation",
+          "status": "pass"
+        },
+        {
+          "title": "a31_price_violation",
+          "status": "pass"
+        },
+        {
+          "title": "a31_third_asset_leak",
+          "status": "pass"
+        },
+        {
+          "title": "a31_third_asset_added",
+          "status": "pass"
+        },
+        {
+          "title": "a31_non_owner_cancel",
+          "status": "pass"
+        },
+        {
+          "title": "a31_script_owner_cancel_without_withdrawal",
+          "status": "pass"
+        },
+        {
+          "title": "a31c_fill_after_valid_until",
+          "status": "pass"
+        },
+        {
+          "title": "a31c_fill_unbounded_with_valid_until",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_other_address",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_reference_script",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_unchained_datum",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_changed_terms",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_lovelace_taken",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_below_min_fill",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_nothing_taken",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_proceeds_taken",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_zero_denominator",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_zero_price",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_negative_price",
+          "status": "pass"
+        },
+        {
+          "title": "fill_rejects_lovelace_offer",
+          "status": "pass"
+        },
+        {
+          "title": "fill_missing_continuation",
+          "status": "pass"
+        },
+        {
+          "title": "fill_without_datum",
+          "status": "pass"
+        },
+        {
+          "title": "prop_fill_iff_price",
+          "status": "pass",
+          "kind": "property"
+        }
+      ]
+    },
+    {
+      "module": "tests/outcome_test",
+      "source": "on-chain/validators/tests/outcome_test.ak",
+      "tests": [
+        {
+          "title": "create_market",
+          "status": "pass"
+        },
+        {
+          "title": "create_market_without_creation_fee_when_zero",
+          "status": "pass"
+        },
+        {
+          "title": "create_market_per_outcome_resolver",
+          "status": "pass"
+        },
+        {
+          "title": "a16_seed_not_spent_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a16_two_beacons_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a16_second_name_in_same_mint_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a16_arbitrary_name_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c3_market_output_with_junk_token_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c3_market_output_at_staked_address_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c3_market_output_with_reference_script_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c4_market_not_open_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c4_short_question_hash_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a5_odd_unit_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a5_unit_below_min_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a5_ada_collateral_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a5_sibling_collateral_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a20_create_while_paused_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a20_snapshot_mint_fee_mismatch_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a20_snapshot_challenge_window_mismatch_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a20_snapshot_fee_address_mismatch_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a20_snapshot_guardian_mismatch_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a20_snapshot_creator_share_mismatch_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a22_settings_under_lookalike_policy_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c5_settings_missing_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c8_trading_window_too_short_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c8_last_valid_hi",
+          "status": "pass"
+        },
+        {
+          "title": "c8_unbounded_hi_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c8_resolve_before_cutoff_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c8_resolution_window_too_short_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c8_claim_window_too_short_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c8_claim_window_minimum",
+          "status": "pass"
+        },
+        {
+          "title": "a37_resolver_is_outcome_script_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a37_guardian_is_outcome_script_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c9_resolver_equals_guardian_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c9_per_outcome_void_equals_guardian_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a36_29_byte_creator_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a36_pointer_stake_credential_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a36_29_byte_resolver_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a36b_resolver_key_missing_from_signers_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a36b_per_outcome_key_missing_from_signers_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c12_creation_fee_missing_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c12_creation_fee_untagged_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c12_creation_fee_tagged_for_other_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c12_creation_fee_short_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "c12_creation_fee_to_wrong_address_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "propose_resolution",
+          "status": "pass"
+        },
+        {
+          "title": "propose_at_resolution_timeout",
+          "status": "pass"
+        },
+        {
+          "title": "a4_propose_before_resolve_after_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a4_propose_after_timeout_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a4_propose_without_lower_bound_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "pr3_propose_without_resolver_signature_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "pr3_per_outcome_wrong_key_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "pr3_per_outcome_right_key",
+          "status": "pass"
+        },
+        {
+          "title": "a17_propose_that_edits_a_term_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a17_propose_that_extends_claim_deadline_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a17_propose_that_strips_lovelace_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a17_propose_that_burns_the_beacon_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a17_propose_to_another_address_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a17_propose_with_junk_in_continuation_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a17_propose_with_extra_lovelace",
+          "status": "pass"
+        },
+        {
+          "title": "pr4_propose_outcome_mismatch_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a41_finalize_after_not_hi_plus_cw_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a41_finalize_after_earlier_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a19_repropose_on_proposed_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a19_propose_on_decided_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "spend_market_without_beacon_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "veto_by_guardian",
+          "status": "pass"
+        },
+        {
+          "title": "veto_last_slot_before_finalize",
+          "status": "pass"
+        },
+        {
+          "title": "a18_veto_by_non_guardian_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a18_veto_at_finalize_after_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a18_veto_on_open_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a41_decide_by_not_hi_plus_cw_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "vt3_veto_changes_proposed_outcome_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "arbitrate_by_guardian",
+          "status": "pass"
+        },
+        {
+          "title": "arbitrate_last_slot",
+          "status": "pass"
+        },
+        {
+          "title": "a42_arbitrate_by_non_guardian_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a42_arbitrate_at_decide_by_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a42_arbitrate_on_proposed_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "ar3_arbitrate_records_other_outcome_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "retire_after_deadline",
+          "status": "pass"
+        },
+        {
+          "title": "retire_beacon_mint",
+          "status": "pass"
+        },
+        {
+          "title": "a24_retire_at_deadline_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a24_retire_by_non_creator_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "rt2_retire_without_burn_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "rb2_retire_beacon_without_market_input_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "rb1_retire_beacon_burning_two_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a33_control_pool_resolver_satisfied_by_pure_burn",
+          "status": "pass"
+        }
+      ]
+    },
+    {
+      "module": "tests/pool_test",
+      "source": "on-chain/validators/tests/pool_test.ak",
+      "tests": [
+        {
+          "title": "k1_mint_fresh_pool",
+          "status": "pass"
+        },
+        {
+          "title": "k1_mint_at_cutoff_with_lo_unbounded",
+          "status": "pass"
+        },
+        {
+          "title": "k1_mint_short_by_one_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k1_mint_tops_up_existing_pool",
+          "status": "pass"
+        },
+        {
+          "title": "a1_beacon_under_lookalike_policy_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a1_beacon_at_foreign_address_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a3_mint_one_slot_after_cutoff_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a3_mint_with_unbounded_hi_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k11_mint_on_proposed_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a6_junk_token_in_pool_output_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a6b_sibling_token_in_pool_output_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a6b_sibling_token_paid_instead_of_collateral_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a7_stake_credential_on_pool_output_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a8_reference_script_on_pool_output_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k1_pool_output_without_datum_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a9_unequal_mint_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a10_mint_yes_burn_no_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a20_mint_while_paused_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a22_settings_nft_under_lookalike_policy_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k1_mint_without_settings_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a33_pool_as_resolver_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a33_pool_as_guardian_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a33_pool_as_creator_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a33_outcome_as_creator_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a33_pool_as_fee_address_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a33_outcome_as_fee_address_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a44_two_pool_outputs_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k4_burn_set_without_settings_or_lower_bound",
+          "status": "pass"
+        },
+        {
+          "title": "k4_burn_set_overpaid_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k4_burn_set_after_resolution",
+          "status": "pass"
+        },
+        {
+          "title": "a6b_sibling_in_input_not_counted",
+          "status": "pass"
+        },
+        {
+          "title": "a6b_sibling_in_input_cannot_fund_payout_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a27_non_canonical_pool_datum_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a27_foreign_market_pool_input_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k5_redeem_yes_after_decided",
+          "status": "pass"
+        },
+        {
+          "title": "k5_redeem_overpaid_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k5_redeem_losing_side_pays_nothing",
+          "status": "pass"
+        },
+        {
+          "title": "k5_redeem_losing_side_paid_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a14_redeem_up_to_deadline",
+          "status": "pass"
+        },
+        {
+          "title": "a14_redeem_straddling_deadline_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a14_redeem_after_deadline_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a14_redeem_with_unbounded_hi_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a2_two_pool_inputs_pay_once",
+          "status": "pass"
+        },
+        {
+          "title": "a2_two_pool_inputs_paying_twice_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k8_timeout_half_claim",
+          "status": "pass"
+        },
+        {
+          "title": "k8_timeout_full_claim_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a13_unpaired_redeem_straddling_timeout_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a13_unpaired_redeem_without_lower_bound_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a38_timeout_claim_on_late_proposal_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a12_unpaired_burn_after_challenge_window",
+          "status": "pass"
+        },
+        {
+          "title": "a12_unpaired_burn_during_challenge_window_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k10_merge_two_pools",
+          "status": "pass"
+        },
+        {
+          "title": "a40_merge_with_negative_delta_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k10_merge_after_deadline_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a39_spend_one_pool_and_recreate_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a11_no_op_accountant_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a11_deposit_into_new_pool_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k13_sweep_with_tagged_outputs",
+          "status": "pass"
+        },
+        {
+          "title": "k13_sweep_with_burns",
+          "status": "pass"
+        },
+        {
+          "title": "k13_sweep_zero_creator_share_needs_no_output",
+          "status": "pass"
+        },
+        {
+          "title": "a15_sweep_at_deadline_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a15_sweep_before_deadline_without_beacon_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a15_untagged_protocol_output_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a15_short_protocol_output_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a15_protocol_tag_for_other_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a15_one_output_for_both_roles_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a15_creator_share_paid_to_attacker_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k13_sweep_recreating_pool_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k13_sweep_minting_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a28_sweep_mixing_pool_datums_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k17_pure_burn",
+          "status": "pass"
+        },
+        {
+          "title": "a45_pure_burn_after_deadline",
+          "status": "pass"
+        },
+        {
+          "title": "k17_pure_burn_with_a_mint_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k17_pure_burn_of_another_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "k17_pure_burn_with_pool_output_is_not_pure",
+          "status": "pass"
+        },
+        {
+          "title": "a23_pool_spend_with_withdrawal",
+          "status": "pass"
+        },
+        {
+          "title": "a23_pool_spend_without_withdrawal_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a23_pool_mint_with_withdrawal",
+          "status": "pass"
+        },
+        {
+          "title": "a23_pool_mint_without_withdrawal_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a23_two_market_redeemer_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "w1_wrong_account_credential_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "w3_foreign_name_under_pool_policy_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a29_register_pool_credential",
+          "status": "pass"
+        },
+        {
+          "title": "a29_deregister_pool_credential_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a29_delegate_pool_credential_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "a30_burn_set_while_paused",
+          "status": "pass"
+        },
+        {
+          "title": "a30_redeem_while_paused",
+          "status": "pass"
+        },
+        {
+          "title": "a32_sweep_after_retire_needs_no_beacon",
+          "status": "pass"
+        },
+        {
+          "title": "a46_mint_with_credited_reward_account",
+          "status": "pass"
+        },
+        {
+          "title": "w2_pool_input_without_datum_rejected",
+          "status": "pass"
+        }
+      ]
+    },
+    {
+      "module": "tests/resolve_effect_test",
+      "source": "on-chain/validators/tests/resolve_effect_test.ak",
+      "tests": [
+        {
+          "title": "re_poll_winner_proposes_its_side",
+          "status": "pass"
+        },
+        {
+          "title": "re_each_side_proposes_its_own_outcome",
+          "status": "pass"
+        },
+        {
+          "title": "re1_poll_won_by_another_option_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re1_poll_closed_without_winner_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re1_poll_not_ended_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re1_no_poll_in_transaction_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re1_two_polls_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re1_poll_token_off_the_proposal_address_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re2a_other_side_proposed_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re2a_market_spent_otherwise_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re2a_other_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re2a_beacon_off_the_outcome_address_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re2a_lookalike_beacon_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re2b_poll_closes_once_market_is_proposed",
+          "status": "pass"
+        },
+        {
+          "title": "re2b_poll_closes_once_market_timed_out",
+          "status": "pass"
+        },
+        {
+          "title": "re2b_open_market_within_window_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re2b_open_market_without_lower_bound_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re2b_without_poll_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re2b_other_market_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re3_register",
+          "status": "pass"
+        },
+        {
+          "title": "re3_deregister_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "re3_delegate_rejected",
+          "status": "pass"
+        },
+        {
+          "title": "composed_poll_resolves_market",
+          "status": "pass"
+        },
+        {
+          "title": "composed_market_rejects_proposal_without_effect",
+          "status": "pass"
+        },
+        {
+          "title": "composed_market_rejects_a_losing_effect",
+          "status": "pass"
+        },
+        {
+          "title": "composed_key_resolver_unaffected",
+          "status": "pass"
+        }
+      ]
+    }
+  ]
+}

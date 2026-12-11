@@ -58,6 +58,14 @@ build: build-on-chain build-off-chain build-frontend
 test: build-on-chain test-on-chain test-off-chain test-frontend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
+# Regenerate reports/attacks/ (read by the frontend's Attacks page): every
+# validator test from `aiken check`, and every rejection the off-chain
+# end-to-end suites assert. CI fails if the committed copy differs.
+attack-report: build-on-chain
+    @echo '{{BOLD + CYAN}}▶ reports · attacks{{NORMAL}}'
+    @PATH="$HOME/.aiken/bin:$PATH" node scripts/gen-aiken-report.mjs
+    @just -f off-chain/Justfile attack-report
+
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean
