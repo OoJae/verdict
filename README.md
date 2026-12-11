@@ -195,6 +195,7 @@ These ran on preprod with the commands shown, after staging. M-OPEN keeps its bo
 | Alice mints 5 sets and Bob 3 on M-KEEPER | `just market-mint <M-KEEPER> 5 --as alice`, then `3 --as bob` | [`00f6b0398c…`](https://preprod.cardanoscan.io/transaction/00f6b0398c8d6a0319ecf17e189d0c07dbc171d11fa227e2d6e90cf7f92c58af), [`8e10f0466e…`](https://preprod.cardanoscan.io/transaction/8e10f0466e64d6a19a6d5148804a7d75272a8411e2c0f26aed8b83953c1d27da) |
 | At the cutoff the resolver keeper fetches both sources and proposes Yes: Kraken 0.125026, Coinbase 0.12506, mean 0.125043 ≥ 0.1250. The proposal's CIP-20 message carries the evidence, and the app's "Check the resolution" recomputes it and shows a match | `just resolver-run --every 1m` | [`e16960e0e1…`](https://preprod.cardanoscan.io/transaction/e16960e0e1415762dd3ea6a2a9550bd32217ea4b0015c84c823aa4f2d1e3a21c) |
 | The guardian keeper fetches the same sources, agrees, and so submits nothing | `just guardian-watch --veto` | none |
+| After the 15-minute challenge window, with no transaction to finalize, Alice redeems 5 YES for 5 tUSD and Bob 3 YES for 3 tUSD. Their NO tokens are burned with them | `just market-redeem <M-KEEPER> --as alice` | [`0548256e0b…`](https://preprod.cardanoscan.io/transaction/0548256e0be14c21c83b8a33bb99eaedcd601f1a54cb23aeab1fd4c4474b9162), [`a917d7ca6d…`](https://preprod.cardanoscan.io/transaction/a917d7ca6d8b7f011ef5c9f98dd90497fbe4a8cd621c52d97725ada2f8809d3a) |
 <!-- keeper-rows -->
 
 ## Trading: the L1 order venue
