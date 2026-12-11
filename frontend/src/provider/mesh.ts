@@ -2,6 +2,7 @@
 // and on the expected network.
 
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
+import { strictAddressUtxos } from "verdict-off-chain";
 import type { ProviderChoice } from "./resolve";
 
 export type MeshProvider = BlockfrostProvider | KoiosProvider;
@@ -22,14 +23,19 @@ export function koiosNetwork(c: ProviderChoice): KoiosNetwork {
   return c.network === "mainnet" ? "api" : c.network;
 }
 
+/**
+ * The provider for a choice. Its address reads throw when the provider fails
+ * (Mesh answers them with an empty list on any error, so a rate limit would
+ * read as "market not found"); see `strictAddressUtxos`.
+ */
 export function createMeshProvider(c: ProviderChoice, opts: ProviderOptions = {}): MeshProvider {
   switch (c.kind) {
     case "blockfrost-url":
       // Blockfrost-compatible endpoint with any key embedded in the URL
       // (Demeter). Mesh treats an http(s) first argument as the base URL.
-      return new BlockfrostProvider(c.url);
+      return strictAddressUtxos(new BlockfrostProvider(c.url), "blockfrost");
     case "blockfrost":
-      return new BlockfrostProvider(c.projectId);
+      return strictAddressUtxos(new BlockfrostProvider(c.projectId), "blockfrost");
     case "koios": {
       const net = koiosNetwork(c);
       const p = c.token ? new KoiosProvider(net, c.token) : new KoiosCtor(net);
@@ -38,7 +44,7 @@ export function createMeshProvider(c: ProviderChoice, opts: ProviderOptions = {}
         const ax = (p as unknown as { _axiosInstance?: { defaults: { baseURL?: string } } })._axiosInstance;
         if (ax) ax.defaults.baseURL = `${opts.koiosProxyBase}/${net}/api/v1`;
       }
-      return p;
+      return strictAddressUtxos(p, "koios");
     }
   }
 }
