@@ -1,0 +1,238 @@
+// The attestor group of attestor-resolved markets (L3), for the CLI: the
+// record in deployments/<network>.attestor.json, dealing the group's shares,
+// registering its credential, signing and proposing, and a keeper round in
+// which each attestor recomputes the answer from the sources itself.
+//
+// How shares are dealt is outside the protocol (spec, bls_attestor): a dealer
+// or a distributed key generation. On preprod one operator holds all of them.
+// The dealer's seed is the deployer key's signature over a fixed label.
+// Ed25519 signatures are deterministic, so the same key deals the same group
+// on every run and no new secret has to be stored. The record holds only
+// public values: the group key and each attestor's public key.
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+import { blake2b } from "@noble/hashes/blake2.js";
+import { hexToBytes } from "@noble/hashes/utils.js";
+
+import { DEPLOYMENTS_DIR, type Role, type VerdictRuntime } from "./deploy-node.js";
+import { assess, evidence, type KeeperEvent, withMessage } from "./keepers/watch.js";
+import type { Observation } from "./keepers/ada-usd.js";
+import {
+  attestationFor,
+  attestedProposeParts,
+  attestorScripts,
+  type AttestorScripts,
+  combinePartials,
+  dealSharing,
+  isAttestedMarket,
+  listMarkets,
+  type MarketUtxo,
+  type Outcome,
+  partialSign,
+  type QuestionDoc,
+  registerAttestorParts,
+  verifyAttestation,
+} from "./verdict/index.js";
+
+export type AttestorRecord = {
+  network: string;
+  /** Bound into every attestation, so one network's signatures mean nothing on another. */
+  networkTag: string;
+  threshold: number;
+  size: number;
+  groupKey: string;
+  /** shareKeys[i - 1] is attestor i's public key. */
+  shareKeys: string[];
+  hash: string;
+  rewardAddress: string;
+  txs: { register?: string };
+};
+
+export const DEFAULT_GROUP = { threshold: 3, size: 5 };
+
+/** The label the deployer key signs to seed the dealer. Changing it deals a new group. */
+const DEALER_LABEL = "verdict attestor dealer v1";
+
+export function attestorPath(network: string, dir = DEPLOYMENTS_DIR): string {
+  return join(dir, `${network}.attestor.json`);
+}
+
+export function loadAttestorRecord(network: string, dir = DEPLOYMENTS_DIR): AttestorRecord | null {
+  const path = attestorPath(network, dir);
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf-8")) as AttestorRecord) : null;
+}
+
+function saveAttestorRecord(rec: AttestorRecord, dir: string): void {
+  const path = attestorPath(rec.network, dir);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(rec, null, 2)}\n`);
+}
+
+/** Rebuild the group's script from its record, and check its hash. */
+export function attestorFromRecord(rt: VerdictRuntime, rec: AttestorRecord): AttestorScripts {
+  const a = attestorScripts(rt.ctx, { groupKey: rec.groupKey, networkTag: rec.networkTag, threshold: rec.threshold, size: rec.size });
+  if (a.hash !== rec.hash || a.rewardAddress !== rec.rewardAddress) {
+    throw new Error(`${rec.network}.attestor.json does not match this deployment's outcome policy`);
+  }
+  return a;
+}
+
+export function requireAttestor(rt: VerdictRuntime, dir = DEPLOYMENTS_DIR): AttestorScripts {
+  const rec = loadAttestorRecord(rt.network, dir);
+  if (!rec?.txs.register) throw new Error(`No attestor group on ${rt.network}: run attest-deploy first`);
+  return attestorFromRecord(rt, rec);
+}
+
+/** Deal the group from the deployer key (see the header). */
+async function dealFromDeployer(rt: VerdictRuntime, threshold: number, size: number) {
+  const d = rt.wallets.deployer;
+  const sig = await d.wallet.signData(Buffer.from(DEALER_LABEL).toString("hex"), d.address);
+  const seed = blake2b(hexToBytes(sig.signature), { dkLen: 32 });
+  return dealSharing(seed, threshold, size);
+}
+
+/** The dealt group, checked against its record: the deployer key must be the one that dealt it. */
+async function sharesFor(rt: VerdictRuntime, attestor: AttestorScripts) {
+  const s = await dealFromDeployer(rt, attestor.params.threshold, attestor.params.size);
+  if (s.groupKey !== attestor.params.groupKey) throw new Error("This deployer key did not deal the recorded attestor group");
+  return s;
+}
+
+/**
+ * Deal the group and register its withdraw-0 credential (one 2 ADA stake
+ * deposit). The record is written before submitting. A rerun after the
+ * registration is a no-op.
+ */
+export async function deployAttestor(
+  rt: VerdictRuntime,
+  group: { threshold: number; size: number } = DEFAULT_GROUP,
+  dir = DEPLOYMENTS_DIR,
+  log: (m: string) => void = () => {},
+): Promise<AttestorRecord> {
+  const existing = loadAttestorRecord(rt.network, dir);
+  if (existing?.txs.register) {
+    attestorFromRecord(rt, existing);
+    log(`The attestor group is already registered on ${rt.network}.`);
+    return existing;
+  }
+  const s = await dealFromDeployer(rt, group.threshold, group.size);
+  const networkTag = `verdict-${rt.network}`;
+  const a = attestorScripts(rt.ctx, { groupKey: s.groupKey, networkTag, threshold: s.threshold, size: s.size });
+  const rec: AttestorRecord = {
+    network: rt.network,
+    networkTag,
+    threshold: s.threshold,
+    size: s.size,
+    groupKey: s.groupKey,
+    shareKeys: s.shareKeys,
+    hash: a.hash,
+    rewardAddress: a.rewardAddress,
+    txs: {},
+  };
+  saveAttestorRecord(rec, dir);
+  const built = await rt.send("deployer", registerAttestorParts(a));
+  rec.txs.register = built.txHash;
+  saveAttestorRecord(rec, dir);
+  log(`Registered the attestor group's credential: ${built.txHash}`);
+  return rec;
+}
+
+export type Attestation = {
+  message: string;
+  partials: { index: number; signature: string }[];
+  signature: string;
+};
+
+/**
+ * Attestors `signers` (1-based) each sign `outcome` on `marketId`. Every
+ * partial is checked against its attestor's public key, and the combined
+ * signature against the group key.
+ */
+export async function attest(
+  rt: VerdictRuntime,
+  attestor: AttestorScripts,
+  marketId: string,
+  outcome: Outcome,
+  signers: number[],
+): Promise<Attestation> {
+  const s = await sharesFor(rt, attestor);
+  if (new Set(signers).size < s.threshold) throw new Error(`The group needs ${s.threshold} distinct attestors; ${signers.join(",")} given`);
+  const msg = attestationFor(rt.ctx, attestor, marketId, outcome);
+  const partials = signers.map((index) => {
+    const share = s.shares[index - 1];
+    if (share === undefined) throw new Error(`There is no attestor ${index} in a group of ${s.size}`);
+    const signature = partialSign(share, msg);
+    if (!verifyAttestation(s.shareKeys[index - 1]!, msg, signature)) throw new Error(`Attestor ${index}'s partial does not check`);
+    return { index, signature };
+  });
+  const signature = combinePartials(partials);
+  if (!verifyAttestation(s.groupKey, msg, signature)) throw new Error("The combined signature does not check against the group key");
+  return { message: Buffer.from(msg).toString("hex"), partials, signature };
+}
+
+/** Propose `outcome` with the group's signature. Anyone may submit it; `payer` pays the fee. */
+export async function proposeAttested(
+  rt: VerdictRuntime,
+  attestor: AttestorScripts,
+  market: MarketUtxo,
+  outcome: Outcome,
+  signers: number[],
+  opts: { payer?: Role; ttlMs?: number; evidence?: string[] } = {},
+): Promise<{ txHash: string; finalizeAfter: number; attestation: Attestation }> {
+  const attestation = await attest(rt, attestor, market.datum.marketId, outcome, signers);
+  const action = attestedProposeParts(rt.ctx, attestor, {
+    market,
+    outcome,
+    signature: attestation.signature,
+    now: await rt.now(),
+    ttlMs: opts.ttlMs ?? 120_000,
+  });
+  const built = await rt.send(opts.payer ?? "resolver", opts.evidence ? withMessage(action, opts.evidence) : action);
+  return { txHash: built.txHash, finalizeAfter: action.finalizeAfter, attestation };
+}
+
+/**
+ * One attestor round: on every Open attested market whose resolution window
+ * is open, each of `signers` recomputes the answer from the question's
+ * sources on its own and would sign only that. When `threshold` of them
+ * agree, their partials combine and the group proposes, with the evidence.
+ */
+export async function attestorRound(
+  rt: VerdictRuntime,
+  attestor: AttestorScripts,
+  questions: Map<string, QuestionDoc>,
+  opts: { signers?: number[]; payer?: Role; dryRun?: boolean; ttlMs?: number; observe?: (at: number) => Promise<Observation> } = {},
+): Promise<KeeperEvent[]> {
+  const { threshold, size } = attestor.params;
+  const signers = opts.signers ?? Array.from({ length: size }, (_, i) => i + 1);
+  const now = await rt.now();
+  const events: KeeperEvent[] = [];
+  for (const m of await listMarkets(rt.provider, rt.scripts)) {
+    const md = m.datum;
+    if (!isAttestedMarket(md, attestor) || md.status.kind !== "Open") continue;
+    if (now < md.resolveAfter || now >= md.resolutionTimeout - 30_000) continue;
+    // Each attestor assesses on its own (its own fetches).
+    const views = await Promise.all(signers.map(async (index) => ({ index, a: await assess(m, questions, now, { observe: opts.observe }) })));
+    const byAnswer = new Map<Outcome, number[]>();
+    for (const { index, a } of views) if (a.answer) byAnswer.set(a.answer, [...(byAnswer.get(a.answer) ?? []), index]);
+    const agreed = [...byAnswer].find(([, ids]) => ids.length >= threshold);
+    if (!agreed) {
+      const tally = [...byAnswer].map(([o, ids]) => `${o} ${ids.length}`).join(", ") || views[0]?.a.skipped || "no answers";
+      events.push({ marketId: md.marketId, action: "wait", note: `${threshold} of ${size} must agree (${tally})` });
+      continue;
+    }
+    const [outcome, ids] = agreed;
+    const using = ids.slice(0, threshold);
+    if (opts.dryRun) {
+      events.push({ marketId: md.marketId, action: "would propose", outcome, note: `attestors ${using.join(",")}` });
+      continue;
+    }
+    const a = views.find((v) => v.index === using[0])!.a;
+    const lines = [...evidence(a, "propose"), `attestors ${using.join(",")} of ${size}`];
+    const done = await proposeAttested(rt, attestor, m, outcome, using, { payer: opts.payer, ttlMs: opts.ttlMs, evidence: lines });
+    events.push({ marketId: md.marketId, action: "propose", outcome, txHash: done.txHash, note: `attestors ${using.join(",")}` });
+  }
+  return events;
+}

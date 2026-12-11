@@ -36,6 +36,15 @@
 //   dao-polls                              every poll, its phase and tally
 //   dao-advance [--every 1m] [--as role]   accept, end voting, tally, then end + propose (or close)
 //
+// Attestor-resolved markets (L3, src/attestor-node.ts): a t-of-n BLS
+// attestor group whose one combined signature proposes. Attestors are
+// numbered 1..n. Record: deployments/<network>.attestor.json.
+//   attest-deploy [--threshold 3] [--size 5]   deal the group and register its credential
+//   market-create ... --attestor           the market's resolver is the group
+//   attest-sign <marketId> yes|no|void [--signers 1,3,5]     each partial and the combined signature
+//   attest-propose <marketId> yes|no|void [--signers 1,3,5] [--as role]   propose with the group's signature
+//   attestor-run [--signers 1,2,3,4,5] [--dry-run] [--every 1m]   each attestor recomputes the answer; t that agree propose
+//
 // The L1 venue (limit orders on YES/NO against the market's collateral).
 // Prices are tUSD per token (6 decimals): for a market whose unit is 1 tUSD,
 // that is the probability.
@@ -67,6 +76,7 @@ import {
   burnSetParts,
   buyParts,
   cancelOrderParts,
+  createAttestedMarketParts,
   createDaoMarketParts,
   createMarketParts,
   creatorAuth,
@@ -122,6 +132,7 @@ import {
   requireDao,
   stakeVgov,
 } from "./dao-node.js";
+import { attest, attestorPath, attestorRound, DEFAULT_GROUP, deployAttestor, proposeAttested, requireAttestor } from "./attestor-node.js";
 
 export const VERDICT_COMMANDS = [
   "deploy",
@@ -152,6 +163,10 @@ export const VERDICT_COMMANDS = [
   "dao-vote",
   "dao-polls",
   "dao-advance",
+  "attest-deploy",
+  "attest-sign",
+  "attest-propose",
+  "attestor-run",
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -264,6 +279,13 @@ function sideOf(s: string | undefined): Side {
 function positiveInt(s: string | undefined, what: string): bigint {
   if (s === undefined || !/^\d+$/.test(s) || BigInt(s) <= 0n) throw new Error(`${what} must be a positive whole number`);
   return BigInt(s);
+}
+
+/** "--signers 1,3,5" as attestor numbers; without the flag, the first `threshold`. */
+function signersOf(s: string | true | undefined, threshold: number): number[] {
+  if (s === undefined || s === true) return Array.from({ length: threshold }, (_, i) => i + 1);
+  if (!/^\d+(,\d+)*$/.test(s)) throw new Error(`--signers takes attestor numbers, like 1,3,5`);
+  return s.split(",").map(Number);
 }
 
 /** "<txHash>#<index>" as an out ref. */
@@ -384,7 +406,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
 
     case "market-create": {
       const usage =
-        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role | --dao]";
+        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role | --dao | --attestor]";
       let question: string | QuestionDoc | null = null;
       const adaUsd = typeof flags["ada-usd"] === "string" ? flags["ada-usd"] : undefined;
       if (adaUsd !== undefined) {
@@ -446,12 +468,19 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         ttlMs,
       };
       // --dao: the resolver is the DAO's three effects for this market
-      // (registered in the same transaction), so no resolver key signs.
+      // (registered in the same transaction). --attestor: the resolver is
+      // the attestor group's credential. Either way no resolver key signs.
       const dao = flags.dao === true;
-      const action = dao ? createDaoMarketParts(rt.ctx, requireDao(rt.network), create) : createMarketParts(rt.ctx, create);
-      const built = await rt.send(creator, action, dao ? [] : [resolver]);
+      const attested = flags.attestor === true;
+      if (dao && attested) throw new Error("A market has one resolver: --dao or --attestor, not both");
+      const action = dao
+        ? createDaoMarketParts(rt.ctx, requireDao(rt.network), create)
+        : attested
+          ? createAttestedMarketParts(rt.ctx, requireAttestor(rt), create)
+          : createMarketParts(rt.ctx, create);
+      const built = await rt.send(creator, action, dao || attested ? [] : [resolver]);
       recordQuestion(rt.network, question);
-      printTx(`Created ${dao ? "DAO-resolved " : ""}market ${action.marketId}.`, built.txHash);
+      printTx(`Created ${dao ? "DAO-resolved " : attested ? "attestor-resolved " : ""}market ${action.marketId}.`, built.txHash);
       console.log(`  question hash ${questionHash} (text in ${questionsPath(rt.network)})`);
       console.log(`  trading until ${fmtTime(timeline.cutoff)}; claim by ${fmtTime(timeline.claimDeadline)}`);
       return;
@@ -688,6 +717,60 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           console.log(`${stamp}  dao keeper (${who}): ${e.action}${e.outcome ? ` ${e.outcome}` : ""} poll ${e.pollId.slice(0, 16)}…${on}${e.note ? ` (${e.note})` : ""}`);
           if (e.txHash) console.log(`  tx: ${e.txHash}`);
         }
+      });
+      return;
+    }
+
+    case "attest-deploy": {
+      const rec = await deployAttestor(
+        rt,
+        {
+          threshold: typeof flags.threshold === "string" ? Number(positiveInt(flags.threshold, "threshold")) : DEFAULT_GROUP.threshold,
+          size: typeof flags.size === "string" ? Number(positiveInt(flags.size, "size")) : DEFAULT_GROUP.size,
+        },
+        undefined,
+        log,
+      );
+      console.log(`Attestor record: ${attestorPath(rt.network)}`);
+      console.log(`  group: ${rec.threshold} of ${rec.size}, network tag "${rec.networkTag}"`);
+      console.log(`  group key: ${rec.groupKey}`);
+      console.log(`  credential: ${rec.hash} (${rec.rewardAddress})`);
+      return;
+    }
+
+    case "attest-sign":
+    case "attest-propose": {
+      need(args, 2, `${command} <marketId> yes|no|void [--signers 1,3,5]${command === "attest-propose" ? " [--as role]" : ""}`);
+      const attestor = requireAttestor(rt);
+      const m = await marketOf(rt, args[0]!);
+      const outcome = outcomeOf(args[1]);
+      const signers = signersOf(flags.signers, attestor.params.threshold);
+      if (command === "attest-sign") {
+        const a = await attest(rt, attestor, m.datum.marketId, outcome, signers);
+        console.log(`Attestation of ${outcome} on ${m.datum.marketId} (attestors ${signers.join(",")} of ${attestor.params.size}):`);
+        console.log(`  message:   ${a.message}`);
+        for (const p of a.partials) console.log(`  partial ${p.index}: ${p.signature}`);
+        console.log(`  combined:  ${a.signature} (checks against the group key)`);
+        return;
+      }
+      const r = await proposeAttested(rt, attestor, m, outcome, signers, { payer: as("resolver"), ttlMs });
+      printTx(`Proposed ${args[1]} for ${m.datum.marketId} with attestors ${signers.join(",")}; final after ${fmtTime(r.finalizeAfter)}.`, r.txHash);
+      console.log(`  signature: ${r.attestation.signature}`);
+      return;
+    }
+
+    case "attestor-run": {
+      const attestor = requireAttestor(rt);
+      const signers = flags.signers === undefined ? undefined : signersOf(flags.signers, attestor.params.threshold);
+      const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
+      await keeperLoop(every, async () => {
+        const events = await attestorRound(rt, attestor, loadQuestions(rt.network), {
+          signers,
+          payer: as("resolver"),
+          dryRun: flags["dry-run"] === true,
+          ttlMs,
+        });
+        printEvents(`attestors (${attestor.params.threshold} of ${attestor.params.size})`, events);
       });
       return;
     }

@@ -28,6 +28,7 @@ Prediction and event markets need two things that are hard to get right on a UTx
 - **Fees.** Mint fees and unclaimed collateral accrue in the pools. After the claim deadline they are swept, split between the protocol and the market creator by an on-chain rule.
 - **Trading.** An on-chain limit-order venue (`order`) quotes YES and NO against the collateral. "Buy YES" is one signature: the SDK compares filling the YES asks with minting a set and selling the NO into the bids, and takes the cheaper route.
 - **Resolution by a DAO poll.** A market can name a ContractsLibrary DAO as its resolver. Stakers vote in a poll whose options are the market's three outcomes, and the transaction that ends the poll also proposes the winner on the market. The challenge window and the guardian still apply. A market on preprod has been resolved this way, from its creation to the winners' redemption. See [Resolution by a DAO poll](#resolution-by-a-dao-poll).
+- **Resolution by an attestor group.** A market can name a group of `n` attestors as its resolver, any `t` of whom must agree. Their partial BLS signatures combine into one signature that the chain checks with one pairing, whatever `t` and `n` are. A market on preprod has been resolved by a 3-of-5 group. See [Resolution by an attestor group](#resolution-by-an-attestor-group).
 - **Resolution as a service.** Each market commits to a question document: title, rules, sources and a void rule. A resolver keeper proposes from those sources and attaches its evidence to the transaction. An independent guardian keeper recomputes the answer and vetoes a wrong proposal. The frontend re-checks a resolution in the browser.
 
 Verdict implements the conditional-token design explored by ContractsLibrary (issues #7 and #26), using the library's own Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities rather than re-implementing them.
@@ -89,6 +90,10 @@ just market-create --doc question.json --dao    # the market's resolver is the D
 just dao-poll <market-id> --as creator          # open and accept a poll on it
 just dao-vote <market-id> yes --as alice
 just dao-advance --every 1m                     # end voting, tally, then end the poll + propose its winner
+
+just market-create --ada-usd 0.13 --attestor    # the market's resolver is the 3-of-5 attestor group
+just attest-sign <market-id> yes --signers 1,3,5   # each attestor's partial signature and the combined one
+just attestor-run --dry-run                     # each attestor's own answer; t that agree propose
 ```
 
 Each role (deployer, creator, resolver, guardians g1–g3, committee c1–c3, alice, bob, …) is an account index of the one mnemonic.
@@ -291,6 +296,50 @@ So a poll can only ever propose its winning side on its own market. The paired t
 | After the tally window, one transaction ends the poll (the DAO checks the declared winner and burns the poll token), runs the Yes effect as a withdraw-0, and proposes Yes on M-DAO: 9,698 bytes, fee 0.72 tADA | (the same keeper) | [`0912d0286c…`](https://preprod.cardanoscan.io/transaction/0912d0286ca769644b079abc97fe2f80277f019d0ea67a685c1be4fc3dc4dfae) |
 | After the 15-minute challenge window, Alice redeems 2 YES for 2 tUSD and Bob 1 YES for 1 tUSD. Their NO tokens are burned with them | `just market-redeem <M-DAO> --as alice` | [`5ba335d18c…`](https://preprod.cardanoscan.io/transaction/5ba335d18c8c4f4cfdeb2ef1d13ec6fd91910239b6112a8be2aae801a63f0d91), [`54c5538eb1…`](https://preprod.cardanoscan.io/transaction/54c5538eb1da1f2d89438fbe31749327a72bdeec2fa57b23a76310b998447499) |
 
+## Resolution by an attestor group
+
+A market can be resolved by a group of `n` attestors, any `t` of whom must agree. The group answers with one BLS signature, so the chain does the same work for 3 of 5 as for 30 of 50, and a market's terms name one credential, not a list of keys. Verdict adds one validator, [`bls_attestor`](on-chain/validators/bls_attestor.ak): a withdraw-0 credential that a market names as its resolver like any other.
+
+**How it fits together.**
+- The group has one public key: 96 bytes, a compressed BLS12-381 G2 point. Each attestor holds a Shamir share of the group's secret and has its own public key, so its partial signatures can be checked one by one. How the shares are dealt is outside the protocol. On preprod one operator deals them; a distributed key generation would give the group the same kind of key with no dealer.
+- To answer, each attestor signs `blake2b_256(network_tag ‖ outcome_policy ‖ market_id ‖ outcome)` with its share. Any `t` partial signatures combine off-chain into the group's signature: the same 48 bytes whichever `t` attestors signed.
+- The proposing transaction spends the market with `ProposeResolution` and withdraws 0 from the group's credential, with the signature as the redeemer. From there the market follows the usual path: a public challenge window, the guardian's veto, then finality by time.
+
+**What `bls_attestor` checks.**
+- The transaction proposes exactly one market, known by its beacon.
+- The signature is the group's, over that market's id and the outcome it proposes, for this deployment's outcome policy and this network.
+
+So one signature proposes one outcome on one market, once: after the proposal the market is no longer `Open`. The paired tests show the cases that fail: 2 of 5 attestors, a single share, another outcome, market, network, deployment or group, and two markets proposed with one signature. The check is one pairing: about 1.15 billion CPU steps and 163,000 memory units, under an eighth of a transaction's budget, whatever `t` and `n` are.
+
+**The keeper.** `just attestor-run` runs each attestor's work separately: each fetches the question's sources itself, computes the answer and would sign only that. When `t` of them have the same answer, their partials combine and the group proposes it, with the evidence in the transaction's message. When no `t` agree, nothing is proposed. If that lasts past the resolution window, the market times out to Void.
+
+<!-- attestor:begin -->
+| Item | Value |
+|---|---|
+| `bls_attestor` credential (withdraw-0) | `3142879605381c067707e109baed88caefa422014c6033bd0989fe9b` |
+| Reward address | [`stake_test17qc59pukq5upcpnhqlssnwhd3r9wlfpzq9xxqvaapxylaxck4j3h0`](https://preprod.cardanoscan.io/address/stake_test17qc59pukq5upcpnhqlssnwhd3r9wlfpzq9xxqvaapxylaxck4j3h0) |
+| Group | 3 of 5 attestors |
+| Network tag (in every signed message) | `verdict-preprod` |
+| Group key (96-byte compressed G2) | `a0835d40fa14f4d37839722433594272f69b48ad38a38fd5ad1b4215aecd2ea0c5d6105eda69e9cad651e6b5a836cdbd08258869f4d575d66bb28eb693ae096c89cadd5def2aee2a5fe6013fd0e4b750158c591e43bb821d16167a41150ae574` |
+| Attestor 1 public key | `8e97495d0a2838f2…` |
+| Attestor 2 public key | `8f48fd0d417c4995…` |
+| Attestor 3 public key | `8def61a5707edcef…` |
+| Attestor 4 public key | `857cdb5115b9f583…` |
+| Attestor 5 public key | `8f9d9931b1ca895e…` |
+| Credential registration | [`810693bb8e…`](https://preprod.cardanoscan.io/transaction/810693bb8ef38b5ba92bcbb76b9574584430392bc0696e4e1b7ca93cfc154b1f) |
+<!-- attestor:end -->
+
+**Live run.** The market below asked whether ADA/USD would be at or above 0.1240 USD at its cutoff. The 3-of-5 group resolved it on preprod.
+
+| Step | Command | Transaction |
+|---|---|---|
+| The group is dealt and its credential registered (2 tADA stake deposit) | `just attest-deploy` | [`810693bb8e…`](https://preprod.cardanoscan.io/transaction/810693bb8ef38b5ba92bcbb76b9574584430392bc0696e4e1b7ca93cfc154b1f) |
+| M-BLS is created with `--attestor`. Its resolver is the group's credential | `just market-create --ada-usd 0.1240 --attestor --trading 5m --resolution 30m` | [`ea8b4c2866…`](https://preprod.cardanoscan.io/transaction/ea8b4c2866567ac02658c073280b11ea1e02e63794dba81b15bd11603b8e7cc0) |
+| Alice mints 3 sets | `just market-mint <M-BLS> 3 --as alice` | [`437898ccae…`](https://preprod.cardanoscan.io/transaction/437898ccae32cb2445341524bda599449d83a0d161876cae1809cfe299ea00e6) |
+| After the cutoff, all five attestors fetch the Kraken and Coinbase closes on their own (0.125613 and 0.12561, above 0.1240). Attestors 1, 2 and 3 combine their partials, and the group proposes Yes with that evidence: 3,436 bytes, fee 0.50 tADA; the pairing check took 1.16 billion CPU steps | `just attestor-run` | [`962624f24a…`](https://preprod.cardanoscan.io/transaction/962624f24a729150f66b66d682a76bfde95b8b7760c499cdb457fab9741b4802) |
+| The guardian's watch recomputes the answer from the same sources and agrees, so there is no veto | `just guardian-watch` | — |
+<!-- attestor-live -->
+
 ## Architecture
 
 ```
@@ -303,10 +352,14 @@ on-chain/validators/
   reference_vault.ak   always-fails holder for frozen reference scripts
   order.ak             L1 venue: ratio-fill limit orders tagged with prev_input
   resolve_effect.ak    L2: a ContractsLibrary DAO poll's winning option proposes its side on one market
-on-chain/lib/verdict/  pure modules: types, tokens, phase (time + payouts), config, accountant, venue
+  bls_attestor.ak      L3: a t-of-n attestor group's BLS signature proposes one market's outcome
+on-chain/lib/verdict/  pure modules: types, tokens, phase (time + payouts), config, accountant, venue,
+                       attest (the attested message and the pairing check)
 off-chain/src/verdict/ SDK: scripts, codec, Mesh 2 part builders, readers, deploy plan,
-                       venue routing, question documents, resolution rules, DAO polls (browser-safe)
+                       venue routing, question documents, resolution rules, DAO polls,
+                       threshold BLS (dealing, partial signing, combining) (browser-safe)
 off-chain/src/dao-node.ts    DAO record, deploy, staking, polls, votes and the dao-advance keeper
+off-chain/src/attestor-node.ts  attestor record, deploy, signing and the attestor-run keeper
 off-chain/src/keepers/ resolver and guardian keepers
 off-chain/src/stage-demo.ts  stages the preprod demo markets (a resumable keeper)
 frontend/              Vite + React dApp (CIP-30 via Mesh BrowserWallet)
@@ -349,6 +402,7 @@ The full rule set is in [`spec/verdict.md`](spec/verdict.md).
 - The resolver is trusted, within the challenge window and the guardian's veto.
 - A guardian majority can misdecide a disputed market.
 - A resolver colluding with the guardian can decide a market arbitrarily.
+- Any `t` attestors of a group can sign any outcome, within the challenge window and the guardian's veto. Fewer than `t` learn nothing about the group's key.
 - A real stablecoin issuer can freeze pool assets.
 
 These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
@@ -362,8 +416,8 @@ These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-kno
 | Library `settings` validator (from `@contracts-library/meshjs`) | S_C, holding the committee's `WalletConfig` |
 | `smart_wallet/checks.signed_m_of_n` | The `committee` credential |
 | `authorization.is_authorized` | Propose, Veto, Arbitrate and Retire. Credentials include native scripts |
-| `withdraw_zero.accept_registration` | `publish` of `pool`, `committee` and `resolve_effect` |
-| `dao/proposal/effect.am_i_the_winner`, `dao/utils.spend_redeemer` | `resolve_effect`: the poll ended with this script as its winner, and the market was spent with `ProposeResolution` of its side |
+| `withdraw_zero.accept_registration` | `publish` of `pool`, `committee`, `resolve_effect` and `bls_attestor` |
+| `dao/proposal/effect.am_i_the_winner`, `dao/utils.spend_redeemer` | `resolve_effect`: the poll ended with this script as its winner, and the market was spent with `ProposeResolution` of its side. `bls_attestor` uses `spend_redeemer` to find the one market a transaction proposes |
 | The library's DAO validators (`stake`, `proposal`, `vote`) and their parts (`createStakePositionParts`, `createProposalParts`, `acceptDraftParts`, `voteParts`, `endVotingStageParts`, `tallyParts`, `endProposalParts`) | DAO-resolved markets, unchanged; [`off-chain/src/verdict/dao.ts`](off-chain/src/verdict/dao.ts) composes `endProposalParts` with the market's `ProposeResolution` |
 | `dao/utils.token_name_from_ref` | Market ids (one-shot beacon names) |
 | `launchParts`, `proposeParts`, `applyParts`, `settingsScript`, codecs and timing helpers (`@contracts-library/meshjs`) | Deploy and governance |
@@ -372,13 +426,14 @@ These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-kno
 
 | Layer | What | Command |
 |---|---|---|
-| Aiken unit + property tests | 26 in `verdict/props` (11 properties with label coverage): case table, fees, payouts, phases, config bounds, token names, address well-formedness | `just test-on-chain` |
-| Aiken validator tests | 235 paired tests: a valid base transaction accepted and single-field mutations rejected. 87 for `outcome`, 90 for `pool`, 32 for `order` (including a fill-iff-price property), and 26 for `resolve_effect` (including `outcome` and `resolve_effect` run on the same transaction) | `just test-on-chain` |
+| Aiken unit + property tests | 26 in `verdict/props` (11 properties with label coverage): case table, fees, payouts, phases, config bounds, token names, address well-formedness. 7 in `verdict/attest`: a signature made with `@noble/curves`, the vector the off-chain SDK produces, and the message binding every field | `just test-on-chain` |
+| Aiken validator tests | 261 paired tests: a valid base transaction accepted and single-field mutations rejected. 87 for `outcome`, 90 for `pool`, 32 for `order` (including a fill-iff-price property), 26 for `resolve_effect` (including `outcome` and `resolve_effect` run on the same transaction), and 26 for `bls_attestor` (every 3 of 5 attestors accepted; 2 of 5, another outcome, market, network, deployment or group rejected; two proposals in one transaction rejected) | `just test-on-chain` |
 | Off-chain unit | Codecs (exact constructor bytes), `compose()`, phase/payout vectors, canonical pools, venue checks, the resolution rule and evidence | `just test-off-chain` |
 | TxEmulator lifecycle | Create, mint, burn, pure burn, propose → final → redeem, veto → Void, veto → arbitrate, timeout, merge, sweep + retire, pause then exit; venue: quote, one-signature buy, partial fill, sell routing, cancel | `just test-off-chain` |
 | TxEmulator must-reject | Paired cases: the base is accepted and the mutation fails script evaluation at the expected redeemer. Includes double satisfaction of two orders, short payment, expired fill, non-owner cancel and look-alike orders | `just test-off-chain` |
 | Keepers and staging | Resolver and guardian rounds (propose, agree, veto, decide) and the whole stage-demo plan, on the TxEmulator with stubbed price sources; the venue and keeper CLI commands | `just test-off-chain` |
 | DAO-resolved markets | On the TxEmulator with the library's DAO: stake, poll, vote, tally, then end + propose in one transaction, through to redemption. Rejected: a forged winner, the other side, another market's poll, an effect without its poll. A tie and a late poll close without touching the market. The DAO CLI commands and the `dao-advance` keeper, as from the shell | `just test-off-chain` |
+| Attestor-resolved markets | Threshold signing: any 3 of 5 partials combine into the same signature, 2 do not. On the TxEmulator: an attested proposal through to redemption, and rejections for too few attestors, one share, another outcome, market or network, no withdrawal, and one signature for two markets. The attestor CLI commands and the `attestor-run` keeper, where attestors that disagree propose nothing | `just test-off-chain` |
 | Devnet integration | Yaci DevKit devnet started and stopped by `just test`: create, mint, burn, final → redeem, veto → Void, timeout, sweep + retire, and the venue (place, one-signature buy, rejected short fill, fill, cancel), against a real node | `just test-integration` |
 | Frontend | 151 tests: the phase/payout mirror, provider resolution, the mock and chain clients, the order book and quotes, resolution checks that recompute the answer from the sources and read the CIP-20 evidence, and DAO polls (the checked DAO record, recognising a DAO-resolved market, poll phases and tallies) | `just test-frontend` |
 

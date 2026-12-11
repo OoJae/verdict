@@ -276,6 +276,11 @@ The validators bound *who* may resolve and *when*. This section states *how* the
 
 If a source has not answered after 10 minutes, the void rule applies. Each proposal carries its evidence as a CIP-20 message (label 674): market id, question hash, both closes, threshold and observation time.
 
+**Attestor group** (`off-chain/src/attestor-node.ts`, `attestorRound`), for markets whose resolver is `bls_attestor`:
+1. Waits as the resolver does.
+2. Each attestor reads both sources itself and applies the same rules. It would sign only its own answer.
+3. When `t` attestors have the same answer, their partial signatures combine into the group's signature, and the group proposes that answer with the same CIP-20 evidence plus the attestors' numbers. If no `t` agree, nothing is proposed, and the market times out to Void if that lasts past its resolution window.
+
 **Guardian watch** (`guardianRound`):
 1. For every market in `Proposed`, independently reads the same sources and computes its own answer.
 2. If its answer differs from the proposal, vetoes inside the challenge window. The veto carries the guardian's evidence.
@@ -285,4 +290,4 @@ If a source has not answered after 10 minutes, the void rule applies. Each propo
 
 **Limits.**
 - Both keepers trust the two exchanges' public data.
-- On preprod one operator runs the resolver and holds all three guardian keys, so the two roles are not independent there (§7).
+- On preprod one operator runs the resolver, holds all three guardian keys and all five attestor shares, so these roles are not independent there (§7).

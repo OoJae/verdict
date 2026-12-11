@@ -168,5 +168,26 @@ dao-polls *args: _install
 dao-advance *args: _install
     npx tsx src/cli.ts dao-advance {{args}}
 
+# --------------------------------------- attestor-resolved markets (L3)
+# A t-of-n BLS attestor group (attestors numbered 1..n) proposes with one
+# combined signature. Record: ../deployments/<network>.attestor.json. Create
+# a market with `just market-create --ada-usd 0.13 --attestor`.
+
+# Deal the group (default 3 of 5) and register its credential.
+attest-deploy *args: _install
+    npx tsx src/cli.ts attest-deploy {{args}}
+
+# Each attestor's partial signature of <outcome> on <id>, and the combined one (`--signers 1,3,5`).
+attest-sign id outcome *args: _install
+    npx tsx src/cli.ts attest-sign {{id}} {{outcome}} {{args}}
+
+# Propose <outcome> on <id> with the group's signature (`--signers 1,3,5`).
+attest-propose id outcome *args: _install
+    npx tsx src/cli.ts attest-propose {{id}} {{outcome}} {{args}}
+
+# Each attestor recomputes the answer from the sources; when t agree, the group proposes. Try --dry-run.
+attestor-run *args: _install
+    npx tsx src/cli.ts attestor-run {{args}}
+
 clean:
     @rm -rf node_modules dist

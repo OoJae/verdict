@@ -1,7 +1,8 @@
-// Regenerates two generated blocks of README.md:
+// Regenerates the generated blocks of README.md:
 //   deployments:begin/end  the preprod deployment, from deployments/preprod.json
 //   staged:begin/end       the staged demo markets, from deployments/preprod.stage.json
 //   dao:begin/end          the DAO that resolves DAO markets, from deployments/preprod.dao.json
+//   attestor:begin/end     the attestor group, from deployments/preprod.attestor.json
 // `node scripts/gen-readme.mjs --check` fails if the README is out of date.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
@@ -10,6 +11,7 @@ const readmePath = root + "README.md";
 const recordPath = root + "deployments/preprod.json";
 const stagePath = root + "deployments/preprod.stage.json";
 const daoPath = root + "deployments/preprod.dao.json";
+const attestorPath = root + "deployments/preprod.attestor.json";
 
 const tx = (h) => `[\`${h.slice(0, 10)}…\`](https://preprod.cardanoscan.io/transaction/${h})`;
 const addr = (a) => `[\`${a}\`](https://preprod.cardanoscan.io/address/${a})`;
@@ -123,6 +125,19 @@ function dao(d) {
   return rows.join("\n");
 }
 
+function attestor(a) {
+  const rows = [];
+  rows.push("| Item | Value |", "|---|---|");
+  rows.push(`| \`bls_attestor\` credential (withdraw-0) | \`${a.hash}\` |`);
+  rows.push(`| Reward address | ${addr(a.rewardAddress)} |`);
+  rows.push(`| Group | ${a.threshold} of ${a.size} attestors |`);
+  rows.push(`| Network tag (in every signed message) | \`${a.networkTag}\` |`);
+  rows.push(`| Group key (96-byte compressed G2) | \`${a.groupKey}\` |`);
+  a.shareKeys.forEach((k, i) => rows.push(`| Attestor ${i + 1} public key | \`${k.slice(0, 16)}…\` |`));
+  if (isTx(a.txs?.register)) rows.push(`| Credential registration | ${tx(a.txs.register)} |`);
+  return rows.join("\n");
+}
+
 /** Replace the block between `<!-- name:begin -->` and `<!-- name:end -->`, if present. */
 function fill(text, name, body, required) {
   const begin = `<!-- ${name}:begin -->`;
@@ -153,6 +168,12 @@ next = fill(
   next,
   "dao",
   existsSync(daoPath) ? dao(JSON.parse(readFileSync(daoPath, "utf8"))) : "_No DAO deployed yet._",
+  false,
+);
+next = fill(
+  next,
+  "attestor",
+  existsSync(attestorPath) ? attestor(JSON.parse(readFileSync(attestorPath, "utf8"))) : "_No attestor group deployed yet._",
   false,
 );
 if (process.argv.includes("--check")) {
