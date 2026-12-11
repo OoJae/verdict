@@ -27,11 +27,6 @@ export function krakenCovers(observeAt: PosixMs, now: PosixMs): boolean {
 
 // ------------------------------------------------------------------ CIP-20 evidence
 
-/** Most bytes one CIP-20 line (a metadata string) holds; Mesh splits longer texts. */
-export const CIP20_LINE_BYTES = 64;
-
-const bytes = (s: string) => new TextEncoder().encode(s).length;
-
 /**
  * The `msg` lines of a transaction's CIP-20 message (label 674), from the
  * metadata shapes providers serve: `{ "674": { msg } }` (Koios `metadata`,
@@ -59,53 +54,9 @@ export function cip20Lines(meta: unknown): string[] | null {
   return msg as string[];
 }
 
-/**
- * The lines a CIP-20 message of `texts` holds on chain: each text cut into
- * lines of at most 64 bytes at character boundaries, as Mesh's `message` part
- * writes them. (Demo evidence is stored this way.)
- */
-export function splitCip20(texts: string[]): string[] {
-  const out: string[] = [];
-  for (const t of texts) {
-    if (bytes(t) <= CIP20_LINE_BYTES) {
-      out.push(t);
-      continue;
-    }
-    let line = "";
-    for (const ch of t) {
-      if (bytes(line + ch) > CIP20_LINE_BYTES) {
-        out.push(line);
-        line = "";
-      }
-      line += ch;
-    }
-    out.push(line);
-  }
-  return out;
-}
-
-/**
- * Undo the 64-byte split a CIP-20 message is written with: a line of exactly
- * 64 bytes continues on the next one. (Evidence lines such as `market <64 hex>`
- * are longer than a metadata string may be, so they arrive in two pieces.)
- */
-export function rejoinCip20(lines: string[]): string[] {
-  const out: string[] = [];
-  let cur: string | null = null;
-  for (const l of lines) {
-    cur = cur === null ? l : cur + l;
-    if (bytes(l) !== CIP20_LINE_BYTES) {
-      out.push(cur);
-      cur = null;
-    }
-  }
-  if (cur !== null) out.push(cur);
-  return out;
-}
-
-/** Verdict evidence in a CIP-20 message, as written or as split on chain; null when it is not evidence. */
+/** Verdict evidence in a CIP-20 message (the SDK writes every line within 64 bytes); null when it is not evidence. */
 export function evidenceFromLines(lines: string[], txHash: TxHash | null): Evidence | null {
-  const e = parseEvidence(lines) ?? parseEvidence(rejoinCip20(lines));
+  const e = parseEvidence(lines);
   if (!e) return null;
   return {
     action: e.action,

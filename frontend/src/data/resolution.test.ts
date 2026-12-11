@@ -7,8 +7,6 @@ import {
   evidenceFromLines,
   krakenCovers,
   pickEvidence,
-  rejoinCip20,
-  splitCip20,
 } from "./resolution";
 import { parseStage, resolutionTxs, stageEvidence } from "./stage";
 import type { Evidence, Observation, Status } from "./types";
@@ -52,15 +50,12 @@ const evidence = (observation: Observation, outcome: "Yes" | "No" | "Void" = "Ye
 const proposed = (outcome: "Yes" | "No" | "Void"): Status => ({ type: "Proposed", outcome, finalizeAfter: OBS + 30 * MIN });
 
 describe("CIP-20 evidence", () => {
-  it("splits like Mesh's message part, and re-joins to the lines that were written", () => {
+  it("is written by Mesh's message part unchanged: every line fits 64 bytes", () => {
     const texts = lines("Yes", { kraken: 0.125488, coinbase: 0.12546 });
-    const chain = onChainLines(texts);
-    expect(chain.length).toBeGreaterThan(texts.length); // `market <64 hex>` does not fit one metadata string
-    expect(splitCip20(texts)).toEqual(chain);
-    expect(rejoinCip20(chain)).toEqual(texts);
+    expect(onChainLines(texts)).toEqual(texts);
   });
 
-  it("reads the evidence a proposal carries, as written or as split on chain", () => {
+  it("reads the evidence a proposal carries, as written and as read back from chain", () => {
     const texts = lines("Yes", { kraken: 0.125488, coinbase: 0.12546 });
     for (const l of [texts, onChainLines(texts)]) {
       expect(evidenceFromLines(l, TX)).toEqual({

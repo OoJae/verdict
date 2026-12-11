@@ -6,6 +6,7 @@ import {
   adaUsdQuestion,
   adaUsdTerms,
   answer,
+  CIP20_LINE_BYTES,
   coinbaseUrl,
   evidenceLines,
   krakenUrl,
@@ -66,5 +67,16 @@ describe("question terms and evidence", () => {
       observeAt: t,
     });
     expect(parseEvidence(["hello"])).toBeNull();
+    // Every line fits a CIP-20 message line, so no wallet or builder splits it.
+    for (const l of lines) expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(CIP20_LINE_BYTES);
+    const worst = evidenceLines({
+      action: "decide",
+      outcome: "Void",
+      marketId: "f".repeat(64),
+      questionHash: "e".repeat(64),
+      observation: { kraken: 0.123456789012345, coinbase: 123456.123456789 },
+      terms: { threshold: "123456.123456", observeAt: Date.parse("2099-12-31T23:59:00Z") },
+    });
+    for (const l of worst) expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(CIP20_LINE_BYTES);
   });
 });

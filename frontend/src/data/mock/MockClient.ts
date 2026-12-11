@@ -19,7 +19,7 @@ import type {
   VerdictClient,
 } from "../client";
 import { VerdictError } from "../client";
-import { evidenceFromLines, krakenCovers, splitCip20 } from "../resolution";
+import { evidenceFromLines, krakenCovers } from "../resolution";
 import type {
   Balances,
   Evidence,
@@ -489,17 +489,15 @@ export class MockClient implements VerdictClient {
     if (!r || !live) return { onChain: [], stage: null, checkedTxs: [], notes: [] };
     const onChain: Evidence[] = [];
     for (const e of r.evidence) {
-      // Stored as it lands on chain: the CIP-20 lines, split at 64 bytes.
-      const lines = splitCip20(
-        evidenceLines({
-          action: e.action,
-          outcome: e.outcome,
-          marketId: live.datum.marketId,
-          questionHash: live.datum.questionHash,
-          observation: e.observation,
-          terms: { threshold: r.threshold, observeAt: r.observeAt },
-        }),
-      );
+      // Stored as it lands on chain: the CIP-20 lines.
+      const lines = evidenceLines({
+        action: e.action,
+        outcome: e.outcome,
+        marketId: live.datum.marketId,
+        questionHash: live.datum.questionHash,
+        observation: e.observation,
+        terms: { threshold: r.threshold, observeAt: r.observeAt },
+      });
       const parsed = evidenceFromLines(lines, e.txHash);
       if (parsed) onChain.push(parsed);
     }

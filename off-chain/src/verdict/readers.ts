@@ -434,6 +434,8 @@ export type OrderFilter = {
   /** The collateral of the book (default: the deployment's tUSD). */
   collateral?: AssetClass;
   owner?: Credential;
+  /** Also list filled-out orders that hold only proceeds (for their owners to collect). */
+  allowEmpty?: boolean;
 };
 
 /** Well-formed orders at the order address (see `asOrder`), optionally one market's book. */
@@ -450,7 +452,7 @@ export async function listOrders(
   }
   const collateral = filter.collateral ?? tusdClass(scripts);
   return utxos
-    .map((u) => asOrder(u, scripts, collateral))
+    .map((u) => asOrder(u, scripts, collateral, { allowEmpty: filter.allowEmpty === true }))
     .filter((o): o is OrderUtxo => o !== null)
     .filter((o) => filter.marketId === undefined || (o.book !== null && inMarket(o.book, filter.marketId.toLowerCase())))
     .filter((o) => filter.owner === undefined || sameCredential(o.datum.owner, filter.owner));

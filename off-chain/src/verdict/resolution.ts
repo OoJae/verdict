@@ -148,7 +148,8 @@ export async function spot(now: number): Promise<number | null> {
 /**
  * The evidence lines a resolver's proposal (or a guardian's decision) carries
  * in its CIP-20 message (metadata label 674), and their parser: anyone can
- * compare the proposal's stated closes with the sources.
+ * compare the proposal's stated closes with the sources. CIP-20 lines hold at
+ * most 64 bytes, so each id stands alone on the line after its label.
  */
 export function evidenceLines(p: {
   action: string;
@@ -161,12 +162,17 @@ export function evidenceLines(p: {
   const o = p.observation;
   return [
     `verdict ${p.action} ${p.outcome}`,
-    `market ${p.marketId}`,
-    `question ${p.questionHash}`,
+    "market",
+    p.marketId,
+    "question",
+    p.questionHash,
     `kraken ${o.kraken ?? "none"} coinbase ${o.coinbase ?? "none"}`,
     `threshold ${p.terms.threshold} at ${new Date(p.terms.observeAt).toISOString()}`,
   ];
 }
+
+/** The most bytes a CIP-20 message line may hold. */
+export const CIP20_LINE_BYTES = 64;
 
 export type Evidence = {
   action: string;
@@ -180,21 +186,21 @@ export type Evidence = {
 
 /** Parse `evidenceLines` back (null when the lines are not Verdict evidence). */
 export function parseEvidence(lines: string[]): Evidence | null {
-  const [head, market, question, closes, when] = lines;
+  const [head, marketLabel, market, questionLabel, question, closes, when] = lines;
   const h = /^verdict (\S+) (Yes|No|Void)$/.exec(head ?? "");
-  const mk = /^market ([0-9a-f]{64})$/.exec(market ?? "");
-  const q = /^question ([0-9a-f]{64})$/.exec(question ?? "");
+  const hex64 = /^[0-9a-f]{64}$/;
   const c = /^kraken (\S+) coinbase (\S+)$/.exec(closes ?? "");
   const w = /^threshold ([0-9]+(?:\.[0-9]+)?) at (\S+)$/.exec(when ?? "");
-  if (!h || !mk || !q || !c || !w) return null;
+  if (!h || marketLabel !== "market" || !hex64.test(market ?? "") || questionLabel !== "question") return null;
+  if (!hex64.test(question ?? "") || !c || !w) return null;
   const num = (s: string) => (s === "none" ? null : Number.isFinite(Number(s)) ? Number(s) : null);
   const observeAt = Date.parse(w[2]!);
   if (!Number.isFinite(observeAt)) return null;
   return {
     action: h[1]!,
     outcome: h[2] as Outcome,
-    marketId: mk[1]!,
-    questionHash: q[1]!,
+    marketId: market!,
+    questionHash: question!,
     observation: { kraken: num(c[1]!), coinbase: num(c[2]!) },
     threshold: w[1]!,
     observeAt,
