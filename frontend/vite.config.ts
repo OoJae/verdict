@@ -34,14 +34,15 @@ const koiosProxy = Object.fromEntries(
 export default defineConfig({
   server: {
     proxy: koiosProxy,
-    // The SDK sources, the deployment record and the blueprint live next to
-    // this package in the repository.
+    // The SDK sources, the deployment record, the blueprint and the attack
+    // report live next to this package in the repository.
     fs: {
       allow: [
         searchForWorkspaceRoot(process.cwd()),
         repo("off-chain/src"),
         repo("deployments"),
         repo("blueprint"),
+        repo("reports"),
       ],
     },
   },

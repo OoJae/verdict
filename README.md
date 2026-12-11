@@ -311,6 +311,8 @@ A market can be resolved by a group of `n` attestors, any `t` of whom must agree
 
 So one signature proposes one outcome on one market, once: after the proposal the market is no longer `Open`. The paired tests show the cases that fail: 2 of 5 attestors, a single share, another outcome, market, network, deployment or group, and two markets proposed with one signature. The check is one pairing: about 1.15 billion CPU steps and 163,000 memory units, under an eighth of a transaction's budget, whatever `t` and `n` are.
 
+**In the browser.** The market page of an attestor-resolved market reads the proposing transaction, takes the signature from the group's withdrawal and checks it against the group key, with the message rebuilt from the market and the outcome. So anyone can confirm that `t` attestors signed what was proposed, without trusting the operator.
+
 **The keeper.** `just attestor-run` runs each attestor's work separately: each fetches the question's sources itself, computes the answer and would sign only that. When `t` of them have the same answer, their partials combine and the group proposes it, with the evidence in the transaction's message. When no `t` agree, nothing is proposed. If that lasts past the resolution window, the market times out to Void.
 
 <!-- attestor:begin -->
@@ -338,7 +340,7 @@ So one signature proposes one outcome on one market, once: after the proposal th
 | Alice mints 3 sets | `just market-mint <M-BLS> 3 --as alice` | [`437898ccae…`](https://preprod.cardanoscan.io/transaction/437898ccae32cb2445341524bda599449d83a0d161876cae1809cfe299ea00e6) |
 | After the cutoff, all five attestors fetch the Kraken and Coinbase closes on their own (0.125613 and 0.12561, above 0.1240). Attestors 1, 2 and 3 combine their partials, and the group proposes Yes with that evidence: 3,436 bytes, fee 0.50 tADA; the pairing check took 1.16 billion CPU steps | `just attestor-run` | [`962624f24a…`](https://preprod.cardanoscan.io/transaction/962624f24a729150f66b66d682a76bfde95b8b7760c499cdb457fab9741b4802) |
 | The guardian's watch recomputes the answer from the same sources and agrees, so there is no veto | `just guardian-watch` | — |
-<!-- attestor-live -->
+| After the 15-minute window closes, Alice redeems. Her 3 YES pay 2 tUSD each and her 3 NO pay nothing, so she gets 6 tUSD | `just market-redeem <M-BLS> --as alice` | [`12a20713d7…`](https://preprod.cardanoscan.io/transaction/12a20713d7a5fdd0684bfe577750eb32c788d0f7942acd5776ca9ea8786049d5) |
 
 ## Architecture
 
@@ -435,7 +437,9 @@ These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-kno
 | DAO-resolved markets | On the TxEmulator with the library's DAO: stake, poll, vote, tally, then end + propose in one transaction, through to redemption. Rejected: a forged winner, the other side, another market's poll, an effect without its poll. A tie and a late poll close without touching the market. The DAO CLI commands and the `dao-advance` keeper, as from the shell | `just test-off-chain` |
 | Attestor-resolved markets | Threshold signing: any 3 of 5 partials combine into the same signature, 2 do not. On the TxEmulator: an attested proposal through to redemption, and rejections for too few attestors, one share, another outcome, market or network, no withdrawal, and one signature for two markets. The attestor CLI commands and the `attestor-run` keeper, where attestors that disagree propose nothing | `just test-off-chain` |
 | Devnet integration | Yaci DevKit devnet started and stopped by `just test`: create, mint, burn, final → redeem, veto → Void, timeout, sweep + retire, and the venue (place, one-signature buy, rejected short fill, fill, cancel), against a real node | `just test-integration` |
-| Frontend | 151 tests: the phase/payout mirror, provider resolution, the mock and chain clients, the order book and quotes, resolution checks that recompute the answer from the sources and read the CIP-20 evidence, and DAO polls (the checked DAO record, recognising a DAO-resolved market, poll phases and tallies) | `just test-frontend` |
+| Frontend | 187 tests: the phase/payout mirror, provider resolution, the mock and chain clients, the order book and quotes, resolution checks that recompute the answer from the sources and read the CIP-20 evidence, DAO polls (the checked DAO record, recognising a DAO-resolved market, poll phases and tallies), and attestor groups (the checked record, the ledger's redeemer order, and the group's signature on the real preprod proposal), and the attack report behind the Attacks page | `just test-frontend` |
+
+**Attack report.** `just attack-report` writes [`reports/attacks/`](reports/attacks): the 261 validator tests from `aiken check`, and the 33 transactions the end-to-end suites expect to fail, each with the attack, the spec rule it breaks and the script whose evaluation rejected it. CI regenerates the report and fails if it differs from the committed copy. The frontend's Attacks page (`#/attacks`) is built from the same files. It lists each rejected transaction and, for every validator, each test with what it expects: accepted or rejected, as read from the test's source.
 
 CI runs `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test` on every push. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 

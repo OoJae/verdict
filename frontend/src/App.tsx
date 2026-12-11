@@ -6,6 +6,7 @@ import { ClientProvider } from "./data/ClientContext";
 import { deployment } from "./deployments";
 import { DATA_MODE, NETWORK } from "./env";
 import { href, useRoute, type Route } from "./lib/router";
+import { AttacksPage } from "./pages/Attacks";
 import { MarketDetailPage } from "./pages/MarketDetail";
 import { MarketsPage } from "./pages/Markets";
 import { PortfolioPage } from "./pages/Portfolio";
@@ -74,6 +75,8 @@ function Page({ route }: { route: Route }) {
       return <PortfolioPage />;
     case "protocol":
       return <ProtocolPage />;
+    case "attacks":
+      return <AttacksPage />;
     case "notfound":
       return (
         <div className="card">
@@ -104,6 +107,7 @@ function Shell() {
             <a href={href.markets} className={active(["markets", "market"])}>Markets</a>
             <a href={href.portfolio} className={active(["portfolio"])}>Portfolio</a>
             <a href={href.protocol} className={active(["protocol"])}>Protocol</a>
+            <a href={href.attacks} className={active(["attacks"])}>Attacks</a>
           </nav>
           <div className="header-right">
             <ProviderPill onClick={() => setSettings(true)} />
