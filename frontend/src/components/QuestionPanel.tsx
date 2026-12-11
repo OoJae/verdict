@@ -302,7 +302,10 @@ export function QuestionPanel({ m, now }: { m: Market; now: number }) {
         </>
       ) : (
         <>
-          <p className="muted">No published question document reproduces this market's question_hash.</p>
+          <p className="muted">
+            No published question document, and no CIP-20 message of the market's transactions, reproduces this market's
+            question_hash.
+          </p>
           <dl className="kv">
             <div>
               <dt>Question hash</dt>
