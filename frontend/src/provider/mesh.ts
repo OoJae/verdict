@@ -87,10 +87,15 @@ export async function checkProvider(c: ProviderChoice, p: MeshProvider, expected
 
 export function describeProviderError(e: unknown): string {
   const text = typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+  const body = (e as { response?: { data?: unknown } } | null)?.response?.data;
+  if (typeof body === "string" && /tier limit/i.test(body)) {
+    // Koios's public tier counts requests per IP address per day.
+    return "Keyless Koios has reached its daily limit for this IP address (about 5,000 requests). Add a Koios token, a Blockfrost project id or a Demeter URL in Settings.";
+  }
   if (/40[13]/.test(text) || /project_id|forbidden|unauthori[sz]ed/i.test(text)) {
     return "The provider refused the key. Check it in Settings.";
   }
-  if (/429/.test(text)) return "The provider is rate-limiting requests. Try again shortly or add a key.";
+  if (/429/.test(text)) return "The provider is rate-limiting requests. Wait a minute, or add a key in Settings.";
   if (/network error|failed to fetch|ERR_NETWORK|ENOTFOUND/i.test(text)) {
     return "Could not reach the provider. Check the URL and your connection.";
   }
