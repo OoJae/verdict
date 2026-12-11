@@ -56,6 +56,42 @@
           ]
         }
       ]
+    },
+    {
+      "group": "DAO-resolved markets on the TxEmulator (L2)",
+      "test": "the effects refuse a poll held before the event (RE4)",
+      "rules": [
+        "RE4"
+      ],
+      "rejections": [
+        {
+          "note": "RE4: a poll voted and tallied before the event proposes No at it",
+          "rules": [
+            "RE4"
+          ],
+          "rejectedBy": [
+            "resolve_effect · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "DAO-resolved markets on the TxEmulator (L2)",
+      "test": "the effects refuse a poll that does not list the market's three options (RE4)",
+      "rules": [
+        "RE4"
+      ],
+      "rejections": [
+        {
+          "note": "RE4: a one-option poll, No, proposes No",
+          "rules": [
+            "RE4"
+          ],
+          "rejectedBy": [
+            "resolve_effect · withdraw"
+          ]
+        }
+      ]
     }
   ]
 }

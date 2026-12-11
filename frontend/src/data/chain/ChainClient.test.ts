@@ -487,11 +487,13 @@ function loadedDao(): LoadedDao {
 async function daoWorld(opts: { dao?: boolean; pollsFail?: boolean } = {}) {
   const loaded = loadedDao();
   const dao = loaded.scripts;
-  const [idA, idB, idC] = [h32("a"), h32("b"), h32("c")];
+  const [idA, idB, idC, idD] = [h32("a"), h32("b"), h32("c"), h32("d")];
   const resolverA = daoResolver(dao.proposal.hash, OUTCOME, idA);
   const mdA = { ...(await marketDatum(idA)), resolver: resolverA };
   const mdB = await marketDatum(idB);
   const mdC = { ...(await marketDatum(idC)), resolver: resolverA };
+  // D was created with the first resolve_effect build (before RE4).
+  const mdD = { ...(await marketDatum(idD)), resolver: daoResolver(dao.proposal.hash, OUTCOME, idD, "v1") };
   if (resolverA.kind !== "perOutcome") throw new Error("expected PerOutcome");
   const fx = [resolverA.yes.hash, resolverA.no.hash, resolverA.void.hash];
   const pollId = h32("1");
@@ -522,6 +524,7 @@ async function daoWorld(opts: { dao?: boolean; pollsFail?: boolean } = {}) {
     utxo(ADDR.outcome, { lovelace: 4_000_000n, [OUTCOME + idA]: 1n }, cbor(marketDatumToData(mdA))),
     utxo(ADDR.outcome, { lovelace: 3_000_000n, [OUTCOME + idB]: 1n }, cbor(marketDatumToData(mdB))),
     utxo(ADDR.outcome, { lovelace: 4_000_000n, [OUTCOME + idC]: 1n }, cbor(marketDatumToData(mdC))),
+    utxo(ADDR.outcome, { lovelace: 4_000_000n, [OUTCOME + idD]: 1n }, cbor(marketDatumToData(mdD))),
     utxo(dao.proposal.address, { lovelace: 3_000_000n, [dao.proposal.hash + pollId]: 1n }, pollDatum(fx)),
     utxo(dao.proposal.address, { lovelace: 3_000_000n, [dao.proposal.hash + h32("2")]: 1n }, pollDatum([h28("1"), h28("2"), h28("3")])),
     utxo(dao.proposal.address, { lovelace: 3_000_000n }, pollDatum(fx)), // no poll NFT
@@ -572,16 +575,23 @@ async function daoWorld(opts: { dao?: boolean; pollsFail?: boolean } = {}) {
     deployment: RECORD,
     dao: opts.dao === false ? undefined : () => loaded,
   });
-  return { client, dao, idA, idB, idC, pollId, fx, reads };
+  return { client, dao, idA, idB, idC, idD, pollId, fx, reads };
 }
 
 describe("DAO markets", () => {
   it.skipIf(!hasBlueprint)("recognises the DAO's market and its poll, reading the polls once per refresh", async () => {
-    const { client, dao, idA, idB, idC, pollId, fx, reads } = await daoWorld();
+    const { client, dao, idA, idB, idC, idD, pollId, fx, reads } = await daoWorld();
     const ms = await client.listMarkets();
     expect(reads.get(dao.proposal.address)).toBe(1);
     const a = ms.find((m) => m.datum.marketId === idA)!;
     expect(a.dao?.effects).toEqual({ yes: fx[0], no: fx[1], void: fx[2] });
+    expect(a.dao?.version).toBe("current");
+    const d = ms.find((m) => m.datum.marketId === idD)!;
+    expect(d.dao?.version).toBe("v1"); // a market created before RE4 is still recognised
+    const [v1, now] = [daoResolver(dao.proposal.hash, OUTCOME, idD, "v1"), daoResolver(dao.proposal.hash, OUTCOME, idD)];
+    if (v1.kind !== "perOutcome" || now.kind !== "perOutcome") throw new Error("expected PerOutcome");
+    expect(d.dao?.effects).toEqual({ yes: v1.yes.hash, no: v1.no.hash, void: v1.void.hash });
+    expect(v1.yes.hash).not.toBe(now.yes.hash);
     expect(a.labels.resolver).toBe("DAO poll");
     expect(a.dao!.polls!.map((p) => [p.id, p.status, p.phase, p.uncounted])).toEqual([[pollId, "Voting", "Voting", null]]);
     expect(a.dao!.polls![0]!.thresholds.execute).toBe(150n);

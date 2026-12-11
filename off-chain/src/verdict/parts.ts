@@ -68,6 +68,7 @@ import {
   fee,
   inMarket,
   type MarketUtxo,
+  MAX_CREATOR_SHARE_BPS,
   offerFor,
   type OrderUtxo,
   payoutOf,
@@ -76,6 +77,8 @@ import {
   quoteMint,
   rankOrders,
   type Rational,
+  samePoolDatum,
+  saneSnapshot,
   type Side,
   sweepSplit,
 } from "./readers.js";
@@ -671,9 +674,19 @@ export function sweepParts(
   const [first] = p.pools;
   if (!first) throw new Error("Nothing to sweep");
   const d = first.datum;
+  // SWEEP takes its split from the pools' own snapshot, and anyone can pay a
+  // pool-address UTxO with any datum. Refuse a snapshot that would make the
+  // sweeper's wallet top up the payout.
+  if (!saneSnapshot(d)) {
+    throw new Error(`Refusing to sweep: creator share ${d.creatorShareBps} bps is outside 0..${MAX_CREATOR_SHARE_BPS}`);
+  }
+  if (!p.pools.every((x) => samePoolDatum(x.datum, d))) throw new Error("Refusing to sweep: the pools carry different snapshots");
   const from = lowerBound(p.now, d.claimDeadline + 1);
   const residual = p.pools.reduce((s, x) => s + x.collateral, 0n);
   const { protocol, creator } = sweepSplit(residual, d.creatorShareBps);
+  if (protocol < 0n || creator < 0n || protocol + creator !== residual) {
+    throw new Error(`Refusing to sweep: split ${protocol}/${creator} does not fit the residual ${residual}`);
+  }
   const unit = collateralUnit(d.collateral);
   const m = d.marketId;
   return {

@@ -61,7 +61,9 @@ function ResolverView({ m, dao }: { m: Market; dao: DaoInfo | null }) {
   if (!m.dao) return <PerOutcome r={r} />;
   return (
     <div className="stack tight">
-      <div>DAO poll: {dao?.stakeToken.label ?? "DAO"} stakers decide</div>
+      <div>
+        DAO poll: {dao?.stakeToken.label ?? "DAO"} stakers decide{m.dao.version === "v1" ? " · original effects build" : ""}
+      </div>
       <details className="hashes">
         <summary className="muted small">Effect scripts, one per side</summary>
         <PerOutcome r={r} tight />

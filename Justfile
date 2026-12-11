@@ -66,6 +66,13 @@ attack-report: build-on-chain
     @PATH="$HOME/.aiken/bin:$PATH" node scripts/gen-aiken-report.mjs
     @just -f off-chain/Justfile attack-report
 
+# Rerun the 2026-12-11 review's proof tests against the current validators:
+# the four proofs of findings fixed on-chain must be refused, every other
+# proof must behave as the review recorded (reports/review/2026-12-11.md).
+review-proofs: build-on-chain
+    @echo '{{BOLD + CYAN}}▶ reports · review proofs{{NORMAL}}'
+    @PATH="$HOME/.aiken/bin:$PATH" node scripts/review-proofs.mjs
+
 # Measure each transaction type's size, fee and execution units, then refresh the README table
 budget: build-on-chain
     @echo '{{BOLD + CYAN}}▶ reports · budget{{NORMAL}}'

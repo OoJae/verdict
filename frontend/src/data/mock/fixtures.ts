@@ -153,6 +153,7 @@ function demoDaoOf(key: string, polls: DemoPoll[], now: number): MarketDao {
   const effects = demoEffects(key);
   return {
     effects,
+    version: "current",
     polls: polls.map((p, i) => {
       const utxo = {
         input: { txHash: DEMO_TX(`${key}:poll:${i}`), outputIndex: 0 },

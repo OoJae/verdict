@@ -116,6 +116,7 @@ import {
   readConfig,
   readOrder,
   redeemParts,
+  retiredPoolGroups,
   retireParts,
   sellParts,
   type Side,
@@ -633,12 +634,11 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       if (m) {
         pools = pools.filter((p) => isCanonicalPool(p, m.datum, rt.scripts));
       } else {
-        // Retired: keep the pools whose datum matches the first one's snapshot.
-        const first = pools.find((p) => !p.utxo.output.scriptRef);
-        const key = first ? JSON.stringify(first.datum, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) : "";
-        pools = pools.filter(
-          (p) => !p.utxo.output.scriptRef && JSON.stringify(p.datum, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) === key,
-        );
+        // Retired: no market datum is left to compare against, so sweep only a
+        // sane snapshot that pays the protocol share to our own fee address.
+        const settings = await readConfig(rt.provider, rt.scripts);
+        if (!settings) throw new Error("S_M Settings not found");
+        pools = retiredPoolGroups(pools, settings.datum.current.feeAddress)[0] ?? [];
       }
       const action = sweepParts(rt.ctx, { pools, now: await rt.now() });
       const built = await rt.send(as("deployer"), action);

@@ -25,6 +25,7 @@ import type {
   MarketSettingsDatum,
   OrderDatum,
   Outcome,
+  PlutusAddress,
   PoolDatum,
   Status,
   WalletConfig,
@@ -78,6 +79,41 @@ export function payoutOf(e: Effective, unit: bigint, y: bigint, n: bigint): bigi
 export function sweepSplit(residual: bigint, creatorShareBps: number): { protocol: bigint; creator: bigint } {
   const creator = (residual * BigInt(creatorShareBps)) / 10000n;
   return { protocol: residual - creator, creator };
+}
+
+/** `config.max_creator_share_bps`: the CF bound every real market's snapshot was created under. */
+export const MAX_CREATOR_SHARE_BPS = 5_000;
+
+/**
+ * Whether a pool snapshot could belong to a real market: its creator share is
+ * within the config bound, so both sweep cuts fit inside the pools' own
+ * collateral. Anyone can pay a pool-address UTxO with any datum, and SWEEP takes
+ * its split from that datum; a share outside [0, 50%] would make the sweeper's
+ * own wallet top up the payout.
+ */
+export function saneSnapshot(d: PoolDatum): boolean {
+  return Number.isInteger(d.creatorShareBps) && d.creatorShareBps >= 0 && d.creatorShareBps <= MAX_CREATOR_SHARE_BPS;
+}
+
+/**
+ * The pools of a retired market, which has no MarketDatum left to compare
+ * against, grouped by snapshot, largest collateral first. Keeps only clean
+ * pools (no reference script, only lovelace plus the snapshot's collateral)
+ * whose snapshot is sane and pays the protocol share to `feeAddress`, so a
+ * planted look-alike can at most redirect a sweep to pools that pay us.
+ */
+export function retiredPoolGroups(pools: PoolUtxo[], feeAddress: PlutusAddress): PoolUtxo[][] {
+  const groups: PoolUtxo[][] = [];
+  for (const p of pools) {
+    if (p.utxo.output.scriptRef || !saneSnapshot(p.datum) || !samePlutusAddress(p.datum.feeAddress, feeAddress)) continue;
+    const unit = collateralUnit(p.datum.collateral);
+    if (!p.utxo.output.amount.every((a) => a.unit === "lovelace" || a.unit === unit)) continue;
+    const g = groups.find((x) => samePoolDatum(x[0]!.datum, p.datum));
+    if (g) g.push(p);
+    else groups.push([p]);
+  }
+  const total = (g: PoolUtxo[]) => g.reduce((s, x) => s + x.collateral, 0n);
+  return groups.sort((a, b) => (total(b) > total(a) ? 1 : total(b) < total(a) ? -1 : 0));
 }
 
 /** `pool.canonical`: the PoolDatum every pool of the market must carry. */
@@ -231,7 +267,7 @@ export async function listPools(
     .filter((p) => marketId === undefined || p.datum.marketId === marketId.toLowerCase());
 }
 
-function samePoolDatum(a: PoolDatum, b: PoolDatum): boolean {
+export function samePoolDatum(a: PoolDatum, b: PoolDatum): boolean {
   return (
     a.marketId === b.marketId &&
     a.collateral.policy === b.collateral.policy &&

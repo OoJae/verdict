@@ -7,7 +7,7 @@
 
 import { type PartEntry, type PlutusScript, withdrawal } from "@meshsdk/core";
 import { registerWithdrawalScript } from "@contracts-library/meshjs";
-import { attestationMessage, networkTagHex, verifyAttestation } from "./attest.js";
+import { assertGroupKey, attestationMessage, networkTagHex, verifyAttestation } from "./attest.js";
 import { type Action, createMarketParts, proposeResolutionParts, type VerdictContext } from "./parts.js";
 import type { MarketUtxo } from "./readers.js";
 import { attestorResolver, blsAttestorScript } from "./scripts.js";
@@ -32,6 +32,7 @@ export interface AttestorScripts {
 
 /** The group's `bls_attestor` instance for this deployment's outcome policy. */
 export function attestorScripts(ctx: VerdictContext, params: AttestorGroupParams): AttestorScripts {
+  assertGroupKey(params.groupKey);
   const s = blsAttestorScript(ctx.scripts.outcome.hash, params.groupKey, networkTagHex(params.networkTag), ctx.scripts.params.networkId);
   return { params, script: s.script, hash: s.hash, rewardAddress: s.rewardAddress };
 }

@@ -1272,6 +1272,51 @@
           "expects": "reject"
         },
         {
+          "title": "re4_draft_ending_at_the_event_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "re4_draft_ending_before_the_event_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "re4_poll_held_before_the_event_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "re4_one_option_poll_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "re4_options_out_of_order_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "re4_extra_option_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "re4_effect_not_the_markets_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "re4_market_with_a_single_resolver_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "re2a_second_market_proposed_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
           "title": "re2b_poll_closes_once_market_is_proposed",
           "status": "pass",
           "expects": "accept"
@@ -1293,6 +1338,11 @@
         },
         {
           "title": "re2b_without_poll_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "re2b_market_proposed_alongside_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -1335,6 +1385,21 @@
           "title": "composed_key_resolver_unaffected",
           "status": "pass",
           "expects": "reject"
+        },
+        {
+          "title": "composed_library_honest_poll_resolves_market",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "composed_library_one_option_poll_rejected",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "composed_library_poll_held_before_the_event_rejected",
+          "status": "pass",
+          "expects": "both"
         }
       ]
     }

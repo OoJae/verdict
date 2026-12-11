@@ -19,6 +19,7 @@ import {
   daoScripts,
   type DaoScripts,
   endVotingParts,
+  getMarket,
   GOV_NAME,
   govTokenScript,
   launchDaoParts,
@@ -202,7 +203,16 @@ export async function openPoll(
   if (!position) throw new Error(`${who} has no stake position: dao-stake first`);
   const settings = await readDaoSettings(rt.provider, dao);
   if (!settings) throw new Error("The DAO's Settings are not on chain");
-  const create = createPollParts(rt.ctx, dao, { marketId, position, settings, now: await rt.now(), startInMs });
+  const market = await getMarket(rt.provider, rt.ctx.scripts, marketId);
+  if (!market) throw new Error(`Market ${marketId} is not on chain`);
+  const create = createPollParts(rt.ctx, dao, {
+    marketId,
+    resolveAfter: market.datum.resolveAfter,
+    position,
+    settings,
+    now: await rt.now(),
+    startInMs,
+  });
   const c = await rt.send(who, create);
   const poll = await onePoll(rt, dao, marketId);
   const a = await rt.send(who, acceptPollParts(rt.ctx, dao, { poll, now: await rt.now() }));

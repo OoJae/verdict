@@ -128,7 +128,7 @@ import type {
 } from "../types";
 import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
-import { DaoResolvers, daoInfoOf, effectsIfDao, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
+import { daoEffectsOf, DaoResolvers, daoInfoOf, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
 import { friendlyChainError } from "./errors";
 import { castVotesOf, marketOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
 import { sha256Hex } from "./questions";
@@ -439,11 +439,13 @@ export class ChainClient implements VerdictClient {
     now: number,
     votes?: Map<string, ReturnType<typeof castVotesOf>>,
   ): MarketDao | null {
-    if (!d || !mayBeDaoResolver(m.datum.resolver)) return null;
-    const effects = effectsIfDao(m.datum.resolver, d.resolvers.of(m.datum.marketId));
-    if (!effects) return null;
+    if (!d) return null;
+    const found = daoEffectsOf(m.datum.resolver, d.resolvers, m.datum.marketId);
+    if (!found) return null;
+    const { effects, version } = found;
     return {
       effects,
+      version,
       polls: polls === null ? null : pollsWithEffects(effects, polls).map((p) => pollOf(p, now, votes?.get(p.id) ?? null)),
     };
   }

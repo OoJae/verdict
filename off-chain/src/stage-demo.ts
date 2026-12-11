@@ -40,6 +40,7 @@ import {
   type MarketUtxo,
   mintSetParts,
   type Outcome,
+  type PlutusAddress,
   type PoolUtxo,
   positionsOf,
   proposeConfigParts,
@@ -50,6 +51,7 @@ import {
   readConfig,
   redeemLowerBound,
   redeemParts,
+  retiredPoolGroups,
   retireParts,
   sweepParts,
   TUSD_NAME,
@@ -325,12 +327,13 @@ async function canonicalPools(rt: VerdictRuntime, m: MarketUtxo): Promise<PoolUt
     .sort((a, b) => (b.collateral > a.collateral ? 1 : b.collateral < a.collateral ? -1 : 0));
 }
 
-/** The pools of a retired market: those carrying the same snapshot as the first. */
-async function snapshotPools(rt: VerdictRuntime, marketId: string): Promise<PoolUtxo[]> {
-  const pools = (await listPools(rt.provider, rt.scripts, marketId)).filter((p) => !p.utxo.output.scriptRef);
-  const key = (p: PoolUtxo) => JSON.stringify(p.datum, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
-  const first = pools[0];
-  return first ? pools.filter((p) => key(p) === key(first)) : [];
+/**
+ * The pools of a retired market: the largest group sharing one sane snapshot
+ * that pays the protocol share to the deployment's fee address. A planted
+ * look-alike pool cannot steer the sweep (review R-2).
+ */
+async function snapshotPools(rt: VerdictRuntime, marketId: string, feeAddress: PlutusAddress): Promise<PoolUtxo[]> {
+  return retiredPoolGroups(await listPools(rt.provider, rt.scripts, marketId), feeAddress)[0] ?? [];
 }
 
 export async function stageDemo(rt: VerdictRuntime, profile: StageProfile, deps: StageDeps): Promise<StageRecord> {
@@ -707,7 +710,7 @@ async function nextStep(
       if (s) return s;
     } else if (!m) {
       const s = step(`${sm.label}:sweep:2`, async () => {
-        const pools = await snapshotPools(rt, sm.marketId!);
+        const pools = await snapshotPools(rt, sm.marketId!, view.settings.datum.current.feeAddress);
         if (pools.length === 0) return (sm.txs["sweep:2"] = "(nothing left to sweep)");
         const b = await rt.send("deployer", sweepParts(rt.ctx, { pools, now }));
         return (sm.txs["sweep:2"] = b.txHash);

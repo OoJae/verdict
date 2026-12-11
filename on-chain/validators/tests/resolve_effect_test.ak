@@ -3,12 +3,14 @@
 ////
 //// The base: a DAO poll is ended (its proposal UTxO spent with
 //// `EndProposal { winner: Some(yes_effect) }`) and, in the same transaction,
-//// the fixture market is proposed Yes. The last tests run `outcome` on the
-//// same transaction, so both sides of the composition are checked together.
+//// the fixture market is proposed Yes. The poll is the market's own: its
+//// options are the market's three effects, and its draft ended after the
+//// event. The last tests run `outcome`, and the library's proposal validator,
+//// on the same transaction, so every side of the composition is checked.
 
 use aiken/interval
 use cardano/address.{Credential, Script, VerificationKey}
-use cardano/assets.{add, from_lovelace}
+use cardano/assets.{add, from_asset, from_lovelace}
 use cardano/certificate.{
   DelegateBlockProduction, DelegateCredential, RegisterCredential,
   UnregisterCredential,
@@ -17,8 +19,10 @@ use cardano/transaction.{
   Input, OutputReference, Redeemer, ScriptPurpose, Spend, Transaction,
   placeholder,
 }
+use contracts_library/dao/proposal/spend as proposal_spend
 use contracts_library/dao/types.{
-  EndProposal, EndVotingStage,
+  EndProposal, EndVotingStage, ProposalDatum, ProposalStatus,
+  ProposalThresholds, ProposalTimingConfig,
 } as dao_types
 use outcome
 use resolve_effect
@@ -31,7 +35,7 @@ use verdict/types.{
 }
 use verdict/vtest.{
   input, lookalike_policy, market_output, min_ada, oref, output, plain_output,
-  tx_a, tx_b,
+  tx_a, tx_b, tx_c,
 }
 
 const proposal_policy: ByteArray =
@@ -87,15 +91,50 @@ fn market_ref() -> OutputReference {
   oref(tx_b, 0)
 }
 
-/// A proposal UTxO: the proposal NFT at the proposal validator's address.
-fn proposal_input(r: OutputReference) -> Input {
+/// A tallied poll with preprod's thresholds (create and accept 1, execute
+/// 150) and phases of 10 ms each: its draft ends at `start + 10`, its voting
+/// at `start + 20` and its tally at `start + 30`. The fixture market's
+/// `resolve_after` (the event) is 1_000.
+fn poll_of(start: Int, results: List<ByteArray>, votes: List<Int>) -> ProposalDatum {
+  ProposalDatum {
+    thresholds: ProposalThresholds {
+      create: 1,
+      cosign: 1,
+      accept: 1,
+      vote: 1,
+      execute: 150,
+    },
+    timing_config: ProposalTimingConfig {
+      draft_length: 10,
+      voting_length: 10,
+      tally_length: 10,
+    },
+    start_time: start,
+    status: ProposalStatus.Tally { votes },
+    results,
+  }
+}
+
+/// The market's own poll, opened at the event and won by YES.
+fn honest_poll() -> ProposalDatum {
+  poll_of(1_000, [yes_effect, no_effect, void_effect], [200, 0, 0])
+}
+
+/// A proposal UTxO: the proposal NFT and datum `d` at the proposal
+/// validator's address.
+fn poll_input(r: OutputReference, d: ProposalDatum) -> Input {
   input(
     r,
-    plain_output(
+    output(
       address.from_script(proposal_policy),
       from_lovelace(min_ada) |> add(proposal_policy, "poll", 1),
+      d,
     ),
   )
+}
+
+fn proposal_input(r: OutputReference) -> Input {
+  poll_input(r, honest_poll())
 }
 
 fn market_in(md: MarketDatum) -> Input {
@@ -132,12 +171,20 @@ fn poll_and_propose(winner: ByteArray, outcome: Outcome) -> Transaction {
       spend_market(ProposeResolution { outcome, out_ix: 0 }),
     ],
     withdrawals: withdraw(winner),
-    validity_range: interval.between(1_000, 1_500),
+    validity_range: interval.between(1_100, 1_500),
   }
 }
 
 fn base() -> Transaction {
   poll_and_propose(yes_effect, Yes)
+}
+
+/// The base transaction, ending poll `d` instead of the honest one.
+fn with_poll(d: ProposalDatum) -> Transaction {
+  Transaction {
+    ..base(),
+    inputs: [poll_input(proposal_ref(), d), market_in(dao_market(types.Open))],
+  }
 }
 
 // ============================================================ RE1 + RE2a
@@ -295,9 +342,9 @@ test re2a_beacon_off_the_outcome_address_rejected() {
   )
 }
 
-test re2a_lookalike_beacon_rejected() {
+test re2a_lookalike_beacon_rejected() fail {
   let md = dao_market(types.Open)
-  !run_yes(
+  run_yes(
     Transaction {
       ..base(),
       inputs: [
@@ -310,6 +357,104 @@ test re2a_lookalike_beacon_rejected() {
             md,
           ),
         ),
+      ],
+    },
+  )
+}
+
+// =========================================== RE4: the market's own poll
+
+test re4_draft_ending_at_the_event_accepted() {
+  // Draft ends at 1_000 = resolve_after: voting runs wholly after the event.
+  run_yes(with_poll(poll_of(990, [yes_effect, no_effect, void_effect], [200, 0, 0])))
+}
+
+test re4_draft_ending_before_the_event_rejected() {
+  // One millisecond earlier, votes could be cast before the event.
+  !run_yes(with_poll(poll_of(989, [yes_effect, no_effect, void_effect], [200, 0, 0])))
+}
+
+test re4_poll_held_before_the_event_rejected() {
+  // Drafted, voted and tallied long before the event, ended at it.
+  !run_yes(with_poll(poll_of(0, [yes_effect, no_effect, void_effect], [200, 0, 0])))
+}
+
+test re4_one_option_poll_rejected() {
+  // Nobody can vote against YES in a poll whose only option is YES.
+  !run_yes(with_poll(poll_of(1_000, [yes_effect], [200])))
+}
+
+test re4_options_out_of_order_rejected() {
+  !run_yes(with_poll(poll_of(1_000, [no_effect, yes_effect, void_effect], [0, 200, 0])))
+}
+
+test re4_extra_option_rejected() {
+  !run_yes(
+    with_poll(
+      poll_of(1_000, [yes_effect, no_effect, void_effect, yes_effect], [200, 0, 0, 0]),
+    ),
+  )
+}
+
+test re4_effect_not_the_markets_rejected() {
+  // An instance for this market and side whose hash the market does not name.
+  let md =
+    MarketDatum {
+      ..dao_market(types.Open),
+      resolver: PerOutcome {
+        yes: Script(no_effect),
+        no: Script(yes_effect),
+        void: Script(void_effect),
+      },
+    }
+  !run_yes(
+    Transaction {
+      ..base(),
+      inputs: [
+        poll_input(proposal_ref(), poll_of(1_000, [no_effect, yes_effect, void_effect], [200, 0, 0])),
+        market_in(md),
+      ],
+    },
+  )
+}
+
+test re4_market_with_a_single_resolver_rejected() fail {
+  // A market naming one effect as its only resolver is not a DAO market:
+  // the effect expects the three-effect resolver and stops.
+  let md = MarketDatum { ..dao_market(types.Open), resolver: types.Single(Script(yes_effect)) }
+  run_yes(
+    Transaction {
+      ..base(),
+      inputs: [proposal_input(proposal_ref()), market_in(md)],
+    },
+  )
+}
+
+/// A second market, `other_market`, whose only resolver is this market's YES
+/// effect, spent with `ProposeResolution` in the same transaction.
+fn mirror_market() -> (Input, Pair<ScriptPurpose, Redeemer>) {
+  let md =
+    MarketDatum {
+      ..dao_market(types.Open),
+      market_id: other_market,
+      resolver: types.Single(Script(yes_effect)),
+    }
+  let r: Data = ProposeResolution { outcome: VoidOutcome, out_ix: 1 }
+  (input(oref(tx_c, 0), market_output(md)), Pair(Spend(oref(tx_c, 0)), r))
+}
+
+test re2a_second_market_proposed_rejected() {
+  // One winning poll authorizes one proposal: a market that names this
+  // effect as its resolver cannot ride along.
+  let (b, rb) = mirror_market()
+  !run_yes(
+    Transaction {
+      ..base(),
+      inputs: [proposal_input(proposal_ref()), market_in(dao_market(types.Open)), b],
+      redeemers: [
+        end(yes_effect),
+        spend_market(ProposeResolution { outcome: Yes, out_ix: 0 }),
+        rb,
       ],
     },
   )
@@ -359,6 +504,13 @@ test re2b_without_poll_rejected() {
       redeemers: [],
     },
   )
+}
+
+test re2b_market_proposed_alongside_rejected() fail {
+  // Closing the poll may change no market, not even one that names the effect.
+  let (b, rb) = mirror_market()
+  let t = close_only(dao_market(Proposed { outcome: No, finalize_after: 1_600 }), 1_200)
+  run_yes(Transaction { ..t, inputs: [b, ..t.inputs], redeemers: [rb, ..t.redeemers] })
 }
 
 test re2b_other_market_rejected() {
@@ -467,4 +619,66 @@ test composed_key_resolver_unaffected() {
       ],
     },
   )
+}
+
+// ============== the composition with the library's proposal validator
+
+/// End poll `d` with `winner` and propose `o` on the market, at [lo, 1_500):
+/// the poll NFT is burnt, as `EndProposal` requires.
+fn end_and_propose_at(
+  lo: Int,
+  d: ProposalDatum,
+  winner: ByteArray,
+  o: Outcome,
+) -> Transaction {
+  let md = dao_market(types.Open)
+  Transaction {
+    ..placeholder,
+    inputs: [poll_input(proposal_ref(), d), market_in(md)],
+    outputs: [
+      market_output(
+        MarketDatum { ..md, status: Proposed { outcome: o, finalize_after: 1_600 } },
+      ),
+    ],
+    mint: from_asset(proposal_policy, "poll", -1),
+    redeemers: [end(winner), spend_market(ProposeResolution { outcome: o, out_ix: 0 })],
+    withdrawals: withdraw(winner),
+    validity_range: interval.between(lo, 1_500),
+  }
+}
+
+fn library_ends(d: ProposalDatum, winner: ByteArray, tx: Transaction) -> Bool {
+  proposal_spend.validate_end_proposal(Some(winner), d, proposal_ref(), tx)
+}
+
+test composed_library_honest_poll_resolves_market() {
+  // All three validators of the transaction accept a poll held after the event.
+  let d = poll_of(1_100, [yes_effect, no_effect, void_effect], [200, 150, 0])
+  let tx = end_and_propose_at(1_400, d, yes_effect, Yes)
+  and {
+    library_ends(d, yes_effect, tx),
+    run_yes(tx),
+    run_outcome(dao_market(types.Open), ProposeResolution { outcome: Yes, out_ix: 0 }, tx),
+  }
+}
+
+test composed_library_one_option_poll_rejected() {
+  // The library ends a one-option poll that 150 staked tokens carried; the
+  // effect refuses it, so the market cannot be proposed.
+  let d = poll_of(1_100, [no_effect], [150])
+  let tx = end_and_propose_at(1_400, d, no_effect, No)
+  and {
+    library_ends(d, no_effect, tx),
+    !run_as(no_effect, market_id, No, tx),
+  }
+}
+
+test composed_library_poll_held_before_the_event_rejected() {
+  // A three-option poll tallied at 30, ended at the event (1_000).
+  let d = poll_of(0, [yes_effect, no_effect, void_effect], [0, 150, 0])
+  let tx = end_and_propose_at(1_000, d, no_effect, No)
+  and {
+    library_ends(d, no_effect, tx),
+    !run_as(no_effect, market_id, No, tx),
+  }
 }

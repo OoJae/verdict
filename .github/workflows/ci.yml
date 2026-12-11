@@ -57,3 +57,5 @@ jobs:
             echo "reports/attacks is out of date: run just attack-report in off-chain/"
             exit 1
           fi
+      - name: Review proofs behave as recorded (reports/review/2026-12-11.md)
+        run: just review-proofs

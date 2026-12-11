@@ -72,7 +72,7 @@ import {
   type VerdictContext,
 } from "./parts.js";
 import { type MarketUtxo, quantityOf } from "./readers.js";
-import { daoEffects, daoResolver } from "./scripts.js";
+import { daoEffects, daoResolver, EFFECT_VERSIONS, type EffectVersion } from "./scripts.js";
 import type { Credential, OutRef, Outcome } from "./types.js";
 
 /** Asset name of the demo governance token, hex of "VGOV". */
@@ -248,10 +248,24 @@ export function pollsForMarket(ctx: VerdictContext, dao: DaoScripts, marketId: s
   return polls.filter((p) => p.datum.results.length === 3 && p.datum.results.every((h, i) => h === want[i]));
 }
 
-/** Whether a market's resolver is this DAO's effects for that market. */
+/**
+ * Which resolve_effect version a market's resolver is this DAO's effects in,
+ * or null when it is not DAO-resolved. Markets created before the RE4 fix
+ * have "v1" effects; every write path (polls, resolution) uses "current".
+ */
+export function daoVersionOf(ctx: VerdictContext, dao: DaoScripts, market: MarketUtxo): EffectVersion | null {
+  const r = market.datum.resolver;
+  if (r.kind !== "perOutcome" || r.yes.kind !== "script" || r.no.kind !== "script" || r.void.kind !== "script") return null;
+  for (const v of EFFECT_VERSIONS) {
+    const want = daoResolver(dao.proposal.hash, ctx.scripts.outcome.hash, market.datum.marketId, v);
+    if (JSON.stringify(r) === JSON.stringify(want)) return v;
+  }
+  return null;
+}
+
+/** Whether a market's resolver is this DAO's effects for that market (any version). */
 export function isDaoMarket(ctx: VerdictContext, dao: DaoScripts, market: MarketUtxo): boolean {
-  const want = daoResolver(dao.proposal.hash, ctx.scripts.outcome.hash, market.datum.marketId);
-  return JSON.stringify(market.datum.resolver) === JSON.stringify(want);
+  return daoVersionOf(ctx, dao, market) !== null;
 }
 
 // ------------------------------------------------------------------ phases
@@ -396,13 +410,47 @@ export function createDaoMarketParts(
  * Open a poll on a DAO-resolved market from `position`. Its options are the
  * market's three effects; it starts `startInMs` after `now` (slot-exact, it
  * becomes the proposal's start time) and its draft can be accepted until
- * `start + draftLength`.
+ * `start + draftLength`. The draft must end no earlier than the market's
+ * `resolve_after`, so that the whole voting stage follows the event: the
+ * market's effects refuse any other poll (RE4).
  */
 export function createPollParts(
   ctx: VerdictContext,
   dao: DaoScripts,
   p: {
     marketId: string;
+    /** The market's `resolve_after` (the event). */
+    resolveAfter: number;
+    position: PositionUtxo;
+    settings: DaoSettingsUtxo;
+    now: number;
+    startInMs?: number;
+  },
+): Action & { pollId: string } {
+  const startInMs = p.startInMs ?? POLL_START_MS;
+  const draftLength = p.settings.settings.timings.draftLength;
+  const draftEnd = slotStart(ctx.clock, p.now + startInMs) + draftLength;
+  if (draftEnd < p.resolveAfter) {
+    const from = new Date(p.resolveAfter - draftLength - startInMs).toISOString();
+    throw new Error(
+      `A poll on this market can open from ${from}: its draft must end no earlier than the market's ` +
+        `resolve_after (${new Date(p.resolveAfter).toISOString()}), so that its voting follows the event (RE4)`,
+    );
+  }
+  const fx = daoEffects(dao.proposal.hash, ctx.scripts.outcome.hash, p.marketId, ctx.scripts.params.networkId);
+  return pollCreationParts(ctx, dao, { ...p, startInMs, results: POLL_OPTIONS.map((o) => fx[o].hash) });
+}
+
+/**
+ * The poll-creation transaction itself, with any `results` and start, and no
+ * market checks. `createPollParts` is the entry point for a market's poll;
+ * this exists for tests of the polls a market's effects must refuse.
+ */
+export function pollCreationParts(
+  ctx: VerdictContext,
+  dao: DaoScripts,
+  p: {
+    results: string[];
     position: PositionUtxo;
     settings: DaoSettingsUtxo;
     now: number;
@@ -413,7 +461,6 @@ export function createPollParts(
   if (p.position.stake < s.thresholds.create) {
     throw new Error(`Opening a poll needs ${s.thresholds.create} staked; this position has ${p.position.stake}`);
   }
-  const fx = daoEffects(dao.proposal.hash, ctx.scripts.outcome.hash, p.marketId, ctx.scripts.params.networkId);
   const pollId = nftNameFromRef(p.position.utxo.input);
   const from = slotStart(ctx.clock, p.now - FROM_SLACK_MS);
   const until = slotStart(ctx.clock, p.now + (p.startInMs ?? POLL_START_MS));
@@ -431,7 +478,7 @@ export function createPollParts(
       timingConfig: s.timings,
       startTime: until,
       status: { kind: "Draft", cosigningStake: p.position.stake },
-      results: POLL_OPTIONS.map((o) => fx[o].hash),
+      results: p.results,
     },
     validFrom: from,
     validUntil: until,

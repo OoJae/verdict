@@ -93,6 +93,8 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
   const phase = pollPhaseAt(p, now);
   const deadline = pollDeadline(p, phase);
   const d = m.datum;
+  /** The current effects check when a poll was voted on (RE4); v1 effects do not. */
+  const checked = m.dao?.version === "current";
   return (
     <div className="stack tight poll">
       <div className="row gap wrap">
@@ -144,7 +146,13 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
           ending it cannot propose.
         </p>
       )}
-      {p.times.tallyEnd < d.resolveAfter && (
+      {checked && p.times.draftEnd < d.resolveAfter && (
+        <p className="warn small">
+          This poll's voting opened before the market's event time ({formatDateTime(d.resolveAfter)}). The market's effect
+          scripts accept only a poll voted on after it, so ending this one cannot propose.
+        </p>
+      )}
+      {!checked && p.times.tallyEnd < d.resolveAfter && (
         <p className="muted small">Proposals open at {formatDateTime(d.resolveAfter)}; the poll can propose from then.</p>
       )}
 
@@ -202,6 +210,14 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
         winning one proposes that side.
       </p>
 
+      {md.version === "v1" && (
+        <p className="warn small">
+          This market names the original build of the effect scripts. They accept any winning poll that lists them, including
+          one with a single option or one voted on before the event; the guardian's veto is the check. Markets created
+          since name effects that require all three options and voting after the event.
+        </p>
+      )}
+
       {closed && <div className="verdict info">{closed}</div>}
       {timedOut && (
         <div className="verdict warn">
@@ -220,6 +236,12 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
               {formatWindow(dao.timings.draftLength)}), voting ({formatWindow(dao.timings.votingLength)}) and a tally (
               {formatWindow(dao.timings.tallyLength)}). A winner needs at least {formatCount(dao.thresholds.execute)} {token}{" "}
               and more votes than each other option.
+            </p>
+          )}
+          {dao && md.version === "current" && (
+            <p className="muted small">
+              Voting must open at or after the event time ({formatDateTime(m.datum.resolveAfter)}), so a poll opened before{" "}
+              {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength)} cannot propose.
             </p>
           )}
           <p className="muted small">{NEXT}</p>

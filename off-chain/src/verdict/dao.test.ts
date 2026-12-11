@@ -26,6 +26,7 @@ import {
   listPositions,
   listVotes,
   openPositionParts,
+  pollCreationParts,
   pollPhase,
   pollsForMarket,
   pollTimes,
@@ -96,8 +97,8 @@ async function fork(): Promise<DaoWorld> {
   return Object.assign(w, { dao: base.dao, voters: base.voters, proposer: base.proposer });
 }
 
-/** A DAO-resolved market, trading for 2 minutes, with a 30-minute resolution window; trader 0 holds 4 sets. */
-async function daoMarket(w: DaoWorld) {
+/** A DAO-resolved market, trading for 2 minutes (or `tradingMs`), with a 30-minute resolution window; trader 0 holds 4 sets. */
+async function daoMarket(w: DaoWorld, opts: { tradingMs?: number } = {}) {
   const settings = await w.config();
   const now = w.now();
   const action = createDaoMarketParts(w.ctx, w.dao, {
@@ -107,7 +108,7 @@ async function daoMarket(w: DaoWorld) {
       questionHash: questionHash(`dao-${now}`),
       collateral: w.tusd,
       unit: UNIT,
-      ...marketTimeline(settings.datum.current, now, { ttlMs: TTL, tradingMs: 120_000, resolutionMs: 30 * 60_000 }),
+      ...marketTimeline(settings.datum.current, now, { ttlMs: TTL, tradingMs: opts.tradingMs ?? 120_000, resolutionMs: 30 * 60_000 }),
       resolver: { kind: "single", credential: { kind: "key", hash: w.resolver.pkh } }, // replaced by the DAO's effects
       creator: w.creator.address,
     },
@@ -140,6 +141,7 @@ async function runPoll(w: DaoWorld, marketId: string, ballots: Outcome[]): Promi
   const settings = (await readDaoSettings(w.em, w.dao))!;
   const create = createPollParts(w.ctx, w.dao, {
     marketId,
+    resolveAfter: m.datum.resolveAfter,
     position: await position(w, w.proposer),
     settings,
     now: w.now(),
@@ -172,6 +174,37 @@ async function runPoll(w: DaoWorld, marketId: string, ballots: Outcome[]): Promi
   p = await poll(w, marketId);
   expect(pollPhase(p.datum, w.now())).toBe("Ended");
   return p;
+}
+
+/**
+ * Open a poll with any `results` now, with no market checks, then accept it,
+ * cast `ballots` (by option index: Yes = 0, No = 1, Void = 2), end voting and
+ * tally: the poll is ready to end. For the polls a market's effects refuse.
+ */
+async function heldPoll(w: DaoWorld, results: string[], ballots: Outcome[]): Promise<PollUtxo> {
+  const settings = (await readDaoSettings(w.em, w.dao))!;
+  const create = pollCreationParts(w.ctx, w.dao, {
+    results,
+    position: await position(w, w.proposer),
+    settings,
+    now: w.now(),
+    startInMs: 30_000,
+  });
+  await w.send(w.proposer, create);
+  const byId = async () => (await listPolls(w.em, w.dao)).find((x) => x.id === create.pollId)!;
+  await w.send(w.deployer, acceptPollParts(w.ctx, w.dao, { poll: await byId(), now: w.now() }));
+  let p = await byId();
+  for (const [i, option] of ballots.entries()) {
+    const voter = w.voters[i]!;
+    await w.send(voter, votePollParts(w.ctx, w.dao, { poll: p, position: await position(w, voter), option, settings, now: w.now() }));
+  }
+  const times = pollTimes(p.datum);
+  w.advanceTo(times.votingEnd + 1000);
+  await w.send(w.deployer, endVotingParts(w.ctx, w.dao, { poll: p, now: w.now() }));
+  p = await byId();
+  await w.send(w.deployer, tallyPollParts(w.ctx, w.dao, { poll: p, votes: await listVotes(w.em, w.dao, p.id), settings, now: w.now() }));
+  w.advanceTo(times.tallyEnd + 1000);
+  return byId();
 }
 
 beforeAll(async () => {
@@ -268,6 +301,55 @@ describe("DAO-resolved markets on the TxEmulator (L2)", () => {
     const proposeB = proposeResolutionParts(w.ctx, { market: mb, outcome: "No", auth: { kind: "parts", parts: [] }, now: w.now(), ttlMs: TTL });
     const f = await w.reject(w.deployer, [proposeB, endA!], "RE2a: market B proposed with poll A's winning effect");
     expect(f.length).toBeGreaterThan(0);
+  });
+
+  it("the effects refuse a poll held before the event (RE4)", async () => {
+    const w = await fork();
+    // Fifteen minutes of trading: a whole five-minute poll fits before the event.
+    const { marketId } = await daoMarket(w, { tradingMs: 15 * 60_000 });
+    const m0 = await market(w, marketId);
+    const settings = (await readDaoSettings(w.em, w.dao))!;
+    const pos = await position(w, w.proposer);
+    // The SDK does not open such a poll.
+    expect(() =>
+      createPollParts(w.ctx, w.dao, { marketId, resolveAfter: m0.datum.resolveAfter, position: pos, settings, now: w.now() }),
+    ).toThrow(/RE4/);
+
+    // Held anyway, with the market's three options: drafted, voted No and
+    // tallied before the event, then ended at it to propose No.
+    const fx = daoEffects(w.dao.proposal.hash, w.scripts.outcome.hash, marketId);
+    const p = await heldPoll(w, [fx.Yes.hash, fx.No.hash, fx.Void.hash], ["No", "No"]);
+    expect(pollTimes(p.datum).tallyEnd).toBeLessThan(m0.datum.resolveAfter);
+    w.advanceTo(m0.datum.resolveAfter);
+    const r = resolveByPollParts(w.ctx, w.dao, { market: await market(w, marketId), poll: p, now: w.now(), ttlMs: TTL });
+    expect(r.outcome).toBe("No");
+    const f = await w.reject(w.deployer, r, "RE4: a poll voted and tallied before the event proposes No at it");
+    expect(f.map((x) => x.tag)).toContain("REWARD");
+    expect((await market(w, marketId)).datum.status).toEqual({ kind: "Open" });
+  });
+
+  it("the effects refuse a poll that does not list the market's three options (RE4)", async () => {
+    const w = await fork();
+    const { marketId } = await daoMarket(w);
+    const m0 = await market(w, marketId);
+    w.advanceTo(m0.datum.resolveAfter);
+    const fx = daoEffects(w.dao.proposal.hash, w.scripts.outcome.hash, marketId);
+    // A poll whose only option is No: nobody can vote against it. Two
+    // ballots (200 VGOV, above the execute threshold of 150) carry it.
+    const p = await heldPoll(w, [fx.No.hash], ["Yes", "Yes"]);
+    expect(p.datum.status).toEqual({ kind: "Tally", votes: [200n] });
+    // The SDK refuses it as not this market's poll...
+    const m = await market(w, marketId);
+    expect(() => resolveByPollParts(w.ctx, w.dao, { market: m, poll: p, now: w.now(), ttlMs: TTL })).toThrow(/not about this market/);
+    // ...so build the transaction from a three-option view of it: the DAO's
+    // proposal validator ends the real poll (No really won it), and the No
+    // effect refuses to propose.
+    const view = { ...p, datum: { ...p.datum, results: [fx.Yes.hash, fx.No.hash, fx.Void.hash], status: { kind: "Tally" as const, votes: [0n, 200n, 0n] } } };
+    const r = resolveByPollParts(w.ctx, w.dao, { market: m, poll: view, now: w.now(), ttlMs: TTL });
+    expect(r.outcome).toBe("No");
+    const f = await w.reject(w.deployer, r, "RE4: a one-option poll, No, proposes No");
+    expect(f.map((x) => x.tag)).toContain("REWARD");
+    expect((await market(w, marketId)).datum.status).toEqual({ kind: "Open" });
   });
 
   it("a poll without a winner closes and leaves the market open", async () => {

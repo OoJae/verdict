@@ -9,6 +9,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  assertGroupKey,
   attestationMessage,
   combinePartials,
   dealSharing,
@@ -97,6 +98,15 @@ describe("threshold attestations", () => {
     const p = partialSign(sharing.shares[0]!, msg);
     expect(() => combinePartials([{ index: 1, signature: p }, { index: 1, signature: p }])).toThrow(/distinct/);
     expect(verifyAttestation(sharing.groupKey, msg, "00")).toBe(false);
+  });
+
+  it("refuses a group key the chain would accept for any message (the G2 identity) or a malformed one", () => {
+    const identity = "c0" + "00".repeat(95);
+    expect(() => assertGroupKey(identity)).toThrow(/G2 identity/);
+    expect(() => attestorScripts({} as never, { ...GROUP, groupKey: identity })).toThrow(/G2 identity/);
+    expect(() => assertGroupKey("00".repeat(96))).toThrow(/not a valid/);
+    expect(() => assertGroupKey(sharing.groupKey.slice(0, 190))).toThrow(/not a valid/);
+    expect(() => assertGroupKey(sharing.groupKey)).not.toThrow();
   });
 });
 

@@ -7,13 +7,16 @@
 // does not rebuild to, it is ignored and the app shows no DAO.
 //
 // A market is DAO-resolved when its resolver is exactly `daoResolver(proposal
-// hash, outcome hash, market id)`: the DAO's three resolve_effect scripts for
-// that market. Its polls are the DAO's polls whose options are those three
+// hash, outcome hash, market id, version)`: the DAO's three resolve_effect
+// scripts for that market, in the current build or the earlier v1 build that
+// markets created before RE4 name. Its polls are the DAO's polls whose options are those three
 // hashes in Yes, No, Void order (the SDK's `pollsForMarket`).
 
 import {
   type Credential as SdkCredential,
   daoResolver,
+  EFFECT_VERSIONS,
+  type EffectVersion,
   type DaoParams,
   daoScripts,
   type DaoScripts,
@@ -183,13 +186,13 @@ export function pollsWithEffects(effects: MarketDao["effects"], polls: readonly 
 }
 
 /**
- * Each market's DAO resolver, computed once: three resolve_effect
- * instantiations per market. Null for every market when they cannot be
- * built (no blueprint in this build), and then no market is recognised.
+ * Each market's DAO resolver per resolve_effect version, computed once: three
+ * resolve_effect instantiations per market and version. Null when they cannot
+ * be built (no blueprint in this build), and then no market is recognised.
  */
 export class DaoResolvers {
   private readonly cache = new Map<string, SdkResolver | null>();
-  private failed = false;
+  private readonly failed = new Set<EffectVersion>();
 
   constructor(
     private readonly proposalHash: string,
@@ -197,21 +200,38 @@ export class DaoResolvers {
     private readonly build: typeof daoResolver = daoResolver,
   ) {}
 
-  of(marketId: string): SdkResolver | null {
-    if (this.failed) return null;
-    const id = marketId.toLowerCase();
-    if (this.cache.has(id)) return this.cache.get(id)!;
+  of(marketId: string, version: EffectVersion = "current"): SdkResolver | null {
+    if (this.failed.has(version)) return null;
+    const key = `${version}:${marketId.toLowerCase()}`;
+    if (this.cache.has(key)) return this.cache.get(key)!;
     let r: SdkResolver | null;
     try {
-      r = this.build(this.proposalHash, this.outcomeHash, id);
+      r = this.build(this.proposalHash, this.outcomeHash, marketId.toLowerCase(), version);
     } catch (e) {
-      this.failed = true;
-      console.info(`[verdict] DAO markets cannot be recognised in this build: ${e instanceof Error ? e.message : String(e)}`);
+      this.failed.add(version);
+      console.info(`[verdict] DAO markets (${version} effects) cannot be recognised in this build: ${e instanceof Error ? e.message : String(e)}`);
       return null;
     }
-    this.cache.set(id, r);
+    this.cache.set(key, r);
     return r;
   }
+}
+
+/**
+ * The DAO effects a market's resolver names and their version, trying the
+ * current build first; null when the resolver is not this DAO's for the market.
+ */
+export function daoEffectsOf(
+  r: SdkResolver,
+  resolvers: DaoResolvers,
+  marketId: string,
+): { effects: MarketDao["effects"]; version: EffectVersion } | null {
+  if (!mayBeDaoResolver(r)) return null;
+  for (const version of EFFECT_VERSIONS) {
+    const effects = effectsIfDao(r, resolvers.of(marketId, version));
+    if (effects) return { effects, version };
+  }
+  return null;
 }
 
 // ------------------------------------------------------------------ the DAO itself

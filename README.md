@@ -281,10 +281,21 @@ A market can be resolved by a poll of a ContractsLibrary DAO, with no resolver k
 
 **What `resolve_effect` checks.**
 - The transaction ends exactly one poll, which declared this script the winner (the library's `am_i_the_winner`).
-- The market is spent with `ProposeResolution` of this instance's side.
-- Or, so that a poll can always close, the market is only read and can no longer take a proposal: it is already proposed, or its resolution window has passed.
+- The transaction proposes exactly one market, this one, on this instance's side.
+- The poll is this market's poll (RE4):
+  - its options are the market's three effects, in Yes, No, Void order;
+  - its draft ends no earlier than the market's `resolve_after`, so voting cannot close until at least the voting length after the event.
+- Or, so that a poll can always close, the transaction proposes nothing and the market is only read and can no longer take a proposal: it is already proposed, or its resolution window has passed.
 
-So a poll can only ever propose its winning side on its own market. The paired tests show the cases that fail: another option, a forged winner, a poll about another market, and an effect run without its poll. The whole path also runs on the TxEmulator, through to the winners' redemption. Ending the poll and proposing take one transaction of 9.5 KB.
+So a poll can only ever propose its winning side on its own market, and only once stakers have had the whole voting stage after the event. The paired tests show the cases that fail:
+- another option, or a forged winner;
+- a poll about another market, or an effect run without its poll;
+- a one-option poll, options out of order, or a poll held before the event;
+- a second market proposed alongside.
+
+RE4 and the single-market rule came out of the [2026-12-11 review](reports/review/2026-12-11.md) (R-1, R-6). Markets created before it, including M-DAO below, name the original build (`b6549f52…`) and keep its rules. The app labels them.
+
+The whole path also runs on the TxEmulator, through to the winners' redemption. Ending the poll and proposing take one transaction (9.7 KB on preprod with the original build).
 
 **On preprod** the stake token is VGOV, minted by the deployer's key, as a demo distribution. Its Settings are governed by `A_ns`, like the committee's.
 
@@ -434,12 +445,17 @@ The full rule set is in [`spec/verdict.md`](spec/verdict.md).
 
 **Inherited trust.**
 - The resolver is trusted, within the challenge window and the guardian's veto.
-- A guardian majority can misdecide a disputed market.
-- A resolver colluding with the guardian can decide a market arbitrarily.
+- A guardian majority can misdecide a disputed market. Once any proposal exists, the guardian alone can veto it and arbitrate any outcome.
 - Any `t` attestors of a group can sign any outcome, within the challenge window and the guardian's veto. Fewer than `t` learn nothing about the group's key.
 - A real stablecoin issuer can freeze pool assets.
 
 These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
+
+**Review.** The team reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition). The results are in [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the team's own review, not an audit. There were no critical or high findings:
+- **Two medium.** A DAO poll was not bound to its market's options or event time; this is fixed on-chain in `resolve_effect` (RE4). The off-chain sweeper trusted a planted pool datum; this is fixed in the SDK.
+- **Three low and nine informational.** Each is fixed in the SDK or stated in §7.
+
+Each finding that a transaction can show is an Aiken proof test. `just review-proofs` reruns all 40 against the current code, and CI runs it on every push: the four proofs of findings fixed on-chain must be refused, and the rest must behave as recorded.
 
 ## How ContractsLibrary is used
 
@@ -498,19 +514,21 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Layer | What | Command |
 |---|---|---|
 | Aiken unit + property tests | 26 in `verdict/props` (11 properties with label coverage): case table, fees, payouts, phases, config bounds, token names, address well-formedness. 7 in `verdict/attest`: a signature made with `@noble/curves`, the vector the off-chain SDK produces, and the message binding every field | `just test-on-chain` |
-| Aiken validator tests | 261 paired tests: a valid base transaction accepted and single-field mutations rejected. 87 for `outcome`, 90 for `pool`, 32 for `order` (including a fill-iff-price property), 26 for `resolve_effect` (including `outcome` and `resolve_effect` run on the same transaction), and 26 for `bls_attestor` (every 3 of 5 attestors accepted; 2 of 5, another outcome, market, network, deployment or group rejected; two proposals in one transaction rejected) | `just test-on-chain` |
-| Off-chain unit | Codecs (exact constructor bytes), `compose()`, phase/payout vectors, canonical pools, venue checks, the resolution rule and evidence, the creation message and the keepers' question lookup (a message about another market, or terms the market did not hash, adds nothing) | `just test-off-chain` |
+| Aiken validator tests | 274 paired tests: a valid base transaction accepted and single-field mutations rejected. 87 for `outcome`, 90 for `pool`, 32 for `order` (including a fill-iff-price property), 39 for `resolve_effect` (including `outcome`, `resolve_effect` and the library's own proposal validator run on the same transaction; a one-option poll, a poll held before the event and a second market proposed alongside are rejected), and 26 for `bls_attestor` (every 3 of 5 attestors accepted; 2 of 5, another outcome, market, network, deployment or group rejected; two proposals in one transaction rejected) | `just test-on-chain` |
+| Off-chain unit | Codecs (exact constructor bytes), `compose()`, phase/payout vectors, canonical pools, the sweep guard against planted pool snapshots, venue checks, the resolution rule and evidence, the creation message and the keepers' question lookup (a message about another market, or terms the market did not hash, adds nothing) | `just test-off-chain` |
 | TxEmulator lifecycle | Create, mint, burn, pure burn, propose → final → redeem, veto → Void, veto → arbitrate, timeout, merge, sweep + retire, pause then exit; venue: quote, one-signature buy, partial fill, sell routing, cancel | `just test-off-chain` |
 | TxEmulator must-reject | Paired cases: the base is accepted and the mutation fails script evaluation at the expected redeemer. Includes double satisfaction of two orders, short payment, expired fill, non-owner cancel and look-alike orders | `just test-off-chain` |
 | Keepers and staging | Resolver and guardian rounds (propose, agree, veto, decide) and the whole stage-demo plan, on the TxEmulator with stubbed price sources; the venue and keeper CLI commands | `just test-off-chain` |
-| DAO-resolved markets | On the TxEmulator with the library's DAO: stake, poll, vote, tally, then end + propose in one transaction, through to redemption. Rejected: a forged winner, the other side, another market's poll, an effect without its poll. A tie and a late poll close without touching the market. The DAO CLI commands and the `dao-advance` keeper, as from the shell | `just test-off-chain` |
-| Attestor-resolved markets | Threshold signing: any 3 of 5 partials combine into the same signature, 2 do not. On the TxEmulator: an attested proposal through to redemption, and rejections for too few attestors, one share, another outcome, market or network, no withdrawal, and one signature for two markets. The attestor CLI commands and the `attestor-run` keeper, where attestors that disagree propose nothing | `just test-off-chain` |
+| DAO-resolved markets | On the TxEmulator with the library's DAO: stake, poll, vote, tally, then end + propose in one transaction, through to redemption. Rejected: a forged winner, the other side, another market's poll, an effect without its poll, a poll held before the event and a one-option poll (RE4). A tie and a late poll close without touching the market. The DAO CLI commands and the `dao-advance` keeper, as from the shell | `just test-off-chain` |
+| Attestor-resolved markets | Threshold signing: any 3 of 5 partials combine into the same signature, 2 do not; an identity or malformed group key is refused. On the TxEmulator: an attested proposal through to redemption, and rejections for too few attestors, one share, another outcome, market or network, no withdrawal, and one signature for two markets. The attestor CLI commands and the `attestor-run` keeper, where attestors that disagree propose nothing | `just test-off-chain` |
 | Devnet integration | Yaci DevKit devnet started and stopped by `just test`: create, mint, burn, final → redeem, veto → Void, timeout, sweep + retire, and the venue (place, one-signature buy, rejected short fill, fill, cancel), against a real node | `just test-integration` |
-| Frontend | 194 tests: the phase/payout mirror, provider resolution, the mock and chain clients (position supply summed from live balances), the order book and quotes, resolution checks that recompute the answer from the sources and read the CIP-20 evidence, DAO polls (the checked DAO record, recognising a DAO-resolved market, poll phases and tallies), and attestor groups (the checked record, the ledger's redeemer order, and the group's signature on the real preprod proposal), the attack report behind the Attacks page, and market creation (questions rebuilt from CIP-20 messages only when they hash to the market's question). An opt-in check against preprod builds a market through the same code and stops at the wallet's signature | `just test-frontend` |
+| Frontend | 195 tests: the phase/payout mirror, provider resolution, the mock and chain clients (position supply summed from live balances), the order book and quotes, resolution checks that recompute the answer from the sources and read the CIP-20 evidence, DAO polls (the checked DAO record, recognising a DAO-resolved market, including one that names the original effects build, poll phases and tallies), and attestor groups (the checked record, the ledger's redeemer order, and the group's signature on the real preprod proposal), the attack report behind the Attacks page, and market creation (questions rebuilt from CIP-20 messages only when they hash to the market's question). An opt-in check against preprod builds a market through the same code and stops at the wallet's signature | `just test-frontend` |
 
-**Attack report.** `just attack-report` writes [`reports/attacks/`](reports/attacks): the 261 validator tests from `aiken check`, and the 33 transactions the end-to-end suites expect to fail, each with the attack, the spec rule it breaks and the script whose evaluation rejected it. CI regenerates the report and fails if it differs from the committed copy. The frontend's Attacks page (`#/attacks`) is built from the same files. It lists each rejected transaction and, for every validator, each test with what it expects: accepted or rejected, as read from the test's source.
+**Attack report.** `just attack-report` writes [`reports/attacks/`](reports/attacks): the 274 validator tests from `aiken check`, and the 35 transactions the end-to-end suites expect to fail, each with the attack, the spec rule it breaks and the script whose evaluation rejected it. CI regenerates the report and fails if it differs from the committed copy. The frontend's Attacks page (`#/attacks`) is built from the same files. It lists each rejected transaction and, for every validator, each test with what it expects: accepted or rejected, as read from the test's source.
 
-CI runs `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test` on every push. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+**Review proofs.** `just review-proofs` reruns the 40 proof tests of the [2026-12-11 review](reports/review/2026-12-11.md) against the current validators. The four proofs of findings fixed on-chain must be refused, and every other proof must behave as recorded.
+
+CI runs `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test` on every push, then checks the attack report and the review proofs. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ## Friction log
 

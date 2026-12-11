@@ -18,6 +18,7 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   checkDaoRecord,
+  daoEffectsOf,
   DaoResolvers,
   daoInfoOf,
   effectsIfDao,
@@ -211,6 +212,20 @@ describe("DAO market recognition", () => {
     const polls = [poll("b1", [fx.yes, fx.no, fx.void]), poll("b2", [fx.void, fx.no, fx.yes]), poll("b3", [FX.yes, FX.no, FX.void])];
     expect(pollsWithEffects(fx, polls)).toEqual(pollsForMarket(ctx, dao, id, polls));
     expect(pollsWithEffects(fx, polls).map((p) => p.id)).toEqual(["b1"]);
+  });
+
+  it.skipIf(!hasBlueprint)("recognises a market that names the original (v1) effects build, preferring the current build", () => {
+    const dao = daoScripts(PARAMS);
+    const outcome = h28("5");
+    const id = h32("a");
+    const resolvers = new DaoResolvers(dao.proposal.hash, outcome);
+    const current = daoResolver(dao.proposal.hash, outcome, id);
+    const v1 = daoResolver(dao.proposal.hash, outcome, id, "v1");
+    expect(resolvers.of(id, "v1")).toEqual(v1);
+    expect(daoEffectsOf(current, resolvers, id)).toEqual({ effects: effectsIfDao(current, current), version: "current" });
+    expect(daoEffectsOf(v1, resolvers, id)).toEqual({ effects: effectsIfDao(v1, v1), version: "v1" });
+    expect(daoEffectsOf(daoResolver(dao.proposal.hash, outcome, h32("b"), "v1"), resolvers, id)).toBeNull();
+    expect(daoEffectsOf({ kind: "single", credential: script(FX.yes) }, resolvers, id)).toBeNull();
   });
 
   it("recognises nothing when the effects cannot be built, and says so once", () => {

@@ -376,6 +376,12 @@ export interface PollView {
 export interface MarketDao {
   /** The resolve_effect script hashes its resolver names, in poll-option order. */
   effects: { yes: Hex; no: Hex; void: Hex };
+  /**
+   * Which resolve_effect build those scripts are. "current" also checks that a
+   * poll lists the market's three options and that its voting opens at or
+   * after `resolveAfter` (RE4); "v1" markets were created before that check.
+   */
+  version: "current" | "v1";
   /** Its polls (usually none or one), or null when the DAO's polls could not be read. */
   polls: PollView[] | null;
 }

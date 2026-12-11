@@ -86,6 +86,23 @@ export function partialSign(share: bigint, msg: Uint8Array): string {
   return sigs.Signature.toHex(sigs.sign(hashed(msg), scalarBytes(share)));
 }
 
+/**
+ * Refuse a group key the chain would accept for every message. `bls_attestor`
+ * checks one pairing against the key it is parameterised with; with the G2
+ * identity as that key the G1 identity "signs" any market and outcome. The
+ * key must also be a valid compressed G2 point in the prime-order subgroup.
+ */
+export function assertGroupKey(publicKey: string): void {
+  let p: InstanceType<typeof bls.G2.Point>;
+  try {
+    p = bls.G2.Point.fromHex(publicKey);
+    p.assertValidity();
+  } catch {
+    throw new Error("The attestor group key is not a valid compressed G2 point");
+  }
+  if (p.equals(bls.G2.Point.ZERO)) throw new Error("The attestor group key is the G2 identity, which verifies any message");
+}
+
 /** Check a signature against a compressed G2 key (a group key or one attestor's share key). */
 export function verifyAttestation(publicKey: string, msg: Uint8Array, signature: string): boolean {
   try {

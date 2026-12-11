@@ -34,7 +34,7 @@ import {
 } from "./codec.js";
 import { loadRecord } from "../deploy-node.js";
 import { scriptsFromRecord } from "./deploy.js";
-import { type Action, compose, placeOrderParts, type VerdictContext } from "./parts.js";
+import { type Action, compose, placeOrderParts, sweepParts, type VerdictContext } from "./parts.js";
 import {
   asOrder,
   bestBidAsk,
@@ -45,6 +45,7 @@ import {
   payoutOf,
   phaseOf,
   type PoolUtxo,
+  retiredPoolGroups,
   sweepSplit,
 } from "./readers.js";
 import {
@@ -58,7 +59,7 @@ import {
   verdictScripts,
   yesName,
 } from "./scripts.js";
-import type { MarketConfig, MarketDatum, OrderDatum, Status } from "./types.js";
+import type { MarketConfig, MarketDatum, OrderDatum, PlutusAddress, PoolDatum, Status } from "./types.js";
 
 const h28 = (c: string) => c.repeat(56);
 const h32 = (c: string) => c.repeat(64);
@@ -374,6 +375,69 @@ describe("scripts", () => {
     expect(isCanonicalPool(mk({}, { ...canonical(md), creatorShareBps: 1 }), md, s)).toBe(false);
     expect(isCanonicalPool(mk({ scriptRef: "00" }), md, s)).toBe(false);
     expect(isCanonicalPool(mk({ amount: [{ unit: "lovelace", quantity: "2000000" }, { unit: h28("9") + "00", quantity: "1" }] }), md, s)).toBe(false);
+  });
+});
+
+describe("sweep guard (review R-2)", () => {
+  const s = verdictScripts({
+    networkId: 0,
+    admin: { keys: [h28("1"), h28("2"), h28("3")], threshold: 2 },
+    guardian: { keys: [h28("4"), h28("5"), h28("6")], threshold: 2 },
+    scSeed: { txHash: h32("0"), outputIndex: 0 },
+    scApplyDelay: 20_000,
+    committeeNonce: "00",
+    smSeed: { txHash: h32("0"), outputIndex: 1 },
+    smApplyDelay: 20_000,
+    bounds: { floorChallenge: 10_000, floorClaim: 30_000, floorWindow: 10_000 },
+    tusdMaxPerTx: 1_000_000_000n,
+  });
+  const ctx: VerdictContext = { scripts: s, clock: { slotAt: (t) => Math.floor(t / 1000), timeAt: (slot) => slot * 1000 } };
+  const md: MarketDatum = { ...MD, collateral: { policy: s.testUsd.hash, name: TUSD_NAME } };
+  const real = canonical(md);
+  const now = md.claimDeadline + 60_000;
+  const pool = (datum: PoolDatum, collateral: bigint, ix: number, extra: { unit: string; quantity: string }[] = []): PoolUtxo => ({
+    utxo: {
+      input: { txHash: h32("9"), outputIndex: ix },
+      output: {
+        address: s.pool.address,
+        amount: [{ unit: "lovelace", quantity: "2000000" }, { unit: s.testUsd.unit, quantity: collateral.toString() }, ...extra],
+        plutusData: Number.isInteger(datum.creatorShareBps) ? cbor(poolDatumToData(datum)) : undefined,
+      },
+    },
+    datum,
+    collateral,
+    lovelace: 2_000_000n,
+  });
+
+  it("sweepParts refuses a snapshot whose split would make the sweeper top up the payout", () => {
+    for (const bps of [-1_000_000, -1, 5_001, 1_000_000, 0.5]) {
+      expect(() => sweepParts(ctx, { pools: [pool({ ...real, creatorShareBps: bps }, 100n, 0)], now })).toThrow(/Refusing to sweep/);
+    }
+    expect(() => sweepParts(ctx, { pools: [pool(real, 100n, 0), pool({ ...real, creatorShareBps: 0 }, 5n, 1)], now })).toThrow(
+      /different snapshots/,
+    );
+    const ok = sweepParts(ctx, { pools: [pool(real, 100n, 0), pool(real, 1n, 1)], now });
+    expect({ protocol: ok.protocol, creator: ok.creator }).toEqual({ protocol: 71n, creator: 30n });
+    const edge = sweepParts(ctx, { pools: [pool({ ...real, creatorShareBps: 5_000 }, 101n, 0)], now });
+    expect({ protocol: edge.protocol, creator: edge.creator }).toEqual({ protocol: 51n, creator: 50n });
+  });
+
+  it("retiredPoolGroups ignores planted look-alikes and picks the largest sane group that pays us", () => {
+    const attacker: PlutusAddress = { payment: { kind: "key", hash: h28("e") }, stake: null };
+    const groups = retiredPoolGroups(
+      [
+        pool({ ...real, creatorShareBps: -1_000_000 }, 10_000n, 0), // would drain the sweeper
+        pool({ ...real, feeAddress: attacker, creatorShareBps: 0 }, 900n, 1), // pays someone else
+        pool({ ...real, claimDeadline: 0 }, 50n, 2), // sane and ours, smaller
+        pool(real, 40n, 3),
+        pool(real, 30n, 4),
+        pool(real, 1n, 5, [{ unit: h28("9") + "00", quantity: "1" }]), // junk token
+        { ...pool(real, 1n, 6), utxo: { ...pool(real, 1n, 6).utxo, output: { ...pool(real, 1n, 6).utxo.output, scriptRef: "00" } } },
+      ],
+      md.feeAddress,
+    );
+    expect(groups.map((g) => g.map((p) => p.utxo.input.outputIndex))).toEqual([[3, 4], [2]]);
+    expect(retiredPoolGroups([pool(real, 40n, 0)], attacker)).toEqual([]);
   });
 });
 

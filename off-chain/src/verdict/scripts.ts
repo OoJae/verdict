@@ -40,6 +40,7 @@ import { uplc } from "scalus";
 import { bundledBlueprint } from "../blueprint.generated.js";
 import { configBoundsToData, credentialToData, outcomeToData, outRefToData } from "./codec.js";
 import type { ConfigBounds, Credential, OutRef, Outcome, Resolver } from "./types.js";
+import { RESOLVE_EFFECT_V1 } from "./legacy.js";
 
 export const LANGUAGE = "V3" as const;
 
@@ -180,6 +181,14 @@ function apply(name: string, params: Data[]): ScriptInfo {
   return plutus(applyParamsToScript(blueprintCode(name), params, "Mesh"));
 }
 
+/** Like `apply`, with compiled code from elsewhere than the blueprint (legacy versions). */
+function applyCode(name: string, code: string, params: Data[]): ScriptInfo {
+  if (params.some(hasLongBytes)) {
+    throw new Error(`${name}: a parameter holds a bytestring over ${DATA_CHUNK_BYTES} bytes; apply it with applyExact`);
+  }
+  return plutus(applyParamsToScript(code, params, "Mesh"));
+}
+
 function applyExact(name: string, params: Data[]): ScriptInfo {
   return plutus(uplc.applyParamsToScript(blueprintCode(name), params.map((p) => serializeData(p, "Mesh"))));
 }
@@ -293,6 +302,15 @@ export function noName(marketId: string): string {
   return "00" + marketId.toLowerCase().slice(0, 62);
 }
 
+/**
+ * Which resolve_effect: "current" is the bundled blueprint's; "v1" is the
+ * original version (legacy.ts), used only to recognise the markets created with it.
+ */
+export type EffectVersion = "current" | "v1";
+
+/** Every resolve_effect version a market may have been created with, newest first. */
+export const EFFECT_VERSIONS: readonly EffectVersion[] = ["current", "v1"];
+
 /** resolve_effect(proposal_policy, outcome_policy, market_id, side): the DAO poll option for one side of one market. */
 export function resolveEffectScript(
   proposalPolicy: string,
@@ -300,13 +318,13 @@ export function resolveEffectScript(
   marketId: string,
   side: Outcome,
   networkId: 0 | 1 = 0,
+  version: EffectVersion = "current",
 ): ScriptInfo & { rewardAddress: string; side: Outcome } {
-  const s = apply("resolve_effect.resolve_effect", [
-    proposalPolicy.toLowerCase(),
-    outcomePolicy.toLowerCase(),
-    marketId.toLowerCase(),
-    outcomeToData(side),
-  ]);
+  const params = [proposalPolicy.toLowerCase(), outcomePolicy.toLowerCase(), marketId.toLowerCase(), outcomeToData(side)];
+  const s =
+    version === "v1"
+      ? applyCode("resolve_effect v1", RESOLVE_EFFECT_V1.compiledCode, params)
+      : apply("resolve_effect.resolve_effect", params);
   return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId), side };
 }
 
@@ -316,14 +334,20 @@ export function daoEffects(
   outcomePolicy: string,
   marketId: string,
   networkId: 0 | 1 = 0,
+  version: EffectVersion = "current",
 ): Record<Outcome, ScriptInfo & { rewardAddress: string; side: Outcome }> {
-  const e = (side: Outcome) => resolveEffectScript(proposalPolicy, outcomePolicy, marketId, side, networkId);
+  const e = (side: Outcome) => resolveEffectScript(proposalPolicy, outcomePolicy, marketId, side, networkId, version);
   return { Yes: e("Yes"), No: e("No"), Void: e("Void") };
 }
 
 /** The resolver of a DAO-resolved market: each side's effect as a script credential. */
-export function daoResolver(proposalPolicy: string, outcomePolicy: string, marketId: string): Resolver {
-  const fx = daoEffects(proposalPolicy, outcomePolicy, marketId);
+export function daoResolver(
+  proposalPolicy: string,
+  outcomePolicy: string,
+  marketId: string,
+  version: EffectVersion = "current",
+): Resolver {
+  const fx = daoEffects(proposalPolicy, outcomePolicy, marketId, 0, version);
   return {
     kind: "perOutcome",
     yes: { kind: "script", hash: fx.Yes.hash },
