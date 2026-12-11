@@ -1,7 +1,18 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from "vite";
+import { fileURLToPath } from "node:url";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
+
+const repo = (p: string) => fileURLToPath(new URL(`../${p}`, import.meta.url));
+
+// The Verdict SDK is compiled from its browser-safe sources
+// (../off-chain/src/verdict), not from the package's dist: that needs no
+// off-chain build or install, and never reaches the package root, which also
+// exports Node-only modules. Its bare imports (@meshsdk/*,
+// @contracts-library/meshjs) resolve from this package through `dedupe`, so
+// the app and the SDK share one copy of Mesh.
+const SDK_ENTRY = repo("off-chain/src/verdict/index.ts");
 
 // Mesh 2.x pulls in Node-flavoured dependencies (Buffer, process, crypto
 // helpers) and WASM-backed libsodium. The polyfills plus an esnext target
@@ -21,7 +32,19 @@ const koiosProxy = Object.fromEntries(
 );
 
 export default defineConfig({
-  server: { proxy: koiosProxy },
+  server: {
+    proxy: koiosProxy,
+    // The SDK sources, the deployment record and the blueprint live next to
+    // this package in the repository.
+    fs: {
+      allow: [
+        searchForWorkspaceRoot(process.cwd()),
+        repo("off-chain/src"),
+        repo("deployments"),
+        repo("blueprint"),
+      ],
+    },
+  },
   preview: { proxy: koiosProxy },
   plugins: [
     react(),
@@ -31,6 +54,7 @@ export default defineConfig({
     }),
   ],
   resolve: {
+    alias: [{ find: /^verdict-off-chain$/, replacement: SDK_ENTRY }],
     dedupe: [
       "@meshsdk/core",
       "@meshsdk/common",
@@ -38,12 +62,18 @@ export default defineConfig({
       "@meshsdk/transaction",
       "@meshsdk/wallet",
       "@meshsdk/provider",
+      "@contracts-library/meshjs",
     ],
   },
   build: {
     target: "esnext",
-    chunkSizeWarningLimit: 6000,
+    chunkSizeWarningLimit: 8000,
     rollupOptions: {
+      output: {
+        // One chunk. Mesh's script evaluator loads its engine with a dynamic
+        // import; inlining keeps it in the main bundle, after the polyfills.
+        inlineDynamicImports: true,
+      },
       onwarn(warning, warn) {
         // Third-party crypto code ships /* @__PURE__ */ comments in places
         // Rollup cannot use; the comments are dropped and nothing else changes.
@@ -53,6 +83,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
+    include: ["@contracts-library/meshjs"],
     esbuildOptions: { target: "esnext" },
   },
   esbuild: { target: "esnext" },

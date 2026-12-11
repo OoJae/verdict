@@ -1,13 +1,18 @@
 // Build-time configuration (VITE_* variables). See .env.example.
 
+import { resolveDataMode, type DataMode } from "./data/mode";
+import { deployment } from "./deployments";
 import { parseNetwork, type ProviderEnv } from "./provider/resolve";
 
 const e = import.meta.env;
 
 export const NETWORK = parseNetwork(e.VITE_NETWORK);
 
-/** "mock" serves demo fixtures; "chain" reads preprod through verdict-off-chain. */
-export const DATA_MODE: "mock" | "chain" = e.VITE_DATA === "chain" ? "chain" : "mock";
+/**
+ * "chain" reads the network through the verdict-off-chain SDK; "mock" serves
+ * demo fixtures. Defaults to "chain" when a deployment record is bundled.
+ */
+export const DATA_MODE: DataMode = resolveDataMode(e.VITE_DATA, deployment !== null);
 
 export const PROVIDER_ENV: ProviderEnv = {
   VITE_BLOCKFROST_URL: e.VITE_BLOCKFROST_URL,

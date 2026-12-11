@@ -1,8 +1,9 @@
 // The seam between the UI and wherever market data comes from.
 //
-// `MockClient` serves in-memory fixtures (VITE_DATA=mock). `ChainClient` will
-// wrap the `verdict-off-chain` package (readers and transaction builders) and
-// is a stub until that package is available.
+// `MockClient` serves in-memory fixtures (VITE_DATA=mock). `ChainClient`
+// reads the chain and builds transactions with the `verdict-off-chain` SDK
+// (see chain/ChainClient.ts); it is the default when a deployment record is
+// bundled.
 
 import type { BrowserWallet } from "@meshsdk/core";
 import type { Balances, Hex, Market, Position, ProtocolConfig, TxHash } from "./types";

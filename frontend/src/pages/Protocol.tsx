@@ -5,7 +5,7 @@ import { useNotices } from "../components/Notices";
 import { useClient } from "../data/ClientContext";
 import { VerdictError } from "../data/client";
 import type { AssetClass, Credential, MarketConfig } from "../data/types";
-import { deployments, hashRows, isDeployed } from "../deployments";
+import { deployment, deploymentSourceLabel, faucetMax, hashRows } from "../deployments";
 import { DATA_MODE, NETWORK } from "../env";
 import {
   formatAda,
@@ -47,8 +47,9 @@ function Faucet() {
   const actor = useActor();
   const [amount, setAmount] = useState("100");
   const [busy, setBusy] = useState(false);
+  const max = faucetMax();
   const v = parseUnits(amount);
-  const valid = v !== null && v > 0n && v <= 1_000_000_000n;
+  const valid = v !== null && v > 0n && v <= max;
 
   const go = async () => {
     if (!actor.ctx || v === null) return;
@@ -68,8 +69,8 @@ function Faucet() {
     <div className="card">
       <h2>tUSD faucet</h2>
       <p className="muted small">
-        tUSD is a {NETWORK} test asset with no value, used as market collateral. Anyone can mint up to 1,000 per
-        transaction.
+        tUSD is a {NETWORK} test asset with no value, used as market collateral. Anyone can mint up to{" "}
+        {formatCollateral(max)} per transaction.
       </p>
       <div className="row gap end-align">
         <label className="field grow">
@@ -80,7 +81,7 @@ function Faucet() {
           {busy ? "Working…" : "Mint tUSD"}
         </button>
       </div>
-      {v !== null && v > 1_000_000_000n && <p className="warn small">At most 1,000 tUSD per transaction.</p>}
+      {v !== null && v > max && <p className="warn small">At most {formatCollateral(max)} per transaction.</p>}
       {actor.blocked && <p className="muted small">{actor.blocked}</p>}
       {!actor.blocked && actor.note && <p className="muted small">{actor.note}</p>}
     </div>
@@ -161,10 +162,24 @@ export function ProtocolPage() {
 
           <div className="card">
             <div className="row between wrap">
-              <h2>Deployment ({deployments.network})</h2>
-              {!isDeployed() && <span className="badge phase-closed">Not deployed yet</span>}
+              <h2>Deployment ({deployment?.network ?? NETWORK})</h2>
+              {!deployment && <span className="badge phase-closed">Not deployed yet</span>}
             </div>
-            {deployments.deployedAt && <p className="muted small">Deployed {deployments.deployedAt}</p>}
+            {deployment ? (
+              <p className="muted small">
+                From {deploymentSourceLabel()}
+                {typeof deployment.txs?.["launch-sm"] === "string" && (
+                  <>
+                    {" "}· settings launched in <Copy value={deployment.txs["launch-sm"]} display={shortHex(deployment.txs["launch-sm"], 8, 6)} />
+                  </>
+                )}
+              </p>
+            ) : (
+              <p className="muted small">
+                No deployment record for {NETWORK} is bundled in this build. Deploying with the off-chain CLI writes
+                deployments/{NETWORK}.json; rebuild the app afterwards.
+              </p>
+            )}
             {groups.map((g) => (
               <div key={g} className="hash-group">
                 <h3>{g}</h3>
@@ -196,7 +211,7 @@ export function ProtocolPage() {
               <div><dt>Data</dt><dd>{DATA_MODE === "mock" ? "Demo fixtures (simulated)" : "On-chain"}</dd></div>
             </dl>
             <p className="muted small">
-              Not audited; ContractsLibrary is a 0.x preview. Test deployments only. The preprod guardian, committee and
+              Experimental and not audited; ContractsLibrary is a 0.x preview and is not audited either. Test deployments only. The preprod guardian, committee and
               settings-admin keys are held by one operator: the M-of-N structure is real, the independence is not.
             </p>
           </div>

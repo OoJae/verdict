@@ -3,7 +3,13 @@
 #
 # Reads chain data through a provider chosen at runtime: a key saved in the
 # app's Settings, then VITE_* variables in frontend/.env (see .env.example),
-# then public keyless Koios. VITE_DATA=mock serves demo fixtures.
+# then public keyless Koios. Markets are read and transactions built with the
+# Verdict SDK, compiled from ../off-chain/src/verdict (no off-chain install or
+# build needed). With deployments/<network>.json present the app reads the
+# chain; otherwise, or with VITE_DATA=mock, it serves demo fixtures.
+#
+# npm's pre-hooks run scripts/prepare-sdk.mjs first, which writes the SDK's one
+# generated file (the bundled blueprint) when it is missing or stale.
 
 # Install dependencies only when node_modules is missing or package.json is
 # newer than it.
@@ -14,7 +20,7 @@ _install:
 build: _install
     @npm run --silent build
 
-# Unit tests (phase, payout, fee, provider selection, demo client).
+# Unit tests (phase, payout, fee, provider selection, demo client, datum mapping).
 test: _install
     @npm run --silent test
 

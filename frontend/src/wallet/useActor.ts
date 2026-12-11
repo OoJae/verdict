@@ -22,14 +22,6 @@ export function useActor(): Actor {
     if (w.wrongNetwork) {
       return { ctx: null, blocked: `Switch your wallet to ${NETWORK}.`, note: null, isDemoAccount: false };
     }
-    if (DATA_MODE === "chain" && w.hasCollateral === false) {
-      return {
-        ctx: null,
-        blocked: "Set collateral in your wallet (about 5 ADA) to sign script transactions.",
-        note: null,
-        isDemoAccount: false,
-      };
-    }
     return {
       ctx: { address: w.address, wallet: w.wallet },
       blocked: null,

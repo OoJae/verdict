@@ -17,7 +17,12 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": {
+      "verdict-off-chain": ["../off-chain/src/verdict/index.ts"],
+      "@meshsdk/core": ["./node_modules/@meshsdk/core"],
+      "@contracts-library/meshjs": ["./node_modules/@contracts-library/meshjs"]
+    }
   },
   "include": ["src"]
 }

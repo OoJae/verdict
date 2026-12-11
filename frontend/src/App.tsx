@@ -3,6 +3,7 @@ import { NoticeProvider } from "./components/Notices";
 import { SettingsModal } from "./components/SettingsModal";
 import { WalletButton } from "./components/WalletButton";
 import { ClientProvider } from "./data/ClientContext";
+import { deployment } from "./deployments";
 import { DATA_MODE, NETWORK } from "./env";
 import { href, useRoute, type Route } from "./lib/router";
 import { MarketDetailPage } from "./pages/MarketDetail";
@@ -49,10 +50,11 @@ function WalletBanner() {
       </div>
     );
   }
-  if (w.hasCollateral === false) {
+  if (w.hasCollateral === false && DATA_MODE === "chain") {
     return (
-      <div className="banner warn">
-        Your wallet has no collateral set. Enable collateral in the wallet (about 5 ADA) to sign script transactions.
+      <div className="banner info">
+        Your wallet has no collateral set, so one of its UTxOs is put up as collateral for script transactions. It is
+        returned unless a script fails, and every transaction is checked against the scripts before you sign.
       </div>
     );
   }
@@ -124,6 +126,12 @@ function Shell() {
           {` ${NETWORK}`}.
         </div>
       )}
+      {DATA_MODE === "chain" && !deployment && (
+        <div className="banner warn">
+          Verdict is not deployed on {NETWORK} in this build, so there is nothing to read yet. Set VITE_DATA=mock to explore
+          with demo data.
+        </div>
+      )}
       <WalletBanner />
 
       <main className="main">
@@ -132,7 +140,7 @@ function Shell() {
 
       <footer className="footer">
         <span>Verdict · conditional-token markets on Cardano ({NETWORK})</span>
-        <span>Not audited; ContractsLibrary is a 0.x preview. tUSD is a test asset with no value.</span>
+        <span>Experimental test deployment, not audited; ContractsLibrary is a 0.x preview and is not audited either. tUSD is a test asset with no value.</span>
       </footer>
 
       {settings && <SettingsModal onClose={() => setSettings(false)} />}

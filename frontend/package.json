@@ -7,13 +7,19 @@
     "node": ">=22"
   },
   "scripts": {
+    "prepare-sdk": "node scripts/prepare-sdk.mjs",
+    "predev": "node scripts/prepare-sdk.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/prepare-sdk.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "pretypecheck": "node scripts/prepare-sdk.mjs",
     "typecheck": "tsc -b",
+    "pretest": "node scripts/prepare-sdk.mjs",
     "test": "vitest run"
   },
   "dependencies": {
+    "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
