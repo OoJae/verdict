@@ -614,6 +614,41 @@ export function demoMarkets(now: number): Market[] {
   return demoSpecs(now).map((s) => toMarket(s, now));
 }
 
+/** A market opened in the demo by `MockClient.createMarket`: attestor-resolved, trading, nothing minted yet. */
+export function demoCreatedMarket(
+  p: {
+    key: string;
+    threshold: string;
+    creator: string;
+    cutoff: number;
+    resolutionTimeout: number;
+    claimDeadline: number;
+    challengeWindow: number;
+  },
+  now: number,
+): Market {
+  const m = toMarket(
+    {
+      key: p.key,
+      ...ada(p.threshold, p.cutoff),
+      cutoff: p.cutoff,
+      resolveAfter: p.cutoff,
+      resolutionTimeout: p.resolutionTimeout,
+      claimDeadline: p.claimDeadline,
+      challengeWindow: p.challengeWindow,
+      status: { type: "Open" },
+      supply: 0n,
+      pools: 0,
+      impliedYes: null,
+      createdAt: now,
+      attestor: { signature: null },
+    },
+    now,
+  );
+  m.datum.creator = p.creator;
+  return m;
+}
+
 /** The demo id of a fixture market by its key ("open", "closed", "challenge", …). */
 export const demoMarketId = (key: string): Hex => demoHex("market:" + key, 32);
 

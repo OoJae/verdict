@@ -27,32 +27,8 @@ export function krakenCovers(observeAt: PosixMs, now: PosixMs): boolean {
 
 // ------------------------------------------------------------------ CIP-20 evidence
 
-/**
- * The `msg` lines of a transaction's CIP-20 message (label 674), from the
- * metadata shapes providers serve: `{ "674": { msg } }` (Koios `metadata`,
- * or a plain label map) and `[{ label: "674", json_metadata: { msg } }]`
- * (Blockfrost). Null when there is none.
- */
-export function cip20Lines(meta: unknown): string[] | null {
-  let body: unknown = null;
-  if (Array.isArray(meta)) {
-    const row = meta.find((r) => r && typeof r === "object" && String((r as { label?: unknown }).label) === "674");
-    body = row ? ((row as { json_metadata?: unknown }).json_metadata ?? null) : null;
-  } else if (meta && typeof meta === "object") {
-    body = (meta as Record<string, unknown>)["674"] ?? null;
-  }
-  if (typeof body === "string") {
-    try {
-      body = JSON.parse(body);
-    } catch {
-      return null;
-    }
-  }
-  const msg = body && typeof body === "object" ? (body as { msg?: unknown }).msg : null;
-  if (typeof msg === "string") return [msg];
-  if (!Array.isArray(msg) || !msg.every((x) => typeof x === "string")) return null;
-  return msg as string[];
-}
+/** The `msg` lines of a transaction's CIP-20 message (the SDK's parser). */
+export { cip20Lines } from "verdict-off-chain";
 
 /** Verdict evidence in a CIP-20 message (the SDK writes every line within 64 bytes); null when it is not evidence. */
 export function evidenceFromLines(lines: string[], txHash: TxHash | null): Evidence | null {

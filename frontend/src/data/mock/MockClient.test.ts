@@ -285,3 +285,36 @@ describe("MockClient attestor market (L3)", () => {
     expect((await c.attestationOf(m)).signature).toBeNull();
   });
 });
+
+describe("MockClient market creation", () => {
+  it("opens an attestor-resolved ADA/USD market that is trading, with the question it hashed", async () => {
+    const c = client();
+    const r = await c.createMarket(ctx, { threshold: "0.4500", tradingMs: 60 * 60_000, resolutionMs: 60 * 60_000 });
+    const m = (await c.getMarket(r.marketId))!;
+    expect(phaseOf(m.datum, NOW).phase).toBe("Trading");
+    expect(m.attestor).not.toBeNull();
+    expect(m.datum.creator).toBe(ctx.address);
+    expect(m.supply).toEqual({ yes: 0n, no: 0n });
+    // The cutoff is the observed minute, and the question names it.
+    expect(m.datum.cutoff % 60_000).toBe(0);
+    expect(m.datum.cutoff).toBeGreaterThanOrEqual(NOW + 60 * 60_000);
+    expect(adaUsdTerms(m.question!)).toEqual({ threshold: "0.4500", observeAt: m.datum.cutoff });
+    expect(m.datum.questionHash).toBe(await sha256Hex(questionText(m.question!)));
+    expect(m.datum.resolutionTimeout - m.datum.cutoff).toBe(60 * 60_000);
+    expect((await c.listMarkets()).some((x) => x.datum.marketId === r.marketId)).toBe(true);
+    // Nothing is proposed yet, so there is no attestation to check.
+    expect((await c.attestationOf(m)).reason).toMatch(/nothing has been proposed/);
+  });
+
+  it("refuses a threshold that is not a positive decimal", async () => {
+    const c = client();
+    for (const threshold of ["", "abc", "0", "-1", "0.1234567", "1e3"]) {
+      await expect(c.createMarket(ctx, { threshold, tradingMs: 60 * 60_000, resolutionMs: 60 * 60_000 })).rejects.toThrow(/threshold/);
+    }
+  });
+
+  it("describes the group that resolves the markets it opens", async () => {
+    const g = (await client().attestorInfo())!;
+    expect(g.threshold).toBeLessThanOrEqual(g.size);
+  });
+});

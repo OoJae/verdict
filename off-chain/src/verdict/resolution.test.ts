@@ -8,11 +8,17 @@ import {
   answer,
   CIP20_LINE_BYTES,
   coinbaseUrl,
+  creationLines,
   evidenceLines,
   krakenUrl,
   parseEvidence,
+  questionInLines,
   VOID_RULE,
 } from "./resolution.js";
+import { questionText } from "./question.js";
+import { createHash } from "node:crypto";
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 describe("ADA/USD answer", () => {
   it("compares the mean of both closes with the threshold, inclusive", () => {
@@ -78,5 +84,36 @@ describe("question terms and evidence", () => {
       terms: { threshold: "123456.123456", observeAt: Date.parse("2099-12-31T23:59:00Z") },
     });
     for (const l of worst) expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(CIP20_LINE_BYTES);
+  });
+
+  it("rebuilds a market's question from its creation message or its evidence", () => {
+    const t = Date.parse("2026-12-11T18:30:00Z");
+    const q = adaUsdQuestion("0.1240", t);
+    const questionHash = sha256(questionText(q));
+    const marketId = "c3".repeat(32);
+    const terms = { threshold: "0.1240", observeAt: t };
+    const created = creationLines({ marketId, questionHash, terms });
+    for (const l of created) expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(CIP20_LINE_BYTES);
+    const found = questionInLines(created)!;
+    expect(found).toEqual({ marketId, questionHash, question: q });
+    // The rebuilt text is exactly what the market hashed, trailing zeros included.
+    expect(sha256(questionText(found.question))).toBe(questionHash);
+    // A creation message is not resolution evidence.
+    expect(parseEvidence(created)).toBeNull();
+    // Proposal evidence names the same terms.
+    const evidence = evidenceLines({
+      action: "propose",
+      outcome: "No",
+      marketId,
+      questionHash,
+      observation: { kraken: 0.1231, coinbase: 0.1232 },
+      terms,
+    });
+    expect(questionInLines(evidence)).toEqual({ marketId, questionHash, question: q });
+    // Anything else, or a time between minutes, names no question.
+    expect(questionInLines(["hello"])).toBeNull();
+    expect(questionInLines(created.slice(0, 5))).toBeNull();
+    const offMinute = creationLines({ marketId, questionHash, terms: { threshold: "0.1240", observeAt: t + 1000 } });
+    expect(questionInLines(offMinute)).toBeNull();
   });
 });

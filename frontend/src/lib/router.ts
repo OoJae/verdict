@@ -1,10 +1,11 @@
-// Minimal hash router: #/, #/market/<id>, #/portfolio, #/protocol, #/attacks.
+// Minimal hash router: #/, #/market/<id>, #/create, #/portfolio, #/protocol, #/attacks.
 
 import { useEffect, useState } from "react";
 
 export type Route =
   | { page: "markets" }
   | { page: "market"; id: string }
+  | { page: "create" }
   | { page: "portfolio" }
   | { page: "protocol" }
   | { page: "attacks" }
@@ -13,6 +14,7 @@ export type Route =
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, "").replace(/\/+$/, "") || "/";
   if (path === "/" || path === "/markets") return { page: "markets" };
+  if (path === "/create") return { page: "create" };
   if (path === "/portfolio") return { page: "portfolio" };
   if (path === "/protocol") return { page: "protocol" };
   if (path === "/attacks") return { page: "attacks" };
@@ -37,6 +39,7 @@ export function useRoute(): Route {
 export const href = {
   markets: "#/",
   market: (id: string) => `#/market/${id}`,
+  create: "#/create",
   portfolio: "#/portfolio",
   protocol: "#/protocol",
   attacks: "#/attacks",

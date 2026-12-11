@@ -8,6 +8,7 @@
 import type { BrowserWallet } from "@meshsdk/core";
 import type {
   AttestationEvidence,
+  AttestorInfo,
   Balances,
   DaoInfo,
   EvidenceSet,
@@ -97,6 +98,25 @@ export interface PlaceOrderRequest {
   validUntil?: PosixMs | null;
 }
 
+/**
+ * A market on an ADA/USD threshold, resolved by the attestor group. Its
+ * question is `adaUsdQuestion(threshold, cutoff)`: the group's members each
+ * read the same two sources at the cutoff, and no resolver key co-signs.
+ */
+export interface CreateMarketRequest {
+  /** USD per ADA, as typed (its digits are part of the committed question: "0.1240" is not "0.124"). */
+  threshold: string;
+  /** Trading time from now (ms); at least the protocol's minimum trading window. */
+  tradingMs: number;
+  /** How long after the cutoff a proposal may land (ms); at least the protocol's minimum resolution window. */
+  resolutionMs: number;
+}
+
+export interface CreatedMarket {
+  txHash: TxHash;
+  marketId: Hex;
+}
+
 export interface CancelOrdersRequest {
   /** Orders the acting wallet owns; all are cancelled in one transaction. */
   refs: OutRef[];
@@ -119,6 +139,12 @@ export interface VerdictClient {
   redeem(ctx: ActionContext, req: RedeemRequest): Promise<TxHash>;
   merge(ctx: ActionContext, req: MergeRequest): Promise<TxHash>;
   faucet(ctx: ActionContext, req: FaucetRequest): Promise<TxHash>;
+  /**
+   * Open an attestor-resolved ADA/USD market: one transaction, signed by the
+   * creator alone. Its CIP-20 message states the terms, so anyone can rebuild
+   * the question from the chain and check it against the market's hash.
+   */
+  createMarket(ctx: ActionContext, req: CreateMarketRequest): Promise<CreatedMarket>;
 
   // The L1 order venue. Readers and actions throw a VerdictError when
   // `venueStatus()` says it is not deployed.
@@ -151,6 +177,8 @@ export interface VerdictClient {
    * (../attestor.ts) verifies it.
    */
   attestationOf(market: Market): Promise<AttestationEvidence>;
+  /** The attestor group this build checks markets against, or null when it has none. */
+  attestorInfo(): Promise<AttestorInfo | null>;
 }
 
 /** An error whose message is safe and useful to show to a user. */

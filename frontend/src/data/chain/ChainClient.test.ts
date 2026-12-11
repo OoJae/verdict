@@ -10,12 +10,14 @@ import {
 } from "@contracts-library/meshjs";
 import { KoiosProvider, serializeData, type UTxO } from "@meshsdk/core";
 import {
+  adaUsdQuestion,
   type AssetClass,
   attestationMessage,
   attestorResolver,
   blueprintCode,
   canonical,
   combinePartials,
+  creationLines,
   daoResolver,
   type DaoParams,
   daoScripts,
@@ -30,6 +32,7 @@ import {
   partialSign,
   plutusAddressToBech32,
   poolDatumToData,
+  questionText,
   type MarketConfig,
   type MarketDatum,
   verdictScripts,
@@ -822,3 +825,81 @@ describe("transaction CBOR", () => {
     await expect(fetchTxCbor(blockfrost, h32("3"))).rejects.toThrow(/500/);
   });
 });
+
+describe("questions from the chain", () => {
+  // Three markets the question list lacks, each written by its own transaction.
+  const at = Date.parse("2026-12-11T18:30:00Z");
+  const terms = { threshold: "0.1240", observeAt: at };
+  const tx = (c: string) => h32(c);
+
+  async function setup() {
+    const hashOf = async (threshold: string) => sha256Hex(questionText(adaUsdQuestion(threshold, at)));
+    const hash = await hashOf("0.1240");
+    const ids = { good: h32("1"), reworded: h32("2"), other: h32("3") };
+    const base = await marketDatum(ids.good);
+    const market = (id: string, txHash: string, questionHash: string): UTxO => ({
+      input: { txHash, outputIndex: 0 },
+      output: {
+        address: ADDR.outcome,
+        amount: [
+          { unit: "lovelace", quantity: "3000000" },
+          { unit: OUTCOME + id, quantity: "1" },
+        ],
+        plutusData: cbor(marketDatumToData({ ...base, marketId: id, questionHash })),
+      },
+    });
+    const hash50 = await hashOf("0.1250");
+    const hash60 = await hashOf("0.1260");
+    const utxos = [market(ids.good, tx("a"), hash), market(ids.reworded, tx("b"), hash50), market(ids.other, tx("c"), hash60)];
+    const messages: Record<string, string[]> = {
+      // The creation message of this market: the question it committed to.
+      [tx("a")]: creationLines({ marketId: ids.good, questionHash: hash, terms }),
+      // Terms other than the ones this market hashed (it committed to 0.1250).
+      [tx("b")]: creationLines({ marketId: ids.reworded, questionHash: hash50, terms }),
+      // The right terms, in a message that names another market.
+      [tx("c")]: creationLines({ marketId: ids.good, questionHash: hash60, terms: { ...terms, threshold: "0.1260" } }),
+    };
+    const reads: string[] = [];
+    const provider = {
+      async fetchAddressUTxOs(address: string) {
+        return utxos.filter((u) => u.output.address === address);
+      },
+      async get(url: string) {
+        if (url.startsWith("assets/policy/")) return [];
+        const m = /^txs\/([0-9a-f]{64})\/metadata$/.exec(url);
+        if (m) {
+          reads.push(m[1]!);
+          // Blockfrost's shape: one row per label.
+          return [{ label: "674", json_metadata: { msg: messages[m[1]!] } }];
+        }
+        throw new Error(`unexpected GET ${url}`);
+      },
+      async submitTx(): Promise<string> {
+        throw new Error("not in this test");
+      },
+    } as unknown as ChainProvider;
+    const client = new ChainClient({ provider, network: "preprod", deployment: RECORD, questions: async () => new Map() });
+    return { client, ids, reads };
+  }
+
+  it("shows a market's question when its transaction's message rebuilds the text it hashed", async () => {
+    const { client, ids } = await setup();
+    const byId = new Map((await client.listMarkets()).map((m) => [m.datum.marketId, m]));
+    const good = byId.get(ids.good)!;
+    expect(good.question?.title).toBe("Will ADA/USD be at or above 0.1240 USD at 2026-12-11 18:30 UTC?");
+    expect(good.questionVerified).toBe(true);
+    // A rewording of the terms, or a message about another market, shows nothing.
+    expect(byId.get(ids.reworded)!.question).toBeNull();
+    expect(byId.get(ids.reworded)!.questionVerified).toBe(false);
+    expect(byId.get(ids.other)!.question).toBeNull();
+  });
+
+  it("reads each transaction's message once", async () => {
+    const { client, ids, reads } = await setup();
+    await client.listMarkets();
+    await client.listMarkets();
+    await client.getMarket(ids.reworded);
+    expect(reads.sort()).toEqual([tx("a"), tx("b"), tx("c")]);
+  });
+});
+

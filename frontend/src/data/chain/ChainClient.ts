@@ -32,14 +32,20 @@ import {
   collateral,
   type IFetcher,
   type ISubmitter,
+  message,
 } from "@meshsdk/core";
 import {
   type Action,
+  adaUsdQuestion,
+  adaUsdTimeline,
   asOrder,
+  attestorResolver,
   burnSetParts,
   buyParts,
   cancelOrderParts,
   compose,
+  createMarketParts,
+  creationLines,
   type Credential as SdkCredential,
   type DeploymentRecord,
   faucetParts,
@@ -64,6 +70,8 @@ import {
   type PoolUtxo,
   positionsOf as sdkPositionsOf,
   quantityOf,
+  questionInLines,
+  questionText,
   readConfig as sdkReadConfig,
   readDaoSettings,
   redeemParts,
@@ -84,6 +92,8 @@ import type {
   ActionContext,
   BurnRequest,
   CancelOrdersRequest,
+  CreatedMarket,
+  CreateMarketRequest,
   FaucetRequest,
   MergeRequest,
   MintRequest,
@@ -121,6 +131,7 @@ import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionT
 import { DaoResolvers, daoInfoOf, effectsIfDao, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
 import { friendlyChainError } from "./errors";
 import { castVotesOf, marketOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
+import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
 import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
 
@@ -263,6 +274,40 @@ function requireWallet(ctx: ActionContext): BrowserWallet {
 
 const refKey = (u: { input: { txHash: string; outputIndex: number } }) => `${u.input.txHash}#${u.input.outputIndex}`;
 
+/** A threshold in USD per ADA: up to six digits on each side of the point (it must fit one CIP-20 line). */
+const THRESHOLD = /^[0-9]{1,6}(\.[0-9]{1,6})?$/;
+
+/** Collateral per complete set of a market opened here: 2 tUSD (even, so Void pays exactly half). */
+const MARKET_UNIT = 2_000_000n;
+
+/**
+ * The UTxO a new market consumes as its seed (its id is derived from it):
+ * a wallet UTxO without a script, preferring one that holds only ADA (any
+ * tokens in the seed come back as change), the largest first, and not the
+ * wallet's designated collateral when another will do.
+ */
+async function seedOf(wallet: BrowserWallet): Promise<UTxO> {
+  const utxos = await wallet.getUtxos();
+  let held = new Set<string>();
+  try {
+    held = new Set((await wallet.getCollateral()).map(refKey));
+  } catch {
+    held = new Set();
+  }
+  const lovelace = (u: UTxO) => BigInt(u.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+  const rank = (u: UTxO) => (u.output.amount.length === 1 ? 0 : 1);
+  const usable = utxos
+    .filter((u) => !u.output.scriptRef)
+    .sort((a, c) => {
+      if (rank(a) !== rank(c)) return rank(a) - rank(c);
+      const d = lovelace(c) - lovelace(a);
+      return d === 0n ? 0 : d > 0n ? 1 : -1;
+    });
+  const seed = usable.find((u) => !held.has(refKey(u))) ?? usable[0];
+  if (!seed) throw new VerdictError("The wallet has no UTxO to seed the market with. Fund it with some ADA, then try again.");
+  return seed;
+}
+
 /** An address the indexer has never seen reads as a 404 on some providers: nothing there. */
 const isNotFound = (e: unknown) => /404|not.?found/i.test(describeProviderError(e));
 
@@ -278,6 +323,10 @@ export class ChainClient implements VerdictClient {
   private builder: TxBuilder | null = null;
   private refs: Promise<ScriptRefs> | null = null;
   private questionsP: Promise<Map<string, QuestionDoc>> | null = null;
+  /** Questions rebuilt from market transactions' CIP-20 messages, by question hash. */
+  private readonly chainQuestions = new Map<string, QuestionDoc>();
+  /** Market transactions whose message names no question of theirs (a transaction never changes). */
+  private readonly noQuestionIn = new Set<string>();
   private daoLoaded: LoadedDao | null | undefined = undefined;
   private daoBase: DaoBase | null = null;
   private attestorLoaded: { attestor: LoadedAttestor; info: AttestorInfo } | null | undefined = undefined;
@@ -407,7 +456,7 @@ export class ChainClient implements VerdictClient {
       {
         pools: pools.filter((p) => p.datum.marketId === m.datum.marketId && isCanonicalPool(p, m.datum, b.scripts)),
         supply: supplyOf(supply, m.datum.marketId),
-        question: q.get(m.datum.questionHash) ?? null,
+        question: q.get(m.datum.questionHash) ?? this.chainQuestions.get(m.datum.questionHash) ?? null,
         labels,
         dao,
         attestor,
@@ -425,6 +474,43 @@ export class ChainClient implements VerdictClient {
     return listOrders(this.provider, b.scripts).catch(() => null);
   }
 
+  /**
+   * The questions of markets the question list lacks (created in a browser,
+   * or on another machine), from the CIP-20 message of the transaction that
+   * last wrote each market UTxO: a creation message or resolution evidence
+   * (the SDK's `questionInLines`). A rebuilt question is kept only when its
+   * text hashes to the market's `question_hash`. Best effort: a market whose
+   * question cannot be read is shown without it, as before.
+   */
+  private async findQuestions(markets: MarketUtxo[]): Promise<void> {
+    const listed = await this.questions();
+    const missing = markets.filter(
+      (m) =>
+        !listed.has(m.datum.questionHash) &&
+        !this.chainQuestions.has(m.datum.questionHash) &&
+        !this.noQuestionIn.has(m.utxo.input.txHash),
+    );
+    if (missing.length === 0) return;
+    let messages: Map<string, string[] | null>;
+    try {
+      messages = await this.txMessages([...new Set(missing.map((m) => m.utxo.input.txHash))]);
+    } catch {
+      return;
+    }
+    for (const m of missing) {
+      const tx = m.utxo.input.txHash;
+      if (!messages.has(tx)) continue;
+      const lines = messages.get(tx) ?? null;
+      const found = lines ? questionInLines(lines) : null;
+      const ok =
+        found !== null &&
+        found.marketId === m.datum.marketId &&
+        (await sha256Hex(questionText(found.question))) === m.datum.questionHash;
+      if (ok) this.chainQuestions.set(m.datum.questionHash, found.question);
+      else this.noQuestionIn.add(tx);
+    }
+  }
+
   // ------------------------------------------------------------- readers
 
   async listMarkets(): Promise<Market[]> {
@@ -439,6 +525,7 @@ export class ChainClient implements VerdictClient {
         this.daoPolls(d),
       ]);
       const now = Date.now();
+      await this.findQuestions(markets);
       const out = await Promise.all(
         markets.map((m) => this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now))),
       );
@@ -460,6 +547,7 @@ export class ChainClient implements VerdictClient {
         policySupply(this.provider, b.scripts.pool.hash),
         this.venueOrders(b),
         this.marketDao(d, m),
+        this.findQuestions([m]),
       ]);
       return await this.toMarket(b, m, pools, supply, orders, dao);
     } catch (e) {
@@ -726,6 +814,57 @@ export class ChainClient implements VerdictClient {
     const max = BigInt(this.resolve().record.params.tusdMaxPerTx);
     if (req.amount > max) throw new VerdictError(`The faucet mints at most ${max} base units per transaction.`);
     return this.act(ctx, ["testUsd"], (v) => faucetParts(v, { amount: req.amount }));
+  }
+
+  /**
+   * CreateMarket with the attestor group as resolver (`createAttestedMarketParts`
+   * in the SDK, whose only input from the group is its credential hash), on
+   * the question `adaUsdQuestion(threshold, cutoff)`. No resolver key co-signs:
+   * the group's credential is a script, and C11 asks consent of keys only.
+   */
+  async createMarket(ctx: ActionContext, req: CreateMarketRequest): Promise<CreatedMarket> {
+    const threshold = req.threshold.trim();
+    if (!THRESHOLD.test(threshold) || Number(threshold) <= 0) {
+      throw new VerdictError("Enter the threshold in USD per ADA, like 0.4500.");
+    }
+    const wallet = requireWallet(ctx);
+    const b = this.resolve();
+    const group = this.attestorFor(b);
+    if (!group) {
+      throw new VerdictError(
+        `This build has no attestor group (deployments/${this.options.network}.attestor.json), so it cannot open a market that resolves without a resolver's key.`,
+      );
+    }
+    let marketId = "";
+    const txHash = await this.act(ctx, ["outcome"], async (v, now) => {
+      const settings = await sdkReadConfig(this.provider, b.scripts).catch((e) => {
+        throw readError(e);
+      });
+      if (!settings) throw new VerdictError("The market settings (S_M) UTxO was not found on chain.");
+      if (settings.datum.current.paused) throw new VerdictError("Governance has paused new markets.");
+      const timeline = adaUsdTimeline(settings.datum.current, now, { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs });
+      const question = adaUsdQuestion(threshold, timeline.cutoff);
+      const questionHash = await sha256Hex(questionText(question));
+      const seed = await seedOf(wallet);
+      const made = createMarketParts(v, {
+        seed,
+        settings,
+        terms: {
+          questionHash,
+          collateral: tusdClass(b.scripts),
+          unit: settings.datum.current.minUnit > MARKET_UNIT ? settings.datum.current.minUnit : MARKET_UNIT,
+          ...timeline,
+          resolver: attestorResolver(group.info.hash),
+          creator: ctx.address,
+        },
+        knownScriptResolvers: [group.info.hash],
+        now,
+      });
+      marketId = made.marketId;
+      const terms = { threshold, observeAt: timeline.cutoff };
+      return { ...made, parts: [...made.parts, message({ text: creationLines({ marketId, questionHash, terms }) })] };
+    });
+    return { txHash, marketId };
   }
 
   // ------------------------------------------------------------- the L1 venue
@@ -1000,6 +1139,12 @@ export class ChainClient implements VerdictClient {
    * following the market input those steps spent back to the proposal. Its
    * withdrawal at the group's reward address carries the signature.
    */
+  async attestorInfo(): Promise<AttestorInfo | null> {
+    if (!this.options.deployment) return null;
+    const a = this.attestorFor(this.resolve());
+    return a ? { ...a.info } : null;
+  }
+
   async attestationOf(market: Market): Promise<AttestationEvidence> {
     const none = (reason: string, txHash: string | null = null): AttestationEvidence => ({
       txHash,

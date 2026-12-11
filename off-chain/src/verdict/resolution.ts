@@ -171,6 +171,33 @@ export function evidenceLines(p: {
   ];
 }
 
+/**
+ * The `msg` lines of a transaction's CIP-20 message (label 674), from the
+ * metadata shapes providers serve: `{ "674": { msg } }` (Koios `metadata`,
+ * or a plain label map) and `[{ label: "674", json_metadata: { msg } }]`
+ * (Blockfrost). Null when there is none.
+ */
+export function cip20Lines(meta: unknown): string[] | null {
+  let body: unknown = null;
+  if (Array.isArray(meta)) {
+    const row = meta.find((r) => r && typeof r === "object" && String((r as { label?: unknown }).label) === "674");
+    body = row ? ((row as { json_metadata?: unknown }).json_metadata ?? null) : null;
+  } else if (meta && typeof meta === "object") {
+    body = (meta as Record<string, unknown>)["674"] ?? null;
+  }
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return null;
+    }
+  }
+  const msg = body && typeof body === "object" ? (body as { msg?: unknown }).msg : null;
+  if (typeof msg === "string") return [msg];
+  if (!Array.isArray(msg) || !msg.every((x) => typeof x === "string")) return null;
+  return msg as string[];
+}
+
 /** The most bytes a CIP-20 message line may hold. */
 export const CIP20_LINE_BYTES = 64;
 
@@ -205,4 +232,46 @@ export function parseEvidence(lines: string[]): Evidence | null {
     threshold: w[1]!,
     observeAt,
   };
+}
+
+/**
+ * The CIP-20 message a CreateMarket carries for an ADA/USD question: its
+ * terms, so that anyone can rebuild the question (`adaUsdQuestion` is a
+ * function of the threshold and the observation time) and check it against
+ * the market's `question_hash` without a list of question documents. Same
+ * layout as `evidenceLines`, with "create" for the action and no closes.
+ */
+export function creationLines(p: { marketId: string; questionHash: string; terms: AdaUsdTerms }): string[] {
+  return [
+    "verdict create ada-usd",
+    "market",
+    p.marketId,
+    "question",
+    p.questionHash,
+    `threshold ${p.terms.threshold} at ${new Date(p.terms.observeAt).toISOString()}`,
+  ];
+}
+
+/**
+ * The ADA/USD question a Verdict message names: a creation message
+ * (`creationLines`) or resolution evidence (`evidenceLines`), both of which
+ * state the market, its question hash and the terms. The question is rebuilt
+ * from the terms; it is the market's only if its text (`questionText`) hashes
+ * to the market's `question_hash`, which the caller must check, since this
+ * SDK leaves hashing to the caller.
+ */
+export function questionInLines(lines: string[]): { marketId: string; questionHash: string; question: QuestionDoc } | null {
+  const [head, marketLabel, market, questionLabel, question] = lines;
+  const hex64 = /^[0-9a-f]{64}$/;
+  if (!/^verdict \S+/.test(head ?? "") || marketLabel !== "market" || questionLabel !== "question") return null;
+  if (!hex64.test(market ?? "") || !hex64.test(question ?? "")) return null;
+  for (const line of lines.slice(5)) {
+    const w = /^threshold ([0-9]+(?:\.[0-9]+)?) at (\S+)$/.exec(line);
+    if (!w) continue;
+    const observeAt = Date.parse(w[2]!);
+    // adaUsdQuestion states the time to the minute.
+    if (!Number.isFinite(observeAt) || observeAt % 60_000 !== 0) return null;
+    return { marketId: market!, questionHash: question!, question: adaUsdQuestion(w[1]!, observeAt) };
+  }
+  return null;
 }

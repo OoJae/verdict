@@ -2,7 +2,7 @@
 // as the validators (phase gates, fee, payout) to local state and return a
 // simulated transaction hash. Nothing is signed or submitted.
 
-import { evidenceLines, questionText } from "verdict-off-chain";
+import { adaUsdTimeline, evidenceLines, questionText } from "verdict-off-chain";
 
 import { sha256Hex } from "../chain/questions";
 import { allowedActions, mintCostOf, payoutOf, phaseOf } from "../phase";
@@ -10,6 +10,8 @@ import type {
   ActionContext,
   BurnRequest,
   CancelOrdersRequest,
+  CreatedMarket,
+  CreateMarketRequest,
   FaucetRequest,
   MergeRequest,
   MintRequest,
@@ -23,6 +25,7 @@ import { pollPhaseAt } from "../dao";
 import { evidenceFromLines, krakenCovers } from "../resolution";
 import type {
   AttestationEvidence,
+  AttestorInfo,
   Balances,
   DaoInfo,
   Evidence,
@@ -44,7 +47,9 @@ import { humanRouteError, impliedYesOf, priceAtMost } from "../venue";
 import {
   FAUCET_MAX,
   type DemoResolution,
+  demoAttestorInfo,
   demoConfig,
+  demoCreatedMarket,
   demoDaoInfo,
   demoMarkets,
   demoPositions,
@@ -340,6 +345,33 @@ export class MockClient implements VerdictClient {
     return randomTxHash();
   }
 
+  async createMarket(ctx: ActionContext, req: CreateMarketRequest): Promise<CreatedMarket> {
+    await this.delay();
+    const threshold = req.threshold.trim();
+    if (!/^[0-9]{1,6}(\.[0-9]{1,6})?$/.test(threshold) || Number(threshold) <= 0) {
+      throw new VerdictError("Enter the threshold in USD per ADA, like 0.4500.");
+    }
+    if (this.config.current.paused) throw new VerdictError("Governance has paused new markets.");
+    const now = this.now();
+    const t = adaUsdTimeline(this.config.current, now, { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs });
+    const txHash = randomTxHash();
+    const market = demoCreatedMarket(
+      { key: `created:${txHash}`, threshold, creator: ctx.address, challengeWindow: this.config.current.challengeWindow, ...t },
+      now,
+    );
+    market.datum.questionHash = await sha256Hex(questionText(market.question!));
+    this.markets.push(market);
+    this.resolutions.push({
+      marketId: market.datum.marketId,
+      threshold,
+      observeAt: t.cutoff,
+      closes: null,
+      evidence: [],
+      attestation: null,
+    });
+    return { txHash, marketId: market.datum.marketId };
+  }
+
   // ------------------------------------------------------------- the L1 venue
 
   venueStatus(): VenueStatus {
@@ -530,6 +562,11 @@ export class MockClient implements VerdictClient {
   }
 
   /** The demo group's signature, as the proposing transaction's withdrawal redeemer would carry it. */
+  async attestorInfo(): Promise<AttestorInfo | null> {
+    await this.delay();
+    return demoAttestorInfo();
+  }
+
   async attestationOf(market: Market): Promise<AttestationEvidence> {
     await this.delay();
     const none = (reason: string): AttestationEvidence => ({ txHash: null, signature: null, outcome: null, reason });

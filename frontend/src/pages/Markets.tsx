@@ -39,6 +39,9 @@ export function MarketsPage() {
             always burns back for one unit.
           </p>
         </div>
+        <a className="btn primary" href={href.create}>
+          Create a market
+        </a>
       </div>
 
       <div className="chips" role="tablist">

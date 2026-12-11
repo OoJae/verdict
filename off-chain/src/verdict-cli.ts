@@ -58,6 +58,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 
+import { message } from "@meshsdk/core";
+
 import {
   type Role,
   ROLES,
@@ -71,12 +73,14 @@ import {
 import {
   type Action,
   adaUsdQuestion,
+  adaUsdTimeline,
   arbitrateParts,
   bestBidAsk,
   burnSetParts,
   buyParts,
   cancelOrderParts,
   createAttestedMarketParts,
+  creationLines,
   createDaoMarketParts,
   createMarketParts,
   creatorAuth,
@@ -122,6 +126,7 @@ import {
 } from "./verdict/index.js";
 import { nodeStageDeps, stageDemo, stagePath, stageProfileFor } from "./stage-demo.js";
 import { guardianRound, type KeeperEvent, questionsByHash, resolverRound } from "./keepers/watch.js";
+import { txMessage, withChainQuestions } from "./keepers/questions.js";
 import {
   castVote,
   daoPath,
@@ -332,6 +337,16 @@ function loadQuestions(network: string): Map<string, QuestionDoc> {
   return questionsByHash(JSON.parse(readFileSync(path, "utf-8")) as (string | QuestionDoc)[]);
 }
 
+/**
+ * The listed questions, plus those of markets created elsewhere (the browser,
+ * another machine) that their transactions' CIP-20 messages name and their
+ * question hashes confirm (keepers/questions.ts).
+ */
+async function keeperQuestions(rt: VerdictRuntime): Promise<Map<string, QuestionDoc>> {
+  const markets = await listMarkets(rt.provider, rt.scripts);
+  return withChainQuestions(markets, loadQuestions(rt.network), (h) => txMessage(rt.provider, h));
+}
+
 function printEvents(who: string, events: KeeperEvent[]): void {
   const stamp = new Date().toISOString().slice(0, 19) + "Z";
   if (events.length === 0) console.log(`${stamp}  ${who}: nothing to do`);
@@ -429,23 +444,18 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const settings = await readConfig(rt.provider, rt.scripts);
       if (!settings) throw new Error("S_M is not on chain: deploy first");
       const now = await rt.now();
-      let timeline = marketTimeline(settings.datum.current, now, {
+      const windows = {
         ttlMs,
         tradingMs: typeof flags.trading === "string" ? parseDuration(flags.trading) : undefined,
         resolutionMs: typeof flags.resolution === "string" ? parseDuration(flags.resolution) : undefined,
         claimMs: typeof flags.claim === "string" ? parseDuration(flags.claim) : undefined,
-      });
-      if (adaUsd !== undefined) {
-        // Observe at the cutoff, on a whole minute, so nobody trades after the observed minute.
-        const shift = Math.ceil(timeline.cutoff / 60_000) * 60_000 - timeline.cutoff;
-        timeline = {
-          cutoff: timeline.cutoff + shift,
-          resolveAfter: timeline.resolveAfter + shift,
-          resolutionTimeout: timeline.resolutionTimeout + shift,
-          claimDeadline: timeline.claimDeadline + shift,
-        };
-        question = adaUsdQuestion(adaUsd, timeline.cutoff);
-      }
+      };
+      // An ADA/USD question is observed at the cutoff, on a whole minute.
+      const timeline =
+        adaUsd === undefined
+          ? marketTimeline(settings.datum.current, now, windows)
+          : adaUsdTimeline(settings.datum.current, now, windows);
+      if (adaUsd !== undefined) question = adaUsdQuestion(adaUsd, timeline.cutoff);
       if (question === null) throw new Error(`usage: ${usage}`);
       const utxos = await rt.wallets[creator].wallet.getUtxos();
       const seed = utxos.find((u) => u.output.amount.length === 1 && !u.output.scriptRef);
@@ -473,11 +483,29 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const dao = flags.dao === true;
       const attested = flags.attestor === true;
       if (dao && attested) throw new Error("A market has one resolver: --dao or --attestor, not both");
-      const action = dao
+      const made = dao
         ? createDaoMarketParts(rt.ctx, requireDao(rt.network), create)
         : attested
           ? createAttestedMarketParts(rt.ctx, requireAttestor(rt), create)
           : createMarketParts(rt.ctx, create);
+      // An ADA/USD market states its terms in a CIP-20 message, so anyone can
+      // rebuild its question from the chain alone (creationLines).
+      const action =
+        adaUsd === undefined
+          ? made
+          : {
+              ...made,
+              parts: [
+                ...made.parts,
+                message({
+                  text: creationLines({
+                    marketId: made.marketId,
+                    questionHash,
+                    terms: { threshold: adaUsd, observeAt: timeline.cutoff },
+                  }),
+                }),
+              ],
+            };
       const built = await rt.send(creator, action, dao || attested ? [] : [resolver]);
       recordQuestion(rt.network, question);
       printTx(`Created ${dao ? "DAO-resolved " : attested ? "attestor-resolved " : ""}market ${action.marketId}.`, built.txHash);
@@ -615,7 +643,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const who = as("resolver");
       const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
       await keeperLoop(every, async () => {
-        const events = await resolverRound(rt, loadQuestions(rt.network), { as: who, dryRun: flags["dry-run"] === true, ttlMs });
+        const events = await resolverRound(rt, await keeperQuestions(rt), { as: who, dryRun: flags["dry-run"] === true, ttlMs });
         printEvents(`resolver (${who})`, events);
       });
       return;
@@ -624,7 +652,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
     case "guardian-watch": {
       const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
       await keeperLoop(every, async () => {
-        const events = await guardianRound(rt, loadQuestions(rt.network), {
+        const events = await guardianRound(rt, await keeperQuestions(rt), {
           veto: flags.veto === true,
           arbitrate: flags.arbitrate === true,
           ttlMs,
@@ -764,7 +792,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const signers = flags.signers === undefined ? undefined : signersOf(flags.signers, attestor.params.threshold);
       const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
       await keeperLoop(every, async () => {
-        const events = await attestorRound(rt, attestor, loadQuestions(rt.network), {
+        const events = await attestorRound(rt, attestor, await keeperQuestions(rt), {
           signers,
           payer: as("resolver"),
           dryRun: flags["dry-run"] === true,

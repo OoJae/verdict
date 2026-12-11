@@ -324,11 +324,11 @@ export type MarketTerms = {
  * requested durations as lower bounds. `ttlMs` is the create transaction's
  * validity length, since C8 counts from its upper bound.
  */
-export function marketTimeline(
-  cfg: MarketConfig,
-  now: number,
-  opts: { tradingMs?: number; resolutionMs?: number; claimMs?: number; ttlMs?: number } = {},
-): { cutoff: number; resolveAfter: number; resolutionTimeout: number; claimDeadline: number } {
+type TimelineWindows = Pick<MarketConfig, "minTradingWindow" | "minResolutionWindow" | "challengeWindow" | "minClaimWindow">;
+type TimelineOptions = { tradingMs?: number; resolutionMs?: number; claimMs?: number; ttlMs?: number };
+type Timeline = { cutoff: number; resolveAfter: number; resolutionTimeout: number; claimDeadline: number };
+
+export function marketTimeline(cfg: TimelineWindows, now: number, opts: TimelineOptions = {}): Timeline {
   const hi = now + (opts.ttlMs ?? DEFAULT_TTL_MS);
   const cutoff = hi + Math.max(opts.tradingMs ?? 0, cfg.minTradingWindow);
   const resolveAfter = cutoff;
@@ -336,6 +336,22 @@ export function marketTimeline(
   const claimDeadline =
     resolutionTimeout + 2 * cfg.challengeWindow + Math.max(opts.claimMs ?? 0, cfg.minClaimWindow);
   return { cutoff, resolveAfter, resolutionTimeout, claimDeadline };
+}
+
+/**
+ * The timeline of an ADA/USD market: `marketTimeline`, moved later to the next
+ * whole minute, because the question names the minute trading closes at
+ * (`adaUsdQuestion(threshold, cutoff)`) and nobody may trade after it.
+ */
+export function adaUsdTimeline(cfg: TimelineWindows, now: number, opts: TimelineOptions = {}): Timeline {
+  const t = marketTimeline(cfg, now, opts);
+  const shift = Math.ceil(t.cutoff / 60_000) * 60_000 - t.cutoff;
+  return {
+    cutoff: t.cutoff + shift,
+    resolveAfter: t.resolveAfter + shift,
+    resolutionTimeout: t.resolutionTimeout + shift,
+    claimDeadline: t.claimDeadline + shift,
+  };
 }
 
 function resolverCredentials(r: Resolver): Credential[] {

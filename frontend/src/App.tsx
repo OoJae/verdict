@@ -7,6 +7,7 @@ import { deployment } from "./deployments";
 import { DATA_MODE, NETWORK } from "./env";
 import { href, useRoute, type Route } from "./lib/router";
 import { AttacksPage } from "./pages/Attacks";
+import { CreatePage } from "./pages/Create";
 import { MarketDetailPage } from "./pages/MarketDetail";
 import { MarketsPage } from "./pages/Markets";
 import { PortfolioPage } from "./pages/Portfolio";
@@ -77,6 +78,8 @@ function Page({ route }: { route: Route }) {
       return <ProtocolPage />;
     case "attacks":
       return <AttacksPage />;
+    case "create":
+      return <CreatePage />;
     case "notfound":
       return (
         <div className="card">
@@ -105,6 +108,7 @@ function Shell() {
           </a>
           <nav className="nav">
             <a href={href.markets} className={active(["markets", "market"])}>Markets</a>
+            <a href={href.create} className={active(["create"])}>Create</a>
             <a href={href.portfolio} className={active(["portfolio"])}>Portfolio</a>
             <a href={href.protocol} className={active(["protocol"])}>Protocol</a>
             <a href={href.attacks} className={active(["attacks"])}>Attacks</a>

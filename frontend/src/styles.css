@@ -1114,3 +1114,16 @@ details.hashes summary {
 details.hashes[open] summary {
   margin-bottom: 0.35rem;
 }
+
+/* Create page */
+.card.created {
+  border-left: 3px solid var(--ok);
+}
+ul.plain {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+ul.plain li {
+  overflow-wrap: anywhere;
+}
