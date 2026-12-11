@@ -1,0 +1,199 @@
+# Verdict protocol specification
+
+Verdict is a settlement layer for binary event markets built as **conditional tokens** on Cardano, composed from [ContractsLibrary](https://github.com/input-output-hk/contracts-library) primitives. It implements the conditional-token design that ContractsLibrary explores in issues #7 and #26.
+
+> **Status:** not audited. ContractsLibrary is a 0.x preview and is also not audited. Preprod and devnet only.
+
+## 1. Mechanism
+
+| Action | Effect |
+|---|---|
+| Mint a set | Lock `unit` of collateral (plus a mint fee). Receive 1 YES and 1 NO |
+| Burn a set | Burn 1 YES and 1 NO, at any time before the claim deadline. Receive `unit` |
+| Redeem after resolution | A winning token pays `unit` and a losing token pays 0. If the market is Void or timed out, every token pays `unit / 2` |
+| Pure burn | Anyone may destroy their own tokens at any time. No value moves |
+
+`unit` is always even, so the half payout is exact. Price discovery is external: YES and NO are ordinary native tokens that any venue or DEX can trade.
+
+## 2. Actors
+
+| Actor | Powers | Bound |
+|---|---|---|
+| Creator | Opens a market and chooses its terms within the governed config. Receives the creator share of the residual. Retires the beacon after the claim deadline | Terms are immutable after creation |
+| Resolver | Any `Credential`: a key, a native multisig, the `committee` script, or a DAO effect. Proposes the outcome inside `[resolve_after, resolution_timeout]` | Public challenge window. The guardian can veto. If no proposal arrives, the market times out |
+| Guardian | Native-script M-of-N, snapshotted per market. Can Veto a live proposal, which makes the market Disputed, then Arbitrate before `decide_by` | Acts only on a proposal and only inside its windows. Inaction after a veto leads to Void |
+| Committee | M-of-N credential (`committee`) that governs the market config (S_M) | CF1–CF11 bounds, the Settings `apply_delay`, and the fact that live markets use snapshots |
+| Holders | Mint, burn, redeem, merge | Can always exit without admin, resolver or Settings cooperation (I7) |
+
+## 3. Scripts
+
+| Script | Purposes | Parameters |
+|---|---|---|
+| `verdict_settings` (S_M) | mint, spend | seed UTxO, propose auth, apply auth, `apply_delay`, token name, `ConfigBounds` |
+| `committee` | withdraw, publish | S_C policy, S_C token name, nonce |
+| `outcome` | mint (beacon), spend (market UTxO) | S_M policy, S_M token name |
+| `pool` | mint (YES/NO), spend (vault), withdraw (accountant), publish | outcome policy, S_M policy, S_M token name |
+| `test_usd` | mint | `max_per_tx` |
+| `reference_vault` | always fails | none |
+
+The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`.
+
+## 4. State
+
+**Market UTxO.** It sits at the `outcome` address and holds lovelace plus one beacon, which is named `market_id = blake2b_256(serialise(seed))`. Its datum is a `MarketDatum`: immutable terms plus `status`.
+
+**Pool UTxO.** It sits at the `pool` address with no stake credential. It holds lovelace plus the exact collateral asset, and its datum is the `PoolDatum` snapshot of the market terms. A market may have several pools, and their collateral is summed.
+
+**Position tokens.** They are issued under the `pool` policy:
+- `yes_name(m) = 0x01 ‖ m[0..31]`
+- `no_name(m) = 0x00 ‖ m[0..31]`
+
+**Status machine:**
+
+```
+Open ──Propose(resolver)──▶ Proposed{o, f = hi + cw}
+Proposed ──Veto(guardian), hi < f──▶ Disputed{o, d = hi + cw}
+Disputed ──Arbitrate(guardian, o'), hi < d──▶ Decided{o'}
+```
+
+Finality comes from time alone; no transaction is needed.
+
+**Effective resolution** (`phase.effective`). Status is evaluated before time:
+
+| Status | Lower bound `lo` | Effective |
+|---|---|---|
+| Open | `lo > resolution_timeout` | TimedOut |
+| Open | otherwise | Pending |
+| Proposed{o, f} | `lo ≥ f` | Final(o) |
+| Proposed{o, f} | otherwise | Pending |
+| Disputed{_, d} | `lo ≥ d` | Final(Void) |
+| Disputed{_, d} | otherwise | Pending |
+| Decided{o} | any | Final(o) |
+
+## 5. Transactions and rules
+
+### outcome
+
+**CreateMarket{seed, out_ix}:**
+- **C1** The seed UTxO is spent.
+- **C2** Exactly one beacon `token_name_from_ref(seed)` is minted.
+- **C3** The market output is at the outcome address. It holds only lovelace plus the beacon, has an inline datum, and has no reference script.
+- **C4** `market_id` matches the beacon, `status` is Open, and `question_hash` is 32 bytes.
+- **C5** The S_M config is read and must not be paused.
+- **C6** The collateral is allowed, `unit ≥ min_unit`, and `unit` is even.
+- **C7** The fee, creator share, fee address, guardian and challenge window equal the config (snapshots).
+- **C8** Timing, with a finite upper bound `hi`:
+  - `cutoff ≥ hi + min_trading_window`;
+  - `resolve_after ≥ cutoff`;
+  - `resolution_timeout ≥ resolve_after + min_resolution_window`;
+  - `claim_deadline ≥ resolution_timeout + 2·cw + min_claim_window`.
+- **C9** Resolvers ≠ guardian, and neither is the outcome script.
+- **C10** The creator and resolvers are well-formed.
+- **C11** Every resolver key signs.
+- **C12** A creation fee output to `fee_address` is tagged `CreationFee{m}`.
+
+**ProposeResolution{o, out_ix}** (PR1–PR4):
+- The status is Open.
+- `lo ≥ resolve_after` and `hi ≤ resolution_timeout`.
+- The resolver credential for `o` authorizes.
+- The continuation keeps the address and beacon, has no less lovelace, and changes only the status, to `Proposed{o, hi + cw}`.
+
+**Veto{out_ix}** (VT1–VT3): the status is Proposed, `hi < f`, and the guardian authorizes. The status becomes `Disputed{o, hi + cw}`.
+
+**Arbitrate{o', out_ix}** (AR1–AR3): the status is Disputed, `hi < d`, and the guardian authorizes. The status becomes `Decided{o'}`.
+
+**Retire** (RT1–RT3): `lo > claim_deadline`, the beacon is burnt, and the creator authorizes.
+
+**RetireBeacon:** burns exactly one beacon whose market UTxO is spent in the same transaction.
+
+### pool
+
+The `mint` and `spend` handlers only require the pool's own withdrawal. The `withdraw` handler (the accountant) runs once per transaction, with `Account([m])` (one market per transaction in v1).
+
+**W1–W3:**
+- Every pool input carries a `PoolDatum` for `m`.
+- Only `yes_name(m)` and `no_name(m)` are minted or burnt under the policy.
+
+**Modes**, checked in order:
+1. **PURE_BURN** (K17): no pool inputs or outputs, and only burns. Accepted.
+2. **SWEEP** (K13): the pool inputs have identical datums, and `lo > claim_deadline`.
+   - There is no pool output and no mint.
+   - Residual `R`, creator cut `cc = ⌊R·creator_share_bps/10000⌋`, protocol cut `pc = R − cc`.
+   - Each non-zero cut is paid to its address by outputs tagged `SweepTag{m, role}`.
+   - The beacon and Settings are not read.
+3. **ACCOUNT**: the market datum is read from a reference input that holds the beacon at the outcome address (AC1).
+   - **AC2** Pool inputs carry `canonical(md)`.
+   - **AC3** At most one pool output, which is clean: the exact address, the canonical datum, no reference script, and only lovelace plus the exact collateral.
+   - **AC4** `Δ` = collateral out − collateral in.
+
+### Accountant case table (ACCOUNT mode)
+
+| Label | Shape | Requirement |
+|---|---|---|
+| K12 after_deadline | `hi` missing or `> claim_deadline` | reject |
+| K3 mixed | one side minted, the other burnt | reject |
+| K2 mint_unequal | `Y ≠ N`, at least one positive | reject |
+| K1 mint | `Y = N = k > 0`, Open, `hi ≤ cutoff` | S_M not paused, K16 holds, and `Δ ≥ k·unit + ⌈k·unit·bps/10⁴⌉` |
+| K11 mint_late | `Y = N > 0`, not Open or `hi > cutoff` | reject |
+| K4 burn_set | `Y = N = −k` | `Δ ≥ −k·unit` |
+| K5–K8 redeem | unpaired burn, effective resolution final | `Δ ≥ −payout` |
+| K9 unpaired_pending | unpaired burn, effective resolution pending | reject |
+| K10 merge | no mint, ≥ 2 pools in, 1 out | `Δ ≥ 0` |
+| K10x touch | no mint, any other shape | reject |
+
+**K16** (poisoned roles, checked on mint): the pool credential must not be:
+- a resolver;
+- the guardian;
+- the creator's or fee address's payment credential.
+
+The outcome credential must not be the creator's or fee address's payment credential either. Anyone can satisfy the pool credential (any pure burn invokes it), so it must never hold a role in a market with positions.
+
+### verdict_settings
+
+This is the ContractsLibrary `settings/reference` body (one-shot NFT, timelocked Propose/Apply, Close). The datum predicate is `validate_market_config`, which checks CF1–CF11:
+- the collateral list is non-empty, has at most 8 entries, is unique, and contains no ADA;
+- `min_unit` is even and within bounds;
+- creation fee ≤ 100 ADA;
+- mint fee ≤ 200 bps;
+- creator share ≤ 5000 bps;
+- the windows are between deployment floors and their ceilings;
+- the fee address is a key address;
+- the guardian is well-formed.
+
+### committee
+
+- **withdraw:** `signed_m_of_n` over the members in its own Settings instance (S_C).
+- **publish:** registration only.
+
+## 6. Invariants
+
+- **I1 Solvency.** `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
+- **I4 Authentic positions.** Tokens are minted only through K1, on an authentic, open market, before the cutoff.
+- **I5 Unique markets.** There is one beacon per `market_id`, ever.
+- **I6 Immutable terms.** Only `status` changes, and only along the three arcs above. A final effective resolution never changes.
+- **I7 Honest exit.** Before the claim deadline any holder can exit through K4, and through K5–K8 once the market is final. Neither path reads Settings.
+- **I8 Settings reads.** S_M is read only by CreateMarket and K1.
+- **I10 Clean pools.** Collateral is counted only by its exact asset class.
+- **I11 No double satisfaction:**
+  - one equation per market per transaction;
+  - tagged fee and sweep outputs;
+  - one beacon per market continuation.
+- **I12 Time partition.** Cutoff, timeout, `f`, `d` and the claim deadline are strict boundaries.
+- **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
+- **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
+
+## 7. Known limitations and inherited trust
+
+- **Not audited.** Neither Verdict nor ContractsLibrary has been audited.
+- **Resolution trust.**
+  - Markets trust their resolver, bounded by the challenge window, the guardian and the timeout.
+  - A guardian majority can misdecide a disputed market.
+  - A resolver colluding with the guardian can decide a market arbitrarily.
+- **Single operator on preprod.** The preprod guardian, committee and S_C admin keys are held by one operator. The M-of-N structure is real; the independence is not.
+- **Unrecoverable deposits.** Pool and committee stake deposits are never refunded. Reference scripts in `reference_vault` are locked permanently.
+- **Transaction scope.**
+  - One market per transaction.
+  - The accountant cannot share a transaction with a status change of the same market, because the market UTxO must be a reference input.
+- **Griefing.** Touching pools and planting dust pools cost the attacker fees and affect liveness only. Off-chain readers filter non-canonical pools.
+- **Collateral.** `tUSD` is a test asset. A real stablecoin issuer can freeze assets held by pools.
+- **Regulation.** Any mainnet deployment is the deployer's regulatory responsibility.

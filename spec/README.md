@@ -21,5 +21,8 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
+- [`verdict.md`](verdict.md): the Verdict conditional-token market protocol
+  (actors, scripts, transactions, the accountant case table, invariants and
+  known limitations).
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. Replace it with your own protocol's spec.
+  generated project (to be removed with the example).
