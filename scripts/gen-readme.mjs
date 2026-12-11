@@ -3,6 +3,7 @@
 //   staged:begin/end       the staged demo markets, from deployments/preprod.stage.json
 //   dao:begin/end          the DAO that resolves DAO markets, from deployments/preprod.dao.json
 //   attestor:begin/end     the attestor group, from deployments/preprod.attestor.json
+//   budget:begin/end       transaction sizes and execution units, from reports/budget.json
 // `node scripts/gen-readme.mjs --check` fails if the README is out of date.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
@@ -12,6 +13,7 @@ const recordPath = root + "deployments/preprod.json";
 const stagePath = root + "deployments/preprod.stage.json";
 const daoPath = root + "deployments/preprod.dao.json";
 const attestorPath = root + "deployments/preprod.attestor.json";
+const budgetPath = root + "reports/budget.json";
 
 const tx = (h) => `[\`${h.slice(0, 10)}…\`](https://preprod.cardanoscan.io/transaction/${h})`;
 const addr = (a) => `[\`${a}\`](https://preprod.cardanoscan.io/address/${a})`;
@@ -138,6 +140,30 @@ function attestor(a) {
   return rows.join("\n");
 }
 
+const pct = (x, of) => `${((100 * x) / of).toFixed(1)}%`;
+const thousands = (n) => n.toLocaleString("en-US");
+
+/** Size, CPU, memory and fee of each measured transaction, against the per-transaction limits. */
+function budget(b) {
+  const L = b.limits;
+  const rows = [];
+  rows.push(
+    `| Transaction | Size (of ${thousands(L.size)} B) | CPU steps (of ${L.steps / 1e9}B) | Memory (of ${L.mem / 1e6}M) | Fee |`,
+    "|---|---|---|---|---|",
+  );
+  let group = null;
+  for (const r of b.rows) {
+    if (r.group !== group) {
+      group = r.group;
+      rows.push(`| **${group}** | | | | |`);
+    }
+    rows.push(
+      `| ${r.name} | ${thousands(r.size)} (${pct(r.size, L.size)}) | ${pct(r.steps, L.steps)} | ${pct(r.mem, L.mem)} | ${(r.fee / 1e6).toFixed(3)} ADA |`,
+    );
+  }
+  return rows.join("\n");
+}
+
 /** Replace the block between `<!-- name:begin -->` and `<!-- name:end -->`, if present. */
 function fill(text, name, body, required) {
   const begin = `<!-- ${name}:begin -->`;
@@ -174,6 +200,12 @@ next = fill(
   next,
   "attestor",
   existsSync(attestorPath) ? attestor(JSON.parse(readFileSync(attestorPath, "utf8"))) : "_No attestor group deployed yet._",
+  false,
+);
+next = fill(
+  next,
+  "budget",
+  existsSync(budgetPath) ? budget(JSON.parse(readFileSync(budgetPath, "utf8"))) : "_Run `just budget` to measure._",
   false,
 );
 if (process.argv.includes("--check")) {

@@ -66,6 +66,12 @@ attack-report: build-on-chain
     @PATH="$HOME/.aiken/bin:$PATH" node scripts/gen-aiken-report.mjs
     @just -f off-chain/Justfile attack-report
 
+# Measure each transaction type's size, fee and execution units, then refresh the README table
+budget: build-on-chain
+    @echo '{{BOLD + CYAN}}▶ reports · budget{{NORMAL}}'
+    @just -f off-chain/Justfile budget
+    @node scripts/gen-readme.mjs
+
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean

@@ -200,3 +200,7 @@ attack-report: _install
 
 clean:
     @rm -rf node_modules dist
+
+# Size, fee and execution units of each transaction type on the TxEmulator: writes ../reports/budget.json
+budget: _install
+    VERDICT_BUDGET_REPORT=1 npx vitest run src/verdict/budget.test.ts

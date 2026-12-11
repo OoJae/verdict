@@ -47,6 +47,7 @@ Verdict implements the conditional-token design explored by ContractsLibrary (is
 just build                               # on-chain first (writes blueprint/plutus.json), then off-chain and the frontend
 just test                                # Aiken tests, off-chain unit + emulator tests, frontend tests, devnet integration
 CARDANO_INIT_REQUIRE_DEVNET=1 just test  # same, but fail instead of skipping when no devnet can start
+just budget                              # re-measure each transaction's size and execution units (see Transaction budgets)
 just clean
 ```
 
@@ -435,6 +436,43 @@ These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-kno
 | The library's DAO validators (`stake`, `proposal`, `vote`) and their parts (`createStakePositionParts`, `createProposalParts`, `acceptDraftParts`, `voteParts`, `endVotingStageParts`, `tallyParts`, `endProposalParts`) | DAO-resolved markets, unchanged; [`off-chain/src/verdict/dao.ts`](off-chain/src/verdict/dao.ts) composes `endProposalParts` with the market's `ProposeResolution` |
 | `dao/utils.token_name_from_ref` | Market ids (one-shot beacon names) |
 | `launchParts`, `proposeParts`, `applyParts`, `settingsScript`, codecs and timing helpers (`@contracts-library/meshjs`) | Deploy and governance |
+
+## Transaction budgets
+
+Each kind of transaction, measured on the TxEmulator against the real validators by [`budget.test.ts`](off-chain/src/verdict/budget.test.ts): its size, and the CPU steps and memory of all its scripts together, as a share of the per-transaction limits (preprod's: 16,384 bytes, 10 billion steps, 17.5 million memory units). The test runs in `just test` and fails if a transaction comes near a limit. The scaling rows show how the cost grows with the number of pools merged or asks filled in one transaction. The figures are from one run of `just budget`; they move by a few percent between runs, because the test keys, and so the order of inputs, are random.
+
+<!-- budget:begin -->
+| Transaction | Size (of 16,384 B) | CPU steps (of 10B) | Memory (of 17.5M) | Fee |
+|---|---|---|---|---|
+| **Market lifecycle** | | | | |
+| tUSD faucet (preprod test asset) | 462 (2.8%) | 0.1% | 0.1% | 0.181 ADA |
+| Create a market (resolver key consents) | 1,181 (7.2%) | 1.9% | 2.8% | 0.335 ADA |
+| Mint 5 sets into a new pool | 1,050 (6.4%) | 2.4% | 3.8% | 0.348 ADA |
+| Mint 3 sets, topping up the pool | 1,102 (6.7%) | 2.9% | 4.6% | 0.362 ADA |
+| Burn 2 complete sets | 1,066 (6.5%) | 2.0% | 3.3% | 0.341 ADA |
+| Propose an outcome (resolver key) | 911 (5.6%) | 0.9% | 1.3% | 0.300 ADA |
+| Guardian veto (2-of-3 native script) | 1,273 (7.8%) | 0.8% | 1.2% | 0.315 ADA |
+| Guardian decision | 1,267 (7.7%) | 0.8% | 1.2% | 0.315 ADA |
+| Redeem 6 YES and 6 NO after finality | 971 (5.9%) | 2.1% | 3.4% | 0.338 ADA |
+| Sweep the pool after the claim deadline | 763 (4.7%) | 1.4% | 2.2% | 0.312 ADA |
+| Retire the market (creator) | 505 (3.1%) | 0.6% | 1.1% | 0.278 ADA |
+| **Order venue** | | | | |
+| Place a YES ask and a NO bid | 849 (5.2%) | 0.0% | 0.0% | 0.193 ADA |
+| Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 4.2% | 6.4% | 0.436 ADA |
+| Buy 3 YES from the ask (partial fill) | 894 (5.5%) | 1.0% | 1.6% | 0.248 ADA |
+| Cancel an order | 520 (3.2%) | 0.1% | 0.2% | 0.210 ADA |
+| **Resolution by an attestor group** | | | | |
+| Register the group's credential | 2,428 (14.8%) | 0.8% | 0.1% | 0.269 ADA |
+| Create an attestor-resolved market (creator signs alone) | 1,045 (6.4%) | 1.9% | 2.8% | 0.328 ADA |
+| Propose with the group's signature (3 of 5) | 3,024 (18.5%) | 12.4% | 2.2% | 0.486 ADA |
+| **Scaling** | | | | |
+| Merge 2 pools into one | 819 (5.0%) | 2.5% | 3.9% | 0.339 ADA |
+| Merge 4 pools into one | 923 (5.6%) | 3.6% | 5.5% | 0.368 ADA |
+| Merge 8 pools into one | 1,133 (6.9%) | 6.3% | 9.1% | 0.434 ADA |
+| Buy 2 YES across 1 ask | 828 (5.1%) | 1.0% | 1.6% | 0.244 ADA |
+| Buy 6 YES across 3 asks | 1,534 (9.4%) | 3.1% | 4.8% | 0.323 ADA |
+| Buy 10 YES across 5 asks | 2,240 (13.7%) | 5.3% | 8.3% | 0.405 ADA |
+<!-- budget:end -->
 
 ## Tests
 
