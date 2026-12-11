@@ -192,6 +192,9 @@ These ran on preprod with the commands shown, after staging. M-OPEN keeps its bo
 | Alice sells 2 NO into the market maker's bid, a partial fill. The continuation is tagged with the order it replaces | `just sell <M-OPEN> no 2 --min-price 0.6 --as alice` | [`dddd50f5de…`](https://preprod.cardanoscan.io/transaction/dddd50f5ded6d75fccf513587bfdf327ab819aed10a9b52ea1d6971d100a742f) |
 | Bob collects his filled order: 3 NO | `just order-cancel <order> --as bob` | [`d45077e44c…`](https://preprod.cardanoscan.io/transaction/d45077e44c33c39a78448ef0c688a21de2d7275a87d5a66d79e6210d3f7f8941) |
 | M-KEEPER is created with the standard ADA/USD question, observed at its cutoff | `just market-create --ada-usd 0.1250 --trading 20m --resolution 30m --claim 90d --unit 1000000` | [`2665980203…`](https://preprod.cardanoscan.io/transaction/26659802039cd5b67284e8c735bf6ba557fdb294b9fdfb4aff3796ae32482a9a) |
+| Alice mints 5 sets and Bob 3 on M-KEEPER | `just market-mint <M-KEEPER> 5 --as alice`, then `3 --as bob` | [`00f6b0398c…`](https://preprod.cardanoscan.io/transaction/00f6b0398c8d6a0319ecf17e189d0c07dbc171d11fa227e2d6e90cf7f92c58af), [`8e10f0466e…`](https://preprod.cardanoscan.io/transaction/8e10f0466e64d6a19a6d5148804a7d75272a8411e2c0f26aed8b83953c1d27da) |
+| At the cutoff the resolver keeper fetches both sources and proposes Yes: Kraken 0.125026, Coinbase 0.12506, mean 0.125043 ≥ 0.1250. The proposal's CIP-20 message carries the evidence, and the app's "Check the resolution" recomputes it and shows a match | `just resolver-run --every 1m` | [`e16960e0e1…`](https://preprod.cardanoscan.io/transaction/e16960e0e1415762dd3ea6a2a9550bd32217ea4b0015c84c823aa4f2d1e3a21c) |
+| The guardian keeper fetches the same sources, agrees, and so submits nothing | `just guardian-watch --veto` | none |
 <!-- keeper-rows -->
 
 ## Trading: the L1 order venue
@@ -312,7 +315,7 @@ These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-kno
 | TxEmulator must-reject | Paired cases: the base is accepted and the mutation fails script evaluation at the expected redeemer. Includes double satisfaction of two orders, short payment, expired fill, non-owner cancel and look-alike orders | `just test-off-chain` |
 | Keepers and staging | Resolver and guardian rounds (propose, agree, veto, decide) and the whole stage-demo plan, on the TxEmulator with stubbed price sources; the venue and keeper CLI commands | `just test-off-chain` |
 | Devnet integration | Yaci DevKit devnet started and stopped by `just test`: create, mint, burn, final → redeem, veto → Void, timeout, sweep + retire, and the venue (place, one-signature buy, rejected short fill, fill, cancel), against a real node | `just test-integration` |
-| Frontend | Phase/payout mirror, provider resolution, client | `just -f frontend/Justfile test` |
+| Frontend | 119 tests: the phase/payout mirror, provider resolution, the mock and chain clients, the order book and quotes, and resolution checks that recompute the answer from the sources and read the CIP-20 evidence | `just -f frontend/Justfile test` |
 
 CI runs `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test` on every push. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 

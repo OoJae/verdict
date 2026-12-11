@@ -67,7 +67,9 @@ function Page({ route }: { route: Route }) {
     case "markets":
       return <MarketsPage />;
     case "market":
-      return <MarketDetailPage id={route.id} />;
+      // Keyed by id: a new market starts from a clean page instead of showing
+      // the previous market while its first read is in flight.
+      return <MarketDetailPage key={route.id} id={route.id} />;
     case "portfolio":
       return <PortfolioPage />;
     case "protocol":
