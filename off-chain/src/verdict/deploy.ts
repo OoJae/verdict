@@ -325,7 +325,9 @@ export async function runDeploy(
   for (const name of REF_NAMES) {
     const known = record.refs[name];
     const u = known ? await unspent(io.fetcher, known) : undefined;
-    if (u?.output.scriptRef) {
+    // A vault deploy also moves reference scripts held elsewhere into the
+    // vault, so that no key can take them away; the old ones stay unspent.
+    if (u?.output.scriptRef && (cfg.refsTo !== "vault" || u.output.address === refsTo)) {
       refs[name] = u;
       continue;
     }

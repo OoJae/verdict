@@ -100,6 +100,23 @@ describe("deploy with role wallets (emulator)", () => {
     const again = await deployOn(conn, { prev: record });
     expect(again.record.txs).toEqual(record.txs);
 
+    // A vault deploy moves every reference script into reference_vault, and
+    // nothing else; run again, it submits nothing.
+    const vaultSteps: string[] = [];
+    const logStep = (m: string) => vaultSteps.push(m.slice(0, m.lastIndexOf(": ")));
+    const frozen = await deployOn({ ...conn, log: logStep }, { prev: record, vault: true });
+    expect(vaultSteps.sort()).toEqual(["committee", "order", "outcome", "pool", "sm", "testUsd"].map((n) => `refs:${n}`));
+    for (const ref of Object.values(frozen.record.refs)) {
+      const [u] = em.utxos({ address: record.addresses.referenceVault }).filter(
+        (x) => x.input.txHash === ref!.txHash && x.input.outputIndex === ref!.outputIndex,
+      );
+      expect(u?.output.scriptRef).toBeTruthy();
+    }
+    expect({ ...frozen.record, refs: {}, txs: {} }).toEqual({ ...record, refs: {}, txs: {} });
+    vaultSteps.length = 0;
+    await deployOn({ ...conn, log: logStep }, { prev: frozen.record, vault: true });
+    expect(vaultSteps).toEqual([]);
+
     // A record written before the venue (no order nonce, hash, address, ref or
     // step) resumes by publishing the order reference script alone, and every
     // other field stays as it was.
