@@ -3,36 +3,44 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0E0D0B" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F2ECDF" media="(prefers-color-scheme: light)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="description" content="Verdict: binary event markets settled as conditional tokens on Cardano." />
     <title>Verdict</title>
-    <!-- The loading screen below, shown until the app's script has loaded and React replaces it. -->
+    <!-- The loading screen below, shown until the app's script has loaded and React replaces it: the seal on
+         the ink ground, its seam slowly opening and closing. CSS only (the page allows no inline script). -->
     <style>
-      .boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.6rem;background:#f6f7f9;color:#14171c;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
-      .boot-name{font-size:1.25rem;font-weight:700;display:flex;align-items:center;gap:.5rem}
-      .boot-bg{fill:#4f46e5}.boot-fg{stroke:#fff}
-      .boot-note{color:#5d6573;font-size:.9rem}
-      .boot-bar{width:160px;height:3px;border-radius:2px;background:#e2e5ea;overflow:hidden}
-      .boot-bar span{display:block;width:40%;height:100%;background:#4f46e5;animation:boot 1.2s ease-in-out infinite}
-      @keyframes boot{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
-      @media (prefers-reduced-motion:reduce){.boot-bar span{animation:none;width:100%;opacity:.5}}
-      @media (prefers-color-scheme:dark){.boot{background:#0e1116;color:#e7eaf0}.boot-bg{fill:#8b85ff}.boot-fg{stroke:#0e1116}.boot-note{color:#9aa3b2}.boot-bar{background:#2a303b}.boot-bar span{background:#8b85ff}}
+      @media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}
+      html,body{margin:0;background:#0E0D0B}
+      .boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.4rem;background:#0E0D0B;color:#9D9587;font:400 .9rem/1.5 "Public Sans Variable","Helvetica Neue",Arial,system-ui,sans-serif;letter-spacing:.005em}
+      .boot-seal{width:64px;height:64px;overflow:visible}
+      .boot-outer{fill:#EEE7D8}.boot-wedge{fill:#43B3AE}
+      .boot-wedge{animation:boot-seam 3.2s ease-in-out infinite alternate;transform-box:view-box;transform-origin:32px 32px}
+      @keyframes boot-seam{from{transform:translateY(0)}to{transform:translateY(-1.6px)}}
+      .boot-note{margin:0}
+      @media (prefers-color-scheme:light){html,body,.boot{background:#F2ECDF}.boot{color:#5F584C}.boot-outer{fill:#1A1814}.boot-wedge{fill:#1F6E6A}}
+      @media (prefers-reduced-motion:reduce){.boot-wedge{animation:none}}
     </style>
   </head>
   <body>
     <div id="root">
       <div class="boot" role="status">
-        <div class="boot-name">
-          <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
-            <rect width="32" height="32" rx="7" class="boot-bg" />
-            <path d="M9 10l7 13 7-13" fill="none" class="boot-fg" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-          Verdict
-        </div>
-        <div class="boot-bar" aria-hidden="true"><span></span></div>
-        <div class="boot-note">Loading the app…</div>
-        <noscript><div class="boot-note">Verdict needs JavaScript to run.</div></noscript>
+        <svg class="boot-seal" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <mask id="boot-seam" maskUnits="userSpaceOnUse">
+              <rect width="64" height="64" fill="#fff" />
+              <path d="M11.60 7.56L32 52L52.40 7.56" fill="none" stroke="#000" stroke-width="4" stroke-linejoin="miter" stroke-miterlimit="8" />
+            </mask>
+          </defs>
+          <g mask="url(#boot-seam)">
+            <path class="boot-outer" d="M13.26 11.19L32 52L50.74 11.19A28 28 0 1 1 13.26 11.19Z" />
+            <path class="boot-wedge" d="M13.26 11.19A28 28 0 0 1 50.74 11.19L32 52Z" />
+          </g>
+        </svg>
+        <p class="boot-note">Loading the markets…</p>
+        <noscript><p class="boot-note">Verdict needs JavaScript to run.</p></noscript>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

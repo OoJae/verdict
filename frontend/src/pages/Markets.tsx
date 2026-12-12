@@ -1,24 +1,50 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties, type MouseEvent } from "react";
 import { Countdown } from "../components/Countdown";
 import { WarningTags } from "../components/MarketWarnings";
 import { PhaseBadge } from "../components/PhaseBadge";
+import { SeamBar } from "../components/SeamBar";
 import { isUnverified, sortMarkets } from "../data/checks";
 import { useClient } from "../data/ClientContext";
 import { nextDeadline, phaseOf } from "../data/phase";
 import { PHASES, type Market, type Phase } from "../data/types";
 import { MIN_IMPLIED_SIZE } from "../data/venue";
-import { formatCollateral, formatCount, formatPercent } from "../lib/format";
+import { NETWORK } from "../env";
+import { formatCollateral, formatCount } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
-import { href } from "../lib/router";
+import { href, isLastMarket, QUESTION_TRANSITION, rememberMarket } from "../lib/router";
 
 function poolTotal(m: Market): bigint {
   return m.pools.reduce((s, p) => s + p.collateral, 0n);
 }
 
+/**
+ * The list as last read, per client: shown at once when the page is opened
+ * again (so a market's question can travel back to its row) while it is read
+ * afresh.
+ */
+let lastList: { client: unknown; data: Market[] } | null = null;
+
+/** How many rows the seam-opening stagger counts before the rest open together. */
+const STAGGER_ROWS = 8;
+
+/**
+ * Opening a row: its question becomes the shared element of the page change
+ * (the only one on the page with the name), and the market page can show the
+ * question at once while the rest of the market is read.
+ */
+function openRow(e: MouseEvent<HTMLAnchorElement>, id: string, title: string | null) {
+  rememberMarket(id, title);
+  for (const el of document.querySelectorAll<HTMLElement>(".market-title")) el.style.viewTransitionName = "";
+  const own = e.currentTarget.querySelector<HTMLElement>(".market-title");
+  if (own) own.style.viewTransitionName = QUESTION_TRANSITION;
+}
+
 export function MarketsPage() {
   const { client, version } = useClient();
   const now = useNow(1000);
-  const q = useQuery(() => client.listMarkets(), [client, version]);
+  const fresh = useQuery(() => client.listMarkets(), [client, version]);
+  if (fresh.data) lastList = { client, data: fresh.data };
+  const q = fresh.data || lastList?.client !== client ? fresh : { ...fresh, data: lastList.data };
   const [filter, setFilter] = useState<Phase | "All">("All");
   const [showUnverified, setShowUnverified] = useState(false);
 
@@ -43,8 +69,12 @@ export function MarketsPage() {
     <section>
       <div className="page-head">
         <div>
+          <span className="eyebrow">
+            {NETWORK}
+            {q.data ? ` · ${rows.length} market${rows.length === 1 ? "" : "s"}` : ""}
+          </span>
           <h1>Markets</h1>
-          <p className="muted">
+          <p className="lede">
             Binary markets settled as conditional tokens. Lock one unit of collateral to mint 1 YES + 1 NO; a complete set
             always burns back for one unit until the claim deadline.
           </p>
@@ -54,94 +84,116 @@ export function MarketsPage() {
         </a>
       </div>
 
-      <div className="chips" role="group" aria-label="Show markets by phase">
-        <button
-          type="button"
-          aria-pressed={filter === "All"}
-          className={`chip ${filter === "All" ? "active" : ""}`}
-          onClick={() => setFilter("All")}
-        >
-          All <span className="count">{rows.length}</span>
-        </button>
-        {PHASES.map((p) => (
+      <div className="filters">
+        <div className="chips" role="group" aria-label="Show markets by phase">
           <button
-            key={p}
             type="button"
-            aria-pressed={filter === p}
-            className={`chip ${filter === p ? "active" : ""}`}
-            onClick={() => setFilter(p)}
-            disabled={!counts.get(p)}
+            aria-pressed={filter === "All"}
+            className={`chip ${filter === "All" ? "active" : ""}`}
+            onClick={() => setFilter("All")}
           >
-            {p === "TimedOut" ? "Timed out" : p} <span className="count">{counts.get(p) ?? 0}</span>
+            All <span className="count">{rows.length}</span>
           </button>
-        ))}
+          {PHASES.map((p) => (
+            <button
+              key={p}
+              type="button"
+              aria-pressed={filter === p}
+              className={`chip ${filter === p ? "active" : ""}`}
+              onClick={() => setFilter(p)}
+              disabled={!counts.get(p)}
+            >
+              {p === "TimedOut" ? "Timed out" : p} <span className="count">{counts.get(p) ?? 0}</span>
+            </button>
+          ))}
+        </div>
+        {unverified > 0 && (
+          <label className="check-row small muted">
+            <input type="checkbox" checked={showUnverified} onChange={(e) => setShowUnverified(e.target.checked)} />
+            Show unverified markets ({unverified}): markets whose terms fail this app's checks
+          </label>
+        )}
       </div>
-      {unverified > 0 && (
-        <label className="row gap small muted" style={{ marginBottom: "1rem" }}>
-          <input type="checkbox" checked={showUnverified} onChange={(e) => setShowUnverified(e.target.checked)} />
-          Show unverified markets ({unverified}): markets whose terms fail this app's checks
-        </label>
-      )}
 
       {q.error && <div className="card err">{q.error}</div>}
-      {q.loading && !q.data && <div className="card muted">Loading markets…</div>}
-      {q.data && shown.length === 0 && <div className="card muted">No markets in this phase.</div>}
+      {q.loading && !q.data && <p className="empty">Loading markets…</p>}
+      {q.data && shown.length === 0 && <p className="empty">No markets in this phase.</p>}
 
-      <div className="market-list">
-        {shown.map(({ m, info }) => {
-          const nd = nextDeadline(m.datum, now);
-          return (
-            <a key={m.datum.marketId} className="card market-row" href={href.market(m.datum.marketId)}>
-              <div className="market-main">
-                <div className="row gap wrap">
-                  <PhaseBadge phase={info.phase} effective={info.effective} />
-                  {m.dao && (
-                    <span className="tag" title="Resolved by a DAO poll of stakers">
-                      DAO
-                    </span>
-                  )}
-                  {m.attestor && (
-                    <span className="tag" title={`Resolved by an attestor group: ${m.attestor.threshold} of ${m.attestor.size}`}>
-                      Attestors
-                    </span>
-                  )}
-                  <WarningTags m={m} />
-                  {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted small">Closed for claims</span>}
-                </div>
-                <h2 className="market-title">{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h2>
-              </div>
-              <div className="market-stats">
-                <div>
-                  <div className="muted small">Implied YES</div>
-                  {m.impliedYes !== null && (info.phase === "Trading" || info.phase === "Closed") ? (
-                    <div className="prob">
-                      <div className="prob-bar">
-                        <span style={{ width: `${m.impliedYes * 100}%` }} />
-                      </div>
-                      <span className="mono">{formatPercent(m.impliedYes)}</span>
+      {shown.length > 0 && (
+        <>
+          <div className="docket-head" aria-hidden="true">
+            <span className="label">Phase</span>
+            <span className="label">Question</span>
+            <span className="label">Implied YES</span>
+            <span className="label">Open sets</span>
+            <span className="label">Collateral</span>
+          </div>
+          <ul className="docket market-list">
+            {shown.map(({ m, info }, i) => {
+              const nd = nextDeadline(m.datum, now);
+              const id = m.datum.marketId;
+              const title = m.question?.title ?? null;
+              const priced = m.impliedYes !== null && (info.phase === "Trading" || info.phase === "Closed");
+              return (
+                <li key={id}>
+                  <a
+                    className="market-row"
+                    href={href.market(id)}
+                    onClick={(e) => openRow(e, id, title)}
+                    style={{ "--row": Math.min(i, STAGGER_ROWS) } as CSSProperties}
+                  >
+                    <div className="mr-ref">
+                      <PhaseBadge phase={info.phase} effective={info.effective} />
+                      <span className="mr-id" title={id}>
+                        {id.slice(0, 8)}
+                      </span>
                     </div>
-                  ) : (
-                    <div className="muted" title="Needs a bid and an ask in the YES book">—</div>
-                  )}
-                </div>
-                <div>
-                  <div className="muted small">Open sets</div>
-                  {m.supply ? (
-                    <div className="mono">{formatCount(m.supply.yes < m.supply.no ? m.supply.yes : m.supply.no)}</div>
-                  ) : (
-                    <div className="muted" title="The supply could not be read">unknown</div>
-                  )}
-                </div>
-                <div>
-                  <div className="muted small">Collateral</div>
-                  <div className="mono">{formatCollateral(poolTotal(m), m.datum.collateral)}</div>
-                </div>
-              </div>
-            </a>
-          );
-        })}
-      </div>
-      <p className="muted small">
+                    <div className="mr-main">
+                      <h2
+                        className="market-title"
+                        style={isLastMarket(id) ? { viewTransitionName: QUESTION_TRANSITION } : undefined}
+                      >
+                        {title ?? `Market ${id.slice(0, 12)}…`}
+                      </h2>
+                      <div className="mr-meta">
+                        {m.dao && (
+                          <span className="tag" title="Resolved by a DAO poll of stakers">
+                            DAO
+                          </span>
+                        )}
+                        {m.attestor && (
+                          <span className="tag" title={`Resolved by an attestor group: ${m.attestor.threshold} of ${m.attestor.size}`}>
+                            Attestors
+                          </span>
+                        )}
+                        <WarningTags m={m} />
+                        {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted">Closed for claims</span>}
+                      </div>
+                    </div>
+                    <div className="mr-stat mr-yes">
+                      <span className="label">Implied YES</span>
+                      <SeamBar yes={priced ? m.impliedYes : null} />
+                    </div>
+                    <div className="mr-stat mr-sets">
+                      <span className="label">Open sets</span>
+                      {m.supply ? (
+                        <div className="mono mr-num">{formatCount(m.supply.yes < m.supply.no ? m.supply.yes : m.supply.no)}</div>
+                      ) : (
+                        <div className="muted mr-num" title="The supply could not be read">unknown</div>
+                      )}
+                    </div>
+                    <div className="mr-stat mr-coll">
+                      <span className="label">Collateral</span>
+                      <div className="mono mr-num">{formatCollateral(poolTotal(m), m.datum.collateral)}</div>
+                    </div>
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      <p className="muted small docket-note">
         Implied YES is indicative: the middle of the best YES bid and ask in Verdict's own order book, divided by the
         market's unit. It shows only when that book has both a bid and an ask of at least {MIN_IMPLIED_SIZE.toString()}{" "}
         tokens; Verdict itself sets no prices.

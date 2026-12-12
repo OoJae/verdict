@@ -37,13 +37,13 @@ export function Timeline({ m, now, createdAt }: { m: MarketDatum; now: number; c
         const past = st.at === null || st.at <= now;
         return (
           <li key={i} className={past ? "past" : "future"}>
-            <span className="dot" />
+            <span className="dot" aria-hidden="true" />
             <div>
-              <div>{st.label}</div>
+              <div className="small">{st.label}</div>
               {st.at !== null && (
-                <div className="muted small">
+                <span className="when">
                   {formatDateTime(st.at)} · {formatRelative(st.at, now)}
-                </div>
+                </span>
               )}
             </div>
           </li>

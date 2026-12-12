@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DemoBanner, TryDemoLink } from "./components/DemoMode";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { Mark } from "./components/Mark";
 import { NoticeProvider } from "./components/Notices";
 import { SettingsModal } from "./components/SettingsModal";
 import { WalletButton } from "./components/WalletButton";
@@ -115,11 +116,14 @@ function Page({ route }: { route: Route }) {
     case "notfound":
       return (
         <section>
-          <h1>Page not found</h1>
-          <div className="card">
-            <p>
-              There is no page at this address. <a href={href.markets}>Go to markets</a>
-            </p>
+          <div className="page-head">
+            <div>
+              <span className="eyebrow">No such page</span>
+              <h1>Page not found</h1>
+              <p className="lede">
+                There is no page at this address. <a href={href.markets}>Go to markets</a>
+              </p>
+            </div>
           </div>
         </section>
       );
@@ -132,14 +136,39 @@ function RouteTitle({ route }: { route: Route }) {
   return null;
 }
 
+/** Where the brand links: the landing page, which the production build serves at the site root. */
+const HOME_HREF = "/";
+
 function Shell() {
   const route = useRoute();
   const [settings, setSettings] = useState(false);
   const [theme, setTheme] = useTheme();
+  const [menu, setMenu] = useState(false);
   const wallet = useWallet();
   const main = useRef<HTMLElement>(null);
+  const header = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
   const key = routeKey(route);
   useHeadingFocus(main, key);
+  // The site menu (narrow screens) closes on a change of page, on Escape and on a click outside the header.
+  useEffect(() => setMenu(false), [key]);
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMenu(false);
+      toggle.current?.focus();
+    };
+    const onDown = (e: MouseEvent) => {
+      if (header.current && e.target instanceof Node && !header.current.contains(e.target)) setMenu(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [menu]);
   const current = (p: Route["page"][]) =>
     p.includes(route.page) ? { className: "active", "aria-current": "page" as const } : {};
   const skip = (e: React.MouseEvent) => {
@@ -167,35 +196,47 @@ function Shell() {
       <a className="skip-link" href="#main" onClick={skip}>
         Skip to content
       </a>
-      <header className="header">
+      <header className="header" ref={header}>
         <div className="header-inner">
-          <a href={href.markets} className="brand">
-            <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
-              <rect width="32" height="32" rx="7" className="brand-bg" />
-              <path d="M9 10l7 13 7-13" fill="none" className="brand-fg" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+          <a href={HOME_HREF} className="brand">
+            <Mark />
             <span className="brand-name">Verdict</span>
           </a>
-          <nav className="nav" aria-label="Main">
-            <a href={href.markets} {...current(["markets", "market"])}>Markets</a>
-            <a href={href.create} {...current(["create"])}>Create</a>
-            <a href={href.portfolio} {...current(["portfolio"])}>Portfolio</a>
-            <a href={href.protocol} {...current(["protocol"])}>Protocol</a>
-            <a href={href.attacks} {...current(["attacks"])}>Attacks</a>
-          </nav>
-          <div className="header-right">
-            <ProviderPill onClick={() => setSettings(true)} />
-            <select
-              className="theme-select"
-              aria-label="Theme"
-              value={theme}
-              onChange={(e) => setTheme(e.target.value as Theme)}
-            >
-              <option value="system">Auto</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-            <TryDemoLink />
+          <button
+            ref={toggle}
+            type="button"
+            className="menu-toggle"
+            aria-expanded={menu}
+            aria-controls="site-menu"
+            onClick={() => setMenu((m) => !m)}
+          >
+            <span className="menu-toggle-icon" aria-hidden="true" />
+            <span className="menu-toggle-label">Menu</span>
+          </button>
+          <div className="header-menu" id="site-menu" data-open={menu}>
+            <nav className="nav" aria-label="Main">
+              <a href={href.markets} {...current(["markets", "market"])}>Markets</a>
+              <a href={href.create} {...current(["create"])}>Create</a>
+              <a href={href.portfolio} {...current(["portfolio"])}>Portfolio</a>
+              <a href={href.protocol} {...current(["protocol"])}>Protocol</a>
+              <a href={href.attacks} {...current(["attacks"])}>Attacks</a>
+            </nav>
+            <div className="header-tools">
+              <ProviderPill onClick={() => setSettings(true)} />
+              <select
+                className="theme-select"
+                aria-label="Theme"
+                value={theme}
+                onChange={(e) => setTheme(e.target.value as Theme)}
+              >
+                <option value="system">Auto</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+              <TryDemoLink />
+            </div>
+          </div>
+          <div className="header-end">
             <WalletButton />
           </div>
         </div>
@@ -212,8 +253,12 @@ function Shell() {
       </main>
 
       <footer className="footer">
-        <span>Verdict · conditional-token markets on Cardano ({NETWORK})</span>
-        <span>Experimental test deployment, not audited; ContractsLibrary is a 0.x preview and is not audited either. tUSD is a test asset with no value.</span>
+        <Mark size={22} />
+        <p className="footer-name">Verdict · conditional-token markets on Cardano ({NETWORK})</p>
+        <p>
+          Experimental test deployment, not audited; ContractsLibrary is a 0.x preview and is not audited either. tUSD is
+          a test asset with no value.
+        </p>
       </footer>
 
       {settings && <SettingsModal onClose={() => setSettings(false)} />}

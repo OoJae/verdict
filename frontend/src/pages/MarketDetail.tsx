@@ -10,6 +10,7 @@ import { TradePanel } from "../components/TradePanel";
 import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
 import { PhaseBadge } from "../components/PhaseBadge";
+import { SeamBar } from "../components/SeamBar";
 import { Timeline } from "../components/Timeline";
 import { groupLabel } from "../data/attestor";
 import { useClient } from "../data/ClientContext";
@@ -33,7 +34,7 @@ import { useNow, useQuery } from "../lib/hooks";
 import { noPoolsNote } from "../lib/market";
 import { useDocumentTitle, useStickyTop } from "../lib/page";
 import { forgetPending, pendingMarket } from "../lib/pending";
-import { href, pageTitle } from "../lib/router";
+import { href, pageTitle, QUESTION_TRANSITION, rememberedTitle } from "../lib/router";
 import { useActor } from "../wallet/useActor";
 
 function Cred({ c }: { c: Credential }) {
@@ -98,7 +99,7 @@ function Terms({ m }: { m: Market }) {
     ["Fee address", <Copy key="fa" value={d.feeAddress} display={shortAddress(d.feeAddress)} />],
   ];
   return (
-    <dl className="kv">
+    <dl className="kv ledger">
       {rows.map(([k, v]) => (
         <div key={k}>
           <dt>{k}</dt>
@@ -109,8 +110,17 @@ function Terms({ m }: { m: Market }) {
   );
 }
 
-/** Where the sticky side column sits below the header when it fits in the viewport. */
-const SIDE_TOP_PX = 76;
+/** Where the sticky side column sits below the header (64 px) when it fits in the viewport. */
+const SIDE_TOP_PX = 88;
+
+/** The market's question as its page title: the shared element of the page change from its row. */
+function CaseTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <h1 className="case-title" style={{ viewTransitionName: QUESTION_TRANSITION }}>
+      {children}
+    </h1>
+  );
+}
 /** How often a market just created from this browser is looked for while its transaction is not in a block. */
 const PENDING_POLL_MS = 5_000;
 
@@ -150,14 +160,38 @@ export function MarketDetailPage({ id }: { id: string }) {
   const daoQ = useQuery(() => (isDao ? client.daoInfo() : Promise.resolve(null)), [client, version, isDao]);
 
   if (mq.data === undefined) {
-    return mq.error ? <div className="card err">{mq.error}</div> : <div className="card muted">Loading market…</div>;
+    if (mq.error) return <div className="card err">{mq.error}</div>;
+    // Opened from the list: its question shows at once, while the rest of the market is read.
+    const known = rememberedTitle(id);
+    return (
+      <section>
+        <a href={href.markets} className="back">← Markets</a>
+        {known ? (
+          <div className="case-head">
+            <div className="case-main">
+              <div className="case-meta">
+                <span className="muted small">Reading the market…</span>
+              </div>
+              <CaseTitle>{known}</CaseTitle>
+            </div>
+          </div>
+        ) : (
+          <p className="muted">Loading market…</p>
+        )}
+      </section>
+    );
   }
   const m = mq.data;
   if (!m && pending) {
     return (
       <section>
         <a href={href.markets} className="back">← Markets</a>
-        <h1>Waiting for the market to appear on chain…</h1>
+        <div className="page-head">
+          <div>
+            <span className="eyebrow">Market <span className="keep">{shortHex(id, 8, 6)}</span></span>
+            <h1>Waiting for the market to appear on chain…</h1>
+          </div>
+        </div>
         <div className="card">
           <p>
             You created this market {formatRelative(pending.at, now)} in transaction{" "}
@@ -180,7 +214,12 @@ export function MarketDetailPage({ id }: { id: string }) {
     return (
       <section>
         <a href={href.markets} className="back">← Markets</a>
-        <h1>Market not found</h1>
+        <div className="page-head">
+          <div>
+            <span className="eyebrow">Market <span className="keep">{shortHex(id, 8, 6)}</span></span>
+            <h1>Market not found</h1>
+          </div>
+        </div>
         <div className="card">
           <p>
             No market with this id was found. <a href={href.markets}>Back to markets</a>
@@ -218,18 +257,24 @@ export function MarketDetailPage({ id }: { id: string }) {
   return (
     <section>
       <a href={href.markets} className="back">← Markets</a>
-      <div className="page-head">
-        <div>
-          <div className="row gap wrap">
+      <div className="case-head">
+        <div className="case-main">
+          <div className="case-meta">
             <PhaseBadge phase={info.phase} effective={info.effective} />
             {nd && <Countdown at={nd.at} now={now} label={nd.label} />}
+            <span className="copy">
+              <span className="label">Market</span> <Copy value={d.marketId} display={shortHex(d.marketId, 10, 8)} />
+            </span>
           </div>
-          <h1>{m.question?.title ?? "Untitled market"}</h1>
-          <div className="muted small">
-            Market <Copy value={d.marketId} display={shortHex(d.marketId, 10, 8)} />
-          </div>
-          {mq.error && <p className="warn small">Could not refresh this market ({mq.error}); showing the last read.</p>}
+          <CaseTitle>{m.question?.title ?? "Untitled market"}</CaseTitle>
+          {mq.error && <p className="warn small case-note">Could not refresh this market ({mq.error}); showing the last read.</p>}
         </div>
+        {(info.phase === "Trading" || info.phase === "Closed") && (
+          <div className="case-price">
+            <span className="label">Implied YES</span>
+            <SeamBar yes={m.impliedYes} large />
+          </div>
+        )}
       </div>
 
       {/* On a narrow screen the columns stack in this order: while trading the
@@ -300,11 +345,11 @@ export function MarketDetailPage({ id }: { id: string }) {
 
           <div className="card">
             <h2>Pools</h2>
-            <div className="row gap wrap stats">
-              <div><div className="muted small">Collateral</div><div className="mono">{formatCollateral(total, m.datum.collateral)}</div></div>
-              <div><div className="muted small">YES supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.yes)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
-              <div><div className="muted small">NO supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.no)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
-              <div><div className="muted small">Pool UTxOs</div><div className="mono">{m.pools.length}</div></div>
+            <div className="figures compact">
+              <div className="figure"><div className="label">Collateral</div><div className="mono">{formatCollateral(total, m.datum.collateral)}</div></div>
+              <div className="figure"><div className="label">YES supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.yes)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
+              <div className="figure"><div className="label">NO supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.no)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
+              <div className="figure"><div className="label">Pool UTxOs</div><div className="mono">{m.pools.length}</div></div>
             </div>
             {m.pools.length > 0 ? (
               <table className="table">

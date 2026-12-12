@@ -2,7 +2,7 @@
 // behaviour screen-reader users expect: one Tab stop for the group, arrow keys
 // (and Home, End) to move between items.
 
-import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { arrowTarget } from "../lib/tabs";
 
 export interface TabItem<T extends string> {
@@ -25,8 +25,11 @@ function useArrows<T extends string>(items: { id: T }[], selected: T, onSelect: 
   const ref = (i: number) => (el: HTMLButtonElement | null) => {
     refs.current[i] = el;
   };
-  return { onKeyDown, ref };
+  return { onKeyDown, ref, current };
 }
+
+/** Where the sliding indicator sits: the chosen item's place among `count` equal columns. */
+const slide = (index: number, count: number) => ({ "--i": index, "--n": count }) as CSSProperties;
 
 export function Tabs<T extends string>({
   items,
@@ -43,12 +46,12 @@ export function Tabs<T extends string>({
   children: ReactNode;
 }) {
   const base = useId();
-  const { onKeyDown, ref } = useArrows(items, selected, onSelect);
+  const { onKeyDown, ref, current } = useArrows(items, selected, onSelect);
   const tabId = (t: T) => `${base}tab-${t}`;
   const panelId = `${base}panel`;
   return (
     <>
-      <div className="tabs" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+      <div className="tabs" role="tablist" aria-label={label} onKeyDown={onKeyDown} style={slide(current, items.length)}>
         {items.map((t, i) => (
           <button
             key={t.id}
@@ -65,6 +68,7 @@ export function Tabs<T extends string>({
             {t.label}
           </button>
         ))}
+        <span className="tabs-indicator" aria-hidden="true" />
       </div>
       <div className="tab-body" role="tabpanel" id={panelId} aria-labelledby={tabId(selected)}>
         {children}
@@ -84,9 +88,10 @@ export function RadioChips<T extends string>({
   onChange: (t: T) => void;
   label: string;
 }) {
-  const { onKeyDown, ref } = useArrows(items, value, onChange);
+  const { onKeyDown, ref, current } = useArrows(items, value, onChange);
   return (
-    <div className="chips seg" role="radiogroup" aria-label={label} onKeyDown={onKeyDown}>
+    <div className="chips seg" role="radiogroup" aria-label={label} onKeyDown={onKeyDown} style={slide(current, items.length)}>
+      <span className="seg-thumb" aria-hidden="true" />
       {items.map((it, i) => (
         <button
           key={it.id}

@@ -1,7 +1,14 @@
 // Minimal hash router: #/, #/market/<id>, #/create, #/portfolio, #/protocol
 // (#/protocol/faucet scrolls to the tUSD faucet), #/attacks.
+//
+// A change of page runs inside a view transition where the browser has them
+// and the visitor allows motion: the old main fades out, the new one rises
+// into place, and a market's question travels from its row in the list to
+// the title of its page (styles.css, "Route transitions").
 
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
+import { motionAllowed } from "./motion";
 
 export type Route =
   | { page: "markets" }
@@ -46,12 +53,58 @@ export function pageTitle(r: Route, detail?: string | null): string {
   return `${name} · Verdict`;
 }
 
+/** The view-transition name a market's question carries, on its list row and on its page's title. */
+export const QUESTION_TRANSITION = "market-question";
+
+/**
+ * The market whose question last travelled between the list and its page,
+ * and that question. The list names only that market's row, so the name is
+ * unique on the page; the market page shows the question at once while the
+ * rest of the market is read.
+ */
+let lastMarket: { id: string; title: string | null } | null = null;
+
+/** Called as a market's row is opened, before the hash changes. */
+export function rememberMarket(id: string, title: string | null): void {
+  lastMarket = { id, title };
+}
+
+/** The question remembered for market `id`, if its row was the last one opened. */
+export function rememberedTitle(id: string): string | null {
+  return lastMarket?.id === id ? lastMarket.title : null;
+}
+
+/** Whether market `id` is the one whose question travels back to its row. */
+export function isLastMarket(id: string): boolean {
+  return lastMarket?.id === id;
+}
+
+/** The class on <html> while a page change is animating (styles.css scopes the route animation to it). */
+const ROUTE_CLASS = "route-transition";
+let transitions = 0;
+
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   useEffect(() => {
-    const on = () => {
+    const apply = () => {
       setRoute(parseRoute(window.location.hash));
       window.scrollTo(0, 0);
+    };
+    const on = () => {
+      if (typeof document.startViewTransition !== "function" || !motionAllowed() || document.hidden) {
+        apply();
+        return;
+      }
+      const root = document.documentElement;
+      const mine = ++transitions;
+      root.classList.add(ROUTE_CLASS);
+      const vt = document.startViewTransition(() => flushSync(apply));
+      const done = () => {
+        if (mine === transitions) root.classList.remove(ROUTE_CLASS);
+      };
+      // A transition cut short (another page change, a hidden tab) rejects `ready`; the page still changes.
+      vt.ready.catch(() => undefined);
+      vt.finished.then(done, done);
     };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);

@@ -31,6 +31,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (!error) return this.props.children;
     const body = (
       <div className="card err-screen" role="alert">
+        <span className="eyebrow">Error</span>
         <h1>{this.props.scope === "app" ? "Verdict could not start" : "This page could not be shown"}</h1>
         <p>Something went wrong in the app while showing it. Reloading usually helps.</p>
         <p className="mono small muted break">{error.message || error.name}</p>

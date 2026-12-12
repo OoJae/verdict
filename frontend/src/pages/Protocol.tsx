@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
 import { useNotices } from "../components/Notices";
+import { UnitInput } from "../components/UnitInput";
 import { useClient } from "../data/ClientContext";
 import { VerdictError } from "../data/client";
 import type { AssetClass, Credential, MarketConfig } from "../data/types";
@@ -296,7 +297,7 @@ function Faucet({ focus }: { focus: boolean }) {
       <div className="row gap end-align">
         <label className="field grow">
           <span>Amount (tUSD)</span>
-          <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <UnitInput unit="tUSD" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </label>
         <button type="button" className="btn primary" disabled={!actor.ctx || !valid || busy} onClick={go}>
           {busy ? "Working…" : "Mint tUSD"}
@@ -330,8 +331,9 @@ export function ProtocolPage({ section }: { section?: "faucet" }) {
     <section>
       <div className="page-head">
         <div>
+          <span className="eyebrow">{NETWORK} · governed configuration</span>
           <h1>Protocol</h1>
-          <p className="muted">
+          <p className="lede">
             Governed market configuration (S_M settings). Live markets keep the values they snapshotted at creation; a
             change only affects markets created after it is applied.
           </p>
