@@ -864,10 +864,16 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A105 | Count as locked an output nobody could spend or that pays someone else's staking: a datum hash or an inline datum, a stake part, a token or a reference script | WA2, I26 |
 | A106 | Fill a collect order and pay the holder less than its price, or pay the proceeds anywhere but the order's continuation | F1, F2, F3, CO3 |
 | A107 | Redeem a collect order's tokens before the market's result is final | K9, CO2 |
+| A108 | Pay a curve one more of each side and take the ADA it holds | CV3, I25 |
+| A109 | Trade a curve at the fee cap (1000 basis points) as if it charged no fee, or one token past what the fee allows | CV5, I25 |
+| A110 | Trade two curves in one transaction, each pointed at the continuation that names the other | CV2, I11 |
+| A111 | Unwrap wADA and pay the vault's change back under the attacker's stake part | WA2, I26 |
+| A112 | Fill an order and trade a curve in one transaction, with the curve pointed at the order's continuation | CV2, F1, I11 |
+| A113 | Lure the collect keeper with asks whose tokens redeem for no more than they cost: at the whole unit, or on the losing side | CO2 |
 
-A21, A25, A26, A34, A35, A43 and A53–A68 are unused, and the numbering ends at A107. A70–A81 are range-event attacks (`off-chain/src/verdict/event.test.ts`), A82–A94 combo-ticket attacks (`off-chain/src/verdict/combo.test.ts`), and A95–A107 attacks on curves, wrapped ADA and collect orders (`curve_test.ak`, `wrapped_ada_test.ak`, and `curve.test.ts`, `wrap.test.ts` and `collect.test.ts` under `off-chain/src/verdict/`).
+A21, A25, A26, A34, A35, A43 and A53–A68 are unused, and the numbering ends at A113. A70–A81 are range-event attacks (`off-chain/src/verdict/event.test.ts`), A82–A94 combo-ticket attacks (`off-chain/src/verdict/combo.test.ts`), and A95–A113 attacks on curves, wrapped ADA and collect orders (`curve_test.ak`, `wrapped_ada_test.ak`, and `curve.test.ts`, `wrap.test.ts` and `collect.test.ts` under `off-chain/src/verdict/`).
 
-**Kernel properties.** The tests in `on-chain/lib/verdict/props.ak`, `on-chain/lib/verdict/event_props.ak` and `on-chain/lib/verdict/combo_props.ak` named `p<n>_…` check properties of the pure accountant, phase, event and combo functions, most with random inputs; P25–P27, in `on-chain/validators/tests/curve_test.ak` and `wrapped_ada_test.ak`, check the curve's trade rule (CV5) and the `wrapped_ada` minting policy on random trades and locks:
+**Kernel properties.** The tests in `on-chain/lib/verdict/props.ak`, `on-chain/lib/verdict/event_props.ak` and `on-chain/lib/verdict/combo_props.ak` named `p<n>_…` check properties of the pure accountant, phase, event and combo functions, most with random inputs; P25–P28, in `on-chain/validators/tests/curve_test.ak` and `wrapped_ada_test.ak`, check the curve's trade rule (CV5) and the `wrapped_ada` minting policy on random trades and locks:
 
 | Id | Property | Rule |
 |---|---|---|
@@ -894,6 +900,7 @@ A21, A25, A26, A34, A35, A43 and A53–A68 are unused, and the numbering ends at
 | P25 | A curve trade the validator accepts never lowers the product of the reserves | CV5, I25 |
 | P26 | A curve trade split in two never takes more than the same trade made at once | CV5, I25 |
 | P27 | A wADA mint or burn is accepted exactly when the lovelace it locks at the vault, net, covers it | WA2, I26 |
+| P28 | The curve validator accepts the most YES that an amount of NO buys under CV5, refuses one YES more, and accepts the same trade at every lower fee | CV5, I25 |
 
 P1, P3, P6 and P14 are unused.
 

@@ -1496,7 +1496,7 @@ function pick(
 
 const otherSide = (s: Side): Side => (s === "Yes" ? "No" : "Yes");
 
-/** The market's curves, each re-read from its UTxO (CR1); a curve of anything else is refused (A50b). */
+/** The market's curves, each re-read from its UTxO (CR1); a curve of anything else is refused (A99). */
 function marketCurves(ctx: VerdictContext, md: MarketDatum, curves: CurveUtxo[]): CurveUtxo[] {
   return curves.map((c) => {
     const fresh = asCurve(c.utxo, ctx.scripts, md.marketId);

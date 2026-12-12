@@ -6,7 +6,7 @@
 // price of 620000 is 0.62 tUSD per token; with a 1 tUSD unit that is the
 // probability.
 
-import { collateralSymbol, formatAda, formatCollateral, formatUnits } from "../lib/format";
+import { collateralSymbol, formatAda, formatBps, formatCollateral, formatUnits, shortAddress } from "../lib/format";
 import type {
   AssetClass,
   BookSide,
@@ -184,6 +184,8 @@ export function describeQuote(q: TradeQuote, asset?: AssetClass): QuoteSummary {
   const c = q.chosen;
   const rows: QuoteRow[] = [
     { label: "Route", value: label(c.route) },
+    // The curve a curve route trades with: whose it is and what it charges.
+    ...(c.curve ? [{ label: "Curve", value: `maker ${shortAddress(c.curve.owner)}, ${formatBps(c.curve.feeBps)} fee` }] : []),
     { label: q.action === "buy" ? "You pay" : "You receive", value: formatCollateral(c.collateral, asset), strong: true },
     { label: "Per token", value: `${formatPrice(perToken(c.collateral, q.qty))} ${collateralSymbol(asset)}` },
     ...(c.lovelace > 0n ? [{ label: ADA_ADDED, value: formatAda(c.lovelace) }] : []),

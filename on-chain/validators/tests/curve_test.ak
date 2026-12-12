@@ -2,7 +2,9 @@
 //// the paired must-reject cases A95 (rounding drain), A96 (trading after the
 //// cutoff), A97 (owner impersonation and datum edits), A98 (another market's
 //// tokens, a junk token, an emptied reserve) and A100 (two curves paying into
-//// one continuation). Each mutation is checked against an accepted base.
+//// one continuation), A108 (both reserves paid in for the curve's ADA), A109
+//// (a trade at the fee cap that skips the fee) and A110 (two curves swapping
+//// continuations). Each mutation is checked against an accepted base.
 //// The fixture market's cutoff is 1_000.
 
 use aiken/fuzz
@@ -431,6 +433,67 @@ test cv3_lovelace_taken_rejected() {
   !trade(d, tx)
 }
 
+// ------------------------------------------------------------------ A108-A110
+
+test trade_adding_to_both_reserves_accepted() {
+  // Paying both sides in is a gift to the maker: the product only grows.
+  trade(fresh(30), swap(fresh(30), 100, 100, 101, 101, Some(900)))
+}
+
+test a108_both_reserves_grow_lovelace_taken_rejected() {
+  // One YES and one NO in cannot buy the ADA the curve holds (CV3).
+  let d = fresh(0)
+  let tx = trade_tx(
+    [curve_input(own_ref, d, reserves(100, 100, min_ada + 1_000_000))],
+    [curve_output(chained(d, own_ref), reserves(101, 101, min_ada))],
+    [market_ref(open_market())],
+    Some(900),
+  )
+  !trade(d, tx)
+}
+
+test cv5_fee_at_the_bound_accepted() {
+  // 10%, the cap: 100_000 NO in buys 82_568 YES, the most CV5 allows.
+  let d = fresh(max_fee_bps)
+  trade(d, swap(d, 1_000_000, 1_000_000, 917_432, 1_100_000, Some(900)))
+}
+
+test a109_fee_at_the_bound_charged_rejected() {
+  // At the cap the same NO buys neither one YES more nor what a fee-less
+  // curve would give.
+  let d = fresh(max_fee_bps)
+  and {
+    !trade(d, swap(d, 1_000_000, 1_000_000, 917_431, 1_100_000, Some(900))),
+    !trade(d, swap(d, 1_000_000, 1_000_000, 909_091, 1_100_000, Some(900))),
+  }
+}
+
+test a110_two_curves_swapping_continuations_rejected() {
+  // Two curves in one transaction, each pointed at the output that names the
+  // other: neither output continues the curve that points at it. Pointed the
+  // right way round, both trades are accepted.
+  let d = fresh(0)
+  let r2 = oref(tx_a, 1)
+  let tx = trade_tx(
+    [
+      curve_input(own_ref, d, reserves(100, 100, min_ada)),
+      curve_input(r2, d, reserves(100, 100, min_ada)),
+    ],
+    [
+      curve_output(chained(d, r2), reserves(80, 125, min_ada)),
+      curve_output(chained(d, own_ref), reserves(80, 125, min_ada)),
+    ],
+    [market_ref(open_market())],
+    Some(900),
+  )
+  and {
+    !run(d, Trade { out_ix: 0 }, own_ref, tx),
+    !run(d, Trade { out_ix: 1 }, r2, tx),
+    run(d, Trade { out_ix: 1 }, own_ref, tx),
+    run(d, Trade { out_ix: 0 }, r2, tx),
+  }
+}
+
 // ------------------------------------------------------------------ shape
 
 test curve_missing_continuation() fail {
@@ -502,4 +565,22 @@ test p26_a_split_trade_never_beats_the_whole(s via market_shape()) {
   let part1 = best_out(x, y, half, f)
   let part2 = best_out(x - part1, y + half, a - half, f)
   best_out(x, y, a, f) >= part1 + part2
+}
+
+test p28_the_validator_takes_the_most_cv5_allows_and_no_more(
+  s via fuzz.both(market_shape(), fuzz.int_between(0, max_fee_bps)),
+) {
+  // The whole validator, on random reserves: the most YES that `a` NO buys at
+  // fee `f` is accepted, one YES more is refused, and every lower fee `g`
+  // accepts the same trade (the fee only ever asks for more).
+  let ((x, y, a, f), g0) = s
+  let g = g0 % ( f + 1 )
+  let out = best_out(x, y, a, f)
+  let df = fresh(f)
+  let dg = fresh(g)
+  and {
+    trade(df, swap(df, x, y, x - out, y + a, Some(900))),
+    trade(dg, swap(dg, x, y, x - out, y + a, Some(900))),
+    !trade(df, swap(df, x, y, x - out - 1, y + a, Some(900))),
+  }
 }

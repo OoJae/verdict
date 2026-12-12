@@ -49,6 +49,39 @@ describe("curve arithmetic", () => {
     expect(curveSell(c, "Yes", 1n)).toBeNull();
   });
 
+  it("never quotes a trade CV5 refuses, nor one that leaves the maker more than it must: 4 000 random quotes", () => {
+    // A fixed seed, so a failure names its case and reruns the same way.
+    let seed = 0x5eed;
+    const rand = (n: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % n;
+    };
+    const big = () => BigInt(1 + rand(10 ** (1 + rand(9))));
+    for (let i = 0; i < 1_000; i++) {
+      const [x, y, fee] = [big(), big(), rand(1_001)];
+      const c = curve(x, y, fee);
+      const qty = BigInt(1 + rand(1 + Number(x + y)));
+      for (const side of ["Yes", "No"] as const) {
+        const at = (mine2: bigint, other2: bigint) => (side === "Yes" ? curveAccepts(x, y, mine2, other2, fee) : curveAccepts(x, y, other2, mine2, fee));
+        const [mine, other] = side === "Yes" ? [x, y] : [y, x];
+        const b = curveBuy(c, side, qty);
+        if (b) {
+          expect(b.sets + b.got, `buy ${i}`).toBe(qty);
+          expect(at(mine - b.got, other + b.sets), `buy ${i}`).toBe(true);
+          expect(mine - b.got > 0n && b.got > 0n && b.sets > 0n, `buy ${i}`).toBe(true);
+          if (b.sets > 1n) expect(at(mine - b.got - 1n, other + b.sets - 1n), `buy ${i}`).toBe(false);
+        }
+        const s = curveSell(c, side, qty);
+        if (s) {
+          expect(s.give + s.sets, `sell ${i}`).toBe(qty);
+          expect(at(mine + s.give, other - s.sets), `sell ${i}`).toBe(true);
+          expect(other - s.sets > 0n && s.give > 0n && s.sets > 0n, `sell ${i}`).toBe(true);
+          if (s.give > 1n) expect(at(mine + s.give - 1n, other - s.sets - 1n), `sell ${i}`).toBe(false);
+        }
+      }
+    }
+  });
+
   it("a curve that cannot cover a trade quotes nothing rather than emptying a reserve", () => {
     const c = curve(3n, 3n, 0);
     expect(curveBuy(c, "Yes", 1n)).toBeNull();

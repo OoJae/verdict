@@ -5,7 +5,7 @@
     {
       "group": "wrapped ADA on the TxEmulator",
       "test": "minting wADA without a lock, or more than it locks, is rejected",
-      "id": "A52",
+      "id": "A101",
       "rules": [
         "WA2"
       ],
@@ -33,7 +33,7 @@
     {
       "group": "wrapped ADA on the TxEmulator",
       "test": "spending a vault UTxO without burning wADA, or beside another policy's mint only, is rejected",
-      "id": "A53",
+      "id": "A102",
       "rules": [
         "WA3"
       ],
@@ -61,7 +61,7 @@
     {
       "group": "wrapped ADA on the TxEmulator",
       "test": "burning wADA and taking more lovelace than it burns is rejected, a staked vault UTxO included",
-      "id": "A54",
+      "id": "A103",
       "rules": [
         "WA2"
       ],
@@ -89,7 +89,7 @@
     {
       "group": "wrapped ADA on the TxEmulator",
       "test": "a vault UTxO spent and paid back as a fresh lock does not back a new mint",
-      "id": "A55",
+      "id": "A104",
       "rules": [
         "WA2"
       ],
@@ -108,7 +108,7 @@
     {
       "group": "wrapped ADA on the TxEmulator",
       "test": "a lock with a datum, a stake part, a token or a reference script is not counted",
-      "id": "A56",
+      "id": "A105",
       "rules": [
         "WA2"
       ],

@@ -19,6 +19,7 @@ import type { TradeRequest } from "../client";
 import { VerdictError } from "../client";
 import type { BookSide, OrderBook, OrderView, PosixMs, RouteOption, RouteQuote, TradeQuote } from "../types";
 import { optionsFromError } from "../venue";
+import { routeCurveOf } from "./liquidity";
 import { credentialOf, outRefOf } from "./map";
 
 /** The payment credential orders of `address` are owned by (a key; script owners are not supported here). */
@@ -87,28 +88,29 @@ export function bookOf(orders: OrderUtxo[], marketId: string, now: PosixMs, view
   return { marketId: marketId.toLowerCase(), yes: side(top.yes), no: side(top.no), expired: orders.length - live.length };
 }
 
-function routeOf(o: TradeOption): RouteOption {
+function routeOf(o: TradeOption, networkId: number): RouteOption {
   if ("error" in o) return { route: o.route, error: o.error };
-  return routeQuoteOf(o);
+  return routeQuoteOf(o, networkId);
 }
 
-function routeQuoteOf(q: SdkTradeQuote): RouteQuote {
+function routeQuoteOf(q: SdkTradeQuote, networkId: number): RouteQuote {
   return {
     route: q.route,
     collateral: q.collateral,
     lovelace: q.lovelace,
     fills: q.fills.map((f) => ({ ref: outRefOf(f.order.utxo), take: f.take, give: f.give })),
+    ...(q.curveTrade ? { curve: routeCurveOf(q.curveTrade, networkId) } : {}),
   };
 }
 
-/** A quote from `buyParts` / `sellParts`. */
-export function quoteOf(q: SdkTradeQuote & { options: TradeOption[] }, req: TradeRequest): TradeQuote {
+/** A quote from `buyParts` / `sellParts`; `networkId` spells a curve owner's address. */
+export function quoteOf(q: SdkTradeQuote & { options: TradeOption[] }, req: TradeRequest, networkId = 0): TradeQuote {
   return {
     action: req.action,
     side: req.side,
     qty: req.qty,
-    chosen: routeQuoteOf(q),
-    options: q.options.map(routeOf),
+    chosen: routeQuoteOf(q, networkId),
+    options: q.options.map((o) => routeOf(o, networkId)),
     error: null,
   };
 }

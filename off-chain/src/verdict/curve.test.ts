@@ -4,7 +4,8 @@
 // must-reject cases force trades the curve refuses: one token past its
 // product, after the cutoff, into a continuation with a new owner, another
 // market's tokens, an emptied reserve, two curves paying into one
-// continuation, and a close by someone else.
+// continuation, a close by someone else, and a curve pointed at the
+// continuation of an order filled in the same transaction.
 
 import { output, spend } from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -20,7 +21,9 @@ import {
   curveLabel,
   curveNextLabel,
   curveTradeParts,
+  fillOrderParts,
   openCurveParts,
+  orderNextLabel,
   placeOrderParts,
   sellParts,
 } from "./parts.js";
@@ -302,6 +305,31 @@ describe("curves on the TxEmulator", () => {
     const double = { ...trade, parts: [...trade.parts, second] };
     expect((await w.reject(thief(), double, "CV2: the second curve paying into the other's continuation")).map((f) => f.label)).toContain(curveLabel(b!.utxo));
     expect([a, b].map((x) => x!.utxo.input)).toContainEqual(c.utxo.input);
+  });
+
+  it("A112 (CV2, F1): a curve trade beside an order fill keeps two continuations; the curve pointed at the order's is rejected", async () => {
+    const { w, m, c } = await withCurve();
+    const yes = sides(w, marketId).yes;
+    await w.send(thief(), placeOrderParts(w.ctx, { owner: keyCred(thief()), offer: yes, amount: 5n, ask: w.tusd, price: { num: UNIT / 2n, den: 1n }, market: m.datum, now: w.now() }));
+    const [o] = await orders(w, marketId);
+    const fill = fillOrderParts(w.ctx, { order: o!, take: 5n, now: w.now(), ttlMs: TTL });
+    // The taker pays the curve two NO for one YES, and takes the ask whole, in one transaction.
+    const trade = curveTradeParts(w.ctx, { curve: c, market: m, yes: c.yes - 1n, no: c.no + 2n, now: w.now(), ttlMs: TTL });
+    const pointed = swap(trade, curveLabel(c.utxo), [
+      spend.plutus({
+        utxo: c.utxo,
+        script: curveOf(w.scripts).script,
+        redeemer: { data: (tx) => curveRedeemerToData({ kind: "Trade", outIx: tx.output(orderNextLabel(o!.utxo)) }) },
+        datum: "inline",
+        label: curveLabel(c.utxo),
+      }),
+    ]);
+    expect((await w.reject(taker(), [pointed, fill], "CV2: the curve pointed at the order's continuation")).map((f) => f.label)).toContain(curveLabel(c.utxo));
+    await w.send(taker(), [trade, fill]);
+    expect(await fresh(w, c)).toMatchObject({ yes: c.yes - 1n, no: c.no + 2n, datum: { prevInput: c.utxo.input } });
+    // The order's own continuation holds what the fill paid.
+    const atOrder = await w.em.fetchAddressUTxOs(w.scripts.order.address);
+    expect(atOrder.filter((u) => quantityOf(u, w.scripts.testUsd.unit) === (5n * UNIT) / 2n && quantityOf(u, yes.policy + yes.name) === 0n)).toHaveLength(1);
   });
 
   it("the curve keeps its lovelace and its owner's tokens apart from the taker's wallet", async () => {

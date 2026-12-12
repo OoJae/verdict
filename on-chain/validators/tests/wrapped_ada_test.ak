@@ -1,8 +1,9 @@
 //// Validator-level tests for `wrapped_ada` (spec/verdict.md §5, rules
 //// WA1-WA3) and the paired must-reject cases A101 (mint without a lock), A102
 //// (unlock without a burn), A103 (take the vault's lovelace beyond the burn),
-//// A104 (two wraps counted against one lock) and A105 (a lock nobody could
-//// spend). Each mutation is checked against an accepted base.
+//// A104 (two wraps counted against one lock), A105 (a lock nobody could
+//// spend) and A111 (an unwrap's change sent to a staked vault address). Each
+//// mutation is checked against an accepted base.
 
 use aiken/fuzz
 use cardano/address.{Address, Inline, Script, VerificationKey}
@@ -142,6 +143,25 @@ test a103_staked_vault_input_still_counts() {
     },
   )
   !minted(tx([staked], [wallet(5_000_000)], wada(-3_000_000)))
+}
+
+test a111_unwrap_change_to_a_staked_vault_rejected() {
+  // Burn 3 wADA and pay the vault's other 2 ADA back under the attacker's
+  // stake part, to draw the rewards on it: that output backs nothing, so the
+  // burn covers only 3 of the 5 ADA taken out.
+  let staked = Output {
+    ..locked_at(2_000_000),
+    address: Address {
+      payment_credential: Script(wrap_hash),
+      stake_credential: Some(Inline(VerificationKey(attacker_key))),
+    },
+  }
+  let t = tx(
+    [vault_input(0, 5_000_000)],
+    [staked, wallet(3_000_000)],
+    wada(-3_000_000),
+  )
+  !minted(t)
 }
 
 test a104_two_wraps_one_lock_rejected() {

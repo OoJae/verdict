@@ -57,6 +57,8 @@ import {
   burnSetParts,
   buyParts,
   cancelOrderParts,
+  closeCurveParts,
+  collectOrderParts,
   compose,
   createMarketParts,
   creationLines,
@@ -84,6 +86,8 @@ import {
   mergePoolsParts,
   mintSetParts,
   noName,
+  openCurveParts,
+  openingReserves,
   observe as sdkObserve,
   type OrderUtxo,
   placeOrderParts,
@@ -103,6 +107,7 @@ import {
   sellParts,
   tusdClass,
   type VerdictContext,
+  wadaClass,
   type VerdictScripts,
   yesName,
   bondFate,
@@ -143,6 +148,7 @@ import type {
   VerdictClient,
 } from "../client";
 import { VerdictError } from "../client";
+import type { CollectOrderRequest, LiquidityClient, OpenCurveRequest } from "../liquidity";
 import { cip20Lines, evidenceFromLines } from "../resolution";
 import { disputeHistory, resolutionTxs, stageEvidence, type StageMarket } from "../stage";
 import type {
@@ -153,6 +159,7 @@ import type {
   KeeperInfo,
   MarketDispute,
   Balances,
+  CurveView,
   DaoInfo,
   Evidence,
   EvidenceSet,
@@ -163,6 +170,7 @@ import type {
   OrderBook,
   OrderPreview,
   OrderView,
+  OutRef,
   Position,
   ProtocolConfig,
   QuestionDoc,
@@ -179,6 +187,7 @@ import { friendlyChainError, practiceSubmitError, type Stage } from "./errors";
 import { castVotesOf, credentialOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply, statusOf } from "./map";
 import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
+import { byYesPrice, curveViewOf } from "./liquidity";
 import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
 
 export type ChainProvider = IFetcher &
@@ -512,7 +521,7 @@ interface DaoBase {
   resolvers: DaoResolvers;
 }
 
-export class ChainClient implements VerdictClient {
+export class ChainClient implements VerdictClient, LiquidityClient {
   readonly mode: "chain" | "practice";
   private base: Base | null = null;
   /** The deployment operator's resolver keys (see `isOperatorKey`), once a market list was read. */
@@ -1814,7 +1823,7 @@ export class ChainClient implements VerdictClient {
     const v: VerdictContext = { scripts: b.scripts, clock: this.txBuilder(), refs };
     const now = await chainTime(this.provider);
     try {
-      return quoteOf(await this.tradeAction(v, req, now, false), req);
+      return quoteOf(await this.tradeAction(v, req, now, false), req, b.networkId);
     } catch (e) {
       if (e instanceof VerdictError) throw e;
       return quoteFromError(e, req);
@@ -1899,7 +1908,78 @@ export class ChainClient implements VerdictClient {
         }
         return o;
       });
-      return cancelOrderParts(v, { orders });
+      const action = cancelOrderParts(v, { orders });
+      // wADA an order hands back (an ask's proceeds or a bid's offer on a
+      // wADA market) is unwrapped to ADA in the same transaction. If the
+      // vault cannot pay it out exactly, the wADA comes back as it is: it
+      // unwraps at any time.
+      const wada = orders.reduce((n, o) => n + quantityOf(o.utxo, assetUnit(wadaClass())), 0n);
+      if (wada === 0n) return action;
+      return this.inAda(v, action, wadaClass(), { receive: wada }).catch(() => action);
+    });
+  }
+
+  // ------------------------------------------------- curves and collect orders (../liquidity.ts)
+
+  async curvesOf(marketId: string, viewer?: string | null): Promise<CurveView[]> {
+    const b = this.resolve();
+    const m = await this.readMarket(b, marketId);
+    let curves;
+    try {
+      curves = await listCurves(this.provider, b.scripts, { marketId: m.datum.marketId });
+    } catch (e) {
+      throw this.readError(e);
+    }
+    let who: SdkCredential | null = null;
+    try {
+      who = viewer ? ownerOf(viewer) : null;
+    } catch {
+      who = null;
+    }
+    return curves.map((c) => curveViewOf(c, m.datum, b.networkId, who)).sort(byYesPrice);
+  }
+
+  /** Open a curve from complete sets the wallet already holds (no minting here: the CLI's curve-open can). */
+  async openCurve(ctx: ActionContext, req: OpenCurveRequest): Promise<TxHash> {
+    if (req.sets <= 0n) throw new VerdictError("Enter a positive number of sets.");
+    const b = this.resolve();
+    const owner = ownerOf(ctx.address);
+    return this.act(ctx, [], async (v, now) => {
+      const m = await this.readMarket(b, req.marketId);
+      const { yes, no } = openingReserves(req.sets, req.priceBps);
+      const held = sdkPositionsOf(await this.holderUtxos(ctx), b.scripts, m.datum.marketId);
+      if (held.yes < yes || held.no < no) {
+        throw new VerdictError(`This curve locks ${yes} YES and ${no} NO; the wallet holds ${held.yes} YES and ${held.no} NO. Mint sets first.`);
+      }
+      return openCurveParts(v, { owner, market: m.datum, yes, no, feeBps: req.feeBps, now });
+    });
+  }
+
+  /** Close one of the connected wallet's curves (CV1): its YES, NO and ADA come back to the wallet. */
+  async closeCurve(ctx: ActionContext, ref: OutRef): Promise<TxHash> {
+    const b = this.resolve();
+    const owner = ownerOf(ctx.address);
+    return this.act(ctx, [], async (v) => {
+      let curves;
+      try {
+        curves = await listCurves(this.provider, b.scripts, { owner });
+      } catch (e) {
+        throw this.readError(e);
+      }
+      const c = curves.find((x) => x.utxo.input.txHash === ref.txHash && x.utxo.input.outputIndex === ref.outputIndex);
+      if (!c) throw new VerdictError("This curve is no longer open, or the connected wallet does not own it. Refresh.");
+      return closeCurveParts(v, { curves: c });
+    });
+  }
+
+  /** A collect order (CO1): an ask at 0.99 of the unit, valid until the claim deadline. */
+  async placeCollectOrder(ctx: ActionContext, req: CollectOrderRequest): Promise<TxHash> {
+    const b = this.venue();
+    if (req.qty <= 0n) throw new VerdictError("Enter a positive quantity.");
+    const owner = ownerOf(ctx.address);
+    return this.act(ctx, [], async (v, now) => {
+      const md = (await this.readMarket(b, req.marketId)).datum;
+      return collectOrderParts(v, { owner, market: md, side: req.side, qty: req.qty, now });
     });
   }
 

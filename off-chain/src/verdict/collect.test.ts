@@ -3,7 +3,8 @@
 // the claim deadline; once the result is final a keeper fills it and redeems
 // the tokens in the same transaction, keeping the difference; the proceeds
 // wait in the order until the holder cancels. The must-reject cases pay the
-// holder short or elsewhere, and redeem the tokens before the result is final.
+// holder short or elsewhere, redeem the tokens before the result is final, and
+// lure the keeper with asks that pay it nothing.
 
 import { output } from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,9 +13,9 @@ import { writeAttackReport } from "./attacks.testkit.js";
 import { collectables, collectFillParts, collectOrderParts, collectPrice, DEFAULT_COLLECT_TIP_BPS } from "./collect.js";
 import { setupWorld, type World } from "./emulator.testkit.js";
 import { orderNext, poolOut, positionsPart, swap } from "./mutate.testkit.js";
-import { burnSetParts, cancelOrderParts, fillOrderParts, orderLabel, orderNextLabel, proposeResolutionParts } from "./parts.js";
+import { burnSetParts, cancelOrderParts, fillOrderParts, orderLabel, orderNextLabel, placeOrderParts, proposeResolutionParts } from "./parts.js";
 import { askFor, listOrders } from "./readers.js";
-import { createMarket, faucet, keyCred, market, mintSets, orders, pools, TTL, tusdOf, UNIT } from "./scenario.testkit.js";
+import { createMarket, faucet, keyCred, market, mintSets, orders, pools, sides, TTL, tusdOf, UNIT } from "./scenario.testkit.js";
 import type { Outcome } from "./types.js";
 
 describe("collect orders on the TxEmulator", () => {
@@ -134,6 +135,33 @@ describe("collect orders on the TxEmulator", () => {
     const fill = fillOrderParts(w.ctx, { order, take: 10n, now: w.now(), ttlMs: TTL });
     const labels = (await w.reject(keeper(), [early, fill], "K9: an unpaired burn during the challenge window")).map((f) => f.label);
     expect(labels).toContain("accountant");
+  });
+
+  it("A113 (CO2): the keeper fills no ask whose tokens redeem for no more than it pays, and refuses a hand-picked one", async () => {
+    const w = await base.fork();
+    const { marketId } = await createMarket(w);
+    await mintSets(w, thief(), marketId, 20n);
+    const m0 = await market(w, marketId);
+    const { yes, no } = sides(w, marketId);
+    // Asks valid until the claim deadline, like collect orders: 10 YES at the
+    // whole unit, 5 YES at one base unit under it, and 10 NO (the losing side) at 0.01.
+    const ask = (offer: typeof yes, amount: bigint, num: bigint, label: string) =>
+      placeOrderParts(w.ctx, { owner: keyCred(thief()), offer, amount, ask: w.tusd, price: { num, den: 1n }, market: m0.datum, now: w.now(), validUntil: m0.datum.claimDeadline, expiry: "claimDeadline", label });
+    await w.send(thief(), [ask(yes, 10n, UNIT, "atUnit"), ask(yes, 5n, UNIT - 1n, "underUnit"), ask(no, 10n, UNIT / 100n, "loser")]);
+    const m = await resolve(w, marketId, "Yes");
+    const book = await orders(w, marketId);
+    const ps = await pools(w, marketId);
+    const picks = collectables(w.ctx, m.datum, book, w.now());
+    // Only the ask under the unit pays the keeper anything: 5 base units.
+    expect(picks.map((p) => [p.take, p.profit])).toEqual([[5n, 5n]]);
+    const atUnit = book.find((o) => o.offered === 10n && o.datum.priceNum === UNIT)!;
+    const bait = { order: atUnit, side: "Yes" as const, take: 10n, give: askFor(atUnit.datum, 10n), payout: 10n * UNIT, profit: 1n };
+    expect(() => collectFillParts(w.ctx, { market: m, pools: ps, picks: [bait], now: w.now(), ttlMs: TTL })).toThrow(/no more than/);
+    const loser = book.find((o) => o.datum.priceNum === UNIT / 100n)!;
+    const lure = { order: loser, side: "No" as const, take: 10n, give: askFor(loser.datum, 10n), payout: 10n * UNIT, profit: 1n };
+    // The payout is worked out from the redeem itself, not taken from the pick: a losing side's claim fails.
+    expect(() => collectFillParts(w.ctx, { market: m, pools: ps, picks: [lure], now: w.now(), ttlMs: TTL })).toThrow();
+    await w.send(keeper(), collectFillParts(w.ctx, { market: m, pools: ps, picks, now: w.now(), ttlMs: TTL }));
   });
 
   afterAll(() => writeAttackReport("collect", "off-chain/src/verdict/collect.test.ts"));

@@ -287,17 +287,29 @@ Tests: 106 Aiken tests and 9 properties of the settlement rule, plus a test of t
 
 ## Curves: always-on quotes
 
+Built and tested on the TxEmulator; not on preprod yet.
+
 [`curve.ak`](on-chain/validators/curve.ak) holds one maker's YES and NO of one market and quotes both at every size ([spec](spec/verdict.md#curve-always-on-quotes)). A trade moves the reserves from `x` YES and `y` NO to `x'` and `y'`, and is accepted when `(10⁴·x' − f·in_x)(10⁴·y' − f·in_y) ≥ 10⁸·x·y`, where `f` is the curve's fee in basis points (at most 10%) and `in_x`, `in_y` are what came in: a constant product with the fee kept in the curve, in exact integers with no division, so no rounding can drain it (CV5). YES costs `y / (x + y)` of the unit and NO `x / (x + y)`, and every trade moves the price. The continuation names the spent curve, so two curves can never share it, and only the market's own YES and NO may change (CV2, CV3). A trade reads the market by its beacon and must end by the cutoff, which is before any proposal can exist, so a curve stops trading when the market closes (CV4). The owner closes it whenever they like, or closes it and opens another at a new price in one transaction (CV1).
 
 The router treats a curve as one more source. Buying YES through a curve mints `k` complete sets and sells the `k` NO to it for the rest of the YES; selling gives it part of the YES for NO and burns those sets. `buyParts` and `sellParts` take the cheapest of the book, the sets and the market's curves, still in one signature, and quote exactly as before when a market has no curve. The SDK quotes by bisection on the validator's own inequality, so it never offers a trade the chain refuses. CLI: `just curve-open <id> <sets> --price 0.6 --fee 30`, `just curves`, `just curve-close <ref>`; `buy` and `sell` use curves on their own.
 
+In the app, a market with curves lists them under its order book: each maker's short address, the reserves, the YES price the curve quotes, its fee and what 10 and 100 YES cost through it (one YES cannot come through a curve: a buy mints at least one set and takes at least one YES from it). The trade panel names the curve and its fee when the route uses one. A holder of complete sets opens a curve from the market page with the number of sets, YES's starting price and the fee, and closes their own there. A market with no curve, viewed by someone without sets to open one, shows nothing of this. Tests: 46 for `curve` in [`curve_test.ak`](on-chain/validators/tests/curve_test.ak), three of them properties (P25, P26, P28), and the trades, closes and must-reject cases on the TxEmulator in [`curve.test.ts`](off-chain/src/verdict/curve.test.ts) (A95–A100, A108–A112).
+
 ## ADA-settled markets
+
+Built and tested on the TxEmulator; not on preprod yet.
 
 The market config lists native tokens only (CF2), so a market priced in ADA uses wADA: [`wrapped_ada.ak`](on-chain/validators/wrapped_ada.ak) mints N wADA only when the transaction locks N more lovelace at its vault than it takes out, and lets a vault UTxO be spent only in a transaction that mints or burns wADA, so the same check covers every vault input ([spec](spec/verdict.md#wrapped_ada-ada-as-a-native-token)). It takes no parameters and has no admin key and no fee. Lovelace sent to the vault with a datum, a stake part, a token or a reference script is not counted as locked. The committee adds wADA to the collateral list as it added USDCx (`just collateral-allow wada`). For a wADA market the SDK wraps what a mint or a buy pays and unwraps what a burn, a sell or a redeem receives, in the same transaction (`inAda`), so a holder of ADA alone trades and is paid in ADA. CLI: `just wrap 10`, `just unwrap 10`, `just vault`. On a wADA market the trading commands (mint, burn, redeem, buy, sell, bids and their cancels, `mm-quote`, `curve-open`) pay and are paid in ADA; a sweep pays the protocol and the creator in wADA, and a keeper's collect profit is wADA, which `just unwrap` turns into ADA.
 
+In the app, a wADA market says what wADA is wherever its collateral is named (the terms, the position panel): ADA wrapped one for one, redeemable at any time. The position panel counts the wallet's ADA, the trade panel says that a buy or a bid wraps ADA and that a sell is paid in ADA, and cancelling an order that holds wADA unwraps it in the same transaction when the vault's outputs can pay it out exactly (otherwise the wADA comes back as it is). Tests: 26 for `wrapped_ada` in [`wrapped_ada_test.ak`](on-chain/validators/tests/wrapped_ada_test.ak), one of them a property (P27) and one the must-reject case A111, and wraps, unwraps, a wADA market's mint, burn, buy and redeem and the must-reject cases A101–A105 on the TxEmulator in [`wrap.test.ts`](off-chain/src/verdict/wrap.test.ts).
+
 ## Collect orders
 
+Built and tested on the TxEmulator; not on preprod yet.
+
 A holder who will not be around when a market resolves can leave a collect order: an ordinary ask of their YES or NO at 0.99 of the unit, valid until the claim deadline (`just collect-order <id> yes`). Once the result is final, the collect keeper (`just collect-run`) fills every collect order whose tokens redeem for more than it asks and redeems them in the same transaction, keeping the 1%. It uses the order validator unchanged, which keeps a fill's proceeds in the order's own continuation, so the holder still cancels the order once to receive them; what the keeper changes is that the payout leaves the pools before the claim deadline, after which it would be swept. A collect order is never filled on a Void market, where a token redeems for half the unit, and can be filled before the result by anyone who pays its price. Spec: [Collect orders](spec/verdict.md#order-l1-venue) (CO1–CO3).
+
+In the app, a holder leaves a collect order from the position panel, which explains the 1% and that they cancel once to receive the proceeds, and the portfolio lists their collect orders with what each collected and a button that pays it out. The project's hosted keeper does not run collect rounds; anyone can, with `just collect-run`. Tests: [`collect.test.ts`](off-chain/src/verdict/collect.test.ts) on the TxEmulator (A106, A107 and A113, the keeper never filling an ask whose tokens redeem for no more than it pays) and the keeper in [`keepers/collect.test.ts`](off-chain/src/keepers/collect.test.ts).
 
 ## Practice mode and live attack checks
 
@@ -314,7 +326,7 @@ The live attack checks build attacks from the attack report against live preprod
 - **Roles.** Every resolver differs from the guardian, and neither may be the outcome script. Resolvers, the guardian and the creator are checked to be well-formed. A creator may name itself as resolver. Every resolver key co-signs market creation. The pool's own credential, which anyone can satisfy with a pure burn, can never hold a role in a market with positions (K16).
 - **Inherited trust.** The resolver is trusted, within the challenge window and the guardian's veto. A guardian majority can misdecide a disputed market: once any proposal exists, the guardian alone can veto it and arbitrate any outcome. Any `t` attestors of a group can sign any outcome; fewer than `t` learn nothing about the group's key. A real stablecoin issuer can freeze pool assets. On preprod one operator holds all guardian, committee and admin keys, all five attestor shares, and every VGOV stake position that votes in DAO polls. The full list is in [spec §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
 
-**Tests.** [`reports/attacks/`](reports/attacks) holds the 709 paired Aiken validator tests in eleven modules (a valid base transaction accepted, single-field mutations rejected) and the 134 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push to main and every pull request, and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
+**Tests.** [`reports/attacks/`](reports/attacks) holds the 781 paired Aiken validator tests in 13 modules (a valid base transaction accepted, single-field mutations rejected) and the 160 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push to main and every pull request, and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
 
 **Proof.** [`formal/`](formal/README.md) restates in SMT-LIB the code that moves numbers: the accountant's case table, the fee and payout rules, the pool's three modes and the status arcs with their time guards, each definition citing the Aiken lines it mirrors. z3 proves, over unbounded integers, that the solvency invariant holds by induction across every step (mint, set burn, redemption under each outcome, merge, pure burn, sweep, proposal, veto, decision, time passing), that a final result never changes, that positions are created only by a paid mint before the cutoff, that holders can always exit before the claim deadline, and that Void pays exactly half a unit per token. 22 deliberately broken copies of the model, each dropping one rule (a mint one base unit short, burns that skip the pairing check, a late veto, a timeout read before a live proposal, a pool output with a planted datum), must each give a counterexample, and do. The model's pure functions (the case table, fee, payout, effective resolution and sweep split) are checked against the code on 775 inputs that `aiken check` replays through the validators' own functions; the withdraw modes and status arcs are matched by line citations, and `just prove` fails when a cited Aiken file changes. It is a model of the arithmetic, not of Plutus: script evaluation, encoding, signatures and who may act are left to the tests. It found no counterexample in the shipped validators. CI runs `just prove` on every push to main and every pull request.
 
@@ -348,8 +360,22 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Cancel an order | 520 (3.2%) | 0.1% | 0.2% | 0.210 ADA |
 | **Resolution by an attestor group** | | | | |
 | Register the group's credential | 2,428 (14.8%) | 0.8% | 0.1% | 0.269 ADA |
-| Create an attestor-resolved market (creator signs alone) | 1,045 (6.4%) | 2.0% | 2.9% | 0.330 ADA |
+| Create an attestor-resolved market (creator signs alone) | 1,045 (6.4%) | 1.9% | 2.8% | 0.328 ADA |
 | Propose with the group's signature (3 of 5) | 3,024 (18.5%) | 12.4% | 2.2% | 0.486 ADA |
+| **Curves** | | | | |
+| Open a curve (100 sets, YES at 0.6) | 535 (3.3%) | 0.0% | 0.0% | 0.179 ADA |
+| Buy 10 YES: mint sets and sell the NO to the curve | 4,288 (26.2%) | 4.3% | 6.9% | 0.535 ADA |
+| Sell 10 YES: give the curve part for NO and burn the sets | 4,252 (26.0%) | 3.4% | 5.6% | 0.514 ADA |
+| Close a curve (owner) | 3,337 (20.4%) | 0.1% | 0.2% | 0.305 ADA |
+| **Wrapped ADA** | | | | |
+| Wrap 20 ADA | 1,348 (8.2%) | 0.3% | 0.5% | 0.222 ADA |
+| Unwrap 5 ADA (one vault UTxO, remainder kept) | 1,400 (8.5%) | 0.5% | 0.8% | 0.229 ADA |
+| Mint 5 sets of a wADA market, paying in ADA | 1,993 (12.2%) | 2.9% | 4.4% | 0.399 ADA |
+| Redeem 5 YES and 5 NO of a wADA market, paid in ADA | 2,005 (12.2%) | 2.9% | 4.5% | 0.400 ADA |
+| **Scaling** | | | | |
+| Collect 1 collect order and redeem | 1,327 (8.1%) | 3.4% | 5.4% | 0.413 ADA |
+| Collect 2 collect orders and redeem | 1,688 (10.3%) | 4.5% | 7.1% | 0.454 ADA |
+| Collect 4 collect orders and redeem | 2,408 (14.7%) | 6.8% | 10.7% | 0.539 ADA |
 | **Resolution by other markets (derived)** | | | | |
 | Create a market resolved by 2 others (registers its credential) | 4,668 (28.5%) | 1.9% | 2.8% | 0.489 ADA |
 | Propose from 2 legs (anyone) | 4,263 (26.0%) | 3.0% | 4.6% | 0.496 ADA |
@@ -381,10 +407,10 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Settle an 8-leg combo ticket, every leg hit (reads 8 markets) | 944 (5.8%) | 8.1% | 12.9% | 0.457 ADA |
 | Merge 2 pools into one | 819 (5.0%) | 2.5% | 3.9% | 0.339 ADA |
 | Merge 4 pools into one | 923 (5.6%) | 3.6% | 5.5% | 0.368 ADA |
-| Merge 8 pools into one | 1,133 (6.9%) | 6.2% | 9.1% | 0.433 ADA |
+| Merge 8 pools into one | 1,133 (6.9%) | 6.3% | 9.1% | 0.434 ADA |
 | Buy 2 YES across 1 ask | 828 (5.1%) | 1.0% | 1.6% | 0.244 ADA |
 | Buy 6 YES across 3 asks | 1,534 (9.4%) | 3.1% | 4.8% | 0.323 ADA |
-| Buy 10 YES across 5 asks | 2,240 (13.7%) | 5.2% | 8.2% | 0.403 ADA |
+| Buy 10 YES across 5 asks | 2,240 (13.7%) | 5.3% | 8.3% | 0.405 ADA |
 <!-- budget:end -->
 
 ## How ContractsLibrary is used

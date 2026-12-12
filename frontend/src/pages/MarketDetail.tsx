@@ -9,6 +9,8 @@ import { PracticeMarketTools } from "../components/practice/PracticeMarketTools"
 import { OrderBookCard } from "../components/OrderBook";
 import { QuestionPanel } from "../components/QuestionPanel";
 import { TradePanel } from "../components/TradePanel";
+import { CurvesCard } from "../components/liquidity/Curves";
+import { WadaNote } from "../components/liquidity/Wada";
 import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
 import { LoadState } from "../components/LoadState";
@@ -34,6 +36,7 @@ import {
   txUrl,
 } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
+import { isWadaAsset } from "../lib/faucet";
 import { keepTogether } from "../lib/keep";
 import { noPoolsNote } from "../lib/market";
 import { useDocumentTitle, useStickyTop } from "../lib/page";
@@ -153,14 +156,17 @@ function Terms({ m }: { m: Market }) {
     ["Fee address", <Copy key="fa" value={d.feeAddress} display={shortAddress(d.feeAddress)} label="fee address" />],
   ];
   return (
-    <dl className="kv ledger">
-      {rows.map(([k, v]) => (
-        <div key={k}>
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <dl className="kv ledger">
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <WadaNote asset={d.collateral} />
+    </>
   );
 }
 
@@ -307,8 +313,10 @@ export function MarketDetailPage({ id }: { id: string }) {
     <AttestorPanel key={`attestor:${d.marketId}`} m={m} now={now} />
   ) : null;
   const tradeFirst = info.phase === "Trading" && venue.deployed;
+  // On a wADA market what an action pays is wrapped from ADA in the same transaction: the ADA balance is what counts.
+  const wallet = bq.data ? (isWadaAsset(d.collateral) ? bq.data.lovelace : bq.data.collateral) : null;
   const positionPanel = (
-    <ActionPanel key={d.marketId} market={m} info={info} position={position} collateralBalance={bq.data?.collateral ?? null} />
+    <ActionPanel key={d.marketId} market={m} info={info} position={position} collateralBalance={wallet} />
   );
   const trade = (
     <TradePanel
@@ -316,7 +324,7 @@ export function MarketDetailPage({ id }: { id: string }) {
       market={m}
       info={info}
       position={position}
-      collateralBalance={bq.data?.collateral ?? null}
+      collateralBalance={wallet}
       book={bookQ.data}
       venue={venue}
     />
@@ -333,6 +341,7 @@ export function MarketDetailPage({ id }: { id: string }) {
       trading={info.phase === "Trading"}
     />
   );
+  const curves = <CurvesCard key={`curves:${d.marketId}`} market={m} info={info} position={position} />;
 
   return (
     <section>
@@ -369,6 +378,7 @@ export function MarketDetailPage({ id }: { id: string }) {
           <div className="stack lead">
             <MarketWarningsCard m={m} />
             {info.phase === "Trading" && book}
+            {info.phase === "Trading" && curves}
           </div>
         )}
 
@@ -384,6 +394,7 @@ export function MarketDetailPage({ id }: { id: string }) {
           <KeeperCard m={m} />
           <DisputePanel key={`dispute:${d.marketId}`} m={m} now={now} />
           {info.phase !== "Trading" && book}
+          {info.phase !== "Trading" && curves}
 
           <div className="card">
             <h2>Resolver, guardian and timeline</h2>
