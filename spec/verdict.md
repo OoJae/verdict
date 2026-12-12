@@ -24,6 +24,7 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | Guardian | Native-script M-of-N, or the `dispute` script with an arbiter (any holder may then veto with a bond); snapshotted per market. Can Veto a live proposal, which makes the market Disputed, then Arbitrate before `decide_by` | Acts only on a proposal and only inside its windows. Inaction after a veto leads to Void |
 | Committee | M-of-N credential (`committee`) that governs the market config (S_M) | CF1–CF11 bounds, the Settings `apply_delay`, and the fact that live markets use snapshots |
 | Holders | Mint, burn, redeem, merge | Can always exit without admin, resolver or Settings cooperation (I7) |
+| Build server (off-chain, §9) | Builds an unsigned transaction for a caller's intent | Not trusted: the caller's `checkIntent` refuses anything beyond the intent before signing (CI1–CI7) |
 
 ## 3. Scripts
 
@@ -365,6 +366,45 @@ If a source still answers with no such candle 10 minutes after the observation t
 - Both keepers trust the two exchanges' public data.
 - On preprod one operator runs the resolver, holds all three guardian keys and all five attestor shares, so these roles are not independent there (§7).
 
+## 9. Build for me (off-chain service)
+
+A wallet or an agent that cannot build Verdict transactions states an *intent* and gets back an unsigned transaction to sign. There is no new script, asset or transaction type: the server builds the transactions of §5 (mint, burn, redeem, Fill, Cancel, order placement) with the SDK's own builders (`buildIntent` in `off-chain/src/verdict/intent.ts`). The hosted app runs one at `POST /api/build` (`docs/api.md`).
+
+**Actors.** The *caller* holds a key address: it states the intent, checks the answer, signs it and submits it itself. The *build server* is anyone running `buildIntent`, and it is not trusted. A wallet's signature authorizes the whole transaction, so a server could return one that does more than the intent, and the wallet's own screen may not show it plainly.
+
+**Intents.** Quantities are whole tokens, or complete sets for mint and burn. Prices are collateral base units per token (on the wire, a decimal with 6 places). For each action, the least net change of the caller's holdings `checkIntent` accepts, and the only mint:
+
+| Action | Fields | The caller's net change, at least | Mint and burn |
+|---|---|---|---|
+| buy | side S, quantity q, limit p, route (optional) | +q S, nothing of the other side, −q·p collateral | none, or +q YES and +q NO (mint route) |
+| sell | S, q, p, route (optional) | −q S, nothing of the other side, +q·p collateral | none, or −q YES and −q NO (burn route) |
+| mint | q | +q YES, +q NO, −(q·unit + fee) collateral | +q of each |
+| burn | q | −q of each, +q·unit collateral | −q of each |
+| redeem | S, q | −q S, + the payout K5–K8 give at the transaction's lower bound | −q S only |
+| order-place, ask | S, q, price, minFill, validUntil | −q S, no collateral | none |
+| order-place, bid | S, q, price, minFill, validUntil | −q·price collateral, no tokens | none |
+| order-cancel | the orders (optional: all of the caller's in the book) | nothing but the fee | none |
+
+**checkIntent(tx, intent, address).** The caller runs it on its own reads, never on anything the server sent: the market datum, every spent UTxO (from its wallet, or its own provider through `resolveTxInputs`), and the network's slot clock. It refuses unless every rule holds, and lists every reason:
+
+- **CI1** Scope. The address is paid by a key, on the deployment's network. The intent names that address and the market the caller read. The bytes decode as a transaction for that network, and the caller resolved every input and collateral input.
+- **CI2** Nothing but value moves. No certificate, vote, governance proposal, treasury donation, protocol update or auxiliary data (metadata). No required signer but the caller's key. Withdrawals only from the pool's accountant, and only when the intent touches pools. The transaction has an upper bound, at most `maxTtlMs` (one hour) after the caller's clock: a signed transaction without one could be held and submitted when the price has moved.
+- **CI3** Mint. Only this market's YES and NO, in exactly the amounts of the table above.
+- **CI4** Inputs. Only UTxOs at the caller's exact address, canonical pools of the market (only when the intent touches pools), and well-formed orders of this market's book (OB1), each on a route the intent takes. A buy fills asks of S, or bids of the other side together with a mint; a sell fills bids of S, or asks of the other side together with a burn; a cancel spends only the caller's own orders in the book, and only those the intent names. A UTxO of the caller's key at another address is refused: the intent pays from one address.
+- **CI5** Outputs. Only: the caller's exact address, with no datum and no reference script; at most one pool output, with this market's canonical datum, holding only collateral and no more lovelace than the fullest pool spent or its minimum; one continuation per order spent (F1), with the same terms and no more lovelace than the input or its minimum; and, for order-place, exactly one new order, owned by the caller's key, with no previous input, the intent's assets, price and amount, its minimum fill, a `valid_until` no later than the intent's or the market's cutoff, and no more lovelace than its fullest state needs. An output to the caller's payment key under another stake credential is refused: it would move the caller's stake.
+- **CI6** Value. The caller's net change is at least the table's, and no other asset of the caller's decreases. Each fill pays exactly the order's price for what it takes: overpaying an order inside the limit would pass the difference to that order's owner, who may be the server. The pools move exactly what the accountant owes (q·unit plus the fee into them for a mint, q·unit out for a burn, the payout out for a redemption), so nothing is left behind for the sweep.
+- **CI7** Costs. Collateral inputs are the caller's. The collateral return pays the caller, with no datum or script, and keeps every token. At most `maxCollateral` (5 ADA) of collateral is at stake, the fee is at most `maxFee` (2 ADA), at most `maxLocked` (5 ADA) is placed net in script outputs, and the caller's lovelace falls by no more than the two together. Each bound is a parameter (`IntentLimits`).
+
+`buildIntent` runs `checkIntent` on its own result before answering, so an honest server never hands out a transaction its caller would refuse, and every transaction it builds expires 10 minutes after the chain's tip.
+
+**Hosted endpoint.** `POST /api/build` takes 10 builds per client address per minute and 60 per instance, at most 4 at a time. It reads the market, its pools, its book and S_M through the deployment's provider, keeping those reads for 5 seconds; the caller's UTxOs are read fresh, and the reference scripts once per instance. It answers with the unsigned transaction, its hash, fee and expiry, the quote and its own summary. It has no submit: the caller submits the signed transaction itself.
+
+**Limits.**
+- The limit bounds what a buy pays, or a sell receives, on average. Within it the server chooses the route and the orders, and may fill its own order at the limit while a cheaper one rests. A caller who wants the best price compares the quote with its own read of the book.
+- The server builds from the UTxOs at the one address given; a wallet's funds at its other addresses are not used.
+- `checkIntent` is as good as the caller's reads. A caller that resolves inputs or reads the market through the server's own provider trusts that provider.
+- Key addresses only: a wallet paid by a script cannot use it.
+
 ## Appendix A. Attack catalogue
 
 Test names and the attack report (`reports/attacks/`) use the ids below. A validator test named `a16_…`, or an end-to-end case named `A16 (…)`, builds attack A16. A test named after a rule (`k13_…`, `pr3_…`, `ba2_…`) checks that rule. Each attack is a mutation of an honest transaction, which the same test shows is accepted. A row marked *control* is an accepted transaction: it shows that an exit or a mode the attack targets still works. The Rule column names the invariant or case-table row each attack breaks; every id there is defined above. `frontend/src/data/attacks.test.ts` fails if a test or report cites an id this appendix or the spec does not define.
@@ -415,8 +455,24 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A44 | Pay two pool outputs in one accountant transaction | AC3 |
 | A45 | *Control:* a pure burn after the claim deadline is accepted | K17 |
 | A46 | *Control:* rewards credited to the pool's reward account do not block minting, since the accountant runs whatever the withdrawal amount | W1, I7 |
+| A47 | A build server drains the caller: an extra output pays the caller's ADA, or its tokens, to another address | CI5, CI6 |
+| A48 | A build server swaps the market: it fills another market's book, or mints another market's sets, inside the intent | CI3, CI4, CI6 |
+| A49 | A build server adds an order of its own, funded by the caller, to a buy | CI5 |
+| A50 | A build server changes the price: it places the caller's order at another price, size or owner, or overpays an order above the limit, or inside the limit above the order's own price | CI5, CI6 |
+| A51 | A build server adds a mint: a token under another policy, or more sets than the intent | CI3 |
+| A52 | A build server moves the caller's stake: change paid to the caller's key under another stake credential, or a delegation certificate | CI2, CI5 |
+| A53 | A build server adds a withdrawal from the caller's reward account | CI2 |
+| A54 | A build server sends the collateral return elsewhere, or puts up a collateral input that is not the caller's | CI7 |
+| A55 | A build server leaves value in a pool: a mint that deposits more than the rule, a burn that pays less, a buy by the mint route that pays the pool extra | CI6 |
+| A56 | A build server puts more of the caller's tokens into the order it places | CI5, CI6 |
+| A57 | A build server inflates the fee, or locks extra lovelace in the caller's order | CI5, CI7 |
+| A58 | A build server spends an input the caller did not resolve, or fills an order outside the market's book | CI1, CI4 |
+| A59 | A build server cancels the caller's resting order inside another intent | CI4, CI5 |
+| A60 | A build server adds a signer, metadata, a reference script, or a datum on the caller's change | CI2, CI5 |
+| A61 | A build server makes the transaction valid for days, or never expire, to hold it as an option | CI2 |
+| A62 | A transaction checked against another market, or another address, than the intent's | CI1 |
 
-A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A46.
+A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A62. A47–A62 are refused before signing by the SDK's `checkIntent` (§9), not by a validator: the report names it as the script that refused them.
 
 **Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` named `p<n>_…` check properties of the pure accountant and phase functions, most with random inputs:
 

@@ -50,6 +50,7 @@ export function vercelRoutes() {
   return [
     { src: "/(.*)", headers: SECURITY_HEADERS, continue: true },
     { src: "/chain(?:/.*)?", dest: "/proxy" },
+    { src: "/api/build", dest: "/build" },
     { handle: "filesystem" },
     { src: "/assets/.*", status: 404, headers: { "cache-control": "no-store" } },
     { src: "/.*", dest: "/index.html" },

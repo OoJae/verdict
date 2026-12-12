@@ -145,6 +145,12 @@ describe("Vercel routes (scripts/vercel-output.mjs)", () => {
     expect(JSON.stringify(vercelRoutes())).not.toContain("koios");
   });
 
+  it("send /api/build to the build function, and nothing else under /api", () => {
+    expect(vercel("/api/build", files)).toMatchObject({ fn: "/build" });
+    expect(vercel("/api/build", files).headers).toMatchObject(SECURITY_HEADERS);
+    expect(vercel("/api/buildx", files)).toMatchObject({ file: "/index.html" });
+  });
+
   it("cache only real assets for a year, answer 404 for a missing one and the page elsewhere", () => {
     expect(vercel("/assets/index-abc123.js", files)).toMatchObject({ status: 200, headers: { "cache-control": IMMUTABLE } });
     const gone = vercel("/assets/index-old999.js", files);
