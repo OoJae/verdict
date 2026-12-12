@@ -15,6 +15,8 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 
 `unit` is always even, so the half payout is exact. Price discovery is external: YES and NO are ordinary native tokens that any venue or DEX can trade.
 
+Three additions build on these four actions without changing them. A **curve** (`curve`, §5) is one UTxO of a maker's YES and NO that quotes both sides at every size until the cutoff; collateral enters and leaves through the mint and burn above. **Wrapped ADA** (`wrapped_ada`, §5) is ADA as a native token, one for one, so a market can take ADA as its collateral. A **collect order** (§5, under `order`) is a resting sell order just under the unit that a keeper fills after the result is final and redeems in the same transaction.
+
 ## 2. Actors
 
 | Actor | Powers | Bound |
@@ -24,6 +26,8 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | Guardian | Native-script M-of-N, or the `dispute` script with an arbiter (any holder may then veto with a bond); snapshotted per market. Can Veto a live proposal, which makes the market Disputed, then Arbitrate before `decide_by` | Acts only on a proposal and only inside its windows. Inaction after a veto leads to Void |
 | Committee | M-of-N credential (`committee`) that governs the market config (S_M) | CF1–CF11 bounds, the Settings `apply_delay`, and the fact that live markets use snapshots |
 | Holders | Mint, burn, redeem, merge | Can always exit without admin, resolver or Settings cooperation (I7) |
+| Curve maker | Opens a curve with YES and NO of one market and a fee; closes or re-prices it at any time | Anyone may trade the curve, but only along its product (CV5) and only until the cutoff (CV4) |
+| Collect keeper | Fills collect orders once a market is final and redeems their tokens in the same transaction, keeping the difference | Pays at least each order's price into the order (F1–F3); cannot redeem before the result is final (K9) |
 
 ## 3. Scripts
 
@@ -40,8 +44,10 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | `bls_attestor` (L3) | withdraw, publish | outcome policy, group public key (96-byte compressed G2), network tag |
 | `dispute` (open disputes) | withdraw (guardian), mint (bond token), spend (bonds), publish | outcome policy, arbiter `Credential`, bond (lovelace) |
 | `when_verdict` | withdraw, publish | outcome policy, market id, side (`Outcome`), `then` (`Credential`) |
+| `curve` | spend | outcome policy, pool policy |
+| `wrapped_ada` | mint (wADA), spend (vault) | none |
 
-The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script. `dispute` and `when_verdict` also depend on `outcome` alone. A market names its guardian as a plain credential snapshotted from S_M, so `dispute` becomes the guardian of new markets through a committee config change, with no other script rebuilt.
+The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script. `dispute` and `when_verdict` also depend on `outcome` alone. `curve` depends on `outcome` and `pool`, and `wrapped_ada` on nothing; nothing depends on either, so adding them changed no other script. A market names its guardian as a plain credential snapshotted from S_M, so `dispute` becomes the guardian of new markets through a committee config change, with no other script rebuilt.
 
 ## 4. State
 
@@ -197,6 +203,13 @@ No fee is taken. Proceeds accumulate in the continuation until the owner cancels
 
 **OB1** (off-chain) The validator fills any order as its datum states (F2). The SDK's book holds an order only if one asset is a market's exact YES or NO under this deployment's pool policy and the other is that market's exact collateral, and `buyParts` and `sellParts` refuse to fill any other order.
 
+**Collect orders** (off-chain use of `order`, unchanged). A holder who will not be around when a market resolves can leave a collect order: an ask of their YES or NO for the market's collateral at `unit · (10000 − tip_bps) / 10000` per token (default tip 1%, so 0.99 of the unit), valid until the claim deadline.
+- **CO1** The SDK places it (`collectOrderParts`) as any other order, except that its expiry is the claim deadline rather than the cutoff, since it is meant to be filled after trading closes. The owner rules of `placeOrderParts` apply.
+- **CO2** The collect keeper (`collectRound`) fills an ask of a market's position only when the market's effective resolution is final at the transaction's lower bound and the ask's price is below what the token redeems for (K5–K8). It takes the whole ask and burns the tokens in the same transaction (F1–F5 with K5–K8), paying the order its price out of the payout and keeping the difference.
+- **CO3** The order validator keeps every fill's proceeds in the order's own continuation (F1, F2), so the holder still cancels once (F6) to receive them. What the keeper does is move the winnings out of the pools before the claim deadline into an order only the holder controls, which has no deadline. Without it, a holder who misses the claim deadline loses the payout to the sweep (K13).
+
+A collect order is an ordinary ask: anyone may fill it at its price before the result is known, and it is not filled on a market that ends Void, where a token redeems for half the unit. The holder then cancels it and redeems the tokens.
+
 ### resolve_effect (L2, DAO-resolved markets)
 
 Lets a ContractsLibrary DAO poll resolve one market. A DAO-resolved market's resolver is `PerOutcome { yes, no, void }`, where each credential is `Script(resolve_effect(proposal_policy, outcome_policy, market_id, side))` for its side. A poll lists the three hashes as its `results`, one option per outcome. When the poll ends, the DAO's proposal validator declares the winner (the single top option, with at least the `execute` threshold) in `EndProposal { winner }` and requires the winner's withdrawal. That withdrawal is also the resolver credential `outcome` checks in PR3, so ending the poll and proposing the market happen in one transaction.
@@ -271,6 +284,40 @@ A credential that authorizes only after a market has resolved a chosen side, so 
 
 It holds nothing and changes nothing. A result can be proven while the market UTxO exists, which is until its creator retires it after the claim deadline; a market that times out `Open` has no result here.
 
+### curve (always-on quotes)
+
+A market that always has a price, with no batcher. One UTxO at the `curve` address holds a maker's YES and NO of one market and quotes both at every size. Anyone may take YES for NO or NO for YES as long as the product of the two reserves, after a fee on what comes in, does not fall; the price moves with each trade. The curve never holds collateral: a trader who pays collateral mints complete sets (K1) and sends the curve the side they do not want, and a trader who sells burns complete sets (K4) after taking the other side from the curve, all in one transaction.
+
+`CurveDatum{owner: Credential, market_id, fee_bps, prev_input: Option<OutputReference>}`. With `x` YES and `y` NO in the curve, the marginal price of YES is `y / (x + y)` of the unit and that of NO is `x / (x + y)`, so the two always add up to the unit. A maker opens a curve at a price `p` for YES by depositing YES and NO in the ratio `(1 − p) : p`, and keeps the rest of the sets they minted.
+
+**Trade{out_ix}** (anyone):
+- **CV2** Output `out_ix` is at the same full address, has no reference script, and its inline datum is the input's with `prev_input := Some(own_ref)`. Two curve inputs can therefore never share one continuation.
+- **CV3** Only `yes_name(m)` and `no_name(m)` under the pool policy change, where `m` is the datum's market; every other asset is carried over unchanged, and lovelace does not decrease.
+- **CV4** A reference input at the outcome address holds the beacon `m`, its inline `MarketDatum` names `m`, and the transaction's upper bound is finite and at most that market's `cutoff`. A proposal needs `lo ≥ resolve_after ≥ cutoff` (PR2, C8), so a transaction that ends by the cutoff always finds the market `Open`: a curve cannot be traded once a result is proposed.
+- **CV5** With `x`, `y` the input's reserves, `x'`, `y'` the continuation's, and `in_x = max(x' − x, 0)`, `in_y = max(y' − y, 0)`: `0 ≤ fee_bps ≤ 1000`, all four reserves are positive, and `(10⁴·x' − fee_bps·in_x) · (10⁴·y' − fee_bps·in_y) ≥ 10⁸·x·y`.
+
+**Close** (owner): **CV1** `is_authorized(owner)`. The owner takes everything back; re-pricing is a Close and a new curve in the same transaction.
+
+**Rounding.** CV5 is exact integer arithmetic with no division, so the chain never rounds: a trade either keeps the fee-adjusted product or is refused. Quotes round in the maker's favour: the SDK pays the curve the least amount that passes CV5 and takes the most that passes, each found by bisection on CV5 itself. Because the fee stays in the reserves, the product grows with every trade, and a trade split into several never gets more than the same trade made at once (the Aiken property tests check both).
+
+**CR1** (off-chain) The SDK lists a curve (`listCurves`) only if it sits at this deployment's curve address with no reference script, its datum decodes, its fee is within CV5's bound, and it holds nothing but lovelace and positive amounts of that market's exact YES and NO. The router (`buyParts`, `sellParts`) takes curves as one more source: route `curve` buys by minting `k` sets and selling the `k` unwanted tokens to the curve for the rest, and sells by giving the curve part of the tokens for the other side and burning the sets. Without curves the router behaves as before.
+
+### wrapped_ada (ADA as a native token)
+
+ADA as a native token, one for one, so that markets can be priced and paid in ADA: the market config lists native tokens only (CF2), and `wADA` is one. One script is both the minting policy of `wADA` (asset name `wADA`, one unit per lovelace) and the vault that holds the ADA behind it. It takes no parameters, has no admin key and charges no fee.
+
+A **vault output** is an output at the script's own address with no stake part, no datum, no reference script and nothing but lovelace. Anyone holding wADA can spend one.
+
+**mint**:
+- **WA1** Only `wADA` is minted or burnt under the policy, in one net quantity `q` (negative for a burn).
+- **WA2** With `locked` the lovelace of the transaction's vault outputs and `unlocked` the lovelace of every input whose payment credential is this script (whatever its stake part): `locked − unlocked ≥ q`. Lock `N` to mint `N`; burn `N` to take at most `N` out, leaving the rest in a new vault output.
+
+**spend**: **WA3** A UTxO at the script is spent only in a transaction that mints or burns `wADA`, so WA1 and WA2 run once for the whole transaction, whatever the number of vault inputs and outputs.
+
+An output at the script with a datum, a stake part, a token or a reference script is not counted as locked: one with a datum hash could never be spent, and one with a stake part would give its staking rewards to whoever named it. Such an output backs nothing; whoever sends ADA there by hand gives it to the next person who burns wADA.
+
+The committee adds `wADA` to the collateral list as it added USDCx (`collateral-allow wada`). **WR1** (off-chain) For a market whose collateral is `wADA`, the SDK wraps what a mint or a buy pays and unwraps what a burn, a redeem or a sell receives, in the same transaction (`wrapParts`, `unwrapParts`, `inAda`), so a holder of ADA alone can trade. An unwrap leaves either nothing or at least the ledger's minimum in its new vault output, so it picks vault UTxOs that allow that.
+
 ## 6. Invariants
 
 - **I1 Solvency.** Until the claim deadline, `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
@@ -283,11 +330,15 @@ It holds nothing and changes nothing. A result can be proven while the market UT
 - **I11 No double satisfaction:**
   - one equation per market per transaction;
   - tagged fee and sweep outputs;
-  - one beacon per market continuation.
+  - one beacon per market continuation;
+  - one continuation per curve input (`prev_input`, CV2);
+  - one vault balance per transaction, however many wraps it holds (WA2, WA3).
 - **I12 Time partition.** `lo` and `hi` are the finite bounds of a transaction's validity range; the ledger treats `hi` as exclusive. Minting needs `hi ≤ cutoff`; proposing needs `lo ≥ resolve_after` and `hi ≤ resolution_timeout`; a veto needs `hi < f` and a decision `hi < d`; exits need `hi ≤ claim_deadline`, and sweeping and retiring `lo > claim_deadline`. Where `resolve_after = cutoff`, the last mint ends before any proposal can start, because `hi` is exclusive.
 - **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
 - **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
+- **I19 Curve.** A trade moves only the curve's own YES and NO, ends by the market's cutoff and never lowers the fee-adjusted product of the reserves (CV2–CV5), so `x·y` never decreases over any sequence of trades; only the owner removes a curve's value (CV1).
+- **I20 Wrapped ADA backing.** Every transaction that mints or burns `q` wADA moves at least `q` lovelace into vault outputs, net (WA2), and vault lovelace moves only in such a transaction (WA3). So the lovelace in vault outputs is never less than the wADA in circulation, and all of it sits in outputs that anyone who burns wADA can spend.
 
 ## 7. Known limitations and inherited trust
 
@@ -325,6 +376,14 @@ It holds nothing and changes nothing. A result can be proven while the market UT
   A `when_verdict` credential is as open as its `then` once its market resolves its side, and never authorizes otherwise, so such an order may never be cancelled. The SDK refuses such an owner where it can name it, and scripts that can never authorize a withdrawal: the deployment's own scripts, the scripts that resolve or guard the order's market (other than the committee and the native multisigs), and any hashes the caller lists (`refusedOrderOwners`). It places an order for any other script only with `allowScriptOwner`. A hand-built order with an open owner is exposed.
 - **Unspendable roles.** K16 keeps the pool credential out of every role and the outcome credential out of the creator and fee address, but not other scripts that can never authorize (the order script, `reference_vault`, `test_usd`). A market whose creator is one of them sends its creator share to an address nobody can spend and can never be retired. Only that creator's share and deposit are lost.
 - **Griefing.** Touching pools and planting dust pools cost the attacker fees and affect liveness only. Off-chain readers filter non-canonical pools.
+- **Curves.** A curve sells to whoever knows more than its price: until the cutoff, informed traders take the side that will win, and the fee is the maker's only pay for that. Trading stops at the cutoff (CV4), so nobody trades it once a result is proposed, but news that arrives before the cutoff is the maker's risk, as for any resting order. After the cutoff the owner closes the curve and redeems what it holds. Whoever can satisfy a curve's owner can close it and take everything (CV1); the SDK refuses the same owners for a curve as for an order (`refusedOrderOwners`). A curve opened by hand with a malformed datum can be spent by nobody.
+- **Wrapped ADA.**
+  - The vault's ADA is not delegated: vault outputs have no stake part, so nobody earns their staking rewards.
+  - Vault UTxOs are shared. Two unwraps that pick the same UTxO conflict, and the later one must be built again; the SDK spreads unwraps over the largest UTxOs.
+  - A new vault output needs the ledger's minimum (about 0.9 ADA). Wrapping less tops up an existing vault UTxO, and an unwrap that would leave less behind must take more UTxOs or the whole of one.
+  - ADA sent to the vault address by hand with a datum, a stake part or a token backs nothing (WA2); the next unwrap that spends it may take it.
+  - `wADA` is one fixed policy with no parameter, so every deployment that compiles the same code shares it, and its hash is the same on every network.
+- **Collect orders.** A collect order's proceeds stay in the order until the holder cancels it (CO3): the keeper saves the payout from the claim deadline, not the holder's last transaction. A collect order is filled before the result is known if anyone will pay its price, and never on a Void market, where a token redeems for less than the order asks.
 - **Collateral.** `tUSD` is a test asset. The committee can allow others (USDCx on preprod since 2026-12-12); removing one stops new markets and changes nothing for existing ones, which carry their own. A real stablecoin issuer can freeze assets held by pools. Off-chain, an order belongs to a market's book only if it is priced in that market's collateral.
 - **Regulation.** Any mainnet deployment is the deployer's regulatory responsibility.
 
@@ -415,8 +474,21 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A44 | Pay two pool outputs in one accountant transaction | AC3 |
 | A45 | *Control:* a pure burn after the claim deadline is accepted | K17 |
 | A46 | *Control:* rewards credited to the pool's reward account do not block minting, since the accountant runs whatever the withdrawal amount | W1, I7 |
+| A47 | Drain a curve by rounding: take one token more than its exact product allows, or trade one token for one at an even price | CV5, I19 |
+| A48 | Trade a curve after its market's cutoff, or with no upper bound | CV4, I19 |
+| A49 | Close a curve without its owner (another key, or a script owner that did not run), or trade it into a continuation that names a new owner | CV1, CV2, I19 |
+| A50 | Pay a curve another market's tokens, YES under a look-alike policy, or a junk token; empty one of its reserves; trade a curve with an empty reserve | CV3, CV5 |
+| A50b | Route a buyer through a counterfeit curve: positions under another policy, a curve of another market, or a UTxO outside the curve address | CR1 |
+| A51 | Pay two curve inputs into one continuation | CV2, I11 |
+| A52 | Mint wADA without locking ADA at the vault, or more than it locks | WA2, I20 |
+| A53 | Spend a vault UTxO without burning wADA, or beside another policy's mint only | WA3, I20 |
+| A54 | Burn wADA and take more lovelace than it burns: the remainder a vault UTxO should keep, or a vault UTxO with a stake part | WA2, I20 |
+| A55 | Count two wraps against one lock, or a vault UTxO spent and paid back as a fresh lock | WA2, I11 |
+| A56 | Count as locked an output nobody could spend or that pays someone else's staking: a datum hash or an inline datum, a stake part, a token or a reference script | WA2, I20 |
+| A57 | Fill a collect order and pay the holder less than its price, or pay the proceeds anywhere but the order's continuation | F1, F2, F3, CO3 |
+| A58 | Redeem a collect order's tokens before the market's result is final | K9, CO2 |
 
-A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A46.
+A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A58.
 
 **Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` named `p<n>_…` check properties of the pure accountant and phase functions, most with random inputs:
 
