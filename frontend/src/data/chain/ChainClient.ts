@@ -11,6 +11,7 @@
 //                   has a DAO record, ./dao.ts); getMarket also reads the
 //                   uncounted ballots (listVotes) of that market's open polls
 //   daoInfo      -> readDaoSettings + listPositions (the DAO's rules and stake)
+//   keeper markets -> the resolver against the build's keeper record (./keeper.ts)
 //   attestor markets -> the resolver against the build's attestor record
 //                   (./attestor.ts); attestationOf reads the proposing
 //                   transaction's CBOR (fetchTxCbor) for the group's signature
@@ -144,6 +145,7 @@ import type {
   AttestationEvidence,
   AttestorInfo,
   DisputeInfo,
+  KeeperInfo,
   MarketDispute,
   Balances,
   DaoInfo,
@@ -166,6 +168,7 @@ import type {
 } from "../types";
 import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
+import { KEEPER_LABEL, keeperInfoOf, type KeeperRecord } from "./keeper";
 import { daoEffectsOf, DaoResolvers, daoInfoOf, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
 import { friendlyChainError, practiceSubmitError, type Stage } from "./errors";
 import { castVotesOf, credentialOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply, statusOf } from "./map";
@@ -194,6 +197,14 @@ export interface ChainClientOptions {
   attestor?: () => LoadedAttestor | null;
   /** The open-dispute guardian (deployments/<network>.dispute.json, checked), when there is one. */
   dispute?: () => LoadedDispute | null;
+  /** The hosted keeper that resolves keeper markets (deployments/<network>.keeper.json, checked), when there is one. */
+  keeper?: () => KeeperRecord | null;
+  /**
+   * Practice mode: the key hashes of the session's own wallets. A market one
+   * of them resolves (opened in practice) is labelled as such, not as resolved
+   * by an unknown key.
+   */
+  practiceKeys?: () => readonly string[];
   /** Derived markets' formulas (deployments/<network>.derived.json), each used only when it hashes to its market's resolver. */
   derived?: () => DerivedRecordEntry[];
   /** Fetches both sources' closes (default: the SDK's `observe`, from the browser). */
@@ -368,6 +379,9 @@ const refKey = (u: { input: { txHash: string; outputIndex: number } }) => `${u.i
 /** A market resolved by the key of the deployment's operator, who staged its sample markets. */
 export const OPERATOR_KEY_LABEL = "a single key, held by this deployment's operator";
 
+/** A practice market resolved by one of the session's own wallets. */
+export const PRACTICE_KEY_LABEL = "a key of one of this practice session's wallets";
+
 /** The scripts a trade runs: the pool (mint and burn routes) and the order script (the book). */
 const TRADE_SCRIPTS: (keyof ScriptRefs)[] = ["pool", "order"];
 
@@ -526,6 +540,7 @@ export class ChainClient implements VerdictClient {
   private daoBase: DaoBase | null = null;
   private attestorLoaded: { attestor: LoadedAttestor; info: AttestorInfo } | null | undefined = undefined;
   private disputeLoaded: { loaded: LoadedDispute; info: DisputeInfo } | null | undefined = undefined;
+  private keeperLoaded: KeeperRecord | null | undefined = undefined;
   /**
    * Derived markets' formulas found so far, by market id; null for a market
    * whose creation was read and states no formula of its resolver. A
@@ -672,6 +687,37 @@ export class ChainClient implements VerdictClient {
           : null;
     }
     return this.attestorLoaded;
+  }
+
+  /** The build's hosted keeper, loaded once; null without one. */
+  private keeperFor(): KeeperRecord | null {
+    if (this.keeperLoaded === undefined) {
+      try {
+        this.keeperLoaded = this.options.keeper?.() ?? null;
+      } catch {
+        this.keeperLoaded = null;
+      }
+    }
+    return this.keeperLoaded;
+  }
+
+  /** The keeper, when the market's single resolver is its script credential (the keeper's own `resolvedBy`). */
+  private keeperOf(m: MarketUtxo): KeeperInfo | null {
+    const k = this.keeperFor();
+    const r = m.datum.resolver;
+    if (!k || r.kind !== "single" || r.credential.kind !== "script" || r.credential.hash !== k.hash) return null;
+    return keeperInfoOf(k, m.datum.marketId, `deployments/${this.options.network}.keeper.json`);
+  }
+
+  /** Practice mode: true when one of the session's own wallets is the market's single resolver key. */
+  private isPracticeKey(m: MarketUtxo): boolean {
+    const r = m.datum.resolver;
+    if (this.mode !== "practice" || r.kind !== "single" || r.credential.kind !== "key") return false;
+    try {
+      return this.options.practiceKeys?.().includes(r.credential.hash) ?? false;
+    } catch {
+      return false;
+    }
   }
 
   /** The group, when the market's resolver is its credential. */
@@ -821,6 +867,10 @@ export class ChainClient implements VerdictClient {
     const attestor = this.attestorOf(b, m);
     if (attestor) labels.resolver = `attestor group, ${attestor.threshold} of ${attestor.size}`;
     if (derived) labels.resolver = derivedLabel(derived.formula);
+    const keeper = this.keeperOf(m);
+    if (keeper) labels.resolver = KEEPER_LABEL;
+    const practiceResolver = this.isPracticeKey(m);
+    if (practiceResolver) labels.resolver = PRACTICE_KEY_LABEL;
     const market = marketOf(
       m,
       {
@@ -836,6 +886,8 @@ export class ChainClient implements VerdictClient {
     market.staged = this.isStaged(m.datum.marketId);
     market.derived = derived;
     market.operatorResolver = this.isOperatorKey(m);
+    market.keeper = keeper;
+    if (practiceResolver) market.practiceResolver = true;
     market.questionError = market.question ? null : (this.questionReadErrors.get(m.datum.marketId) ?? null);
     // Indicative YES probability: the mid of the market's YES book, when it has
     // a bid and an ask of some size. Only orders against this market's own

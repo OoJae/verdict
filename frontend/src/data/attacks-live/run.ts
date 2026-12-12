@@ -31,11 +31,13 @@ import {
 
 import { deployment as appDeployment } from "../../deployments";
 import { KOIOS_PROXY, NETWORK } from "../../env";
-import { type AttackReport, findRejection, type Rejection } from "../attacks";
 import { chainTime } from "../chain/ChainClient";
 import { type LoadedDispute, loadDispute } from "../chain/dispute";
 import type { PracticeSession } from "../practice/session";
 import type { ProviderChoice } from "../../provider/resolve";
+import { sameSet } from "./compare";
+
+export { type ComparedRow, compareWithReport } from "./compare";
 
 type Network = "preprod" | "preview" | "mainnet";
 
@@ -165,37 +167,6 @@ export async function runPracticeAttacks(session: PracticeSession, scope: RunSco
   const now = session.now();
   const rows = await run({ provider: session.ledger, network, deployment, dispute, now, evaluate: verdictsOf(session.ledger) }, scope);
   return { where: "practice", evaluator: "the practice ledger (Scalus, the same compiled validators)", at: now, rows };
-}
-
-/** A row next to the attack report's row for the same attack. */
-export interface ComparedRow {
-  row: LiveAttackRow;
-  /** The attack report's row, when the report has it. */
-  recorded: Rejection | null;
-  /**
-   * agrees: the honest twin was accepted, and the attack refused by exactly
-   * the scripts the report names. differs: accepted, or refused by other
-   * scripts (or not by all of them). open: not evaluated (skipped, not
-   * built, the evaluator could not judge it, or its twin was not accepted).
-   */
-  agreement: "agrees" | "differs" | "open";
-}
-
-/** The same scripts, in any order. */
-const sameSet = (a: readonly string[], b: readonly string[]) => [...new Set(a)].sort().join("|") === [...new Set(b)].sort().join("|");
-
-export function compareWithReport(rows: LiveAttackRow[], report: AttackReport): ComparedRow[] {
-  return rows.map((row) => {
-    const recorded = findRejection(report, row.report) ?? null;
-    const named = recorded?.rejectedBy ?? row.recorded;
-    let agreement: ComparedRow["agreement"] = "open";
-    // Without an accepted twin, neither an acceptance nor a refusal says anything about the attacked rule.
-    if (row.control?.verdict === "accepted") {
-      if (row.verdict === "accepted") agreement = "differs";
-      else if (row.verdict === "refused") agreement = sameSet(named, row.refusedBy) ? "agrees" : "differs";
-    }
-    return { row, recorded, agreement };
-  });
 }
 
 /**

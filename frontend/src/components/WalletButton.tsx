@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useClient } from "../data/ClientContext";
+import { PracticeWalletButton } from "./practice/PracticeWallet";
 import { DATA_MODE, NETWORK } from "../env";
 import { ADA_FAUCET_URL } from "../lib/faucet";
 import { addressParts, formatAda } from "../lib/format";
@@ -20,6 +22,7 @@ export const NO_COLLATERAL_NOTE =
  */
 export function WalletButton({ place = "header" }: { place?: "header" | "page" }) {
   const w = useWallet();
+  const { practice } = useClient();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -53,6 +56,9 @@ export function WalletButton({ place = "header" }: { place?: "header" | "page" }
     if (!open) w.refreshInstalled();
     setOpen((o) => !o);
   };
+
+  // Practice mode acts as its own throwaway wallets, never the connected one.
+  if (practice) return <PracticeWalletButton />;
 
   return (
     <div className={`wallet ${w.status}${place === "page" ? " wallet-page" : ""}`} ref={ref}>

@@ -8,6 +8,7 @@ import { type LoadedAttestor, loadAttestor } from "./chain/attestor";
 import { ChainClient } from "./chain/ChainClient";
 import { type LoadedDao, loadDao } from "./chain/dao";
 import { type LoadedDispute, loadDispute } from "./chain/dispute";
+import { type KeeperRecord, loadKeeper } from "./chain/keeper";
 import { questionIndex } from "./chain/questions";
 import type { VerdictClient } from "./client";
 import { type DerivedRecordEntry, parseDerivedRecord } from "./derived";
@@ -107,6 +108,16 @@ const loadDisputeRecord = (): LoadedDispute | null => {
   return disputeChecked.dispute;
 };
 
+// Optional keeper record: deployments/<network>.keeper.json (see
+// ./chain/keeper.ts). It is ignored unless its resolver credential rebuilds
+// from its key hash; checked once per page load.
+const keeperFiles = import.meta.glob<unknown>("../../../deployments/*.keeper.json", { eager: true, import: "default" });
+let keeperChecked: { keeper: KeeperRecord | null } | null = null;
+const loadKeeperRecord = (): KeeperRecord | null => {
+  keeperChecked ??= { keeper: loadKeeper(keeperFiles[`../../../deployments/${NETWORK}.keeper.json`], NETWORK) };
+  return keeperChecked.keeper;
+};
+
 // Optional derived record: deployments/<network>.derived.json (see
 // ./derived.ts), the formulas of the derived markets the CLI created. Each is
 // used only when its instance hashes to its market's resolver; parsed once
@@ -189,6 +200,7 @@ export function ClientProvider({ children }: { children: ReactNode }) {
         dao: loadDaoRecord,
         attestor: loadAttestorRecord,
         dispute: loadDisputeRecord,
+        keeper: loadKeeperRecord,
         derived: loadDerivedRecord,
         onSettled: (txHash) => {
           onSettledRef.current(txHash);

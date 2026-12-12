@@ -4,6 +4,8 @@ import { AttestorPanel } from "../components/AttestorPanel";
 import { DaoPollPanel } from "../components/DaoPollPanel";
 import { DisputePanel } from "../components/DisputePanel";
 import { MarketWarningsCard } from "../components/MarketWarnings";
+import { KeeperCard } from "../components/practice/Keeper";
+import { PracticeMarketTools } from "../components/practice/PracticeMarketTools";
 import { OrderBookCard } from "../components/OrderBook";
 import { QuestionPanel } from "../components/QuestionPanel";
 import { TradePanel } from "../components/TradePanel";
@@ -355,6 +357,8 @@ export function MarketDetailPage({ id }: { id: string }) {
         )}
       </div>
 
+      <PracticeMarketTools m={m} />
+
       {/* Wide screens: the warnings and (while trading) the book lead the left
           column, the rest follows, and the side column holds the panels. The
           left column reads as one document; the side column's cards are the
@@ -377,6 +381,7 @@ export function MarketDetailPage({ id }: { id: string }) {
         <div className="stack rest">
           {question}
           {poll}
+          <KeeperCard m={m} />
           <DisputePanel key={`dispute:${d.marketId}`} m={m} now={now} />
           {info.phase !== "Trading" && book}
 

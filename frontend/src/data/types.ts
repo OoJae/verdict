@@ -159,6 +159,10 @@ export interface Market {
   derived?: MarketDerived | null;
   /** True when a single key resolves the market and it is the deployment operator's (the staged markets' resolver key). */
   operatorResolver?: boolean;
+  /** The hosted keeper: set when the resolver is this build's keeper credential (deployments/<network>.keeper.json, checked), else unset or null. */
+  keeper?: KeeperInfo | null;
+  /** Practice mode only: true when a single key resolves the market and it is one of the practice session's own wallets. */
+  practiceResolver?: boolean;
   /**
    * Why the question could not be looked up, when reading the market's
    * transaction failed (it is tried again on the next read). Unset or null
@@ -210,11 +214,32 @@ export interface MarketWarning {
     | "resolver-unknown"
     | "derived-leg-closes-first"
     | "derived-leg-missing"
+    | "keeper-terms"
     | "timeout-far";
   /** A few words for the market list. */
   tag: string;
   /** A sentence for the market page. */
   text: string;
+}
+
+/**
+ * The hosted keeper this build knows (deployments/<network>.keeper.json,
+ * checked): a scheduled job that proposes the result of the markets naming its
+ * resolver credential, a native script requiring the keeper's one key.
+ */
+export interface KeeperInfo {
+  /** The keeper's payment key hash, the one key its resolver script requires. */
+  keyHash: Hex;
+  /** The resolver script's hash, which a keeper-resolved market names as its resolver. */
+  hash: Hex;
+  /** The script's reward address; a proposal withdraws 0 from it. */
+  rewardAddress: string;
+  /** Where the keeper's scheduled runs are listed (an https URL), or null. */
+  runs: string | null;
+  /** True when the record lists this market among those the operator opened for the keeper. */
+  recorded: boolean;
+  /** Where the record came from, for display. */
+  source: string;
 }
 
 /** The dispute guardian this build knows (deployments/<network>.dispute.json, checked). */

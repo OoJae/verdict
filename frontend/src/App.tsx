@@ -3,6 +3,9 @@ import { DemoBanner, TryDemoLink } from "./components/DemoMode";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Mark } from "./components/Mark";
 import { NoticeProvider } from "./components/Notices";
+import { PracticeBar } from "./components/practice/PracticeBar";
+import { PracticeLink } from "./components/practice/PracticeLink";
+import { PracticePage } from "./components/practice/PracticePage";
 import { ProviderPill } from "./components/ProviderPill";
 import { SettingsModal } from "./components/SettingsModal";
 import { NO_COLLATERAL_NOTE, WalletButton } from "./components/WalletButton";
@@ -76,6 +79,8 @@ function Page({ route }: { route: Route }) {
       return <ProtocolPage section={route.section} />;
     case "attacks":
       return <AttacksPage />;
+    case "practice":
+      return <PracticePage />;
     case "create":
       return <CreatePage />;
     case "notfound":
@@ -196,6 +201,7 @@ function Shell() {
               <a href={href.portfolio} {...current(["portfolio"])}>Portfolio</a>
               <a href={href.protocol} {...current(["protocol"])}>Protocol</a>
               <a href={href.attacks} {...current(["attacks"])}>Attacks</a>
+              <PracticeLink current={route.page === "practice"} />
             </nav>
             {/* The pill opens Settings, which holds the theme and the chain provider. */}
             <div className="header-tools">
@@ -211,6 +217,7 @@ function Shell() {
       {/* Below the open site menu on phones and tablets: dims the page, and a click on it closes the menu. */}
       {menu && <div className="menu-scrim" aria-hidden="true" />}
 
+      <PracticeBar />
       {banners.length > 0 && <section aria-label="Notices about this build and your wallet">{banners}</section>}
 
       <main className="main" id="main" ref={main}>

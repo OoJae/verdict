@@ -78,6 +78,9 @@ describe("practice mode", () => {
     expect(phase(m)).toBe("Trading");
     expect(m.question?.title).toMatch(/ADA/);
     expect(m.dispute).not.toBeNull();
+    // Its resolver is the wallet's own key: a practice market, not one an unknown key resolves.
+    expect(m.practiceResolver).toBe(true);
+    expect(m.warnings).toEqual([]);
 
     // Mint, and sell YES on the book to the second wallet.
     await client.mint(me.ctx, { marketId, sets: 5n });

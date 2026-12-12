@@ -1,8 +1,8 @@
 // Checks of a market's terms, made in the browser. Anyone can open a market:
 // with a valid creation message, naming this deployment's attestor group, and
 // still a trap (observed before trading closes, observed after it can be
-// resolved, resolved by a key or script nobody here knows, a market resolved
-// by other markets that trades after one of them closes, or locked until
+// resolved, resolved by a key or script nobody here knows, naming the hosted
+// keeper with a question it cannot read, a market resolved by other markets that trades after one of them closes, or locked until
 // 2099). These checks say so on the market page and keep such markets out of
 // the default market list. Pure: no I/O, so both clients and the pages share
 // them and they are unit-tested.
@@ -109,9 +109,21 @@ export function marketWarnings(m: Market, now: PosixMs): MarketWarning[] {
     }
   }
 
-  // Who resolves it: this build's attestor group or DAO, other markets by a formula it found, or the deployment
-  // operator's key (the key of the markets its stage record names).
-  if (!m.attestor && !m.dao && !m.derived && !m.staged && !m.operatorResolver) {
+  // Resolved by this build's hosted keeper: it proposes only on an ADA/USD threshold question it can read.
+  // A market that names the keeper and asks anything else is never proposed, and can only time out.
+  if (m.keeper && m.question && !terms) {
+    out.push({
+      level: "serious",
+      code: "keeper-terms",
+      tag: "Keeper cannot read",
+      text: "The hosted keeper resolves this market, but its question is not an ADA/USD threshold question the keeper reads, so the keeper never proposes a result. With no proposal by the timeout, every token pays half a unit.",
+    });
+  }
+
+  // Who resolves it: this build's attestor group, DAO or hosted keeper, other markets by a formula it found, the
+  // deployment operator's key (the key of the markets its stage record names), or in practice mode one of the
+  // session's own wallets.
+  if (!m.attestor && !m.dao && !m.derived && !m.staged && !m.operatorResolver && !m.keeper && !m.practiceResolver) {
     const r = d.resolver;
     if (r.type === "Single" && r.credential.type === "VerificationKey") {
       out.push({

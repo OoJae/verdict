@@ -1,11 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+/**
+ * Where `useNow` reads the time: the local clock, or while practice mode is on
+ * its ledger's clock, which moves only when asked (components/practice).
+ */
+let clock: () => number = () => Date.now();
+const clockReaders = new Set<() => void>();
+
+/** Read the time from `next` (practice mode's clock), or from the local clock again with null. */
+export function setClock(next: (() => number) | null): void {
+  clock = next ?? (() => Date.now());
+  clockMoved();
+}
+
+/** Tell every `useNow` to read the time now: practice mode's clock jumped. */
+export function clockMoved(): void {
+  for (const read of clockReaders) read();
+}
+
 /** Current time, refreshed every `ms`. */
 export function useNow(ms = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => clock());
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(id);
+    const read = () => setNow(clock());
+    clockReaders.add(read);
+    read();
+    const id = setInterval(read, ms);
+    return () => {
+      clockReaders.delete(read);
+      clearInterval(id);
+    };
   }, [ms]);
   return now;
 }
