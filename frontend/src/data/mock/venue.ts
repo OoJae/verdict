@@ -181,8 +181,12 @@ export interface MockFill {
   give: bigint;
 }
 
-/** Take `qty` tokens from asks, best first (the SDK's takeFromAsks). */
-export function takeFromAsks(asks: MockOrder[], qty: bigint): { fills: MockFill[]; got: bigint; paid: bigint } {
+/**
+ * Take `qty` tokens from asks, best first (the SDK's takeFromAsks). An ask
+ * above `unit` per token is skipped: a token pays out at most `unit`, so
+ * filling it is never a buy.
+ */
+export function takeFromAsks(asks: MockOrder[], qty: bigint, unit: bigint): { fills: MockFill[]; got: bigint; paid: bigint } {
   const fills: MockFill[] = [];
   let need = qty;
   let paid = 0n;
@@ -191,6 +195,7 @@ export function takeFromAsks(asks: MockOrder[], qty: bigint): { fills: MockFill[
     const take = need < o.offered ? need : o.offered;
     if (take < o.minFill && take !== o.offered) continue;
     const give = askFor(o, take);
+    if (give > take * unit) continue;
     fills.push({ order: o, take, give });
     need -= take;
     paid += give;
@@ -255,7 +260,7 @@ export function routeTrade(
   const fillsOf = (fs: MockFill[]) => fs.map((f) => ({ ref: f.order.ref, take: f.take, give: f.give }));
 
   if (action === "buy") {
-    const a = takeFromAsks(book[side].asks, qty);
+    const a = takeFromAsks(book[side].asks, qty, md.unit);
     options.push(
       a.got < qty
         ? { route: "book", error: `the ${side} asks sell ${a.got} of ${qty}` }
@@ -286,7 +291,7 @@ export function routeTrade(
         ? { route: "book", error: `the ${side} bids buy ${b.sold} of ${qty}` }
         : { route: "book", collateral: b.received, lovelace: 0n, fills: fillsOf(b.fills), mockFills: b.fills },
     );
-    const a = takeFromAsks(book[other].asks, qty);
+    const a = takeFromAsks(book[other].asks, qty, md.unit);
     const received = qty * md.unit - a.paid;
     const pooled = t.market.pools.reduce((s, p) => s + p.collateral, 0n);
     let burn: Considered;
