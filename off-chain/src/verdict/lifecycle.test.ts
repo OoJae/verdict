@@ -12,6 +12,7 @@ import { type Key, setupWorld, type World } from "./emulator.testkit.js";
 import {
   applyConfigParts,
   arbitrateParts,
+  authParts,
   burnSetParts,
   buyParts,
   cancelOrderParts,
@@ -585,6 +586,23 @@ describe("Verdict lifecycle on the TxEmulator", () => {
     );
     expect(await orders(w, t.marketId)).toEqual([]);
   }, 120_000);
+
+  it("a script owns an order only with allowScriptOwner, and cancels it with its own authorization", async () => {
+    const w = await base.fork();
+    const { marketId, trader } = await tradingMarket(w, 3n);
+    const md = (await market(w, marketId)).datum;
+    // G_ns, a 2-of-3 native multisig: only its members can satisfy it.
+    const owner = { kind: "script" as const, hash: w.scripts.gNs.hash };
+    const ask = { owner, offer: sides(w, marketId).yes, amount: 3n, ask: w.tusd, price: { num: 600_000n, den: 1n }, market: md, now: w.now() };
+    expect(() => placeOrderParts(w.ctx, ask)).toThrow(/allowScriptOwner/);
+    await w.send(trader, placeOrderParts(w.ctx, { ...ask, allowScriptOwner: true }));
+    const [o] = await orders(w, marketId);
+    expect(o!.datum.owner).toEqual(owner);
+    expect(() => cancelOrderParts(w.ctx, { orders: o! })).toThrow(/AuthSpec 'parts'/);
+    await w.send(trader, cancelOrderParts(w.ctx, { orders: o!, auth: { kind: "parts", parts: authParts(w.ctx, guardians(w)) } }));
+    expect(await orders(w, marketId)).toEqual([]);
+    expect(positions(w, trader, marketId).yes).toBe(3n);
+  });
 
   it("a failed read of the order address throws; an address never used is an empty book", async () => {
     const w = await base.fork();

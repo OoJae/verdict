@@ -19,7 +19,7 @@
 
 ## Attack report
 
-`just attack-report` writes [`reports/attacks/`](../reports/attacks): the 433 validator tests from `aiken check`, and the 47 transactions the end-to-end suites expect to fail, each with the attack, the spec rule it breaks and the script whose evaluation rejected it. CI regenerates the report and fails if it differs from the committed copy. The frontend's Attacks page (`#/attacks`) is built from the same files. It lists each rejected transaction and, for every validator, each test with what it expects: accepted or rejected, as read from the test's source.
+`just attack-report` writes [`reports/attacks/`](../reports/attacks): the 433 validator tests from `aiken check`, and the 47 transactions the end-to-end suites expect to fail, each with the attack, the spec rule it breaks and the script whose evaluation rejected it. Case ids (A1–A46) and kernel property ids (P2–P15) are defined in the spec's [Appendix A](../spec/verdict.md#appendix-a-attack-catalogue); `frontend/src/data/attacks.test.ts` fails if a test name or a report row cites an id the spec does not define. CI regenerates the report and fails if it differs from the committed copy. The frontend's Attacks page (`#/attacks`) is built from the same files. It lists each rejected transaction and, for every validator, each test with what it expects: accepted or rejected, as read from the test's source.
 
 ## Review proofs
 

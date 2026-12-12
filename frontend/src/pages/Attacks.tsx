@@ -146,7 +146,8 @@ export function AttacksPage() {
               </table>
             </div>
             <p className="muted small">
-              Rules are numbered as in <a href={sourceUrl("spec/verdict.md")}>spec/verdict.md</a>. Source:{" "}
+              Rules are numbered as in <a href={sourceUrl("spec/verdict.md")}>spec/verdict.md</a>, and case ids such as A9 are
+              defined in its Appendix A. Source:{" "}
               {sources.map((s, i) => (
                 <span key={s}>
                   {i > 0 && ", "}
@@ -160,7 +161,8 @@ export function AttacksPage() {
             <h2>Validator tests</h2>
             <p className="muted small">
               Each validator is tested on a valid base transaction, and on copies of it with one field changed that it must
-              reject. Results from <span className="mono">aiken check</span>.
+              reject. Results from <span className="mono">aiken check</span>. A test named after an attack shows its case id
+              (spec Appendix A) in place of a rule.
             </p>
             {report.modules.map((m) => (
               <ValidatorRow key={m.validator} m={m} />

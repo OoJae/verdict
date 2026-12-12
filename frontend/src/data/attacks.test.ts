@@ -3,8 +3,12 @@
 import { describe, expect, it } from "vitest";
 import { parseRoute } from "../lib/router";
 import { parseAttackReport, readTitle, ruleId } from "./attacks";
+import spec from "../../../spec/verdict.md?raw";
 
 const shipped = import.meta.glob<unknown>("../../../reports/attacks/*.json", { eager: true, import: "default" });
+// Test names the report does not carry: the kernel properties, and end-to-end cases with no rejection.
+const kernelTests = import.meta.glob<string>("../../../on-chain/lib/verdict/*.ak", { eager: true, query: "?raw", import: "default" });
+const offChainTests = import.meta.glob<string>("../../../off-chain/src/**/*.test.ts", { eager: true, query: "?raw", import: "default" });
 
 describe("attack report", () => {
   const r = parseAttackReport(shipped);
@@ -58,6 +62,43 @@ describe("attack report", () => {
 
   it("ignores files of another shape and an empty build", () => {
     expect(parseAttackReport({ a: { nope: 1 }, b: null })).toEqual({ rejections: [], modules: [], suites: [] });
+  });
+
+  describe("the spec defines every id the tests and the report cite", () => {
+    const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // Defined: in bold where the spec states it, or as the label cell that opens a table row.
+    const defined = (id: string) => new RegExp(`\\*\\*${esc(id)}(\\*\\*|[ .:,])|^\\| ${esc(id)} `, "m").test(spec);
+    // A Rule cell lists ids and ranges such as CF2–CF11.
+    const ids = (cell: string) =>
+      cell.split(",").flatMap((part) => {
+        const m = /^([A-Z]+)(\d+)–\1(\d+)$/.exec(part.trim());
+        if (!m) return [part.trim()];
+        return Array.from({ length: Number(m[3]) - Number(m[2]) + 1 }, (_, i) => `${m[1]}${Number(m[2]) + i}`);
+      });
+
+    it("every rejection names a rule, and every case id and rule is defined", () => {
+      const cited = new Set<string>();
+      for (const x of r.rejections) {
+        expect(x.rules.length, x.attack).toBeGreaterThan(0);
+        if (x.id) cited.add(x.id);
+        for (const rule of x.rules) cited.add(rule);
+      }
+      for (const m of r.modules) for (const t of m.tests) if (t.rule) cited.add(t.rule);
+      for (const src of Object.values(kernelTests)) for (const m of src.matchAll(/^test ([a-z]{1,3}\d+[a-z]?)_/gm)) cited.add(ruleId(m[1]!));
+      for (const src of Object.values(offChainTests)) for (const m of src.matchAll(/\bit\("(A\d+[a-z]?)\b/g)) cited.add(m[1]!);
+      // Each source was read: a report rule, a validator test, a kernel property, an end-to-end name.
+      for (const id of ["K15", "A16", "P13", "A31b"]) expect(cited).toContain(id);
+      expect(cited.size).toBeGreaterThanOrEqual(120);
+      expect([...cited].filter((id) => !defined(id)).sort()).toEqual([]);
+    });
+
+    it("every rule Appendix A cites is defined", () => {
+      const appendix = spec.slice(spec.indexOf("## Appendix A"));
+      const rows = [...appendix.matchAll(/^\| ([AP]\d+[a-z]?) \| .* \| ([^|]+) \|$/gm)];
+      expect(rows.length).toBeGreaterThanOrEqual(50);
+      const rules = rows.flatMap((m) => ids(m[2]!));
+      expect(rules.filter((id) => !defined(id))).toEqual([]);
+    });
   });
 
   it("routes #/attacks", () => {

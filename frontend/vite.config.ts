@@ -35,7 +35,8 @@ export default defineConfig({
   server: {
     proxy: koiosProxy,
     // The SDK sources, the deployment record, the blueprint and the attack
-    // report live next to this package in the repository.
+    // report live next to this package in the repository. The spec and the
+    // kernel's tests are read only by a test (data/attacks.test.ts).
     fs: {
       allow: [
         searchForWorkspaceRoot(process.cwd()),
@@ -43,6 +44,8 @@ export default defineConfig({
         repo("deployments"),
         repo("blueprint"),
         repo("reports"),
+        repo("spec"),
+        repo("on-chain/lib"),
       ],
     },
   },

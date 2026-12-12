@@ -53,6 +53,7 @@ function record(policy = POLICY) {
     shareKeys: GROUP.shareKeys,
     hash: s.hash,
     rewardAddress: s.rewardAddress,
+    dealerVersion: 2,
     txs: { register: h32("e") },
   };
 }
@@ -146,6 +147,8 @@ describe("attestor record", () => {
   it.skipIf(preprod === undefined || deployment === undefined || !hasBlueprint)("accepts the repository's preprod attestor record", () => {
     const c = checkAttestorRecord(preprod, "preprod", deployment?.hashes?.outcome);
     expect(c.ok ? "ok" : c.reason).toBe("ok");
+    // It names no dealer version, so its keeper deals it with version 1, as when it was registered.
+    expect(preprod).not.toHaveProperty("dealerVersion");
   });
 
   // A proposal the preprod group made (./attestor.preprod-tx.json, as Koios serves it): built by Mesh, signed by 3 of 5.

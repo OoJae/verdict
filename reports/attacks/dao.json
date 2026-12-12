@@ -22,8 +22,10 @@
           ]
         },
         {
-          "note": "No declared the winner against a Yes tally (the DAO's proposal validator)",
-          "rules": [],
+          "note": "RE1: No declared the winner against a Yes tally (the DAO's proposal validator refuses it)",
+          "rules": [
+            "RE1"
+          ],
           "rejectedBy": [
             "ContractsLibrary DAO proposal · spend"
           ]

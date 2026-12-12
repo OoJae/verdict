@@ -88,7 +88,9 @@ Record: `deployments/<network>.dao.json`.
 
 ### Attestor-resolved markets (L3)
 
-Record: `deployments/<network>.attestor.json`. Attestors are numbered 1 to n. The shares are dealt from the deployer key's signature over a fixed label, so every command that signs needs the deployer key.
+Record: `deployments/<network>.attestor.json`. Attestors are numbered 1 to n. The shares are dealt from the deployer key's CIP-8 signature over a label, so every command that signs needs the deployer key. Since `dealerVersion: 2` the label names the network, the threshold and the size, so a deal at other values gives another group key. A record without `dealerVersion`, such as the live preprod one, was dealt with one fixed label and keeps it, so its shares do not change.
+
+Anyone who gets the deployer key to sign that label, for example through a wallet's signData request, learns every share. Never sign it outside these commands.
 
 | Command | What it does | Who |
 |---|---|---|

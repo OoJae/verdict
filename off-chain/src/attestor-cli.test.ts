@@ -15,7 +15,22 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { attestorRound, deployAttestor, requireAttestor } from "./attestor-node.js";
+import { blake2b } from "@noble/hashes/blake2.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
+import { fileURLToPath } from "node:url";
+
+import {
+  attest,
+  attestorRound,
+  DEALER_SEED_VERSION,
+  type DealerGroup,
+  dealerGroupOf,
+  dealerLabel,
+  dealGroup,
+  deployAttestor,
+  loadAttestorRecord,
+  requireAttestor,
+} from "./attestor-node.js";
 import { type Connection, DEPLOYMENTS_DIR as dir, deployOn, roleWallets, runtimeFromEnv, runtimeOn, type VerdictRuntime } from "./deploy-node.js";
 import { adaUsdQuestion, type Observation } from "./keepers/ada-usd.js";
 import { questionsByHash } from "./keepers/watch.js";
@@ -76,6 +91,8 @@ describe("attestor commands (emulator)", () => {
     const path = join(dir, "devnet.attestor.json");
     expect(existsSync(path)).toBe(true);
     const rec = JSON.parse(readFileSync(path, "utf-8"));
+    // A new deal names its network, t and n in its seed.
+    expect(rec.dealerVersion).toBe(2);
     expect(rec.groupKey).toHaveLength(192);
     expect(rec.shareKeys).toHaveLength(5);
     expect(rec.txs.register).toMatch(/^[0-9a-f]{64}$/);
@@ -244,5 +261,63 @@ describe("attestor keeper round (emulator)", () => {
       [later.id, "propose", null],
     ]);
     expect(r[0]!.note).toBe("propose: Transaction refused: BabbageOutputTooSmallUTxO");
+  }, 180_000);
+});
+
+describe("dealer seed", () => {
+  // A stand-in for the deployer wallet's signData: deterministic, and different for every payload.
+  const signed: string[] = [];
+  const stub = async (payloadHex: string) => {
+    signed.push(Buffer.from(payloadHex, "hex").toString());
+    return bytesToHex(blake2b(new Uint8Array([...hexToBytes(payloadHex), ...new TextEncoder().encode("stub signer")]), { dkLen: 64 }));
+  };
+  const key = async (g: DealerGroup) => (await dealGroup(stub, g)).groupKey;
+  // What the code before seed versions dealt from this signer at 3 of 5.
+  const V1_GROUP_KEY =
+    "8d7802c50e351a4f454c85e1e4bc5db69ed4447a7da37d93f7b121e247e6ffece10e25fd5c1c7e1488fb344033b66c950030fb9d9f4056a13e51162a1a6b0508422a4972ef399fb53ce868deed0aa6290e73279648c2fbacd8c6d08daacffe84";
+
+  it("a record without a seed version deals as before: the live preprod group keeps its shares", async () => {
+    const shipped = loadAttestorRecord("preprod", fileURLToPath(new URL("../../deployments/", import.meta.url)));
+    expect(shipped).not.toBeNull();
+    expect(shipped!.dealerVersion).toBeUndefined();
+    const g = dealerGroupOf(shipped!);
+    expect(g).toEqual({ network: "preprod", threshold: 3, size: 5, version: 1 });
+    expect(dealerLabel(g)).toBe("verdict attestor dealer v1");
+    signed.length = 0;
+    expect(await key(g)).toBe(V1_GROUP_KEY);
+    expect(signed).toEqual(["verdict attestor dealer v1"]);
+    // Version 1 ignores t, n and the network: the reason for version 2.
+    expect(await key({ ...g, threshold: 2, size: 3 })).toBe(V1_GROUP_KEY);
+    expect(await key({ ...g, network: "preview" })).toBe(V1_GROUP_KEY);
+    expect(() => dealerGroupOf({ ...shipped!, dealerVersion: 3 as never })).toThrow(/Unknown dealer seed version 3/);
+  });
+
+  it("version 2 names the network, t and n, so each gives its own group key", async () => {
+    expect(DEALER_SEED_VERSION).toBe(2);
+    const g: DealerGroup = { network: "preprod", threshold: 3, size: 5, version: 2 };
+    expect(dealerLabel(g)).toBe('verdict attestor dealer v2 {"network":"preprod","threshold":3,"size":5}');
+    const keys = await Promise.all(
+      [g, { ...g, network: "preview" }, { ...g, threshold: 2 }, { ...g, size: 4 }, { ...g, version: 1 as const }].map(key),
+    );
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(await key(g)).toBe(keys[0]);
+  });
+
+  it("the keeper deals a version 1 record with the version 1 label, and a version 2 record with its own", async () => {
+    const { rt, attestor } = await world();
+    const marketId = "ab".repeat(32);
+    // world() dealt version 2; its partials combine into the group's signature.
+    expect(attestor.dealer).toEqual({ network: "devnet", threshold: 3, size: 5, version: 2 });
+    expect((await attest(rt, attestor, marketId, "Yes", [1, 2, 3])).signature).toHaveLength(96);
+    // A record dealt by version 1 from the same deployer key, without a seed version, as the live preprod record is.
+    const d = rt.wallets.deployer;
+    const sign = async (p: string) => (await d.wallet.signData(p, d.address)).signature;
+    const v1 = await dealGroup(sign, { ...attestor.dealer, version: 1 });
+    expect(v1.groupKey).not.toBe(attestor.params.groupKey);
+    const old = { ...attestor, params: { ...attestor.params, groupKey: v1.groupKey }, dealer: dealerGroupOf({ ...attestor.dealer, dealerVersion: undefined }) };
+    expect(old.dealer.version).toBe(1);
+    expect((await attest(rt, old, marketId, "Yes", [2, 4, 5])).signature).toHaveLength(96);
+    // A version 2 dealing against the version 1 key is refused.
+    await expect(attest(rt, { ...old, dealer: attestor.dealer }, marketId, "Yes", [1, 2, 3])).rejects.toThrow(/did not deal the recorded attestor group/);
   }, 180_000);
 });
