@@ -20,6 +20,7 @@ import {
   daoScripts,
   type DaoSettingsUtxo,
   type DaoScripts,
+  daoVersionOf,
   endVotingParts,
   getMarket,
   GOV_NAME,
@@ -274,20 +275,35 @@ export function choosePolls(
   return found;
 }
 
-/** Open a poll on a DAO-resolved market from `who`'s position, then accept it. `others`: the market's other polls. */
+/**
+ * Open a poll on a DAO-resolved market from `who`'s position, then accept it.
+ * `others`: the market's other polls; `voted`: those `who` has voted in.
+ *
+ * A poll's options are the current build's effects (createPollParts), which
+ * only a market created with them names. A market of the original build, or
+ * one this DAO does not resolve, is refused: the poll could never propose it.
+ */
 export async function openPoll(
   rt: VerdictRuntime,
   dao: DaoScripts,
   who: Role,
   marketId: string,
   startInMs = POLL_START_MS,
-): Promise<{ pollId: string; create: string; accept: string; poll: PollUtxo; others: PollUtxo[]; unable: Unable }> {
+): Promise<{ pollId: string; create: string; accept: string; poll: PollUtxo; others: PollUtxo[]; unable: Unable; voted: ReadonlySet<string> }> {
+  const market = await getMarket(rt.provider, rt.ctx.scripts, marketId);
+  if (!market) throw new Error(`Market ${marketId} is not on chain`);
+  const version = daoVersionOf(rt.ctx, dao, market);
+  if (version === null) throw new Error(`Market ${marketId} is not resolved by this DAO: its resolver is not the DAO's effects for it`);
+  if (version !== "current") {
+    throw new Error(
+      `Market ${marketId} names the original build of the effect scripts. dao-poll opens polls with the current build's ` +
+        "effects, which this market does not name, so such a poll could never propose it. No poll was opened.",
+    );
+  }
   const [position] = await listPositions(rt.provider, dao, rt.wallets[who].pkh);
   if (!position) throw new Error(`${who} has no stake position: open one with dao-stake`);
   const settings = await readDaoSettings(rt.provider, dao);
   if (!settings) throw new Error("The DAO's Settings are not on chain");
-  const market = await getMarket(rt.provider, rt.ctx.scripts, marketId);
-  if (!market) throw new Error(`Market ${marketId} is not on chain`);
   const create = createPollParts(rt.ctx, dao, {
     marketId,
     resolveAfter: market.datum.resolveAfter,
@@ -302,7 +318,9 @@ export async function openPoll(
   const poll = await pollById(rt, dao, create.pollId);
   const { polls, unable } = await marketPolls(rt, dao, marketId);
   const others = polls.filter((p) => p.id !== poll.id);
-  return { pollId: create.pollId, create: c.txHash, accept: a.txHash, poll, others, unable };
+  // Vote locks outlive the new draft lock, so the position read before it says where `who` voted.
+  const voted = new Set(others.filter((p) => hasVotedIn(position, p)).map((p) => p.id));
+  return { pollId: create.pollId, create: c.txHash, accept: a.txHash, poll, others, unable, voted };
 }
 
 export type CastVote = {
@@ -310,7 +328,12 @@ export type CastVote = {
   txHash: string;
   /** The transaction that pruned the position's expired lock on this poll before the vote (its opener's or a cosigner's). */
   pruned?: string;
+  /** Lovelace the vote added to the position so its datum, one lock longer, fits (votePollParts). */
+  topUp: bigint;
 };
+
+/** A transaction of `castVote` that has landed: a prune before a vote, or a vote. */
+export type Landed = { kind: "prune"; poll: PollUtxo; txHash: string } | ({ kind: "vote" } & CastVote);
 
 /** How often, and how many times, a read is retried while the provider still lists what a confirmed transaction spent. */
 const READ_RETRY = { everyMs: 1000, tries: 30 };
@@ -320,7 +343,12 @@ const READ_RETRY = { everyMs: 1000, tries: 30 };
  * `choosePolls`; the polls this position has voted in are left out). A
  * position that opened or cosigned a poll prunes its expired draft lock on it
  * beforehand, in a transaction of its own. `others`: the market's polls not
- * voted in; `unable`: those that can never propose it.
+ * voted in now; `unable`: those that can never propose it; `voted`: those
+ * this position had voted in before.
+ *
+ * Each transaction is its own, so `landed` hears of each as it lands: when a
+ * later one fails, the earlier ones are on chain all the same, and the error
+ * says how many.
  */
 export async function castVote(
   rt: VerdictRuntime,
@@ -329,7 +357,8 @@ export async function castVote(
   marketId: string,
   option: Outcome,
   pick?: string,
-): Promise<{ votes: CastVote[]; others: PollUtxo[]; unable: Unable }> {
+  landed: (l: Landed) => void = () => {},
+): Promise<{ votes: CastVote[]; others: PollUtxo[]; unable: Unable; voted: ReadonlySet<string> }> {
   const { polls, unable } = await marketPolls(rt, dao, marketId);
   const owner = rt.wallets[who].pkh;
   // After a transaction that spent the position, the one it wrote. `waitFor`
@@ -353,21 +382,34 @@ export async function castVote(
   const settings = await readDaoSettings(rt.provider, dao);
   if (!settings) throw new Error("The DAO's Settings are not on chain");
   const votes: CastVote[] = [];
-  for (const poll of chosen) {
-    let now = await rt.now();
-    const lock = position.datum.locks.find((l) => l.proposalId === poll.id);
-    let pruned: string | undefined;
-    if (lock && lock.unlockTime < pollTimes(poll.datum).votingEnd && lock.unlockTime <= now) {
-      pruned = (await rt.send(who, pruneLocksParts(rt.ctx, dao, { position, now }))).txHash;
-      position = await positionOf(position);
-      now = await rt.now();
+  for (const [i, poll] of chosen.entries()) {
+    try {
+      // The last vote spent the position; this one needs the one it wrote.
+      if (i > 0) position = await positionOf(position);
+      let now = await rt.now();
+      const lock = position.datum.locks.find((l) => l.proposalId === poll.id);
+      let pruned: string | undefined;
+      if (lock && lock.unlockTime < pollTimes(poll.datum).votingEnd && lock.unlockTime <= now) {
+        pruned = (await rt.send(who, pruneLocksParts(rt.ctx, dao, { position, now }))).txHash;
+        landed({ kind: "prune", poll, txHash: pruned });
+        position = await positionOf(position);
+        now = await rt.now();
+      }
+      const vote = votePollParts(rt.ctx, dao, { poll, position, option, settings, now });
+      const built = await rt.send(who, vote);
+      const cast: CastVote = { poll, txHash: built.txHash, topUp: vote.topUp, ...(pruned && { pruned }) };
+      votes.push(cast);
+      landed({ kind: "vote", ...cast });
+    } catch (e) {
+      if (votes.length === 0) throw e;
+      const why = e instanceof Error ? e.message : String(e);
+      throw new Error(
+        `${votes.length} of ${chosen.length} votes landed (each its own transaction); the vote in poll ${poll.id.slice(0, 16)}… failed: ${why}`,
+        { cause: e },
+      );
     }
-    const built = await rt.send(who, votePollParts(rt.ctx, dao, { poll, position, option, settings, now }));
-    votes.push({ poll, txHash: built.txHash, ...(pruned && { pruned }) });
-    // The vote spent the position; the next poll needs the one it wrote.
-    if (poll !== chosen.at(-1)) position = await positionOf(position);
   }
-  return { votes, others: polls.filter((p) => !chosen.includes(p)), unable };
+  return { votes, others: polls.filter((p) => !chosen.includes(p)), unable, voted };
 }
 
 export type DaoEvent = {

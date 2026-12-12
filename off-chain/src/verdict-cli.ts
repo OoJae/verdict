@@ -389,15 +389,20 @@ export function stakeVariantNote(address: string): string {
   );
 }
 
-/** The market's other polls, and how to vote in them. `unable`: why a poll can never propose it. */
-function otherPolls(others: PollUtxo[], now: number, unable: ReadonlyMap<string, string>): string {
+/**
+ * The market's other polls, and how to vote in them. `unable`: why a poll can
+ * never propose it; `voted`: the polls `who` has voted in, which a position
+ * votes in once.
+ */
+function otherPolls(others: PollUtxo[], now: number, unable: ReadonlyMap<string, string>, who: string, voted: ReadonlySet<string>): string {
   const lines = others.map((p) => {
     const why = unable.get(p.id);
-    return `  ${p.id}  ${pollPhase(p.datum, now)}, voting until ${fmtTime(pollTimes(p.datum).votingEnd)}${why ? `; cannot propose: ${why}` : ""}`;
+    const mine = voted.has(p.id) ? `; ${who} voted in it` : "";
+    return `  ${p.id}  ${pollPhase(p.datum, now)}, voting until ${fmtTime(pollTimes(p.datum).votingEnd)}${mine}${why ? `; cannot propose: ${why}` : ""}`;
   });
   return [
     `${others.length} other poll(s) on this market (the earliest ended with a winner proposes; one that cannot propose never does); ` +
-      "dao-vote --poll <id> votes in one, --poll all in each that can propose:",
+      `dao-vote --poll <id> votes in one, --poll all in each that can propose and ${who} has not voted in:`,
     ...lines,
   ].join("\n");
 }
@@ -1004,7 +1009,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const t = pollTimes(r.poll.datum);
       printTx(`Opened poll ${r.pollId} on ${m.datum.marketId} as ${who}.`, r.create);
       printTx(`Accepted it: voting until ${fmtTime(t.votingEnd)}, tally until ${fmtTime(t.tallyEnd)}.`, r.accept);
-      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now(), r.unable));
+      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now(), r.unable, who, r.voted));
       return;
     }
 
@@ -1014,14 +1019,18 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const m = await marketOf(rt, args[0]!);
       const pick = typeof flags.poll === "string" ? flags.poll : undefined;
       const dao = requireDao(rt.network);
-      const r = await castVote(rt, dao, who, m.datum.marketId, outcomeOf(args[1]), pick);
-      for (const v of r.votes) {
-        if (v.pruned) printTx(`Pruned ${who}'s expired draft lock on poll ${v.poll.id} (it opened or cosigned the poll).`, v.pruned);
-        const t = pollTimes(v.poll.datum);
-        printTx(`${who} voted ${args[1]} on ${m.datum.marketId} in poll ${v.poll.id} (voting until ${fmtTime(t.votingEnd)}).`, v.txHash);
-        if (atStakeVariant(v.poll.utxo, dao.proposal)) console.log(`  ${stakeVariantNote(v.poll.utxo.output.address)}`);
-      }
-      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now(), r.unable));
+      // Each vote is its own transaction: say so as each lands, so a later failure leaves the earlier ones printed.
+      const r = await castVote(rt, dao, who, m.datum.marketId, outcomeOf(args[1]), pick, (l) => {
+        if (l.kind === "prune") {
+          printTx(`Pruned ${who}'s expired draft lock on poll ${l.poll.id} (it opened or cosigned the poll).`, l.txHash);
+          return;
+        }
+        const t = pollTimes(l.poll.datum);
+        printTx(`${who} voted ${args[1]} on ${m.datum.marketId} in poll ${l.poll.id} (voting until ${fmtTime(t.votingEnd)}).`, l.txHash);
+        if (l.topUp > 0n) console.log(`  ${who}'s wallet added ${l.topUp} lovelace to its position: each lock makes the position's datum larger.`);
+        if (atStakeVariant(l.poll.utxo, dao.proposal)) console.log(`  ${stakeVariantNote(l.poll.utxo.output.address)}`);
+      });
+      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now(), r.unable, who, r.voted));
       return;
     }
 

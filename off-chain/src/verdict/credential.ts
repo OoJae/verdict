@@ -13,9 +13,9 @@
 // own HTTP client:
 //   blockfrost  Blockfrost and Demeter: addresses/script1.../utxos. Blockfrost's
 //               backend takes a payment credential in place of an address. An
-//               endpoint that refuses one (400) is read by the script's own
-//               tokens instead: assets/policy, each token's holders, and the
-//               UTxOs of each holder the script locks.
+//               endpoint that refuses one as an invalid address (400) is read
+//               by the script's own tokens instead: assets/policy, each
+//               token's holders, and the UTxOs of each holder the script locks.
 //   koios       credential_utxos.
 //   yaci        Yaci Store: addresses/addr_vkh1.../utxos. Yaci decodes the hash
 //               and matches it against a column that does not say whether the
@@ -150,16 +150,28 @@ function bfRows(http: Http, toUTxO: ToUTxO) {
     );
 }
 
+/**
+ * Whether a failed request is Blockfrost refusing the address it was given:
+ * 400 with "Invalid address for this network or malformed address format."
+ * Any other 400 may pass, so it is thrown rather than taken as a refusal.
+ */
+function refusesAddress(e: unknown): boolean {
+  if (statusOf(e) !== 400) return false;
+  const data = (e as { response?: { data?: unknown } }).response?.data;
+  const message = typeof data === "string" ? data : (data as { message?: unknown } | null | undefined)?.message;
+  return typeof message === "string" && /invalid address/i.test(message);
+}
+
 function blockfrostReads(http: Http, toUTxO: ToUTxO): ScriptReads["fetchScriptUTxOs"] {
   const rows = bfRows(http, toUTxO);
-  // Set once the endpoint refuses a credential, so later reads go by policy at once.
+  // Set once the endpoint refuses a credential as an address, so later reads go by policy at once.
   let byPolicy = false;
   return async (hash) => {
     if (!byPolicy) {
       try {
         return await rows(`addresses/${bech32Of("script", hash)}/utxos`);
       } catch (e) {
-        if (statusOf(e) !== 400) throw e;
+        if (!refusesAddress(e)) throw e;
         byPolicy = true;
       }
     }
