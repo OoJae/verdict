@@ -501,33 +501,59 @@ function roleName(rt: VerdictRuntime, o: OrderUtxo): string {
   return role ?? `${owner.kind}:${owner.hash.slice(0, 12)}…`;
 }
 
-function printQuote(q: TradeQuote & { options: TradeOption[] }, symbol: string): void {
+/** Lovelace as ADA, which has 6 decimals as well. */
+const fmtAda = (lovelace: bigint) => `${fmtPrice(lovelace)} ADA`;
+
+/** `n` of asset `a`: a count of this deployment's YES or NO, else an amount of collateral. */
+function amountText(rt: VerdictRuntime, a: AssetClass, n: bigint): string {
+  // A position token's name starts with its side byte: 01 for YES, 00 for NO.
+  if (a.policy === rt.scripts.pool.hash) return `${n} ${a.name.startsWith("01") ? "YES" : "NO"}`;
+  return `${fmtPrice(n)} ${assetLabel(a)}`;
+}
+
+function printQuote(rt: VerdictRuntime, q: TradeQuote & { options: TradeOption[] }, symbol: string): void {
   const per = { num: q.collateral, den: q.qty };
-  console.log(`  route ${q.route}: ${fmtPrice(q.collateral)} ${symbol} (${fmtPrice(per)} per token), ${q.lovelace} lovelace left in outputs`);
+  console.log(`  route ${q.route}: ${fmtPrice(q.collateral)} ${symbol} (${fmtPrice(per)} per token), ${fmtAda(q.lovelace)} left in outputs`);
   for (const f of q.fills) {
-    console.log(`  fill ${f.order.utxo.input.txHash}#${f.order.utxo.input.outputIndex}: takes ${f.take}, gives ${f.give}`);
+    const d = f.order.datum;
+    console.log(`  fill ${refText(f.order)}: takes ${amountText(rt, d.offer, f.take)}, gives ${amountText(rt, d.ask, f.give)}`);
   }
   for (const o of q.options) {
     if (o.route === q.route) continue;
-    console.log(`  (${o.route}: ${"error" in o ? o.error : `${fmtPrice(o.collateral)} ${symbol}, ${o.lovelace} lovelace`})`);
+    console.log(`  (${o.route}: ${"error" in o ? plainAmounts(o.error, symbol) : `${fmtPrice(o.collateral)} ${symbol}, ${fmtAda(o.lovelace)}`})`);
   }
+}
+
+/**
+ * A route's reason with its collateral amounts in the collateral. buyParts
+ * and sellParts give them in base units and keep them so: the frontend reads
+ * them out of the same text (frontend/src/data/venue.ts).
+ */
+function plainAmounts(text: string, symbol: string): string {
+  const amount = (base: string) => `${fmtPrice(BigInt(base))} ${symbol}`;
+  return text
+    .replace(/outside the price limit \((\d+)\)/g, (_all, base: string) => `outside the price limit (${amount(base)} in all)`)
+    .replace(
+      /the (Yes|No) asks cost (\d+), at least the (\d+) the sets pay/g,
+      (_all, side: string, paid: string, pays: string) => `the ${side} asks cost ${amount(paid)}, at least the ${amount(pays)} the sets pay`,
+    )
+    .replace(/Pools hold (\d+), short of the (\d+) owed/g, (_all, held: string, owed: string) => `Pools hold ${amount(held)}, short of the ${amount(owed)} owed`);
 }
 
 /**
  * A buy or sell route error with its amounts in the collateral, as the rest
  * of the output gives prices. buyParts and sellParts state the price limit as
- * a ratio of base units ("at or above 1000000/20 per token") and a route
- * outside it by the base units it moves. `floorText` states the default sell
- * limit already, so with it the limit is not repeated.
+ * a ratio of base units ("at or above 1000000/20 per token"), and each
+ * route's reason in base units too (plainAmounts). `floorText` states the
+ * default sell limit already, so with it the limit is not repeated.
  */
-function plainRouteError(e: unknown, symbol: string, floorText?: string): unknown {
+export function plainRouteError(e: unknown, symbol: string, floorText?: string): unknown {
   const msg = e instanceof Error ? e.message : String(e);
   if (!msg.startsWith("No route ")) return floorText ? new Error(`${msg} (${floorText})`, { cause: e }) : e;
-  const text = msg
-    .replace(/ at or (above|below) (\d+)\/(\d+) per token/, (_all, dir: string, num: string, den: string) =>
-      floorText ? "" : ` at or ${dir} ${fmtPrice({ num: BigInt(num), den: BigInt(den) })} ${symbol} per token`,
-    )
-    .replace(/outside the price limit \((\d+)\)/g, (_all, base: string) => `outside the price limit (${fmtPrice(BigInt(base))} ${symbol} in all)`);
+  const limit = msg.replace(/ at or (above|below) (\d+)\/(\d+) per token/, (_all, dir: string, num: string, den: string) =>
+    floorText ? "" : ` at or ${dir} ${fmtPrice({ num: BigInt(num), den: BigInt(den) })} ${symbol} per token`,
+  );
+  const text = plainAmounts(limit, symbol);
   return new Error(floorText ? `${text} (${floorText})` : text, { cause: e });
 }
 
@@ -630,7 +656,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           ? rt.wallets[flags.to as Role].address
           : flags.to;
       const built = await rt.send(payer, expiring(rt.ctx, faucetParts(rt.ctx, { amount, to }), await rt.now(), ttlMs));
-      printTx(`Minted ${amount} tUSD base units to ${to ?? rt.wallets[payer].address}.`, built.txHash);
+      printTx(`Minted ${fmtPrice(amount)} tUSD (${amount} base units) to ${to ?? rt.wallets[payer].address}.`, built.txHash);
       return;
     }
 
@@ -643,7 +669,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         const pools = await canonicalPools(rt, m);
         const locked = pools.reduce((s, p) => s + p.collateral, 0n);
         console.log(`${md.marketId}  ${phaseOf(md, now)}  (${md.status.kind})`);
-        console.log(`  unit ${md.unit}, locked ${locked} in ${pools.length} pool(s)`);
+        console.log(`  unit ${amountText(rt, md.collateral, md.unit)}, locked ${amountText(rt, md.collateral, locked)} in ${pools.length} pool(s)`);
         console.log(`  cutoff ${fmtTime(md.cutoff)}, timeout ${fmtTime(md.resolutionTimeout)}, claim by ${fmtTime(md.claimDeadline)}`);
       }
       return;
@@ -836,7 +862,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         ttlMs,
       });
       const built = await rt.send(who, action);
-      printTx(`Redeemed ${held.yes} YES + ${held.no} NO for ${action.payout} as ${who}.`, built.txHash);
+      printTx(`Redeemed ${held.yes} YES + ${held.no} NO for ${amountText(rt, m.datum.collateral, action.payout)} as ${who}.`, built.txHash);
       return;
     }
 
@@ -865,7 +891,8 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       }
       const action = sweepParts(rt.ctx, { pools, now: await rt.now() });
       const built = await rt.send(as("deployer"), action);
-      printTx(`Swept ${id}: ${action.protocol} to the protocol, ${action.creator} to the creator.`, built.txHash);
+      const swept = (n: bigint) => amountText(rt, pools[0]!.datum.collateral, n);
+      printTx(`Swept ${id}: ${swept(action.protocol)} to the protocol, ${swept(action.creator)} to the creator.`, built.txHash);
       return;
     }
 
@@ -1175,7 +1202,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const built = await rt.send(who, expiring(rt.ctx, action, now, ttlMs));
       const ix = built.outputs.findIndex((o) => o.label === "order");
       printTx(`Placed a ${side} ${kind}: ${qty} at ${fmtPrice(price)} ${assetLabel(m.datum.collateral)} as ${who} (order ${built.txHash}#${ix}).`, built.txHash);
-      console.log(`  min fill ${minFill} token(s); valid until ${action.datum.validUntil === null ? "cancelled" : fmtTime(action.datum.validUntil)}; ${action.lovelace} lovelace locked`);
+      console.log(`  min fill ${minFill} token(s); valid until ${action.datum.validUntil === null ? "cancelled" : fmtTime(action.datum.validUntil)}; ${fmtAda(action.lovelace)} locked`);
       return;
     }
 
@@ -1189,7 +1216,8 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         throw new Error(`${args[0]} belongs to ${roleName(rt, order)}, not ${who}`);
       }
       const built = await rt.send(who, expiring(rt.ctx, cancelOrderParts(rt.ctx, { orders: order }), await rt.now(), ttlMs));
-      printTx(`Cancelled ${args[0]} as ${who}: ${order.offered} offered and ${order.proceeds} proceeds returned.`, built.txHash);
+      const d = order.datum;
+      printTx(`Cancelled ${args[0]} as ${who}: ${amountText(rt, d.offer, order.offered)} offered and ${amountText(rt, d.ask, order.proceeds)} of proceeds returned.`, built.txHash);
       return;
     }
 
@@ -1230,7 +1258,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       }
       const built = await rt.send(who, action);
       printTx(`${command === "buy" ? "Bought" : "Sold"} ${qty} ${side} of ${m.datum.marketId} as ${who}.`, built.txHash);
-      printQuote(action, symbol);
+      printQuote(rt, action, symbol);
       if (floor) console.log(`  (${floorText})`);
       return;
     }

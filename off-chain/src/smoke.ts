@@ -14,6 +14,7 @@ import { ROLES, type Role, type VerdictRuntime } from "./deploy-node.js";
 import { disputeOrNull } from "./dispute-node.js";
 import { safeErrorText } from "./node.js";
 import { loadStage } from "./stage-demo.js";
+import { whole } from "./stats.js";
 import {
   assetLabel,
   assetUnit,
@@ -174,7 +175,8 @@ export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report:
       const m = ownMarket(rt, open);
       if (!m) throw new Error("no tUSD market of this deployment is trading (the staged M-OPEN, or one the creator role made)");
       const { marketId, unit, mintFeeBps, collateral } = m.datum;
-      if (unit > SMOKE_MAX_UNIT) throw new Error(`${marketId.slice(0, 10)}…: its unit ${unit} is above the ${SMOKE_MAX_UNIT} a smoke trade mints at`);
+      const amount = (n: bigint) => `${whole(n)} ${assetLabel(collateral)}`;
+      if (unit > SMOKE_MAX_UNIT) throw new Error(`${marketId.slice(0, 10)}…: its unit ${amount(unit)} is above the ${amount(SMOKE_MAX_UNIT)} a smoke trade mints at`);
       const held = async () => {
         const utxos = await rt.wallets[who].wallet.getUtxos();
         return { ...positionsOf(utxos, scripts, marketId), money: utxos.reduce((s, u) => s + quantityOf(u, assetUnit(collateral)), 0n) };
@@ -183,14 +185,14 @@ export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report:
       const settings = await readConfig(provider, scripts);
       const before = await held();
       const cost = unit + fee(1n, unit, mintFeeBps);
-      if (before.money < cost) throw new Error(`${who} holds ${before.money} base units of tUSD and needs ${cost}: run the faucet`);
+      if (before.money < cost) throw new Error(`${who} holds ${amount(before.money)} and needs ${amount(cost)}: run the faucet`);
       const mint = await rt.send(who, mintSetParts(rt.ctx, { market: m, settings: settings!.utxo, pools: await pools(), k: 1n, now: await rt.now(), ttlMs: opts.ttlMs }));
       const mid = await settled(held, (h) => h.yes === before.yes + 1n && h.no === before.no + 1n, rt.network);
-      if (before.money - mid.money !== cost) throw new Error(`minting cost ${before.money - mid.money}, expected ${cost}`);
+      if (before.money - mid.money !== cost) throw new Error(`minting cost ${amount(before.money - mid.money)}, expected ${amount(cost)}`);
       const burn = await rt.send(who, burnSetParts(rt.ctx, { market: m, pools: await pools(), k: 1n, now: await rt.now(), ttlMs: opts.ttlMs }));
       const after = await settled(held, (h) => h.yes === before.yes && h.no === before.no, rt.network);
-      if (after.money - mid.money !== unit) throw new Error(`burning paid ${after.money - mid.money}, expected ${unit}`);
-      return `${marketId.slice(0, 10)}…: paid ${cost}, got ${unit} back; mint ${mint.txHash}, burn ${burn.txHash}`;
+      if (after.money - mid.money !== unit) throw new Error(`burning paid ${amount(after.money - mid.money)}, expected ${amount(unit)}`);
+      return `${marketId.slice(0, 10)}…: paid ${amount(cost)}, got ${amount(unit)} back; mint ${mint.txHash}, burn ${burn.txHash}`;
     });
   }
 

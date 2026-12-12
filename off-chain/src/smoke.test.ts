@@ -79,7 +79,7 @@ describe("smoke", () => {
     const all = await smoke(rt, { trader: "alice", site: "https://app.example/", ttlMs: 60_000, fetchImpl }, (r) => seen.push(r.name));
     expect(all.filter((r) => !r.ok)).toEqual([]);
     expect(seen).toEqual(all.map((r) => r.name));
-    expect(all.find((r) => r.name.startsWith("mint 1 set"))?.detail).toMatch(/paid 1005000, got 1000000 back; mint [0-9a-f]{64}, burn [0-9a-f]{64}/);
+    expect(all.find((r) => r.name.startsWith("mint 1 set"))?.detail).toMatch(/: paid 1\.005 tUSD, got 1 tUSD back; mint [0-9a-f]{64}, burn [0-9a-f]{64}$/);
 
     // A reference script recorded under another hash, and a site that is down.
     const wrong = { ...rt, record: { ...record, hashes: { ...record.hashes, pool: "ab".repeat(28) } } };
@@ -145,7 +145,7 @@ describe("smoke --tx", () => {
     const big = await open(1_500_000, { unit: SMOKE_MAX_UNIT * 2n });
     const capped = await traded();
     expect(capped.ok).toBe(false);
-    expect(capped.detail).toMatch(new RegExp(`^${big.slice(0, 10)}…: its unit ${SMOKE_MAX_UNIT * 2n} is above`));
+    expect(capped.detail).toBe(`${big.slice(0, 10)}…: its unit 20 tUSD is above the 10 tUSD a smoke trade mints at`);
   }, 180_000);
 
   it("checks the reference scripts from their transactions when address reads mark scripts by hash", async () => {
