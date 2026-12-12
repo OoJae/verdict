@@ -649,7 +649,7 @@ Two witnesses, **N1** (each path the theorems cover can be taken from a solvent 
 
 **Result.** Every theorem holds and every control is refuted. The model found no counterexample in the validators as shipped.
 
-## 9. Practice mode and live attack checks (off-chain)
+## 10. Practice mode and live attack checks (off-chain)
 
 Neither changes a validator. Practice mode lets anyone try the protocol on a private copy of preprod. The live attack checks put the attack report's attacks to the live deployment, so the report can be compared with what the chain refuses.
 

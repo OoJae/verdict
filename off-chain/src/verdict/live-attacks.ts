@@ -253,7 +253,7 @@ const STRANGER = "5e".repeat(28);
  * The attacks a live market can be put to, each a rejection the attack report
  * recorded, each with its honest twin. Those that need positions the attacker
  * does not hold, or a signature only someone else can give, are not here (see
- * spec/verdict.md §9).
+ * spec/verdict.md §10).
  */
 export const LIVE_ATTACKS: readonly LiveAttack[] = [
   {

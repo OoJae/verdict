@@ -44,7 +44,8 @@ describe("solvency proof", () => {
   });
 
   it("the spec's §9 names exactly the queries and controls in formal/", () => {
-    const section = spec.slice(spec.indexOf("## 9. Solvency as a theorem"), spec.indexOf("## Appendix A"));
+    const start = spec.indexOf("## 9. Solvency as a theorem");
+    const section = spec.slice(start, spec.indexOf("\n## ", start + 1));
     const cells = [...section.matchAll(/^\| ([A-Z][^|]*?) \| /gm)].map((m) => m[1]!).filter((c) => c !== "Id");
     const named = new Set([...cells.flatMap(ids), ...[...section.matchAll(/\*\*(N\d+)\*\*/g)].map((m) => m[1]!)]);
     const shipped = new Set([...proof.theorems, ...proof.witnesses, ...proof.controls].map((x) => x.id));
