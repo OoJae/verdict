@@ -41,16 +41,19 @@ import {
 import { fillSpendTo, orderNext, poolOut, swap } from "./mutate.testkit.js";
 import {
   type Action,
+  buyParts,
   compose,
   faucetParts,
   fillOrderParts,
   mintSetParts,
+  openCurveParts,
   orderNextLabel,
   placeOrderParts,
   proposeResolutionParts,
   upperBound,
 } from "./parts.js";
 import { orderDatumToData, plutusAddressFromBech32, poolDatumToData } from "./codec.js";
+import { listCurves, openingReserves } from "./curve.js";
 import { canonical, collateralUnit, listOrders, type MarketUtxo } from "./readers.js";
 import { createMarket, faucet, keyCred, market, mintSets, orders, pools, positions, sides, TTL, tusdOf } from "./scenario.testkit.js";
 
@@ -475,8 +478,8 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built2.tx, place, caller), "CI5: an ask that locks 30 ADA, more than the order needs", /locks 30000000 lovelace in the order/);
   });
 
-  it("A131 (CI1, CI4): spend an input the caller cannot read, or fill an order outside the market's book", async () => {
-    const { w, caller } = await world();
+  it("A131 (CI1, CI4): spend an input the caller cannot read, fill an order outside the market's book, or trade a curve", async () => {
+    const { w, caller, mallory } = await world();
     const i = buyIntent(caller);
     const built = await w.build(caller, await serverAction(w, i, caller));
     refused(await check(w, built.tx, i, caller, { drop: true }), "CI1: a buy with an input the caller did not resolve", /CI1: input .* was not resolved by the caller/);
@@ -485,6 +488,25 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     await mintSets(w, caller, other, 1n);
     const wrong = await w.build(caller, await serverAction(w, { ...sell, marketId: other }, caller));
     refused(await check(w, wrong.tx, sell, caller), "CI4: a sell of this market's YES that fills another market's bid", /CI4: it fills order .* not in this market's book/);
+    // A buy routed through a curve of the server's: the chain accepts it (CV5), but no intent names a curve.
+    await faucet(w, mallory, 50_000_000n);
+    await mintSets(w, mallory, marketId, 20n);
+    const m = await market(w, marketId);
+    const { yes, no } = openingReserves(20n, 6000);
+    await w.send(mallory, openCurveParts(w.ctx, { owner: keyCred(mallory), market: m.datum, yes, no, feeBps: 1_000, now: w.now() }));
+    const viaCurve = buyParts(w.ctx, {
+      market: m,
+      side: "Yes",
+      qty: 3n,
+      orders: [],
+      settings: (await w.config()).utxo,
+      pools: await pools(w, marketId),
+      curves: await listCurves(w.em, w.scripts, { marketId }),
+      route: "curve",
+      now: w.now(),
+    });
+    const curved = await w.build(caller, viaCurve);
+    refused(await check(w, curved.tx, i, caller), "CI4: a buy routed through a curve the server owns", /CI4: it spends an input at addr_test1\w+…, which the intent does not allow/);
   });
 
   it("A132 (CI4, CI5): cancel the caller's resting order inside another intent", async () => {

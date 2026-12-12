@@ -23,7 +23,7 @@ The body is one intent, at most 4096 bytes, sent within 10 seconds. Any origin m
 | `side` | string | buy, sell, redeem, order-place | `yes` or `no` |
 | `quantity` | string or integer | all but order-cancel | Whole tokens; for mint and burn, complete sets |
 | `price` | decimal string | buy, sell, order-place | Collateral per token, at most 6 decimals (`"0.62"`). For a buy, the most you pay per token on average; for a sell, the least you receive; for an order, its exact price. Required |
-| `route` | string | buy, sell | Optional. Buy: `book` (fill asks) or `mint` (mint sets and sell the other side into bids). Sell: `book` or `burn`. Absent: the cheaper route |
+| `route` | string | buy, sell | Optional. Buy: `book` (fill asks) or `mint` (mint sets and sell the other side into bids). Sell: `book` or `burn`. Absent: the cheaper route. No route goes through a curve |
 | `kind` | string | order-place | `ask` (sell your tokens) or `bid` (lock collateral to buy tokens) |
 | `minFill` | string or integer | order-place | Optional. The smallest fill in tokens; default 1 |
 | `validUntil` | integer or ISO date | order-place | Optional. The last moment the order may be filled (POSIX milliseconds); never later than the market's cutoff |

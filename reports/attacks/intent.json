@@ -356,7 +356,7 @@
     },
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
-      "test": "spend an input the caller cannot read, or fill an order outside the market's book",
+      "test": "spend an input the caller cannot read, fill an order outside the market's book, or trade a curve",
       "id": "A131",
       "rules": [
         "CI1",
@@ -374,6 +374,15 @@
         },
         {
           "note": "CI4: a sell of this market's YES that fills another market's bid",
+          "rules": [
+            "CI4"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI4: a buy routed through a curve the server owns",
           "rules": [
             "CI4"
           ],

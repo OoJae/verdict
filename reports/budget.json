@@ -315,9 +315,9 @@
       "group": "Price cover",
       "name": "Write cover: mint 10 sets and ask for their NO",
       "size": 1297,
-      "fee": 356227,
-      "mem": 628910,
-      "steps": 233629849,
+      "fee": 359521,
+      "mem": 668910,
+      "steps": 247302635,
       "redeemers": [
         {
           "tag": "MINT",
@@ -328,8 +328,8 @@
         {
           "tag": "REWARD",
           "label": "accountant",
-          "mem": 608845,
-          "steps": 226810895
+          "mem": 648845,
+          "steps": 240483681
         }
       ]
     },
@@ -337,15 +337,15 @@
       "group": "Price cover",
       "name": "Buy cover: 3 NO from the writer's ask",
       "size": 894,
-      "fee": 247882,
-      "mem": 286624,
-      "steps": 102308356,
+      "fee": 248384,
+      "mem": 291642,
+      "steps": 105255638,
       "redeemers": [
         {
           "tag": "SPEND",
-          "label": "order:4d2422469ec1c0db238b9cd914b03d6ff80649a3e515d24a59081d57107cf22c#1",
-          "mem": 286624,
-          "steps": 102308356
+          "label": "order:35b4d48ff8d12f4438731a287ba30a2ad059a573f716fb4103e095cae9a4eda2#1",
+          "mem": 291642,
+          "steps": 105255638
         }
       ]
     },
