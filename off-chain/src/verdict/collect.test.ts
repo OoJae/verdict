@@ -108,7 +108,7 @@ describe("collect orders on the TxEmulator", () => {
     return { m, c: c!, action: collectFillParts(w.ctx, { market: m, pools: await pools(w, marketId), picks: [c!], now: w.now(), ttlMs: TTL }) };
   }
 
-  it("A57 (F1, F2, F3, CO3): paying the holder less than the price, or paying the proceeds anywhere but the order, is rejected", async () => {
+  it("A106 (F1, F2, F3, CO3): paying the holder less than the price, or paying the proceeds anywhere but the order, is rejected", async () => {
     const { w, marketId, order } = await withOrder();
     await resolve(w, marketId, "Yes");
     const { c, action } = await valid(w, marketId);
@@ -121,7 +121,7 @@ describe("collect orders on the TxEmulator", () => {
     await w.send(keeper(), action);
   });
 
-  it("A58 (K9, CO2): redeeming the order's tokens while the result can still be vetoed is rejected", async () => {
+  it("A107 (K9, CO2): redeeming the order's tokens while the result can still be vetoed is rejected", async () => {
     const { w, marketId, order } = await withOrder();
     const m = await resolve(w, marketId, "Yes", false);
     expect(m.datum.status.kind).toBe("Proposed");

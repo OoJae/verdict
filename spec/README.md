@@ -18,6 +18,7 @@ against: if the code and the spec disagree, one of them is wrong.
   updates its spec in the same change.
 - Formal, machine-checked specifications belong to the formal-methods
   component, not here. This folder is the human-readable source of intent.
+  Verdict's is [`../formal/`](../formal/), described in `verdict.md` §9.
 
 ## Documents
 

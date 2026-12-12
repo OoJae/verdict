@@ -1,7 +1,7 @@
 //// Validator-level tests for `curve` (spec/verdict.md §5, rules CV1-CV5) and
-//// the paired must-reject cases A47 (rounding drain), A48 (trading after the
-//// cutoff), A49 (owner impersonation and datum edits), A50 (another market's
-//// tokens, a junk token, an emptied reserve) and A51 (two curves paying into
+//// the paired must-reject cases A95 (rounding drain), A96 (trading after the
+//// cutoff), A97 (owner impersonation and datum edits), A98 (another market's
+//// tokens, a junk token, an emptied reserve) and A100 (two curves paying into
 //// one continuation). Each mutation is checked against an accepted base.
 //// The fixture market's cutoff is 1_000.
 
@@ -174,26 +174,26 @@ test cv1_script_owner_closes_by_its_withdrawal() {
 
 // ------------------------------------------------------------------ CV5
 
-test a47_rounding_drain_rejected() {
+test a95_rounding_drain_rejected() {
   // One YES more than the exact product allows.
   !trade(fresh(0), swap(fresh(0), 100, 100, 79, 125, Some(900)))
 }
 
-test a47_dust_trade_rejected() {
+test a95_dust_trade_rejected() {
   // 1 NO for 1 YES at an even price: 999 · 1001 < 1000 · 1000.
   !trade(fresh(0), swap(fresh(0), 1_000, 1_000, 999, 1_001, Some(900)))
 }
 
-test a47_sell_one_more_rejected() {
+test a95_sell_one_more_rejected() {
   !trade(fresh(0), swap(fresh(0), 100, 100, 125, 79, Some(900)))
 }
 
-test a50_reserve_emptied_rejected() {
+test a98_reserve_emptied_rejected() {
   // Paying a vast amount of NO cannot take the last YES.
   !trade(fresh(0), swap(fresh(0), 100, 100, 0, 1_000_000, Some(900)))
 }
 
-test a50_empty_curve_rejected() {
+test a98_empty_curve_rejected() {
   // A curve with no YES has a product of zero; it never trades.
   !trade(fresh(0), swap(fresh(0), 0, 100, 0, 50, Some(900)))
 }
@@ -211,11 +211,11 @@ test cv5_negative_fee_rejected() {
 
 // ------------------------------------------------------------------ CV4
 
-test a48_trade_after_the_cutoff_rejected() {
+test a96_trade_after_the_cutoff_rejected() {
   !trade(fresh(0), swap(fresh(0), 100, 100, 80, 125, Some(1_001)))
 }
 
-test a48_trade_without_an_upper_bound_rejected() {
+test a96_trade_without_an_upper_bound_rejected() {
   !trade(fresh(0), swap(fresh(0), 100, 100, 80, 125, None))
 }
 
@@ -269,16 +269,16 @@ test cv4_market_datum_naming_another_market_rejected() {
 
 // ------------------------------------------------------------------ CV1
 
-test a49_close_without_the_owner_rejected() {
+test a97_close_without_the_owner_rejected() {
   !run(fresh(0), Close, own_ref, placeholder)
 }
 
-test a49_close_signed_by_another_key_rejected() {
+test a97_close_signed_by_another_key_rejected() {
   let tx = Transaction { ..placeholder, extra_signatories: [attacker_key] }
   !run(fresh(0), Close, own_ref, tx)
 }
 
-test a49_close_without_the_script_owner_running_rejected() {
+test a97_close_without_the_script_owner_running_rejected() {
   let d = CurveDatum { ..fresh(0), owner: Script(owner_script) }
   let tx = Transaction { ..placeholder, extra_signatories: [owner_script] }
   !run(d, Close, own_ref, tx)
@@ -295,7 +295,7 @@ fn edited(d: CurveDatum, next: CurveDatum) -> Transaction {
   )
 }
 
-test a49_trade_that_takes_the_curve_over_rejected() {
+test a97_trade_that_takes_the_curve_over_rejected() {
   let d = fresh(0)
   let next = CurveDatum {
     ..chained(d, own_ref),
@@ -355,7 +355,7 @@ test cv2_continuation_with_a_reference_script_rejected() {
   !trade(d, tx)
 }
 
-test a51_two_curves_one_continuation() {
+test a100_two_curves_one_continuation() {
   // Each curve alone trades into its own continuation; two identical curves
   // cannot both point at one output.
   let d = fresh(0)
@@ -378,7 +378,7 @@ test a51_two_curves_one_continuation() {
 
 // ------------------------------------------------------------------ CV3
 
-test a50_another_markets_tokens_rejected() {
+test a98_another_markets_tokens_rejected() {
   // 25 NO of another market paid in place of this market's NO.
   let d = fresh(0)
   let paid = reserves(80, 100, min_ada)
@@ -392,7 +392,7 @@ test a50_another_markets_tokens_rejected() {
   !trade(d, tx)
 }
 
-test a50_junk_token_added_rejected() {
+test a98_junk_token_added_rejected() {
   // A dust token left in the curve would grow its value with every trade.
   let d = fresh(0)
   let dusty = reserves(80, 125, min_ada) |> add(junk_policy, "dust", 1)
@@ -405,7 +405,7 @@ test a50_junk_token_added_rejected() {
   !trade(d, tx)
 }
 
-test a50_lookalike_yes_rejected() {
+test a98_lookalike_yes_rejected() {
   // YES-named tokens under another policy are not the market's YES.
   let d = fresh(0)
   let fake = from_lovelace(min_ada)
@@ -481,7 +481,7 @@ fn search(x: Int, y: Int, a: Int, f: Int, lo: Int, hi: Int) -> Int {
   }
 }
 
-test cv5_accepted_trades_never_shrink_the_product(
+test p25_accepted_trades_never_shrink_the_product(
   s via fuzz.both(market_shape(), fuzz.int_between(-1_000_000, 1_000_000)),
 ) {
   // Any move of the reserves by up to a million each way, in any direction.
@@ -495,7 +495,7 @@ test cv5_accepted_trades_never_shrink_the_product(
   }
 }
 
-test cv5_a_split_trade_never_beats_the_whole(s via market_shape()) {
+test p26_a_split_trade_never_beats_the_whole(s via market_shape()) {
   // Buying YES with `a` NO at once gets at least as much as two halves.
   let (x, y, a, f) = s
   let half = a / 2

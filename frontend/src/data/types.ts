@@ -7,6 +7,8 @@
 // - Token and collateral quantities are bigint in base units.
 // - Addresses are bech32 strings (the datum's Address decoded off-chain).
 
+import type { Formula } from "verdict-off-chain";
+
 export type Hex = string;
 export type PosixMs = number;
 export type TxHash = Hex;
@@ -153,6 +155,14 @@ export interface Market {
   dispute?: MarketDispute | null;
   /** True when this build's stage record names the market: one the deployment's operator staged. */
   staged?: boolean;
+  /** Resolution by other markets: set when the resolver is the `derived` instance of a formula this app found (../derived.ts), else unset or null. */
+  derived?: MarketDerived | null;
+  /** True when a single key resolves the market and it is the deployment operator's (the staged markets' resolver key). */
+  operatorResolver?: boolean;
+  /** The hosted keeper: set when the resolver is this build's keeper credential (deployments/<network>.keeper.json, checked), else unset or null. */
+  keeper?: KeeperInfo | null;
+  /** Practice mode only: true when a single key resolves the market and it is one of the practice session's own wallets. */
+  practiceResolver?: boolean;
   /**
    * Why the question could not be looked up, when reading the market's
    * transaction failed (it is tried again on the next read). Unset or null
@@ -161,6 +171,29 @@ export interface Market {
   questionError?: string | null;
   /** What this app's checks found wrong with the market's terms (../checks.ts). */
   warnings?: MarketWarning[];
+}
+
+/** A leg of a derived market, as read with it (`derivedView` in ../derived.ts takes these). */
+export interface DerivedLeg {
+  marketId: Hex;
+  cutoff: PosixMs;
+  resolutionTimeout: PosixMs;
+  status: Status;
+  /** Its question's title, when known. */
+  title: string | null;
+}
+
+/** A market resolved by other markets: its formula, whose `derived` instance is the market's resolver. */
+export interface MarketDerived {
+  formula: Formula;
+  /** The instance's script hash (the market's resolver). */
+  hash: Hex;
+  /**
+   * The legs found among this deployment's markets, in the formula's order;
+   * a leg not found (retired, or no market here) is left out. Null when the
+   * markets could not be read.
+   */
+  legs: DerivedLeg[] | null;
 }
 
 /**
@@ -179,11 +212,34 @@ export interface MarketWarning {
     | "observe-not-at-cutoff"
     | "resolver-key"
     | "resolver-unknown"
+    | "derived-leg-closes-first"
+    | "derived-leg-missing"
+    | "keeper-terms"
     | "timeout-far";
   /** A few words for the market list. */
   tag: string;
   /** A sentence for the market page. */
   text: string;
+}
+
+/**
+ * The hosted keeper this build knows (deployments/<network>.keeper.json,
+ * checked): a scheduled job that proposes the result of the markets naming its
+ * resolver credential, a native script requiring the keeper's one key.
+ */
+export interface KeeperInfo {
+  /** The keeper's payment key hash, the one key its resolver script requires. */
+  keyHash: Hex;
+  /** The resolver script's hash, which a keeper-resolved market names as its resolver. */
+  hash: Hex;
+  /** The script's reward address; a proposal withdraws 0 from it. */
+  rewardAddress: string;
+  /** Where the keeper's scheduled runs are listed (an https URL), or null. */
+  runs: string | null;
+  /** True when the record lists this market among those the operator opened for the keeper. */
+  recorded: boolean;
+  /** Where the record came from, for display. */
+  source: string;
 }
 
 /** The dispute guardian this build knows (deployments/<network>.dispute.json, checked). */

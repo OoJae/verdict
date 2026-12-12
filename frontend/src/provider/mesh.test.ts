@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { createMeshProvider, describeProviderError, isOwnProxy, PROXY_BROWSER_MESSAGE } from "./mesh";
+import { redactedHttpError } from "verdict-off-chain";
+
+import {
+  createMeshProvider,
+  describeProviderError,
+  isOwnProxy,
+  PROXY_BROWSER_MESSAGE,
+  REQUEST_TIMEOUT_MS,
+  TIMEOUT_MESSAGE,
+} from "./mesh";
 import type { ProviderChoice } from "./resolve";
 
 describe("the provider", () => {
@@ -11,6 +20,21 @@ describe("the provider", () => {
     ];
     for (const c of choices) {
       expect(typeof (createMeshProvider(c) as unknown as { fetchScriptUTxOs?: unknown }).fetchScriptUTxOs).toBe("function");
+    }
+  });
+
+  it("gives up on a request after 30 s, as the CLI does, instead of waiting for minutes", () => {
+    const choices: ProviderChoice[] = [
+      { kind: "blockfrost-url", url: "https://example.org/chain/api/v0", source: "env", network: "preprod" },
+      { kind: "blockfrost", projectId: "preprodabc", source: "settings", network: "preprod" },
+      { kind: "koios", token: null, source: "default", network: "preprod" },
+    ];
+    expect(REQUEST_TIMEOUT_MS).toBe(30_000);
+    for (const c of choices) {
+      const p = createMeshProvider(c, { koiosProxyBase: "https://example.org/koios" }) as unknown as {
+        _axiosInstance: { defaults: { timeout?: number } };
+      };
+      expect(p._axiosInstance.defaults.timeout).toBe(REQUEST_TIMEOUT_MS);
     }
   });
 });
@@ -52,6 +76,15 @@ describe("provider errors", () => {
     expect(describeProviderError(meshThrown(403, { message: "Invalid project token." }))).toBe(
       "The provider refused the key. Check it in Settings.",
     );
+  });
+
+  it("says a request that got no answer in time timed out, whichever layer threw it", () => {
+    // Mesh's own reads: its JSON of axios's code and message.
+    expect(describeProviderError(JSON.stringify({ code: "ECONNABORTED", message: "timeout of 30000ms exceeded" }))).toBe(TIMEOUT_MESSAGE);
+    // The SDK's strict address reads: a redacted error that keeps only the code.
+    const axiosTimeout = Object.assign(new Error("timeout of 30000ms exceeded"), { code: "ECONNABORTED", isAxiosError: true });
+    expect(describeProviderError(redactedHttpError(axiosTimeout))).toBe(TIMEOUT_MESSAGE);
+    expect(TIMEOUT_MESSAGE).toMatch(/did not answer within 30 s/);
   });
 
   it("knows this site's own /chain proxy from other Blockfrost-compatible URLs", () => {

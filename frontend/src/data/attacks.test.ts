@@ -14,13 +14,24 @@ describe("attack report", () => {
   const r = parseAttackReport(shipped);
 
   it("reads every shipped suite, every rejection names its script", () => {
-    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "curve", "wrapped_ada", "collect"]);
+    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "derived", "events", "combo", "practice", "curve", "wrapped_ada", "collect"]);
     expect(r.rejections.length).toBeGreaterThanOrEqual(33);
     for (const x of r.rejections) {
       expect(x.attack).toMatch(/^[A-Z0-9]/);
       expect(x.rejectedBy.length).toBeGreaterThan(0);
-      for (const s of x.rejectedBy) expect(s).toMatch(/ · (spend|mint|withdraw|publish)/);
+      // A script and its purpose, or (practice mode's phase-1 rows) the ledger rule.
+      for (const s of x.rejectedBy) expect(s).toMatch(/ · (spend|mint|withdraw|publish)|^ledger · [A-Za-z]+$/);
     }
+  });
+
+  it("reads practice mode's rows: ledger rules and scripts, on the practice ledger", () => {
+    const practice = r.rejections.filter((x) => x.suite === "practice");
+    expect(practice.map((x) => x.rules[0]).sort()).toEqual(["PM1", "PM2", "PM3", "PM3", "PM4", "PM4"]);
+    // Ledger rules by the names a node gives them.
+    expect(practice.find((x) => x.rules.includes("PM1"))!.rejectedBy).toEqual(["ledger · MissingVKeyWitnessesUTXOW"]);
+    expect(practice.find((x) => x.rules.includes("PM2"))!.rejectedBy).toEqual(["ledger · BadInputsUTxO"]);
+    expect(practice.filter((x) => x.rules.includes("PM3")).map((x) => x.rejectedBy[0]).sort()).toEqual(["ledger · OutsideForecast", "ledger · OutsideValidityIntervalUTxO"]);
+    for (const x of practice.filter((y) => y.rules.includes("PM4"))) expect(x).toMatchObject({ rules: ["PM4", "K2"], rejectedBy: ["pool · withdraw (accountant)"] });
   });
 
   it("keeps each rejection's own rule and case id", () => {
@@ -30,11 +41,14 @@ describe("attack report", () => {
     expect(ba1).toMatchObject({ suite: "attestor", attack: "One attestation proposes two markets", rejectedBy: ["bls_attestor · withdraw"] });
     const stand = r.rejections.find((x) => x.rules.includes("DG3"))!;
     expect(stand).toMatchObject({ suite: "dispute", rejectedBy: ["dispute · withdraw"] });
-    const drain = r.rejections.find((x) => x.id === "A47")!;
+    const overpaid = r.rejections.filter((x) => x.id === "A70");
+    expect(overpaid.length).toBe(4);
+    expect(overpaid.every((x) => x.suite === "events" && x.rejectedBy.join() === "event · spend")).toBe(true);
+    const drain = r.rejections.find((x) => x.id === "A95")!;
     expect(drain).toMatchObject({ suite: "curve", rules: ["CV5"], rejectedBy: ["curve · spend"] });
-    const unbacked = r.rejections.find((x) => x.id === "A52")!;
+    const unbacked = r.rejections.find((x) => x.id === "A101")!;
     expect(unbacked).toMatchObject({ suite: "wrapped_ada", rules: ["WA2"], rejectedBy: ["wrapped_ada · mint"] });
-    const early = r.rejections.find((x) => x.id === "A58")!;
+    const early = r.rejections.find((x) => x.id === "A107")!;
     expect(early).toMatchObject({ suite: "collect", rules: ["K9"], rejectedBy: ["pool · withdraw (accountant)"] });
     const sweeps = r.rejections.filter((x) => x.id === "A15");
     expect(sweeps.length).toBe(4);
@@ -42,7 +56,7 @@ describe("attack report", () => {
   });
 
   it("lists every validator's tests from aiken check, all passing", () => {
-    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "curve", "dispute", "order", "outcome", "pool", "resolve_effect", "settings", "when_verdict", "wrapped_ada"]);
+    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "combo", "curve", "derived", "dispute", "event", "order", "outcome", "pool", "resolve_effect", "settings", "when_verdict", "wrapped_ada"]);
     const total = r.modules.reduce((n, m) => n + m.tests.length, 0);
     expect(total).toBeGreaterThanOrEqual(261);
     for (const m of r.modules) {

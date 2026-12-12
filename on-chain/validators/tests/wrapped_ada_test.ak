@@ -1,7 +1,7 @@
 //// Validator-level tests for `wrapped_ada` (spec/verdict.md §5, rules
-//// WA1-WA3) and the paired must-reject cases A52 (mint without a lock), A53
-//// (unlock without a burn), A54 (take the vault's lovelace beyond the burn),
-//// A55 (two wraps counted against one lock) and A56 (a lock nobody could
+//// WA1-WA3) and the paired must-reject cases A101 (mint without a lock), A102
+//// (unlock without a burn), A103 (take the vault's lovelace beyond the burn),
+//// A104 (two wraps counted against one lock) and A105 (a lock nobody could
 //// spend). Each mutation is checked against an accepted base.
 
 use aiken/fuzz
@@ -105,15 +105,15 @@ test wa2_locking_more_than_minted_is_a_gift() {
 
 // ------------------------------------------------------------------ WA2
 
-test a52_mint_without_a_lock_rejected() {
+test a101_mint_without_a_lock_rejected() {
   !minted(tx([], [wallet(5_000_000)], wada(5_000_000)))
 }
 
-test a52_mint_more_than_locked_rejected() {
+test a101_mint_more_than_locked_rejected() {
   !minted(tx([], [locked_at(4_999_999)], wada(5_000_000)))
 }
 
-test a54_unwrap_takes_more_than_it_burns_rejected() {
+test a103_unwrap_takes_more_than_it_burns_rejected() {
   // Burn 3 wADA and take 4 ADA out of a 5 ADA vault UTxO.
   let t = tx(
     [vault_input(0, 5_000_000)],
@@ -123,13 +123,13 @@ test a54_unwrap_takes_more_than_it_burns_rejected() {
   !minted(t)
 }
 
-test a54_unwrap_takes_the_min_ada_rejected() {
+test a103_unwrap_takes_the_min_ada_rejected() {
   // Burn 3 wADA and take the whole 5 ADA UTxO, leaving nothing behind.
   let t = tx([vault_input(0, 5_000_000)], [wallet(5_000_000)], wada(-3_000_000))
   !minted(t)
 }
 
-test a54_staked_vault_input_still_counts() {
+test a103_staked_vault_input_still_counts() {
   // A vault UTxO with a stake part (sent there by hand) is still vault ADA.
   let staked = input(
     oref(tx_a, 0),
@@ -144,12 +144,12 @@ test a54_staked_vault_input_still_counts() {
   !minted(tx([staked], [wallet(5_000_000)], wada(-3_000_000)))
 }
 
-test a55_two_wraps_one_lock_rejected() {
+test a104_two_wraps_one_lock_rejected() {
   // Two wraps of 5 wADA each in one transaction, with one 5 ADA lock.
   !minted(tx([], [locked_at(5_000_000), wallet(1)], wada(10_000_000)))
 }
 
-test a55_wrap_counted_against_an_unwrap_rejected() {
+test a104_wrap_counted_against_an_unwrap_rejected() {
   // One UTxO spent and paid back as it was cannot back a fresh mint.
   let t = tx(
     [vault_input(0, 5_000_000)],
@@ -159,7 +159,7 @@ test a55_wrap_counted_against_an_unwrap_rejected() {
   !minted(t)
 }
 
-test a56_lock_with_a_datum_hash_not_counted() {
+test a105_lock_with_a_datum_hash_not_counted() {
   // Nobody could spend it without the datum: it backs nothing.
   let poisoned = Output {
     ..locked_at(5_000_000),
@@ -170,12 +170,12 @@ test a56_lock_with_a_datum_hash_not_counted() {
   !minted(tx([], [poisoned], wada(5_000_000)))
 }
 
-test a56_lock_with_an_inline_datum_not_counted() {
+test a105_lock_with_an_inline_datum_not_counted() {
   let tagged = Output { ..locked_at(5_000_000), datum: InlineDatum(42) }
   !minted(tx([], [tagged], wada(5_000_000)))
 }
 
-test a56_lock_at_a_staked_vault_address_not_counted() {
+test a105_lock_at_a_staked_vault_address_not_counted() {
   // Its staking rewards would go to whoever named the stake part.
   let staked = Output {
     ..locked_at(5_000_000),
@@ -187,7 +187,7 @@ test a56_lock_at_a_staked_vault_address_not_counted() {
   !minted(tx([], [staked], wada(5_000_000)))
 }
 
-test a56_lock_carrying_a_token_not_counted() {
+test a105_lock_carrying_a_token_not_counted() {
   let dusty = Output {
     ..locked_at(5_000_000),
     value: from_lovelace(5_000_000) |> add(junk_policy, "dust", 1),
@@ -195,7 +195,7 @@ test a56_lock_carrying_a_token_not_counted() {
   !minted(tx([], [dusty], wada(5_000_000)))
 }
 
-test a56_lock_with_a_reference_script_not_counted() {
+test a105_lock_with_a_reference_script_not_counted() {
   let bloated = Output {
     ..locked_at(5_000_000),
     reference_script: Some(junk_policy),
@@ -225,11 +225,11 @@ test wa1_two_names_rejected() fail {
 
 // ------------------------------------------------------------------ WA3
 
-test a53_unlock_without_a_burn_rejected() {
+test a102_unlock_without_a_burn_rejected() {
   !spent(0, tx([vault_input(0, 5_000_000)], [wallet(5_000_000)], assets.zero))
 }
 
-test a53_unlock_beside_another_policys_mint_rejected() {
+test a102_unlock_beside_another_policys_mint_rejected() {
   let t = tx(
     [vault_input(0, 5_000_000)],
     [wallet(5_000_000)],
@@ -255,7 +255,7 @@ test wa3_spend_of_an_input_held_by_a_key() fail {
 
 // ------------------------------------------------------------------ properties
 
-test wa2_mint_accepted_exactly_when_backed(
+test p27_mint_accepted_exactly_when_backed(
   s via fuzz.tuple3(
     fuzz.int_between(1, 1_000_000_000),
     fuzz.int_between(1, 1_000_000_000),

@@ -5,15 +5,20 @@ import type { AssetClass, Market, Position } from "../data/types";
 import { deployment } from "../deployments";
 import { NETWORK } from "../env";
 import { freshPoolLovelace } from "../lib/deposit";
-import { TUSD_FAUCET_HREF } from "../lib/faucet";
+import { collateralSource, TUSD_FAUCET_HREF } from "../lib/faucet";
 import { collateralSymbol, formatAda, formatBps, formatCollateral, formatCount, isFaucetAsset, parseCount } from "../lib/format";
+import { keepTogether } from "../lib/keep";
 import { useActor } from "../wallet/useActor";
 import { Tabs } from "./Tabs";
+import { UnitInput } from "./UnitInput";
 import { useRunner } from "./useRunner";
 
 type Tab = "mint" | "burn" | "redeem" | "merge";
 
 const TAB_LABEL: Record<Tab, string> = { mint: "Mint", burn: "Burn set", redeem: "Redeem", merge: "Merge" };
+
+/** A figure ("10.05 tUSD", "about 2.1 ADA", "—") is set in the ledger face; a phrase ("shown by your wallet") is not. */
+const isFigure = (v: string) => /^(about )?[\d.,—−-]/.test(v);
 
 export function Quote({ rows }: { rows: [string, string, boolean?][] }) {
   return (
@@ -21,7 +26,7 @@ export function Quote({ rows }: { rows: [string, string, boolean?][] }) {
       {rows.map(([k, v, strong]) => (
         <div key={k} className={strong ? "strong" : ""}>
           <dt>{k}</dt>
-          <dd className="mono">{v}</dd>
+          <dd className={isFigure(v) ? "mono" : undefined}>{keepTogether(v)}</dd>
         </div>
       ))}
     </dl>
@@ -31,32 +36,88 @@ export function Quote({ rows }: { rows: [string, string, boolean?][] }) {
 /** The quote row every action shows: Verdict does not compute the fee, the wallet does. */
 export const NETWORK_FEE_ROW: [string, string] = ["Network fee", "shown by your wallet"];
 
-/** Not enough collateral for this action. */
+/** Not enough collateral for this action, and where to get more. */
 export function LowBalance({ asset }: { asset: AssetClass }) {
+  const source = collateralSource(asset, NETWORK);
   return (
     <p className="warn small">
       Your {collateralSymbol(asset)} balance is lower than this.
-      {isFaucetAsset(asset) && (
+      {isFaucetAsset(asset) ? (
         <>
           {" "}
           <a href={TUSD_FAUCET_HREF}>Get tUSD from the faucet on the Protocol page.</a>
+        </>
+      ) : (
+        source && <> {source.text}</>
+      )}
+    </p>
+  );
+}
+
+/** A market whose collateral the tUSD faucet does not give: what it is and where it comes from. */
+export function CollateralNote({ asset }: { asset: AssetClass }) {
+  const source = collateralSource(asset, NETWORK);
+  if (!source) return null;
+  return (
+    <p className="muted small">
+      {source.text}
+      {source.link && (
+        <>
+          {" "}
+          <a href={source.link} target="_blank" rel="noreferrer">
+            Where Circle issues it
+          </a>
+          .
         </>
       )}
     </p>
   );
 }
 
-export function ActionPanel({
-  market,
-  info,
-  position,
-  collateralBalance,
-}: {
+type PanelProps = {
   market: Market;
   info: PhaseInfo;
   position: Position | null;
   collateralBalance: bigint | null;
-}) {
+};
+
+/** What the holder has in a market, as three figures. */
+function PositionFigures({ yes, no, claimNow, collateral }: { yes: bigint; no: bigint; claimNow: bigint; collateral: AssetClass }) {
+  return (
+    <div className="position-grid">
+      <div>
+        <div className="label">YES</div>
+        <div className="big mono">{formatCount(yes)}</div>
+      </div>
+      <div>
+        <div className="label">NO</div>
+        <div className="big mono">{formatCount(no)}</div>
+      </div>
+      <div>
+        <div className="label">Claimable now</div>
+        <div className="big mono">{formatCollateral(claimNow, collateral)}</div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The holder's position and what they can do with it. Past the claim
+ * deadline nothing can be done: the panel says so and offers no form.
+ */
+export function ActionPanel(props: PanelProps) {
+  if (props.info.phase !== "Expired") return <PositionActions {...props} />;
+  const d = props.market.datum;
+  return (
+    <div className="card">
+      <h2>Your position</h2>
+      <PositionFigures yes={props.position?.yes ?? 0n} no={props.position?.no ?? 0n} claimNow={0n} collateral={d.collateral} />
+      <p className="muted small">The claim deadline has passed. Claims are closed; what is left can be swept.</p>
+    </div>
+  );
+}
+
+function PositionActions({ market, info, position, collateralBalance }: PanelProps) {
   const allowed = allowedActions(info.phase);
   const firstTab: Tab = allowed.mint ? "mint" : allowed.redeem ? "redeem" : "burn";
   const [tab, setTab] = useState<Tab>(firstTab);
@@ -75,7 +136,6 @@ export function ActionPanel({
   const [mergeIn, setMergeIn] = useState("2");
 
   const disabledReason = (t: Tab): string | null => {
-    if (info.phase === "Expired") return "The claim deadline has passed. Claims are closed; what is left can be swept.";
     switch (t) {
       case "mint":
         return allowed.mint ? null : "Minting closes at the cutoff.";
@@ -106,7 +166,7 @@ export function ActionPanel({
       <>
         <label className="field">
           <span>Sets to mint</span>
-          <input inputMode="numeric" value={mintIn} onChange={(e) => setMintIn(e.target.value)} />
+          <UnitInput unit="sets" inputMode="numeric" value={mintIn} onChange={(e) => setMintIn(e.target.value)} />
         </label>
         <Quote
           rows={[
@@ -130,7 +190,7 @@ export function ActionPanel({
         <button
           type="button"
           className="btn primary block"
-          disabled={!!blocked || !valid || busy}
+          disabled={!!blocked || !valid || short || busy}
           onClick={() => actor.ctx && run(`Minted ${k} set(s)`, () => client.mint(actor.ctx!, { marketId: d.marketId, sets: k! }))}
         >
           {busy ? "Working…" : "Mint sets"}
@@ -146,7 +206,7 @@ export function ActionPanel({
           <span>
             Sets to burn <button type="button" className="link-btn" onClick={() => setBurnIn(sets.toString())}>max {formatCount(sets)}</button>
           </span>
-          <input inputMode="numeric" placeholder={sets.toString()} value={burnIn} onChange={(e) => setBurnIn(e.target.value)} />
+          <UnitInput unit="sets" inputMode="numeric" placeholder={sets.toString()} value={burnIn} onChange={(e) => setBurnIn(e.target.value)} />
         </label>
         <Quote
           rows={[
@@ -177,18 +237,18 @@ export function ActionPanel({
         <div className="grid2">
           <label className="field">
             <span>YES</span>
-            <input inputMode="numeric" placeholder={yes.toString()} value={redeemYes} onChange={(e) => setRedeemYes(e.target.value)} />
+            <UnitInput unit="YES" inputMode="numeric" placeholder={yes.toString()} value={redeemYes} onChange={(e) => setRedeemYes(e.target.value)} />
           </label>
           <label className="field">
             <span>NO</span>
-            <input inputMode="numeric" placeholder={no.toString()} value={redeemNo} onChange={(e) => setRedeemNo(e.target.value)} />
+            <UnitInput unit="NO" inputMode="numeric" placeholder={no.toString()} value={redeemNo} onChange={(e) => setRedeemNo(e.target.value)} />
           </label>
         </div>
         <Quote
           rows={[
             ["Rule", info.effective.type === "Final"
-              ? info.effective.outcome === "Void" ? "Void: every token pays unit/2" : `${info.effective.outcome} wins: pays unit, loser 0`
-              : info.effective.type === "TimedOut" ? "Timed out: every token pays unit/2" : "Pending: only complete sets pay"],
+              ? info.effective.outcome === "Void" ? "Void: every token pays half a unit" : `${info.effective.outcome} wins: pays a unit, the other side nothing`
+              : info.effective.type === "TimedOut" ? "Timed out: every token pays half a unit" : "Pending: only complete sets pay"],
             ["You receive", pay !== null ? formatCollateral(pay, d.collateral) : "—", true],
             NETWORK_FEE_ROW,
           ]}
@@ -216,7 +276,7 @@ export function ActionPanel({
         </p>
         <label className="field">
           <span>Pools to merge (of {market.pools.length})</span>
-          <input inputMode="numeric" value={mergeIn} onChange={(e) => setMergeIn(e.target.value)} />
+          <UnitInput unit="pools" inputMode="numeric" value={mergeIn} onChange={(e) => setMergeIn(e.target.value)} />
         </label>
         <button
           type="button"
@@ -235,21 +295,8 @@ export function ActionPanel({
   return (
     <div className="card">
       <h2>Your position</h2>
-      <div className="position-grid">
-        <div>
-          <div className="muted small">YES</div>
-          <div className="big mono">{formatCount(yes)}</div>
-        </div>
-        <div>
-          <div className="muted small">NO</div>
-          <div className="big mono">{formatCount(no)}</div>
-        </div>
-        <div>
-          <div className="muted small">Claimable now</div>
-          <div className="big mono">{formatCollateral(claim.now, d.collateral)}</div>
-        </div>
-      </div>
-      {!claim.allClaimable && info.phase !== "Expired" && (claim.unpairedYes > 0n || claim.unpairedNo > 0n) && (
+      <PositionFigures yes={yes} no={no} claimNow={claim.now} collateral={d.collateral} />
+      {!claim.allClaimable && (claim.unpairedYes > 0n || claim.unpairedNo > 0n) && (
         <p className="muted small">
           {formatCount(claim.unpairedYes + claim.unpairedNo)} unpaired token(s) pay out once the market is final.
         </p>
@@ -257,10 +304,16 @@ export function ActionPanel({
       {collateralBalance !== null && (
         <p className="muted small">Wallet: {formatCollateral(collateralBalance, d.collateral)}</p>
       )}
+      {allowed.mint && <CollateralNote asset={d.collateral} />}
 
       <Tabs
         label="Position actions"
-        items={(Object.keys(TAB_LABEL) as Tab[]).map((t) => ({ id: t, label: TAB_LABEL[t], dim: !!disabledReason(t) }))}
+        items={(Object.keys(TAB_LABEL) as Tab[]).map((t) => ({
+          id: t,
+          label: TAB_LABEL[t],
+          dim: !!disabledReason(t),
+          title: disabledReason(t) ?? undefined,
+        }))}
         selected={tab}
         onSelect={setTab}
       >

@@ -10,12 +10,14 @@ import type { Market, OrderBook, OrderKind, Position, Side, TradeAction, VenueSt
 import { describeQuote, formatPrice, parsePrice, perToken, sideLabel } from "../data/venue";
 import { TUSD_FAUCET_HREF } from "../lib/faucet";
 import { collateralSymbol, formatAda, formatCollateral, formatCount, formatDateTime, isFaucetAsset, parseCount } from "../lib/format";
-import { useDebounced, useQuery } from "../lib/hooks";
+import { clockNow, useDebounced, useQuery } from "../lib/hooks";
 import { defaultLimitPrice, formatImplied } from "../lib/price";
 import { routeNotice } from "../lib/quote";
 import { useActor } from "../wallet/useActor";
 import { LowBalance, NETWORK_FEE_ROW, Quote } from "./ActionPanel";
+import { LoadState } from "./LoadState";
 import { RadioChips, Tabs } from "./Tabs";
+import { UnitInput } from "./UnitInput";
 import { useRunner } from "./useRunner";
 
 type Tab = "buy" | "sell" | "limit";
@@ -107,10 +109,16 @@ function MarketTrade({
             </>
           )}
         </span>
-        <input inputMode="numeric" aria-label={`${sideLabel(side)} to ${action}`} value={qtyIn} onChange={(e) => setQtyIn(e.target.value)} />
+        <UnitInput
+          unit={sideLabel(side)}
+          inputMode="numeric"
+          aria-label={`${sideLabel(side)} to ${action}`}
+          value={qtyIn}
+          onChange={(e) => setQtyIn(e.target.value)}
+        />
       </label>
-      {q.error && <p className="err small">{q.error}</p>}
-      {valid && !summary && !q.error && <p className="muted small">Quoting…</p>}
+      {valid && !summary && <LoadState q={q} label="Quoting…" inline />}
+      {summary && q.error && <p className="err small">{q.error}</p>}
       {rows.length > 0 && <Quote rows={rows} />}
       {notice && <p className="warn small">{notice.warning}</p>}
       {notice && notice.reasons.length > 0 && (
@@ -134,7 +142,7 @@ function MarketTrade({
       <button
         type="button"
         className="btn primary block"
-        disabled={!!blocked || !valid || !summary?.limit || short || busy}
+        disabled={!!blocked || !valid || !summary?.limit || short || poor || busy}
         onClick={() =>
           actor.ctx &&
           summary?.limit &&
@@ -187,7 +195,7 @@ function LimitOrder({
   const minFill = minIn.trim() === "" ? undefined : parseCount(minIn);
   const ms = EXPIRY[expiry]!.ms;
   // Previews count the expiry from when the form opened; placing counts it from the click.
-  const [base] = useState(() => Date.now());
+  const [base] = useState(() => clockNow());
   const validUntil = ms === null ? null : base + ms;
   const errors: string[] = [];
   if (qty === null || qty <= 0n) errors.push("Enter a whole number of tokens.");
@@ -220,15 +228,15 @@ function LimitOrder({
       <div className="grid2">
         <label className="field">
           <span>Quantity ({sideLabel(side)})</span>
-          <input inputMode="numeric" value={qtyIn} onChange={(e) => setQtyIn(e.target.value)} />
+          <UnitInput unit={sideLabel(side)} inputMode="numeric" value={qtyIn} onChange={(e) => setQtyIn(e.target.value)} />
         </label>
         <label className="field">
           <span>Price ({symbol} per token{price !== null && price < d.unit ? `, ${formatImplied(price, d.unit)}` : ""})</span>
-          <input inputMode="decimal" placeholder={placeholder} value={priceIn} onChange={(e) => setPriceIn(e.target.value)} />
+          <UnitInput unit={symbol} inputMode="decimal" placeholder={placeholder} value={priceIn} onChange={(e) => setPriceIn(e.target.value)} />
         </label>
         <label className="field">
           <span>Min fill (optional)</span>
-          <input inputMode="numeric" placeholder="1" value={minIn} onChange={(e) => setMinIn(e.target.value)} />
+          <UnitInput unit={sideLabel(side)} inputMode="numeric" placeholder="1" value={minIn} onChange={(e) => setMinIn(e.target.value)} />
         </label>
         <label className="field">
           <span>Expires</span>
@@ -287,7 +295,7 @@ function LimitOrder({
           actor.ctx &&
           req &&
           run(`Placed a ${sideLabel(side)} ${kind}: ${qty} at ${formatPrice(price!)}`, () =>
-            client.placeOrder(actor.ctx!, { ...req, validUntil: ms === null ? null : Date.now() + ms }),
+            client.placeOrder(actor.ctx!, { ...req, validUntil: ms === null ? null : clockNow() + ms }),
           )
         }
       >

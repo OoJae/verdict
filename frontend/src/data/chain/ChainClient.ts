@@ -11,9 +11,16 @@
 //                   has a DAO record, ./dao.ts); getMarket also reads the
 //                   uncounted ballots (listVotes) of that market's open polls
 //   daoInfo      -> readDaoSettings + listPositions (the DAO's rules and stake)
+//   keeper markets -> the resolver against the build's keeper record (./keeper.ts)
 //   attestor markets -> the resolver against the build's attestor record
 //                   (./attestor.ts); attestationOf reads the proposing
 //                   transaction's CBOR (fetchTxCbor) for the group's signature
+//   derived markets -> the formula from the build's derived record, else from
+//                   the creation's CIP-20 message (the beacon's minting
+//                   transaction), kept only when its instance hashes to the
+//                   resolver (../derived.ts); read once per market; the legs
+//                   from the same market list (getMarket reads the list once
+//                   for a derived market)
 // Actions (Mesh TxBuilder on the same provider; payer and signer = the CIP-30 wallet):
 //   mint   -> mintSetParts     (S_M and the market as reference inputs; tops up the largest canonical pool)
 //   burn   -> burnSetParts     (pays k * unit out of the largest canonical pools)
@@ -33,6 +40,7 @@ import {
   TxBuilder,
   type UTxO,
   collateral,
+  type IEvaluator,
   type IFetcher,
   type ISubmitter,
   message,
@@ -41,6 +49,7 @@ import {
   type Action,
   adaUsdQuestion,
   adaUsdTimeline,
+  type Challenge,
   type AssetClass as SdkAssetClass,
   asOrder,
   assetUnit,
@@ -52,6 +61,8 @@ import {
   createMarketParts,
   creationLines,
   type Credential as SdkCredential,
+  derivedQuestion,
+  formulaMarketIds,
   type DeploymentRecord,
   faucetParts,
   getMarket as sdkGetMarket,
@@ -107,15 +118,17 @@ import {
   standParts,
 } from "verdict-off-chain";
 import { disputeInfoOf, type LoadedDispute } from "./dispute";
-import type { BrowserWallet } from "@meshsdk/core";
 
 import { isNotFoundError } from "../../provider/httpError";
 import { type DescribeOptions, describeProviderError } from "../../provider/mesh";
 import type { Network } from "../../provider/resolve";
 import { ACCOUNT_CHANGED, friendlyWalletError, isAccountChange } from "../../wallet/errors";
 import { marketWarnings, sortMarkets } from "../checks";
+import { type DerivedRecordEntry, derivedLabel, type Formula, formulaHash, formulaOf, legsOf } from "../derived";
+import { challengeOf, guardianOf } from "../guardian";
 import type {
   ActionContext,
+  ActionWallet,
   Holder,
   BurnRequest,
   CancelOrdersRequest,
@@ -137,6 +150,7 @@ import type {
   AttestationEvidence,
   AttestorInfo,
   DisputeInfo,
+  KeeperInfo,
   MarketDispute,
   Balances,
   DaoInfo,
@@ -144,6 +158,7 @@ import type {
   EvidenceSet,
   Market,
   MarketDao,
+  MarketDerived,
   Observation,
   OrderBook,
   OrderPreview,
@@ -158,9 +173,10 @@ import type {
 } from "../types";
 import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
+import { KEEPER_LABEL, keeperInfoOf, type KeeperRecord } from "./keeper";
 import { daoEffectsOf, DaoResolvers, daoInfoOf, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
-import { friendlyChainError, type Stage } from "./errors";
-import { castVotesOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
+import { friendlyChainError, practiceSubmitError, type Stage } from "./errors";
+import { castVotesOf, credentialOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply, statusOf } from "./map";
 import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
 import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
@@ -186,6 +202,16 @@ export interface ChainClientOptions {
   attestor?: () => LoadedAttestor | null;
   /** The open-dispute guardian (deployments/<network>.dispute.json, checked), when there is one. */
   dispute?: () => LoadedDispute | null;
+  /** The hosted keeper that resolves keeper markets (deployments/<network>.keeper.json, checked), when there is one. */
+  keeper?: () => KeeperRecord | null;
+  /**
+   * Practice mode: the key hashes of the session's own wallets. A market one
+   * of them resolves (opened in practice) is labelled as such, not as resolved
+   * by an unknown key.
+   */
+  practiceKeys?: () => readonly string[];
+  /** Derived markets' formulas (deployments/<network>.derived.json), each used only when it hashes to its market's resolver. */
+  derived?: () => DerivedRecordEntry[];
   /** Fetches both sources' closes (default: the SDK's `observe`, from the browser). */
   observe?: (observeAt: number) => Promise<Observation>;
   /** Called once a submitted transaction is seen in a block. */
@@ -194,7 +220,25 @@ export interface ChainClientOptions {
   ownProxy?: boolean;
   /** Called when an action finds the wallet on another account than the one the page acts for. */
   onAccountChange?: () => void;
+  /**
+   * The time phases, warnings and bond fates are judged at (ms). Default: the
+   * local clock. Practice mode passes its ledger's clock, which moves by hand.
+   */
+  now?: () => number;
+  /** Who checks scripts while a transaction is built. Default: Mesh's local evaluator. */
+  evaluator?: IEvaluator;
+  /** "practice" when `provider` is practice mode's in-memory ledger. Default "chain". */
+  mode?: "chain" | "practice";
+  /**
+   * Which wallets may sign this client's actions. Practice mode accepts only
+   * its own throwaway wallets, so a connected wallet is never asked to sign
+   * a transaction built on practice state. Default: any.
+   */
+  acceptsWallet?: (wallet: ActionWallet) => boolean;
 }
+
+/** Why practice mode refuses a connected wallet's context. */
+export const PRACTICE_WALLET_ONLY = "Practice mode signs with its own throwaway wallet, not your connected wallet.";
 
 export function notDeployedMessage(network: string): string {
   return (
@@ -330,12 +374,21 @@ function readError(e: unknown, opts: DescribeOptions = {}): VerdictError {
   return new VerdictError(`Could not read the chain: ${describeProviderError(e, opts)}`);
 }
 
-function requireWallet(ctx: ActionContext): BrowserWallet {
+function requireWallet(ctx: ActionContext): ActionWallet {
   if (!ctx.wallet) throw new VerdictError("Connect a wallet to sign transactions.");
   return ctx.wallet;
 }
 
 const refKey = (u: { input: { txHash: string; outputIndex: number } }) => `${u.input.txHash}#${u.input.outputIndex}`;
+
+/** A market resolved by the key of the deployment's operator, who staged its sample markets. */
+export const OPERATOR_KEY_LABEL = "a single key, held by this deployment's operator";
+
+/** A practice market resolved by one of the session's own wallets. */
+export const PRACTICE_KEY_LABEL = "a key of one of this practice session's wallets";
+
+/** The scripts a trade runs: the pool (mint and burn routes) and the order script (the book). */
+const TRADE_SCRIPTS: (keyof ScriptRefs)[] = ["pool", "order"];
 
 /** A threshold in USD per ADA: up to six digits on each side of the point (it must fit one CIP-20 line). */
 const THRESHOLD = /^[0-9]{1,6}(\.[0-9]{1,6})?$/;
@@ -356,7 +409,7 @@ const MARKET_UNIT = 2_000_000n;
  * tokens in the seed come back as change), then the largest, and not the
  * wallet's designated collateral when another will do.
  */
-async function seedOf(wallet: BrowserWallet): Promise<UTxO> {
+async function seedOf(wallet: ActionWallet): Promise<UTxO> {
   const utxos = await wallet.getUtxos();
   let held = new Set<string>();
   try {
@@ -460,8 +513,10 @@ interface DaoBase {
 }
 
 export class ChainClient implements VerdictClient {
-  readonly mode = "chain" as const;
+  readonly mode: "chain" | "practice";
   private base: Base | null = null;
+  /** The deployment operator's resolver keys (see `isOperatorKey`), once a market list was read. */
+  private operatorKeys: Set<string> | null = null;
   private builder: TxBuilder | null = null;
   private refs: Promise<ScriptRefs> | null = null;
   private questionsP: Promise<Map<string, QuestionDoc>> | null = null;
@@ -490,6 +545,14 @@ export class ChainClient implements VerdictClient {
   private daoBase: DaoBase | null = null;
   private attestorLoaded: { attestor: LoadedAttestor; info: AttestorInfo } | null | undefined = undefined;
   private disputeLoaded: { loaded: LoadedDispute; info: DisputeInfo } | null | undefined = undefined;
+  private keeperLoaded: KeeperRecord | null | undefined = undefined;
+  /**
+   * Derived markets' formulas found so far, by market id; null for a market
+   * whose creation was read and states no formula of its resolver. A
+   * creation never changes, so neither does the answer; a read that failed or
+   * found nothing indexed yet is not kept, and is tried again on the next read.
+   */
+  private readonly formulas = new Map<string, { formula: Formula; hash: string } | null>();
 
   /** The build's dispute guardian, loaded once; null without one, or for another outcome policy. */
   private disputeFor(b: Base): { loaded: LoadedDispute; info: DisputeInfo } | null {
@@ -545,10 +608,17 @@ export class ChainClient implements VerdictClient {
   /** Resolution transactions read for attestations, by hash (a transaction never changes). */
   private readonly resolutionTxs = new Map<string, ResolutionTx>();
 
-  constructor(readonly options: ChainClientOptions) {}
+  constructor(readonly options: ChainClientOptions) {
+    this.mode = options.mode ?? "chain";
+  }
 
   private get provider(): ChainProvider {
     return this.options.provider;
+  }
+
+  /** The time markets are judged at (see `ChainClientOptions.now`). */
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
   }
 
   /** How provider failures are worded for this provider. */
@@ -566,7 +636,15 @@ export class ChainClient implements VerdictClient {
   }
 
   private friendly(e: unknown, stage: Stage = "build"): VerdictError {
+    if (this.mode === "practice" && stage === "submit") return practiceSubmitError(e);
     return friendlyChainError(e, stage, this.errorOptions);
+  }
+
+  /** The wallet that signs for `ctx`, when this client accepts it. */
+  private walletOf(ctx: ActionContext): ActionWallet {
+    const wallet = requireWallet(ctx);
+    if (this.options.acceptsWallet && !this.options.acceptsWallet(wallet)) throw new VerdictError(PRACTICE_WALLET_ONLY);
+    return wallet;
   }
 
   /** The deployment and its scripts; throws "not deployed" without a record. */
@@ -614,6 +692,37 @@ export class ChainClient implements VerdictClient {
           : null;
     }
     return this.attestorLoaded;
+  }
+
+  /** The build's hosted keeper, loaded once; null without one. */
+  private keeperFor(): KeeperRecord | null {
+    if (this.keeperLoaded === undefined) {
+      try {
+        this.keeperLoaded = this.options.keeper?.() ?? null;
+      } catch {
+        this.keeperLoaded = null;
+      }
+    }
+    return this.keeperLoaded;
+  }
+
+  /** The keeper, when the market's single resolver is its script credential (the keeper's own `resolvedBy`). */
+  private keeperOf(m: MarketUtxo): KeeperInfo | null {
+    const k = this.keeperFor();
+    const r = m.datum.resolver;
+    if (!k || r.kind !== "single" || r.credential.kind !== "script" || r.credential.hash !== k.hash) return null;
+    return keeperInfoOf(k, m.datum.marketId, `deployments/${this.options.network}.keeper.json`);
+  }
+
+  /** Practice mode: true when one of the session's own wallets is the market's single resolver key. */
+  private isPracticeKey(m: MarketUtxo): boolean {
+    const r = m.datum.resolver;
+    if (this.mode !== "practice" || r.kind !== "single" || r.credential.kind !== "key") return false;
+    try {
+      return this.options.practiceKeys?.().includes(r.credential.hash) ?? false;
+    } catch {
+      return false;
+    }
   }
 
   /** The group, when the market's resolver is its credential. */
@@ -674,11 +783,20 @@ export class ChainClient implements VerdictClient {
     // Overwritten by toMarket for the resolvers this build knows (its DAO, its attestor group).
     const r = m.datum.resolver;
     if (r.kind === "single" && r.credential.kind === "key") {
-      labels.resolver = this.isStaged(m.datum.marketId) ? "single key, the operator's (this build's stage record)" : "a single key, unknown to this app";
+      labels.resolver = this.isOperatorKey(m) ? OPERATOR_KEY_LABEL : "a single key, unknown to this app";
     } else {
       labels.resolver = r.kind === "single" ? "a script unknown to this app" : "scripts unknown to this app";
     }
     return labels;
+  }
+
+  /**
+   * The version of the ADA/USD question a market under this guardian commits
+   * to: "dispute" when it is this build's dispute script, else "veto". The
+   * Create page's preview applies the same rule (../guardian.ts).
+   */
+  private challengeFor(b: Base, guardian: SdkCredential): Challenge {
+    return challengeOf(guardianOf(credentialOf(guardian), { dispute: this.disputeFor(b)?.info ?? null }));
   }
 
   /** The stage record's entry for a market, or null. */
@@ -687,6 +805,46 @@ export class ChainClient implements VerdictClient {
       return this.options.stage?.().find((s) => s.marketId === marketId) ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * True when a single key resolves the market and it is the deployment
+   * operator's: the key that resolves the markets the stage record names. A
+   * market the operator opened outside the stage record is resolved by the
+   * same key, and is no more unknown than the staged ones.
+   */
+  private isOperatorKey(m: MarketUtxo): boolean {
+    const r = m.datum.resolver;
+    if (r.kind !== "single" || r.credential.kind !== "key") return false;
+    return this.isStaged(m.datum.marketId) || (this.operatorKeys?.has(r.credential.hash) ?? false);
+  }
+
+  /** The resolver keys of the staged markets among `markets`. */
+  private stagedKeysOf(markets: MarketUtxo[]): Set<string> {
+    const keys = new Set<string>();
+    for (const m of markets) {
+      const r = m.datum.resolver;
+      if (r.kind === "single" && r.credential.kind === "key" && this.isStaged(m.datum.marketId)) keys.add(r.credential.hash);
+    }
+    return keys;
+  }
+
+  /**
+   * Learn the operator's keys before labelling `m`, when it needs them: a
+   * market a single key resolves that the stage record does not name. One
+   * read of the market list, kept; a failed read leaves the key unknown for
+   * now.
+   */
+  private async learnOperatorKeys(b: Base, m: MarketUtxo): Promise<void> {
+    if (this.operatorKeys !== null || this.isStaged(m.datum.marketId)) return;
+    const r = m.datum.resolver;
+    if (r.kind !== "single" || r.credential.kind !== "key") return;
+    try {
+      if (!(this.options.stage?.().length ?? 0)) return;
+      this.operatorKeys = this.stagedKeysOf(await sdkListMarkets(this.provider, b.scripts));
+    } catch {
+      // Labelled unknown this time; the next read tries again.
     }
   }
 
@@ -706,12 +864,18 @@ export class ChainClient implements VerdictClient {
     supply: PositionSupply | null,
     orders: UTxO[] | null = null,
     dao: MarketDao | null = null,
+    derived: MarketDerived | null = null,
   ): Promise<Market> {
     const q = await this.questions();
     const labels = this.labelsFor(b, m);
     if (dao) labels.resolver = "DAO poll";
     const attestor = this.attestorOf(b, m);
     if (attestor) labels.resolver = `attestor group, ${attestor.threshold} of ${attestor.size}`;
+    if (derived) labels.resolver = derivedLabel(derived.formula);
+    const keeper = this.keeperOf(m);
+    if (keeper) labels.resolver = KEEPER_LABEL;
+    const practiceResolver = this.isPracticeKey(m);
+    if (practiceResolver) labels.resolver = PRACTICE_KEY_LABEL;
     const market = marketOf(
       m,
       {
@@ -725,15 +889,19 @@ export class ChainClient implements VerdictClient {
       b.networkId,
     );
     market.staged = this.isStaged(m.datum.marketId);
+    market.derived = derived;
+    market.operatorResolver = this.isOperatorKey(m);
+    market.keeper = keeper;
+    if (practiceResolver) market.practiceResolver = true;
     market.questionError = market.question ? null : (this.questionReadErrors.get(m.datum.marketId) ?? null);
     // Indicative YES probability: the mid of the market's YES book, when it has
     // a bid and an ask of some size. Only orders against this market's own
     // collateral are in its book.
     if (orders) {
       const own = orders.map((u) => asOrder(u, b.scripts, m.datum.collateral)).filter((o): o is OrderUtxo => o !== null);
-      market.impliedYes = impliedYesOf(bookOf(own, m.datum.marketId, Date.now()).yes, m.datum.unit);
+      market.impliedYes = impliedYesOf(bookOf(own, m.datum.marketId, this.now()).yes, m.datum.unit);
     }
-    market.warnings = marketWarnings(market, Date.now());
+    market.warnings = marketWarnings(market, this.now());
     return market;
   }
 
@@ -754,14 +922,17 @@ export class ChainClient implements VerdictClient {
    * to the market's `question_hash`. Best effort: a market whose question
    * cannot be read is shown without it, and says why.
    */
-  private async findQuestions(markets: MarketUtxo[]): Promise<void> {
+  private async findQuestions(markets: MarketUtxo[], all: MarketUtxo[] = markets): Promise<void> {
     const listed = await this.questions();
-    const missing = markets.filter(
+    const unknown = markets.filter(
       (m) =>
         !listed.has(m.datum.questionHash) &&
         !this.chainQuestions.has(m.datum.questionHash) &&
         !this.noQuestionIn.has(lookupKey(m)),
     );
+    // A derived market's question follows from its formula: rebuilt with no request when it can be.
+    const missing: MarketUtxo[] = [];
+    for (const m of unknown) if (!(await this.derivedQuestionFor(m, all, listed))) missing.push(m);
     if (missing.length === 0) return;
     const b = this.resolve();
     const lookups = new Map<string, Lookup>(missing.map((m) => [m.datum.marketId, { unindexed: [] }]));
@@ -798,6 +969,8 @@ export class ChainClient implements VerdictClient {
         this.questionReadErrors.delete(id);
         continue;
       }
+      // Its legs' questions may have been found just now.
+      if (await this.derivedQuestionFor(m, all, listed)) continue;
       // A read that failed (a provider error) is tried again on the next read,
       // and its market says so instead of "no question reproduces the hash".
       // So is a 404 while the indexer may still be catching up.
@@ -826,6 +999,102 @@ export class ChainClient implements VerdictClient {
     }
   }
 
+  /**
+   * The question of a derived market whose formula is known, rebuilt as the
+   * SDK writes it (`derivedQuestion`): naming its legs by their questions, as
+   * the CLI does, or by market id alone. Kept, and true, only when its text
+   * hashes to the market's `question_hash`.
+   */
+  private async derivedQuestionFor(m: MarketUtxo, all: MarketUtxo[], listed: Map<string, QuestionDoc>): Promise<boolean> {
+    const f = this.formulas.get(m.datum.marketId);
+    if (!f) return false;
+    const docOf = (h: string) => listed.get(h) ?? this.chainQuestions.get(h) ?? null;
+    const legs = formulaMarketIds(f.formula).map((id) => {
+      const l = all.find((x) => x.datum.marketId === id);
+      return { marketId: id, question: l ? docOf(l.datum.questionHash) : null };
+    });
+    for (const doc of [derivedQuestion(f.formula, legs, f.hash), derivedQuestion(f.formula, [], f.hash)]) {
+      if ((await sha256Hex(questionText(doc))) === m.datum.questionHash) {
+        this.chainQuestions.set(m.datum.questionHash, doc);
+        this.questionReadErrors.delete(m.datum.marketId);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The formulas of markets that may be derived: a single script resolver
+   * that is not this build's attestor group. From the build's derived record
+   * when it names the market, else from the CIP-20 message of the
+   * transaction that minted the market's beacon, its creation
+   * (`formulaLines`). Either way a formula is kept only when its instance,
+   * built for this deployment's outcome policy, is the market's resolver.
+   * Best effort: a market whose creation cannot be read now is tried again
+   * on the next read, and meanwhile keeps the "Unknown resolver" warning.
+   */
+  private async findFormulas(markets: MarketUtxo[]): Promise<void> {
+    try {
+      const b = this.resolve();
+      const policy = b.scripts.outcome.hash;
+      const scriptOf = (m: MarketUtxo) => {
+        const r = m.datum.resolver;
+        return r.kind === "single" && r.credential.kind === "script" ? r.credential.hash.toLowerCase() : null;
+      };
+      const candidates = markets.filter((m) => scriptOf(m) !== null && !this.formulas.has(m.datum.marketId) && !this.attestorOf(b, m));
+      if (candidates.length === 0) return;
+      let record: DerivedRecordEntry[] = [];
+      try {
+        record = this.options.derived?.() ?? [];
+      } catch {
+        record = [];
+      }
+      const rest: MarketUtxo[] = [];
+      for (const m of candidates) {
+        const entry = record.find((e) => e.marketId === m.datum.marketId);
+        if (entry && formulaHash(entry.formula, policy, b.networkId) === scriptOf(m)) {
+          this.formulas.set(m.datum.marketId, { formula: entry.formula, hash: scriptOf(m)! });
+        } else rest.push(m);
+      }
+      if (rest.length === 0) return;
+      const beacon = (m: MarketUtxo) => policy + m.datum.marketId;
+      const mints = await this.beaconMintTxs([...new Set(rest.map(beacon))]);
+      const created = new Map<string, string>();
+      for (const m of rest) {
+        const tx = mints.minted.get(beacon(m));
+        if (tx) created.set(m.datum.marketId, tx);
+      }
+      const read = await this.txMessagesSettled([...new Set(created.values())]);
+      for (const m of rest) {
+        const tx = created.get(m.datum.marketId);
+        // Not indexed yet, or the read failed: tried again on the next read.
+        if (!tx || read.failed.has(tx) || read.unknown.has(tx)) continue;
+        const hash = scriptOf(m)!;
+        const formula = formulaOf(read.messages.get(tx) ?? null, m.datum.marketId, { type: "Single", credential: { type: "Script", hash } }, policy, b.networkId);
+        this.formulas.set(m.datum.marketId, formula ? { formula, hash } : null);
+      }
+    } catch {
+      // Best effort, as above.
+    }
+  }
+
+  /** A derived market's formula and its legs among `all` (null: not read), or null when the market is not one this app found. */
+  private async derivedOf(m: MarketUtxo, all: MarketUtxo[] | null): Promise<MarketDerived | null> {
+    const f = this.formulas.get(m.datum.marketId);
+    if (!f) return null;
+    if (all === null) return { formula: f.formula, hash: f.hash, legs: null };
+    const q = await this.questions();
+    const titleOf = (h: string) => (q.get(h) ?? this.chainQuestions.get(h))?.title ?? null;
+    const markets = all.map((l) => ({
+      marketId: l.datum.marketId,
+      cutoff: l.datum.cutoff,
+      resolutionTimeout: l.datum.resolutionTimeout,
+      status: statusOf(l.datum.status),
+      questionHash: l.datum.questionHash,
+    }));
+    return { formula: f.formula, hash: f.hash, legs: legsOf(f.formula, markets, titleOf) };
+  }
+
   /** What the message of `tx` (read in `r`) says about `m`'s question, added to `l`. */
   private async lookIn(m: MarketUtxo, tx: string, r: SettledMessages, l: Lookup): Promise<void> {
     if (r.failed.has(tx)) {
@@ -839,8 +1108,13 @@ export class ChainClient implements VerdictClient {
     this.unindexedSince.delete(tx);
     const lines = r.messages.get(tx) ?? null;
     const q = lines ? questionInLines(lines) : null;
-    if (q && q.marketId === m.datum.marketId && (await sha256Hex(questionText(q.question))) === m.datum.questionHash) {
-      l.question = q.question;
+    if (!q || q.marketId !== m.datum.marketId) return;
+    // The message does not say which version of the text the market hashed: the one that hashes to it.
+    for (const v of q.questions) {
+      if ((await sha256Hex(questionText(v))) === m.datum.questionHash) {
+        l.question = v;
+        return;
+      }
     }
   }
 
@@ -912,7 +1186,7 @@ export class ChainClient implements VerdictClient {
    * a 404 means nothing is there.
    */
   private stillIndexing(key: string, tx: string, t: number | null): boolean {
-    const now = Date.now();
+    const now = this.now();
     if (t !== null && now - t >= INDEX_LAG_MS) return false;
     // A transaction's own block time is its age; a beacon's floor is only a floor, so its 404s are timed too.
     if (t !== null && key === tx) return true;
@@ -957,11 +1231,13 @@ export class ChainClient implements VerdictClient {
         this.venueOrders(b),
         this.daoPolls(d),
       ]);
-      const now = Date.now();
+      const now = this.now();
+      await this.findFormulas(markets);
+      this.operatorKeys = this.stagedKeysOf(markets);
       await this.findQuestions(markets);
       const out = await Promise.all(
         markets.map(async (m) => ({
-          ...(await this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now))),
+          ...(await this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now), await this.derivedOf(m, markets))),
           dispute: this.disputeOf(b, m, null, now),
         })),
       );
@@ -978,16 +1254,24 @@ export class ChainClient implements VerdictClient {
       const m = await sdkGetMarket(this.provider, b.scripts, marketId.toLowerCase());
       if (!m) return null;
       const d = this.daoFor(b);
-      const [pools, supply, orders, dao] = await Promise.all([
+      // A derived market's legs come from one read of the market list (null when it fails).
+      const legsAndQuestion = async () => {
+        await this.findFormulas([m]);
+        const all = this.formulas.get(m.datum.marketId) ? await sdkListMarkets(this.provider, b.scripts).catch(() => null) : null;
+        await this.findQuestions([m], all ?? [m]);
+        return all;
+      };
+      const [pools, supply, orders, dao, all] = await Promise.all([
         listPools(this.provider, b.scripts, m.datum.marketId),
         policySupply(this.provider, b.scripts.pool.hash),
         this.venueOrders(b),
         this.marketDao(d, m),
-        this.findQuestions([m]),
+        legsAndQuestion(),
+        this.learnOperatorKeys(b, m),
       ]);
-      const market = await this.toMarket(b, m, pools, supply, orders, dao);
+      const market = await this.toMarket(b, m, pools, supply, orders, dao, await this.derivedOf(m, all));
       if (this.disputeFor(b) && isDisputable(m.datum, this.disputeFor(b)!.info)) {
-        market.dispute = this.disputeOf(b, m, await this.bondsOf(b, m.datum.marketId), Date.now());
+        market.dispute = this.disputeOf(b, m, await this.bondsOf(b, m.datum.marketId), this.now());
       }
       return market;
     } catch (e) {
@@ -998,7 +1282,7 @@ export class ChainClient implements VerdictClient {
   /** One market's DAO side, with the uncounted ballots of its polls that take votes (one read per such poll). */
   private async marketDao(d: DaoBase | null, m: MarketUtxo): Promise<MarketDao | null> {
     if (!d || !mayBeDaoResolver(m.datum.resolver)) return null;
-    const now = Date.now();
+    const now = this.now();
     const first = this.daoOf(d, m, await this.daoPolls(d), now);
     if (!first?.polls?.length) return first;
     const votes = new Map<string, ReturnType<typeof castVotesOf>>();
@@ -1094,7 +1378,11 @@ export class ChainClient implements VerdictClient {
   // ------------------------------------------------------------- actions
 
   private txBuilder(): TxBuilder {
-    this.builder ??= new TxBuilder({ network: this.options.network, provider: this.provider });
+    this.builder ??= new TxBuilder({
+      network: this.options.network,
+      provider: this.provider,
+      ...(this.options.evaluator && { evaluator: this.options.evaluator }),
+    });
     return this.builder;
   }
 
@@ -1108,15 +1396,19 @@ export class ChainClient implements VerdictClient {
     return this.refs;
   }
 
+  /**
+   * True when this build has no code for a script, so it must run from its
+   * reference UTxO: every script in record mode, and an order script whose
+   * recorded hash the blueprint does not reproduce.
+   */
+  private codeless(b: Base, n: keyof ScriptRefs): boolean {
+    return b.source === "record" || !(b.scripts as Partial<Record<string, { script?: { code?: string } }>>)[n]?.script?.code;
+  }
+
   private async context(needs: (keyof ScriptRefs)[]): Promise<VerdictContext> {
     const b = this.resolve();
     const refs = await this.scriptRefs();
-    // A script must run from its reference UTxO when this build has no code
-    // for it: every script in record mode, and an order script whose recorded
-    // hash the blueprint does not reproduce.
-    const codeless = (n: keyof ScriptRefs) =>
-      b.source === "record" || !(b.scripts as Partial<Record<string, { script?: { code?: string } }>>)[n]?.script?.code;
-    const required = needs.filter(codeless);
+    const required = needs.filter((n) => this.codeless(b, n));
     const missing = required.filter((n) => !refs[n]);
     if (missing.length) {
       // Retry once: the record may have been read before the refs were indexed.
@@ -1148,7 +1440,7 @@ export class ChainClient implements VerdictClient {
 
   /** Build with the wallet as payer, sign with wallet.signTx, submit, return the hash. */
   private async send(ctx: ActionContext, action: Action): Promise<TxHash> {
-    const wallet = requireWallet(ctx);
+    const wallet = this.walletOf(ctx);
     const builder = this.txBuilder();
 
     // The wallet's designated collateral, when it has one; otherwise the
@@ -1186,8 +1478,9 @@ export class ChainClient implements VerdictClient {
       await built.submit();
     } catch (e) {
       // The provider may be unreachable from the browser: send the same bytes through the wallet.
+      // Never in practice mode, whose provider is the practice ledger: the bytes stay in this tab.
       const code = (e as { code?: string }).code;
-      if (code === "REJECTED") throw this.friendly(e, "submit");
+      if (code === "REJECTED" || this.mode === "practice") throw this.friendly(e, "submit");
       try {
         await built.submit({ submitter: wallet });
       } catch (e2) {
@@ -1213,7 +1506,7 @@ export class ChainClient implements VerdictClient {
    * come from `ctx.address`, while the builder pays from the wallet as it is
    * now, so the two must agree.
    */
-  private async checkAccount(ctx: ActionContext, wallet: BrowserWallet): Promise<void> {
+  private async checkAccount(ctx: ActionContext, wallet: ActionWallet): Promise<void> {
     const b = this.resolve();
     let networkId: number;
     let address: string;
@@ -1237,7 +1530,7 @@ export class ChainClient implements VerdictClient {
   }
 
   private async act(ctx: ActionContext, needs: (keyof ScriptRefs)[], make: (v: VerdictContext, now: number) => Promise<Action> | Action): Promise<TxHash> {
-    await this.checkAccount(ctx, requireWallet(ctx));
+    await this.checkAccount(ctx, this.walletOf(ctx));
     const v = await this.context(needs);
     const now = await chainTime(this.provider);
     let action: Action;
@@ -1260,6 +1553,17 @@ export class ChainClient implements VerdictClient {
       throw this.readError(e);
     });
     return { window: {}, parts: compose(action, ...sdkInAda(v, collateral, { ...p, vault })) };
+  }
+
+  /**
+   * Build, sign and submit an action the caller makes from the deployment's
+   * context and the tip's time, by the same path as every action here (the
+   * account check, collateral, signing, friendly errors). Practice mode uses
+   * it for steps this interface leaves to the CLI: a market with a key
+   * resolver, a proposal, a sweep.
+   */
+  runAction(ctx: ActionContext, needs: (keyof ScriptRefs)[], make: (v: VerdictContext, now: number) => Promise<Action> | Action): Promise<TxHash> {
+    return this.act(ctx, needs, make);
   }
 
   async mint(ctx: ActionContext, req: MintRequest): Promise<TxHash> {
@@ -1332,7 +1636,7 @@ export class ChainClient implements VerdictClient {
     if (!THRESHOLD.test(threshold) || Number(threshold) <= 0) {
       throw new VerdictError("Enter the threshold in USD per ADA, like 0.4500.");
     }
-    const wallet = requireWallet(ctx);
+    const wallet = this.walletOf(ctx);
     const b = this.resolve();
     const group = this.attestorFor(b);
     if (!group) {
@@ -1348,7 +1652,8 @@ export class ChainClient implements VerdictClient {
       if (!settings) throw new VerdictError("The market settings (S_M) UTxO was not found on chain.");
       if (settings.datum.current.paused) throw new VerdictError("Governance has paused new markets.");
       const timeline = adaUsdTimeline(settings.datum.current, now, { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs, claimMs: CLAIM_MS });
-      const question = adaUsdQuestion(threshold, timeline.cutoff);
+      // The question says how a wrong proposal is stopped: by the guardian the market snapshots now.
+      const question = adaUsdQuestion(threshold, timeline.cutoff, this.challengeFor(b, settings.datum.current.guardian));
       const questionHash = await sha256Hex(questionText(question));
       const seed = await seedOf(wallet);
       const made = createMarketParts(v, {
@@ -1500,8 +1805,12 @@ export class ChainClient implements VerdictClient {
   async quoteTrade(req: TradeRequest): Promise<TradeQuote> {
     const b = this.venue();
     if (req.qty <= 0n) throw new VerdictError("Enter a positive number of tokens.");
-    // Quoting builds the parts but never a transaction: reference scripts are used when known.
-    const refs = await this.scriptRefs().catch(() => ({}) as ScriptRefs);
+    // Quoting builds the parts but never a transaction. With the scripts'
+    // code in this build it needs no reference scripts, and waiting for them
+    // held up the opening quote by many requests: they are read meanwhile for
+    // the trade that may follow. Without the code the parts must name them.
+    const pending = this.scriptRefs().catch(() => ({}) as ScriptRefs);
+    const refs = TRADE_SCRIPTS.some((n) => this.codeless(b, n)) ? await pending : {};
     const v: VerdictContext = { scripts: b.scripts, clock: this.txBuilder(), refs };
     const now = await chainTime(this.provider);
     try {
@@ -1515,7 +1824,7 @@ export class ChainClient implements VerdictClient {
   async trade(ctx: ActionContext, req: TradeRequest): Promise<TxHash> {
     if (req.qty <= 0n) throw new VerdictError("Enter a positive number of tokens.");
     this.venue();
-    return this.act(ctx, ["pool", "order"], async (v, now) => {
+    return this.act(ctx, TRADE_SCRIPTS, async (v, now) => {
       try {
         const q = await this.tradeAction(v, req, now, true);
         return await this.inAda(v, q, q.asset, req.action === "buy" ? { pay: q.collateral } : { receive: q.collateral });

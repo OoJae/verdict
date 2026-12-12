@@ -32,6 +32,9 @@ const time = (v: unknown): PosixMs | null => {
   return Number.isFinite(t) ? t : null;
 };
 
+/** The record says "tADA" for test ADA; the app says ADA everywhere, so its text does too. */
+const inAda = (s: string | null): string | null => s?.replace(/\btADA\b/g, "ADA") ?? null;
+
 /** The staged markets of a stage record; tolerant of a record still being written. */
 export function parseStage(raw: unknown): StageMarket[] {
   if (!isObj(raw) || !Array.isArray(raw.markets)) return [];
@@ -53,7 +56,7 @@ export function parseStage(raw: unknown): StageMarket[] {
       proposed: outcome(m.proposed),
       decided: outcome(m.decided),
       txs,
-      bond: str(m.bond),
+      bond: inAda(str(m.bond)),
     });
   }
   return out;

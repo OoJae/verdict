@@ -73,13 +73,28 @@ describe("smoke", () => {
     });
     await rt.send("creator", create, ["resolver"]);
 
+    // A hosted site: the landing page at the root, the app and its script under /app/, the chain proxy at the root.
+    const SCRIPT = "/app/assets/index-abc123.js";
+    const site = (pages: Record<string, string>, asked: string[] = [], scripts: Record<string, Response> = {}) =>
+      (async (u: string) => {
+        const path = new URL(String(u)).pathname;
+        asked.push(path);
+        if (path === "/chain/api/v0/genesis") return Response.json({ network_magic: 1 });
+        if (path in scripts) return scripts[path]!;
+        if (path === SCRIPT) return new Response("export {}", { status: 200, headers: { "content-type": "text/javascript; charset=utf-8" } });
+        return new Response(pages[path] ?? pages["*"] ?? "", { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+      }) as unknown as typeof fetch;
+    const landing = '<main id="landing"></main>';
+    const app = `<script type="module" crossorigin src="${SCRIPT}"></script><div id="root"></div>`;
+    const asked: string[] = [];
     const seen: string[] = [];
-    const fetchImpl = (async (u: string) =>
-      String(u).endsWith("/genesis") ? Response.json({ network_magic: 1 }) : new Response('<div id="root"></div>')) as unknown as typeof fetch;
+    const fetchImpl = site({ "/": landing, "/app/": app }, asked);
     const all = await smoke(rt, { trader: "alice", site: "https://app.example/", ttlMs: 60_000, fetchImpl }, (r) => seen.push(r.name));
     expect(all.filter((r) => !r.ok)).toEqual([]);
     expect(seen).toEqual(all.map((r) => r.name));
     expect(all.find((r) => r.name.startsWith("mint 1 set"))?.detail).toMatch(/: paid 1\.005 tUSD, got 1 tUSD back; mint [0-9a-f]{64}, burn [0-9a-f]{64}$/);
+    expect(asked).toEqual(["/", "/app/", SCRIPT, "/chain/api/v0/genesis"]);
+    expect(all.find((r) => r.name === "hosted app")?.detail).toBe("https://app.example: the landing page and the app are up, the app's script loads, and the app reads the chain");
 
     // A reference script recorded under another hash, and a site that is down.
     const wrong = { ...rt, record: { ...record, hashes: { ...record.hashes, pool: "ab".repeat(28) } } };
@@ -87,6 +102,21 @@ describe("smoke", () => {
     const bad = (await smoke(wrong, { site: "https://app.example", fetchImpl: down })).filter((r) => !r.ok);
     expect(bad.map((r) => r.name)).toEqual(["reference scripts are unspent and as recorded", "hosted app"]);
     expect(bad[0]!.detail).toMatch(/^pool: carries [0-9a-f]{56}, not abab/);
+    expect(bad[1]!.detail).toBe('the landing page (/) did not load: answered 500 without id="landing"');
+
+    // A site with the app still at its root (no landing page), and one with no app under /app/.
+    const hosted = async (pages: Record<string, string>) =>
+      (await smoke(rt, { site: "https://app.example", fetchImpl: site(pages) })).find((r) => r.name === "hosted app")!;
+    expect(await hosted({ "*": app })).toMatchObject({ ok: false, detail: 'the landing page (/) did not load: answered 200 without id="landing"' });
+    expect(await hosted({ "*": landing })).toMatchObject({ ok: false, detail: 'the app (/app/) did not load: answered 200 without id="root"' });
+
+    // An app built with the wrong base (its script under /assets/), and one whose script is missing.
+    expect(await hosted({ "/": landing, "/app/": '<script type="module" src="/assets/index-abc123.js"></script><div id="root"></div>' })).toMatchObject({
+      ok: false,
+      detail: "the app's page (/app/) names no script under /app/assets/",
+    });
+    const gone = (await smoke(rt, { site: "https://app.example", fetchImpl: site({ "/": landing, "/app/": app }, [], { [SCRIPT]: new Response("<!doctype html>", { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }) }) })).find((r) => r.name === "hosted app")!;
+    expect(gone).toMatchObject({ ok: false, detail: `the app's script (${SCRIPT}) did not load: answered 200 text/html; charset=utf-8` });
   }, 120_000);
 });
 

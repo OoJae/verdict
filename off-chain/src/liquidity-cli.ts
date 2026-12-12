@@ -61,9 +61,6 @@ import {
 
 export const LIQUIDITY_COMMANDS = ["curves", "curve-open", "curve-close", "wrap", "unwrap", "vault", "collect-order", "collect-run"] as const;
 
-/** The liquidity commands that only read. */
-export const LIQUIDITY_READ_ONLY = ["curves", "vault"];
-
 type Flags = Record<string, string | true>;
 
 export type LiquidityHelpers = {

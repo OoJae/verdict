@@ -35,7 +35,7 @@ import {
 import { daoSettingsToData, proposalDatumToData, stakePositionDatumToData, voteDatumToData } from "@contracts-library/meshjs";
 import { decodeDaoSettings, decodeProposalDatum, decodeStakePositionDatum, decodeVoteDatum } from "./codec.js";
 import { loadRecord } from "../deploy-node.js";
-import { scriptsFromRecord } from "./deploy.js";
+import { refsFromRecord, scriptsFromRecord } from "./deploy.js";
 import { dealSharing, networkTagHex } from "./attest.js";
 import { type Action, compose, placeOrderParts, refusedOrderOwners, sweepParts, type VerdictContext } from "./parts.js";
 import { type DaoScripts, pollCannotPropose, type PollUtxo } from "./dao.js";
@@ -397,6 +397,29 @@ describe("scripts", () => {
     expect(rec!.tusdUnit).toBe((s.testUsd as unknown as { unit: string }).unit);
     // The order script is the record's nonce instance (the default for a record written before the venue).
     expect(s.order!.hash).toBe(orderScript(rec!.params.orderNonce ?? "00").hash);
+  });
+
+  it("refsFromRecord reads every reference script at once, and keeps only outputs that hold a script", async () => {
+    const rec = loadRecord("preprod")!;
+    const names = Object.keys(rec.refs);
+    expect(names.length).toBe(6);
+    let inFlight = 0;
+    let most = 0;
+    const fetcher = {
+      async fetchUTxOs(txHash: string, outputIndex?: number) {
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        const name = names.find((n) => rec.refs[n as keyof typeof rec.refs]?.txHash === txHash)!;
+        const output = { address: "", amount: [], ...(name === "order" ? {} : { scriptRef: "82" }) };
+        return [{ input: { txHash, outputIndex: outputIndex ?? 0 }, output }];
+      },
+    } as unknown as Parameters<typeof refsFromRecord>[0];
+    const refs = await refsFromRecord(fetcher, rec);
+    // One after another, a browser waited on six reads in a row before its opening transaction.
+    expect(most).toBe(6);
+    expect(Object.keys(refs).sort()).toEqual(names.filter((n) => n !== "order").sort());
   });
 
   it("isCanonicalPool requires the exact address, datum and value shape", () => {

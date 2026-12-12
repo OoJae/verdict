@@ -157,14 +157,14 @@ describe("wrapped ADA on the TxEmulator", () => {
     expect(adaOf(w, other()) - before).toBe(5n * UNIT - built.fee);
   });
 
-  it("A52 (WA2): minting wADA without a lock, or more than it locks, is rejected", async () => {
+  it("A101 (WA2): minting wADA without a lock, or more than it locks, is rejected", async () => {
     const w = await base.fork();
     expect((await w.reject(thief(), { window: {}, parts: [wadaMint(10_000_000n)] }, "WA2: no lock")).map((f) => f.label)).toContain("wada");
     const short = swap(wrapParts(w.ctx, { amount: 10_000_000n }), "vault", [vaultOut(9_999_999n)]);
     expect((await w.reject(thief(), short, "WA2: one lovelace short")).map((f) => f.label)).toContain("wada");
   });
 
-  it("A53 (WA3): spending a vault UTxO without burning wADA, or beside another policy's mint only, is rejected", async () => {
+  it("A102 (WA3): spending a vault UTxO without burning wADA, or beside another policy's mint only, is rejected", async () => {
     const w = await wrapped();
     const [v] = await vault(w);
     expect((await w.reject(thief(), { window: {}, parts: [spendVault(v!.utxo)] }, "WA3: no mint at all")).map((f) => f.label)).toContain(vaultInLabel(v!.utxo));
@@ -172,7 +172,7 @@ describe("wrapped ADA on the TxEmulator", () => {
     expect((await w.reject(thief(), beside, "WA3: beside a tUSD mint")).map((f) => f.label)).toContain(vaultInLabel(v!.utxo));
   });
 
-  it("A54 (WA2): burning wADA and taking more lovelace than it burns is rejected, a staked vault UTxO included", async () => {
+  it("A103 (WA2): burning wADA and taking more lovelace than it burns is rejected, a staked vault UTxO included", async () => {
     const w = await wrapped(50_000_000n);
     const vs = await vault(w);
     const greedy = swap(unwrapParts(w.ctx, { amount: 20_000_000n, vault: vs }), "vault", [vaultOut(29_999_999n)]);
@@ -186,7 +186,7 @@ describe("wrapped ADA on the TxEmulator", () => {
     expect((await w.reject(holder(), both, "WA2: a staked vault input taken on top")).map((f) => f.label)).toContain("wada");
   });
 
-  it("A55 (WA2): a vault UTxO spent and paid back as a fresh lock does not back a new mint", async () => {
+  it("A104 (WA2): a vault UTxO spent and paid back as a fresh lock does not back a new mint", async () => {
     const w = await wrapped(50_000_000n);
     const [v] = await vault(w);
     const recycled = { window: {}, parts: [spendVault(v!.utxo), wadaMint(50_000_000n), vaultOut(50_000_000n)] };
@@ -196,7 +196,7 @@ describe("wrapped ADA on the TxEmulator", () => {
     expect(vaultTotal(await vault(w))).toBe(60_000_000n);
   });
 
-  it("A56 (WA2): a lock with a datum, a stake part, a token or a reference script is not counted", async () => {
+  it("A105 (WA2): a lock with a datum, a stake part, a token or a reference script is not counted", async () => {
     const w = await base.fork();
     const n = 10_000_000n;
     const lock = (extra: Partial<Parameters<typeof output>[0]>) => swap(wrapParts(w.ctx, { amount: n }), "vault", [vaultOut(n, extra)]);

@@ -231,6 +231,14 @@ export function walletFetcher(provider: ChainProvider): IFetcher {
   return new CachedFetcher(filtered, { volatileTtlMs: 0 }) as unknown as IFetcher;
 }
 
+/** Secrets that are not in the environment (a mnemonic read from a file), scrubbed like those that are. */
+const extraSecrets = new Set<string>();
+
+/** Have `safeErrorText` scrub `secret` as well (8 characters or more). */
+export function scrubAlso(secret: string): void {
+  if (secret.trim().length >= 8) extraSecrets.add(secret.trim());
+}
+
 /**
  * Error text that is safe to print or to write to a tracked file. Provider
  * errors are already reduced to their status and code (`redactHttpErrors`);
@@ -257,6 +265,9 @@ export function safeErrorText(e: unknown, vars: Record<string, string | undefine
     .replace(/\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH)\s+[^\s"',)]+/g, "$1 <host>")
     .replace(/\bdmtr_[A-Za-z0-9_]+/gi, "<secret>");
   const secrets: string[] = [];
+  // A mnemonic never appears in an error; if one ever did, it would not be printed.
+  for (const k of ["MNEMONIC", "KEEPER_MNEMONIC"]) secrets.push((vars[k] ?? "").trim().split(/\s+/).join(" "));
+  secrets.push(...extraSecrets);
   for (const k of ["DEMETER_URL", "BLOCKFROST_PROJECT_ID", "KOIOS_TOKEN"]) {
     const v = (vars[k] ?? "").trim();
     secrets.push(v);

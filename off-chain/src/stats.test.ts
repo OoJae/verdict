@@ -70,9 +70,11 @@ describe("stats", () => {
     expect([s.proposed, s.vetoed, s.decidedByGuardian]).toEqual([2, 1, 1]);
     expect([s.locked, s.pools]).toEqual([0n, 0]);
     expect(s.orders).toEqual({ live: 2, asks: 1, bids: 1 });
+    // The ask past its expiry still holds 4: only its owner can take them back.
+    expect(s.expiredOrders).toBe(1);
     const text = formatStats(s, "preprod").join("\n");
     expect(text).toContain("resolved by: a resolver key 2, the attestor group 1, a DAO poll 1, another script 1");
-    expect(text).toContain("venue: 2 live order(s), 1 ask(s) and 1 bid(s)");
+    expect(text).toContain("venue: 2 live order(s), 1 ask(s) and 1 bid(s); 1 expired order(s) still hold funds (their owners take them back with order-cancel)");
   });
 
   it("knows no attestor group without a record", () => {

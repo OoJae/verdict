@@ -1,12 +1,13 @@
 // Checks of a market's terms, made in the browser. Anyone can open a market:
 // with a valid creation message, naming this deployment's attestor group, and
 // still a trap (observed before trading closes, observed after it can be
-// resolved, resolved by a key or script nobody here knows, or locked until
+// resolved, resolved by a key or script nobody here knows, naming the hosted
+// keeper with a question it cannot read, a market resolved by other markets that trades after one of them closes, or locked until
 // 2099). These checks say so on the market page and keep such markets out of
 // the default market list. Pure: no I/O, so both clients and the pages share
 // them and they are unit-tested.
 
-import { adaUsdTerms } from "verdict-off-chain";
+import { adaUsdTerms, formulaMarketIds } from "verdict-off-chain";
 import { phaseOf } from "./phase";
 import { PHASES, type Market, type MarketWarning, type PosixMs } from "./types";
 
@@ -81,15 +82,55 @@ export function marketWarnings(m: Market, now: PosixMs): MarketWarning[] {
     }
   }
 
-  // Who resolves it: this build's attestor group or DAO, or a market its stage record names.
-  if (!m.attestor && !m.dao && !m.staged) {
+  // Resolved by other markets: the derived instance takes only the outcome its
+  // formula gives from them, so the resolver is known. What remains is when
+  // the legs close, and whether they are all there.
+  if (m.derived?.legs) {
+    const { legs } = m.derived;
+    const first = legs.reduce<(typeof legs)[number] | null>((a, l) => (a === null || l.cutoff < a.cutoff ? l : a), null);
+    if (first && d.cutoff > first.cutoff) {
+      out.push({
+        level: "serious",
+        code: "derived-leg-closes-first",
+        tag: "Leg closes earlier",
+        text: `Trading closes at ${utc(d.cutoff)}, after market ${first.marketId.slice(0, 10)}…, one of the markets it is resolved by, closes at ${utc(first.cutoff)}: its answer can be known while this market still trades.`,
+      });
+    }
+    const missing = formulaMarketIds(m.derived.formula).filter((id) => !legs.some((l) => l.marketId === id));
+    if (missing.length > 0 && d.status.type === "Open") {
+      const one = missing.length === 1;
+      const ids = missing.map((id) => `${id.slice(0, 10)}…`).join(", ");
+      out.push({
+        level: "serious",
+        code: "derived-leg-missing",
+        tag: "Leg missing",
+        text: `${one ? "One of the markets" : `${missing.length} of the markets`} it is resolved by (${ids}) ${one ? "is" : "are"} not among this deployment's markets, or ${one ? "was" : "were"} retired. A missing market never gives a result, so unless the others settle the outcome, this market times out and every token pays half a unit.`,
+      });
+    }
+  }
+
+  // Resolved by this build's hosted keeper: it proposes only on an ADA/USD threshold question it can read.
+  // A market that names the keeper and asks anything else is never proposed, and can only time out.
+  if (m.keeper && m.question && !terms) {
+    out.push({
+      level: "serious",
+      code: "keeper-terms",
+      tag: "Keeper cannot read",
+      text: "The hosted keeper resolves this market, but its question is not an ADA/USD threshold question the keeper reads, so the keeper never proposes a result. With no proposal by the timeout, every token pays half a unit.",
+    });
+  }
+
+  // Who resolves it: this build's attestor group, DAO or hosted keeper, other markets by a formula it found, the
+  // deployment operator's key (the key of the markets its stage record names), or in practice mode one of the
+  // session's own wallets.
+  if (!m.attestor && !m.dao && !m.derived && !m.staged && !m.operatorResolver && !m.keeper && !m.practiceResolver) {
     const r = d.resolver;
     if (r.type === "Single" && r.credential.type === "VerificationKey") {
       out.push({
         level: "serious",
         code: "resolver-key",
         tag: "Unknown resolver",
-        text: "A single key, unknown to this app, resolves this market: whoever holds it proposes the result alone. The guardian may veto a wrong proposal within the challenge window, and with no proposal every token pays half a unit.",
+        text: "A single key, unknown to this app, resolves this market: whoever holds it proposes the result alone. The challenge window is the only check on a wrong proposal, and with no proposal every token pays half a unit.",
       });
     } else {
       out.push({

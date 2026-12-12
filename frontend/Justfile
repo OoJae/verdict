@@ -1,6 +1,11 @@
 # Frontend component (Vite + React 19 + MeshJS BrowserWallet)
 # Part of verdict
 #
+# One site in three parts: the landing page at / (landing/index.html, built by
+# vite.landing.config.ts), the brand sheet at /brand (landing/brand.html, same
+# build) and the app at /app/ (index.html and src/, built by vite.config.ts).
+# The routes are in hosting.mjs, shared by server.mjs and the Vercel output.
+#
 # Reads chain data through a provider chosen at runtime: a key saved in the
 # app's Settings, then VITE_* variables in frontend/.env (see .env.example),
 # then public keyless Koios. Markets are read and transactions built with the
@@ -16,17 +21,41 @@
 _install:
     @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
 
-# Type-check and build the static site into dist/.
+# The landing page and the brand sheet go into dist/, the app into dist/app/,
+# and the app then loads the landing's copies of the fonts.
+# Type-check and build the whole site into dist/.
 build: _install
     @npm run --silent build
 
-# Unit tests (phase, payout, fee, provider selection, demo client, datum mapping).
+# Covers the app (phase, payout, fee, provider selection, demo client, datum
+# mapping), the landing page, the brand files and the hosting routes.
+# Run the unit tests.
 test: _install
     @npm run --silent test
 
-# Start the dev server (http://localhost:5173). Also proxies Koios.
+# The app is at the root here, and the server also proxies Koios.
+# Start the app's dev server (http://localhost:5173).
 dev:
     npm install --no-fund --no-audit --loglevel=error && npm run dev
 
+# Its links into the app point at /app/, which `just build` then `just start`
+# serves; `just dev` serves the app on its own.
+# Start the landing page's dev server (the landing page and /brand).
+landing:
+    npm install --no-fund --no-audit --loglevel=error && npm run dev:landing
+
+# The landing page, /brand, the app at /app/ and the chain proxy at /chain.
+# Serve a finished build as it is hosted (http://localhost:8080).
+start:
+    @npm start
+
+# Writes icon-512.png, apple-touch-icon.png, og.png and mark-lockup-*.png into
+# landing/public/ with headless Chrome; set PLAYWRIGHT_CORE to a
+# playwright-core install if this package has none.
+# Redraw the brand's raster files.
+render-brand:
+    @node scripts/render-brand.mjs
+
+# Remove node_modules, dist and coverage.
 clean:
     @rm -rf node_modules dist coverage

@@ -212,7 +212,7 @@ describe("curves on the TxEmulator", () => {
     expect(() => curveTradeParts(w.ctx, { curve: c, market: m, yes: c.yes - 1n, no: c.no + 2n, now: w.now(), ttlMs: TTL })).toThrow(/Window closed/);
   });
 
-  it("A47 (CV5): taking one token more than the product allows, or one token for one at an even price, is rejected", async () => {
+  it("A95 (CV5): taking one token more than the product allows, or one token for one at an even price, is rejected", async () => {
     const { w, m, c } = await withCurve({ priceBps: 5000, feeBps: 0 });
     const q = curveBuy(c, "Yes", 10n)!;
     const valid = { yes: c.yes - q.got, no: c.no + q.sets };
@@ -229,7 +229,7 @@ describe("curves on the TxEmulator", () => {
     await w.send(taker(), forced(w, c, m, valid, { value: { [u.yes]: floor, [u.no]: valid.no } }));
   });
 
-  it("A48 (CV4): trading after the cutoff, or with no upper bound, is rejected", async () => {
+  it("A96 (CV4): trading after the cutoff, or with no upper bound, is rejected", async () => {
     const { w, m, c } = await withCurve();
     const trade = curveTradeParts(w.ctx, { curve: c, market: m, yes: c.yes - 1n, no: c.no + 2n, now: w.now(), ttlMs: TTL });
     const open = { ...trade, window: {} };
@@ -239,7 +239,7 @@ describe("curves on the TxEmulator", () => {
     expect((await w.reject(taker(), late, "CV4: after the cutoff")).map((f) => f.label)).toContain(curveLabel(c.utxo));
   });
 
-  it("A49 (CV1, CV2): closing without the owner, or trading the curve into a continuation with a new owner, is rejected", async () => {
+  it("A97 (CV1, CV2): closing without the owner, or trading the curve into a continuation with a new owner, is rejected", async () => {
     const { w, m, c } = await withCurve();
     const steal = closeCurveParts(w.ctx, { curves: c, auth: { kind: "key", keyHash: thief().pkh } });
     expect((await w.reject(thief(), steal, "CV1: closed by another key")).map((f) => f.label)).toContain(curveLabel(c.utxo));
@@ -251,7 +251,7 @@ describe("curves on the TxEmulator", () => {
     expect((await w.reject(thief(), elsewhere, "CV2: a continuation at the thief's address")).map((f) => f.label)).toContain(curveLabel(c.utxo));
   });
 
-  it("A50 (CV3, CV5): another market's tokens, a junk token, or an emptied reserve is rejected", async () => {
+  it("A98 (CV3, CV5): another market's tokens, a junk token, or an emptied reserve is rejected", async () => {
     const { w, m, c } = await withCurve();
     const u = units(w);
     const o = units(w, otherId);
@@ -265,7 +265,7 @@ describe("curves on the TxEmulator", () => {
     expect((await w.reject(taker(), emptied, "CV5: the YES reserve emptied")).map((f) => f.label)).toContain(curveLabel(c.utxo));
   });
 
-  it("A50b (CR1): the SDK will not route through a counterfeit curve", async () => {
+  it("A99 (CR1): the SDK will not route through a counterfeit curve", async () => {
     const { w, m, c } = await withCurve();
     const u = units(w);
     const o = units(w, otherId);
@@ -286,7 +286,7 @@ describe("curves on the TxEmulator", () => {
     expect(quantityOf(c.utxo, u.yes)).toBe(c.yes);
   });
 
-  it("A51 (CV2): two curves paying into one continuation is rejected", async () => {
+  it("A100 (CV2): two curves paying into one continuation is rejected", async () => {
     const { w, m, c } = await withCurve();
     const { yes, no } = openingReserves(100n, 6000);
     await w.send(maker(), openCurveParts(w.ctx, { owner: keyCred(maker()), market: m.datum, yes, no, feeBps: 30, now: w.now() }));

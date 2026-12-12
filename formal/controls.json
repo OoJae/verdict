@@ -1,0 +1,235 @@
+[
+  {
+    "id": "X1",
+    "broken": "the mint fee may be negative (CF5's lower bound dropped)",
+    "mirrors": "config.ak:55",
+    "find": "    (>= (mint-fee-bps md) 0)",
+    "replace": "    true",
+    "queries": [
+      "I1.6"
+    ]
+  },
+  {
+    "id": "X2",
+    "broken": "a mint may pay one base unit less than k * unit plus the fee",
+    "mirrors": "accountant.ak:83",
+    "find": "       (and mint-extra (>= (delta ob) (+ (* (yes-minted ob) u) (fee (yes-minted ob) u (mint-fee-bps md)))))",
+    "replace": "       (and mint-extra (>= (delta ob) (- (+ (* (yes-minted ob) u) (fee (yes-minted ob) u (mint-fee-bps md))) 1)))",
+    "queries": [
+      "I1.6",
+      "I4.1"
+    ]
+  },
+  {
+    "id": "X3",
+    "broken": "any burn counts as a set burn (the pairing check y = n dropped)",
+    "mirrors": "accountant.ak:59",
+    "find": "       (ite (= y n) KBurnSet",
+    "replace": "       (ite true KBurnSet",
+    "queries": [
+      "I1.6",
+      "T1"
+    ]
+  },
+  {
+    "id": "X4",
+    "broken": "an unpaired burn is paid half a unit per token while the market is pending (K9 dropped)",
+    "mirrors": "phase.ak:80",
+    "find": "       None))))))",
+    "replace": "       (Some (div (* (+ y n) u) 2))))))))",
+    "queries": [
+      "I1.6"
+    ]
+  },
+  {
+    "id": "X5",
+    "broken": "Void pays a whole unit per token",
+    "mirrors": "phase.ak:78",
+    "find": "  (ite (= e (Final VoidOutcome)) (Some (div (* (+ y n) u) 2))",
+    "replace": "  (ite (= e (Final VoidOutcome)) (Some (* (+ y n) u))",
+    "queries": [
+      "I1.6",
+      "U2"
+    ]
+  },
+  {
+    "id": "X6",
+    "broken": "a proposal still inside its challenge window counts as timed out once past the resolution timeout (time before status, attack A38)",
+    "mirrors": "phase.ak:47-52",
+    "find": "       (ite (and ((_ is Some) lo) (>= (some-val lo) (finalize-after s))) (Final (p-outcome s)) Pending)",
+    "replace": "       (ite (and ((_ is Some) lo) (>= (some-val lo) (finalize-after s))) (Final (p-outcome s)) (ite (and ((_ is Some) lo) (> (some-val lo) resolution-timeout)) TimedOut Pending))",
+    "queries": [
+      "I1.1",
+      "I6.1"
+    ]
+  },
+  {
+    "id": "X7",
+    "broken": "a veto may come after finalize_after (VT1 dropped)",
+    "mirrors": "outcome.ak:217",
+    "find": "       (< (some-val hi) (finalize-after (status md)))))",
+    "replace": "       true))",
+    "queries": [
+      "I1.4",
+      "I6.3"
+    ]
+  },
+  {
+    "id": "X8",
+    "broken": "a decision may come after decide_by (AR1 dropped)",
+    "mirrors": "outcome.ak:236",
+    "find": "       (< (some-val hi) (decide-by (status md)))))",
+    "replace": "       true))",
+    "queries": [
+      "I1.5",
+      "I6.3"
+    ]
+  },
+  {
+    "id": "X9",
+    "broken": "a proposal may come after the resolution timeout (PR2's upper bound dropped)",
+    "mirrors": "outcome.ak:198",
+    "find": "       (<= (some-val hi) (resolution-timeout md))))",
+    "replace": "       true))",
+    "queries": [
+      "I1.3",
+      "I6.3"
+    ]
+  },
+  {
+    "id": "X10",
+    "broken": "a merge may keep one base unit of collateral",
+    "mirrors": "accountant.ak:93",
+    "find": "       (>= (delta ob) 0)",
+    "replace": "       (>= (delta ob) (- 1))",
+    "queries": [
+      "I1.6"
+    ]
+  },
+  {
+    "id": "X11",
+    "broken": "pools with different datums may be swept together, by the claim deadline of a planted one at the head of the list (the identical-datum check dropped, attack A28)",
+    "mirrors": "pool.ak:142",
+    "find": "       (not ((_ is Mixed) (a-pools tx)))",
+    "replace": "       true",
+    "queries": [
+      "I1.6"
+    ]
+  },
+  {
+    "id": "X12",
+    "broken": "a pure burn may spend pool inputs (its no-pool check dropped)",
+    "mirrors": "pool.ak:137",
+    "find": "  (and (= (a-pools tx) NoPools) (= (a-npout tx) 0)",
+    "replace": "  (and true (= (a-npout tx) 0)",
+    "queries": [
+      "I1.6"
+    ]
+  },
+  {
+    "id": "X13",
+    "broken": "the unit may be odd (C6 dropped), so a half unit is rounded",
+    "mirrors": "outcome.ak:125",
+    "find": "    (= (unit md) (* 2 md-half))",
+    "replace": "    true",
+    "queries": [
+      "U2",
+      "U3"
+    ]
+  },
+  {
+    "id": "X14",
+    "broken": "the mint fee rounds down",
+    "mirrors": "phase.ak:65",
+    "find": "  (div (+ (* k u bps) 9999) 10000))",
+    "replace": "  (div (* k u bps) 10000))",
+    "queries": [
+      "P7"
+    ]
+  },
+  {
+    "id": "X15",
+    "broken": "the creator share has no cap (CF6's upper bound dropped)",
+    "mirrors": "config.ak:56",
+    "find": "    (<= (creator-share-bps md) 5000)))",
+    "replace": "    true))",
+    "queries": [
+      "P8"
+    ]
+  },
+  {
+    "id": "X16",
+    "broken": "a set burn also needs the mint-only checks (Settings not paused, K16)",
+    "mirrors": "accountant.ak:85",
+    "find": "       (>= (delta ob) (* (yes-minted ob) u))",
+    "replace": "       (and mint-extra (>= (delta ob) (* (yes-minted ob) u)))",
+    "queries": [
+      "I7.1",
+      "I7.3"
+    ]
+  },
+  {
+    "id": "X17",
+    "broken": "a set burn must pay out strictly less than k * unit",
+    "mirrors": "accountant.ak:85",
+    "find": "       (>= (delta ob) (* (yes-minted ob) u))",
+    "replace": "       (> (delta ob) (* (yes-minted ob) u))",
+    "queries": [
+      "I7.1"
+    ]
+  },
+  {
+    "id": "X18",
+    "broken": "a mint is accepted at the cutoff's next instant (hi <= cutoff becomes hi < cutoff + 2)",
+    "mirrors": "accountant.ak:53",
+    "find": "       (ite (and (= (status md) Open) ((_ is Some) (hi ob)) (<= (some-val (hi ob)) (cutoff md)))",
+    "replace": "       (ite (and (= (status md) Open) ((_ is Some) (hi ob)) (< (some-val (hi ob)) (+ (cutoff md) 2)))",
+    "queries": [
+      "T1",
+      "I4.1",
+      "I12.1"
+    ]
+  },
+  {
+    "id": "X19",
+    "broken": "time may go backwards (ledger fact L4 dropped)",
+    "mirrors": "ledger fact L4",
+    "find": "  (and (= md2 md) (>= t2 t) (= c2 c) (= sy2 sy) (= sn2 sn)))",
+    "replace": "  (and (= md2 md) (= c2 c) (= sy2 sy) (= sn2 sn)))",
+    "queries": [
+      "I1.1"
+    ]
+  },
+  {
+    "id": "X20",
+    "broken": "a pool output may carry another PoolDatum for the market, such as an earlier claim deadline or the attacker as payee (AC3's datum check dropped)",
+    "mirrors": "pool.ak:206, 52",
+    "find": "    (not (a-oplanted tx))",
+    "replace": "    true",
+    "queries": [
+      "I1.6",
+      "I4.1"
+    ]
+  },
+  {
+    "id": "X21",
+    "broken": "a mint is accepted on a market that is not Open (K1's status check dropped)",
+    "mirrors": "accountant.ak:53",
+    "find": "       (ite (and (= (status md) Open) ((_ is Some) (hi ob)) (<= (some-val (hi ob)) (cutoff md)))",
+    "replace": "       (ite (and ((_ is Some) (hi ob)) (<= (some-val (hi ob)) (cutoff md)))",
+    "queries": [
+      "I4.1",
+      "T1"
+    ]
+  },
+  {
+    "id": "X22",
+    "broken": "a validity range includes its upper bound (ledger fact L1 read as lo <= t <= hi)",
+    "mirrors": "ledger fact L1",
+    "find": "       (=> ((_ is Some) hi) (< t (some-val hi)))))",
+    "replace": "       (=> ((_ is Some) hi) (<= t (some-val hi)))))",
+    "queries": [
+      "I12.1"
+    ]
+  }
+]

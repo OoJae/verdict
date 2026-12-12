@@ -30,7 +30,7 @@ export function DisputePanel({ m, now }: { m: Market; now: number }) {
   if (st.type === "Open") {
     body = (
       <p className="muted">
-        Once a result is proposed, any holder can dispute it before the challenge window closes by locking {bondAda}.{" "}
+        Once a result is proposed, anyone can dispute it before the challenge window closes by locking {bondAda}.{" "}
         {arbiter} then decides. If the result is overturned the bond goes back; if it stands, the bond goes to the Cardano
         treasury, so nobody here gains by turning a dispute down.
       </p>

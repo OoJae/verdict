@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ChainProvider } from "./node.js";
 import { type Connection, deployOn, roleWallets, runtimeOn } from "./deploy-node.js";
-import { deployDispute, disputeMarket, disputeRound, loadDisputeRecord, requireDispute } from "./dispute-node.js";
+import { challengeFor, deployDispute, disputeMarket, disputeRound, loadDisputeRecord, requireDispute } from "./dispute-node.js";
 import {
   arbitrateParts,
   createMarketParts,
@@ -47,6 +47,8 @@ describe("open disputes from the CLI", () => {
     const dir = mkdtempSync(join(tmpdir(), "dispute-"));
 
     expect(() => requireDispute(rt, dir)).toThrow(/run dispute-deploy before this/);
+    const multisig = (await readConfig(em, rt.scripts))!.datum.current.guardian;
+    expect(challengeFor(rt, multisig, dir)).toBe("veto");
     expect((await deployDispute(rt, { dir })).step).toBe("registered");
     const proposed = await deployDispute(rt, { dir, changes: { minClaimWindow: 86_400_000 } });
     expect(proposed.step).toBe("proposed");
@@ -59,6 +61,9 @@ describe("open disputes from the CLI", () => {
     const d = requireDispute(rt, dir);
     const cfg = (await readConfig(em, rt.scripts))!.datum.current;
     expect(cfg.guardian).toEqual({ kind: "script", hash: d.hash });
+    // A new ADA/USD question now names the open dispute, not the old guardian's veto.
+    expect(challengeFor(rt, cfg.guardian, dir)).toBe("dispute");
+    expect(challengeFor(rt, multisig, dir)).toBe("veto");
     expect(cfg.minClaimWindow).toBe(86_400_000);
 
     async function createdMarket(q: string) {
@@ -109,6 +114,9 @@ describe("open disputes from the CLI", () => {
     await rule(right, "No");
     const dry = await disputeRound(rt, d, { payer: "mm", dryRun: true });
     expect(dry.map((e) => e.action).sort()).toEqual(["would settle (forfeited)", "would settle (returned)"]);
+    // A round limited to letting stand leaves the bonds alone; one limited to settling finds them.
+    expect(await disputeRound(rt, d, { payer: "mm", dryRun: true, steps: ["stand"] })).toEqual([]);
+    expect((await disputeRound(rt, d, { payer: "mm", dryRun: true, steps: ["settle"] })).length).toBe(2);
     const events = await disputeRound(rt, d, { payer: "mm" });
     expect(Object.fromEntries(events.map((e) => [e.marketId, e.action]))).toEqual({ [wrong]: "settled (returned)", [right]: "settled (forfeited)" });
     expect(await listBonds(em, d)).toEqual([]);
