@@ -922,14 +922,16 @@ export function refusedOrderOwners(
     [s.referenceVault.hash, `reference_vault may not own an order: it always fails, so the order could never cancel`],
   ]);
   const signed = new Set([s.committee.hash, s.aNs.hash, s.gNs.hash]);
-  const role = (c: Credential, why: string) => {
-    if (c.kind === "script" && !signed.has(c.hash) && !refused.has(c.hash)) refused.set(c.hash, why);
+  // Keys are lowercase, as checkOrderOwner looks them up: a hand-built datum may spell a hash in capitals.
+  const role = (c: Credential, why: (hash: string) => string) => {
+    const hash = c.hash.toLowerCase();
+    if (c.kind === "script" && !signed.has(hash) && !refused.has(hash)) refused.set(hash, why(hash));
   };
   if (p.market) {
     for (const c of resolverCredentials(p.market.resolver)) {
-      role(c, `Script ${c.hash} resolves this market and may not own an order on it: whoever drives the resolution (an attestation, a poll's end) can satisfy it`);
+      role(c, (h) => `Script ${h} resolves this market and may not own an order on it: whoever drives the resolution (an attestation, a poll's end) can satisfy it`);
     }
-    role(p.market.guardian, `Script ${p.market.guardian.hash} guards this market and may not own an order on it: an open-dispute guardian answers to anyone who posts a bond`);
+    role(p.market.guardian, (h) => `Script ${h} guards this market and may not own an order on it: an open-dispute guardian answers to anyone who posts a bond`);
   }
   for (const h of p.openScripts ?? []) {
     const hash = h.toLowerCase();

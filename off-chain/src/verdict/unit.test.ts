@@ -570,6 +570,21 @@ describe("venue (pure)", () => {
       expect(() => placeOrderParts(ctx, { ...base, market: disputed, owner: script(d.hash), allowScriptOwner: true })).toThrow(/guards this market/);
     });
 
+    it("refuses the market's resolver and guardian scripts whatever the case a hand-built datum spells their hashes in", () => {
+      const d = disputeScript(s.outcome.hash, script(s.gNs.hash), 50_000_000n);
+      const shouted = { ...md, resolver: attestorResolver(group.hash.toUpperCase()), guardian: script(d.hash.toUpperCase()) };
+      for (const owner of [script(group.hash), script(group.hash.toUpperCase())]) {
+        expect(() => placeOrderParts(ctx, { ...base, market: shouted, owner, allowScriptOwner: true })).toThrow(/resolves this market/);
+      }
+      expect(() => placeOrderParts(ctx, { ...base, market: shouted, owner: script(d.hash), allowScriptOwner: true })).toThrow(`Script ${d.hash} guards this market`);
+      const refused = refusedOrderOwners(ctx, { market: shouted });
+      expect([...refused.keys()].every((k) => k === k.toLowerCase())).toBe(true);
+      // G_ns in capitals is still the deployment's multisig: placed with allowScriptOwner, as in lowercase.
+      const guarded = { ...md, guardian: script(s.gNs.hash.toUpperCase()) };
+      expect(refusedOrderOwners(ctx, { market: guarded }).has(s.gNs.hash)).toBe(false);
+      expect(placeOrderParts(ctx, { ...base, market: guarded, owner: script(s.gNs.hash), allowScriptOwner: true }).datum.owner).toEqual(script(s.gNs.hash));
+    });
+
     it("refuses the open scripts a caller names: a when_verdict grant, or a group on a market it does not resolve", () => {
       const grant = whenVerdictScript(s.outcome.hash, m, "Yes", owner);
       for (const hash of [grant.hash, group.hash]) {
