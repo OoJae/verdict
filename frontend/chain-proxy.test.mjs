@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { handleChain, route, upstreamBase } from "./chain-proxy.mjs";
+import { handleChain, route, sharedSeconds, upstreamBase } from "./chain-proxy.mjs";
 
 const KEY = "dmtr_secretkey123";
 const ENV = { DEMETER_URL: `https://${KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0/` };
@@ -64,6 +64,17 @@ describe("chain proxy", () => {
     }
     expect((await get("/chain/api/v0/tx/submit", { method: "POST", body: "x".repeat(300 * 1024) })).status).toBe(413);
     expect(seen).toHaveLength(1);
+  });
+
+  it("lets the host's cache share successful reads, never submissions, Koios answers or failures", async () => {
+    expect(["genesis", "scripts/ab/cbor", "txs/ab/utxos", "addresses/x/utxos", "blocks/latest"].map(sharedSeconds)).toEqual([86_400, 86_400, 60, 3, 3]);
+    let status = 200;
+    const get = await serve(async () => new Response("{}", { status }));
+    const policy = async (path, init) => (await get(path, init)).headers.get("cache-control");
+    expect(await policy("/chain/api/v0/addresses/x/utxos?page=1")).toBe("public, max-age=0, s-maxage=3");
+    expect(await policy("/chain/api/v0/tx/submit", { method: "POST", body: "x" })).toBe("no-store");
+    expect(await policy("/koios/preprod/api/v1/tip")).toBe("no-store");
+    for (status of [404, 429, 500]) expect(await policy("/chain/api/v0/txs/ab")).toBe("no-store");
   });
 
   it("never repeats the provider's URL in an error", async () => {

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { decodeTag, plutusAddressToBech32 } from "./codec.js";
 import { writeAttackReport } from "./attacks.testkit.js";
-import { setupWorld, type World } from "./emulator.testkit.js";
+import { type Key, setupWorld, type World } from "./emulator.testkit.js";
 import {
   applyConfigParts,
   arbitrateParts,
@@ -30,7 +30,7 @@ import {
   sweepParts,
   vetoParts,
 } from "./parts.js";
-import { bestBidAsk, fee, listMarkets, listOrders, phaseOf, readConfig, readOrder, sweepSplit } from "./readers.js";
+import { assetClassOf, assetLabel, assetUnit, bestBidAsk, fee, listMarkets, listOrders, phaseOf, quantityOf, readConfig, readOrder, sweepSplit, USDCX } from "./readers.js";
 import {
   createMarket,
   faucet,
@@ -493,6 +493,105 @@ describe("Verdict lifecycle on the TxEmulator", () => {
     await w.send(alice, s2);
     expect(tusdOf(w, alice) - start.tusd).toBe(1_200_000n + 1_650_000n);
     expect(positions(w, alice, marketId)).toEqual({ yes: 0n, no: start.no });
+  });
+
+  it("E13: the committee allows a second stablecoin; a market in it settles in it, and its orders stay out of a tUSD market's book", async () => {
+    const w = await base.fork();
+    const [alice, mm] = w.traders as [Key, Key];
+    const usdcx = assetClassOf(USDCX.preprod!);
+    const unit = assetUnit(usdcx);
+    expect(assetLabel(usdcx)).toBe("USDCx");
+    for (const k of [alice, mm]) w.em.fund(k.address, { lovelace: 10_000_000n, [unit]: 100_000_000n });
+    const usdcxOf = (k: Key) => walletUtxos(w, k).reduce((s, u) => s + quantityOf(u, unit), 0n);
+
+    // Before: refused by the SDK, and on chain when the SDK is told otherwise (C6).
+    await expect(createMarket(w, { terms: { collateral: usdcx } })).rejects.toThrow(/not in the allowed list/);
+    let settings = await w.config();
+    const widened = { ...settings.datum.current, allowedCollateral: [...settings.datum.current.allowedCollateral, usdcx] };
+    const early = createMarketParts(w.ctx, {
+      seed: walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!,
+      settings: { ...settings, datum: { ...settings.datum, current: widened } },
+      terms: {
+        questionHash: questionHash("not allowed yet"),
+        collateral: usdcx,
+        unit: UNIT,
+        ...marketTimeline(settings.datum.current, w.now(), { ttlMs: TTL }),
+        resolver: { kind: "single", credential: keyCred(w.resolver) },
+        creator: w.creator.address,
+      },
+      now: w.now(),
+      ttlMs: TTL,
+    });
+    expect((await w.reject(w.creator, early, "C6: a market in collateral the committee has not allowed")).length).toBeGreaterThan(0);
+
+    // The committee proposes it and applies it after the delay; tUSD stays allowed.
+    const signers = w.committee.slice(0, 2).map((k) => k.pkh);
+    await w.send(w.deployer, proposeConfigParts(w.ctx, { settings, next: widened, scUtxo: await w.sc(), signers, now: w.now() }));
+    settings = await w.config();
+    w.advanceTo(settings.datum.nextApply! + 1000);
+    await w.send(w.deployer, applyConfigParts(w.ctx, { settings, scUtxo: await w.sc(), signers, now: w.now() }));
+    expect((await w.config()).datum.current.allowedCollateral).toEqual([w.tusd, usdcx]);
+
+    // A USDCx market: mint, quote, buy, resolve, redeem, all in USDCx.
+    const { marketId } = await createMarket(w, { terms: { collateral: usdcx } });
+    await mintSets(w, mm, marketId, 5n);
+    const md = (await market(w, marketId)).datum;
+    const mintFee = fee(5n, UNIT, md.mintFeeBps);
+    expect(usdcxOf(mm)).toBe(100_000_000n - 5n * UNIT - mintFee);
+    const price = { num: 1_200_000n, den: 1n };
+    await w.send(
+      mm,
+      placeOrderParts(w.ctx, { owner: keyCred(mm), market: md, now: w.now(), offer: sides(w, marketId).yes, amount: 5n, ask: usdcx, price, label: "ask" }),
+    );
+    const book = await listOrders(w.em, w.scripts, { marketId, collateral: usdcx });
+    expect(book).toHaveLength(1);
+    expect(await orders(w, marketId)).toEqual([]); // not an order against tUSD
+    const buy = buyParts(w.ctx, {
+      market: await market(w, marketId),
+      side: "Yes",
+      qty: 2n,
+      orders: book,
+      settings: (await w.config()).utxo,
+      pools: await pools(w, marketId),
+      now: w.now(),
+      ttlMs: TTL,
+    });
+    expect([buy.route, buy.collateral]).toEqual(["book", 2_400_000n]);
+    await w.send(alice, buy);
+    expect(usdcxOf(alice)).toBe(100_000_000n - 2_400_000n);
+
+    const final = await propose(w, marketId, "Yes");
+    w.advanceTo(final + 1000);
+    await w.send(alice, redeemParts(w.ctx, { market: await market(w, marketId), pools: await pools(w, marketId), yes: 2n, no: 0n, now: w.now() }));
+    expect(usdcxOf(alice)).toBe(100_000_000n - 2_400_000n + 2n * UNIT);
+    expect(await poolTotal(w, marketId)).toBe(3n * UNIT + mintFee);
+
+    // An order selling a tUSD market's YES for USDCx is in no tUSD book.
+    const t = await tradingMarket(w, 3n);
+    await w.send(
+      t.trader,
+      placeOrderParts(w.ctx, {
+        owner: keyCred(t.trader),
+        market: (await market(w, t.marketId)).datum,
+        now: w.now(),
+        offer: sides(w, t.marketId).yes,
+        amount: 3n,
+        ask: usdcx,
+        price: { num: 1n, den: 1n },
+        label: "ask",
+      }),
+    );
+    expect(await orders(w, t.marketId)).toEqual([]);
+  }, 120_000);
+
+  it("a failed read of the order address throws; an address never used is an empty book", async () => {
+    const w = await base.fork();
+    const failing = (e: unknown) => ({ fetchAddressUTxOs: async () => Promise.reject(e) }) as never;
+    const http = (status: number) => Object.assign(new Error(`Request failed with status code ${status}`), { response: { status } });
+    await expect(listOrders(failing(http(429)), w.scripts)).rejects.toThrow(/429/);
+    await expect(listOrders(failing(new Error("getaddrinfo ENOTFOUND x")), w.scripts)).rejects.toThrow(/ENOTFOUND/);
+    await expect(readOrder(failing(http(500)), w.scripts, { txHash: "ab".repeat(32), outputIndex: 0 })).rejects.toThrow(/500/);
+    expect(await listOrders(failing(http(404)), w.scripts)).toEqual([]);
   });
 });
 

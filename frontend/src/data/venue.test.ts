@@ -147,6 +147,7 @@ describe("book depth", () => {
     minFill: 1n,
     validUntil: null,
     owner: { type: "VerificationKey", hash: "ab".repeat(28) },
+    collateral: null,
     offered: size,
     proceeds: 0n,
     lovelace: 2_000_000n,

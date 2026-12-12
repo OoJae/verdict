@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useClient } from "../data/ClientContext";
 import { allowedActions, claimableOf, feeOf, payoutOf, type PhaseInfo } from "../data/phase";
-import type { Market, Position } from "../data/types";
-import { formatBps, formatCollateral, formatCount, parseCount } from "../lib/format";
+import type { AssetClass, Market, Position } from "../data/types";
+import { collateralSymbol, formatBps, formatCollateral, formatCount, isFaucetAsset, parseCount } from "../lib/format";
 import { useActor } from "../wallet/useActor";
 import { useRunner } from "./useRunner";
 
@@ -20,6 +20,15 @@ export function Quote({ rows }: { rows: [string, string, boolean?][] }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/** Not enough collateral for this action. */
+export function LowBalance({ asset }: { asset: AssetClass }) {
+  return (
+    <p className="warn small">
+      Your {collateralSymbol(asset)} balance is lower than this.{isFaucetAsset(asset) ? " Use the faucet on the Protocol page." : ""}
+    </p>
   );
 }
 
@@ -82,13 +91,13 @@ export function ActionPanel({
         </label>
         <Quote
           rows={[
-            ["Collateral", valid ? formatCollateral(k! * d.unit) : "—"],
-            [`Mint fee (${formatBps(d.mintFeeBps)}, rounded up)`, valid ? formatCollateral(fee) : "—"],
-            ["You pay", valid ? formatCollateral(total) : "—", true],
+            ["Collateral", valid ? formatCollateral(k! * d.unit, d.collateral) : "—"],
+            [`Mint fee (${formatBps(d.mintFeeBps)}, rounded up)`, valid ? formatCollateral(fee, d.collateral) : "—"],
+            ["You pay", valid ? formatCollateral(total, d.collateral) : "—", true],
             ["You receive", valid ? `${formatCount(k!)} YES + ${formatCount(k!)} NO` : "—"],
           ]}
         />
-        {short && <p className="warn small">Your tUSD balance is lower than this. Use the faucet on the Protocol page.</p>}
+        {short && <LowBalance asset={d.collateral} />}
         <button
           type="button"
           className="btn primary block"
@@ -113,7 +122,7 @@ export function ActionPanel({
         <Quote
           rows={[
             ["You burn", k !== null ? `${formatCount(k)} YES + ${formatCount(k)} NO` : "—"],
-            ["You receive", k !== null ? formatCollateral(k * d.unit) : "—", true],
+            ["You receive", k !== null ? formatCollateral(k * d.unit, d.collateral) : "—", true],
           ]}
         />
         <p className="muted small">A complete set always pays one unit, whatever the outcome, until the claim deadline.</p>
@@ -150,7 +159,7 @@ export function ActionPanel({
             ["Rule", info.effective.type === "Final"
               ? info.effective.outcome === "Void" ? "Void: every token pays unit/2" : `${info.effective.outcome} wins: pays unit, loser 0`
               : info.effective.type === "TimedOut" ? "Timed out: every token pays unit/2" : "Pending: only complete sets pay"],
-            ["You receive", pay !== null ? formatCollateral(pay) : "—", true],
+            ["You receive", pay !== null ? formatCollateral(pay, d.collateral) : "—", true],
           ]}
         />
         <button
@@ -206,7 +215,7 @@ export function ActionPanel({
         </div>
         <div>
           <div className="muted small">Claimable now</div>
-          <div className="big mono">{formatCollateral(claim.now)}</div>
+          <div className="big mono">{formatCollateral(claim.now, d.collateral)}</div>
         </div>
       </div>
       {!claim.allClaimable && info.phase !== "Expired" && (claim.unpairedYes > 0n || claim.unpairedNo > 0n) && (
@@ -215,7 +224,7 @@ export function ActionPanel({
         </p>
       )}
       {collateralBalance !== null && (
-        <p className="muted small">Wallet: {formatCollateral(collateralBalance)}</p>
+        <p className="muted small">Wallet: {formatCollateral(collateralBalance, d.collateral)}</p>
       )}
 
       <div className="tabs" role="tablist">

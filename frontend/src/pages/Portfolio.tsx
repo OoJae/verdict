@@ -7,7 +7,7 @@ import { useClient } from "../data/ClientContext";
 import { VerdictError } from "../data/client";
 import { claimableOf, phaseOf } from "../data/phase";
 import type { Market, Position } from "../data/types";
-import { formatCollateral, formatCount } from "../lib/format";
+import { collateralSymbol, formatCollateral, formatCount, formatUnits } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
 import { href } from "../lib/router";
 import { useActor } from "../wallet/useActor";
@@ -43,7 +43,13 @@ export function PortfolioPage() {
     })
     .sort((a, b) => (b.claim.now > a.claim.now ? 1 : b.claim.now < a.claim.now ? -1 : 0));
 
-  const totalNow = rows.reduce((s, r) => s + r.claim.now, 0n);
+  // One total per collateral: tUSD and USDCx do not add up.
+  const totals = new Map<string, bigint>();
+  for (const r of rows) {
+    const c = collateralSymbol(r.m.datum.collateral);
+    if (r.claim.now > 0n) totals.set(c, (totals.get(c) ?? 0n) + r.claim.now);
+  }
+  const claimable = [...totals].map(([c, v]) => `${formatUnits(v)} ${c}`).join(" + ") || formatCollateral(0n);
 
   const act = async (r: (typeof rows)[number]) => {
     const ctx = actor.ctx!;
@@ -54,7 +60,7 @@ export function PortfolioPage() {
       let title: string;
       if (r.claim.allClaimable && r.info.phase !== "Expired" && (r.info.effective.type !== "Pending")) {
         tx = await client.redeem(ctx, { marketId: id, yes: r.p.yes, no: r.p.no });
-        title = `Redeemed ${formatCollateral(r.claim.now)}`;
+        title = `Redeemed ${formatCollateral(r.claim.now, r.m.datum.collateral)}`;
       } else {
         tx = await client.burn(ctx, { marketId: id, sets: r.claim.sets });
         title = `Burned ${formatCount(r.claim.sets)} set(s)`;
@@ -83,7 +89,7 @@ export function PortfolioPage() {
       <div className="row gap wrap summary">
         <div className="card stat">
           <div className="muted small">Claimable now</div>
-          <div className="big mono">{formatCollateral(totalNow)}</div>
+          <div className="big mono">{claimable}</div>
         </div>
         <div className="card stat">
           <div className="muted small">Wallet tUSD</div>
@@ -135,7 +141,7 @@ export function PortfolioPage() {
                     <td><PhaseBadge phase={r.info.phase} effective={r.info.effective} /></td>
                     <td className="num mono">{formatCount(r.p.yes)}</td>
                     <td className="num mono">{formatCount(r.p.no)}</td>
-                    <td className="num mono">{formatCollateral(r.claim.now)}</td>
+                    <td className="num mono">{formatCollateral(r.claim.now, r.m.datum.collateral)}</td>
                     <td className="small">
                       {r.info.phase === "Expired" ? <span className="muted">passed</span> : <Countdown at={r.m.datum.claimDeadline} now={now} />}
                     </td>

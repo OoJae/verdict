@@ -2,7 +2,7 @@
 // and on the expected network.
 
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
-import { strictAddressUtxos } from "verdict-off-chain";
+import { retryRateLimited, strictAddressUtxos } from "verdict-off-chain";
 import { shareReads } from "./reads";
 import type { ProviderChoice } from "./resolve";
 
@@ -27,8 +27,9 @@ export function koiosNetwork(c: ProviderChoice): KoiosNetwork {
 /**
  * The provider for a choice. Its address reads throw when the provider fails
  * (Mesh answers them with an empty list on any error, so a rate limit would
- * read as "market not found"); see `strictAddressUtxos`. Identical reads made
- * together share one request; see `shareReads`.
+ * read as "market not found"); see `strictAddressUtxos`. Requests refused for
+ * coming too fast are retried (`retryRateLimited`), and identical reads made
+ * together share one request (`shareReads`).
  */
 export function createMeshProvider(c: ProviderChoice, opts: ProviderOptions = {}): MeshProvider {
   return shareReads(baseProvider(c, opts));
@@ -39,9 +40,9 @@ function baseProvider(c: ProviderChoice, opts: ProviderOptions): MeshProvider {
     case "blockfrost-url":
       // Blockfrost-compatible endpoint with any key embedded in the URL
       // (Demeter). Mesh treats an http(s) first argument as the base URL.
-      return strictAddressUtxos(new BlockfrostProvider(c.url), "blockfrost");
+      return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(c.url)), "blockfrost");
     case "blockfrost":
-      return strictAddressUtxos(new BlockfrostProvider(c.projectId), "blockfrost");
+      return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(c.projectId)), "blockfrost");
     case "koios": {
       const net = koiosNetwork(c);
       const p = c.token ? new KoiosProvider(net, c.token) : new KoiosCtor(net);
@@ -50,7 +51,7 @@ function baseProvider(c: ProviderChoice, opts: ProviderOptions): MeshProvider {
         const ax = (p as unknown as { _axiosInstance?: { defaults: { baseURL?: string } } })._axiosInstance;
         if (ax) ax.defaults.baseURL = `${opts.koiosProxyBase}/${net}/api/v1`;
       }
-      return strictAddressUtxos(p, "koios");
+      return strictAddressUtxos(retryRateLimited(p), "koios");
     }
   }
 }

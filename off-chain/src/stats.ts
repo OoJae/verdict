@@ -4,6 +4,7 @@
 // fixed data; the CLI reads the chain and prints it.
 
 import {
+  assetLabel,
   isCanonicalPool,
   type MarketUtxo,
   type OrderUtxo,
@@ -26,8 +27,10 @@ export type Stats = {
   proposed: number;
   vetoed: number;
   decidedByGuardian: number;
-  /** Collateral in canonical pools, in base units, and how many such pools. */
+  /** tUSD in canonical pools, in base units, and how many canonical pools there are. */
   locked: bigint;
+  /** Other collateral in canonical pools, by name, in base units (absent when there is none). */
+  lockedOther?: Record<string, string>;
   pools: number;
   /** Orders still offering something, by side of a market book; null without the venue. */
   orders: { live: number; asks: number; bids: number } | null;
@@ -54,7 +57,7 @@ export function statsOf(p: {
   let proposed = 0;
   let vetoed = 0;
   let decidedByGuardian = 0;
-  let locked = 0n;
+  const lockedBy = new Map<string, bigint>();
   let pools = 0;
   const byId = new Map(p.markets.map((m) => [m.datum.marketId, m]));
   for (const m of p.markets) {
@@ -71,7 +74,8 @@ export function statsOf(p: {
   for (const pool of p.pools) {
     const m = byId.get(pool.datum.marketId);
     if (!m || !isCanonicalPool(pool, m.datum, p.scripts)) continue;
-    locked += pool.collateral;
+    const c = assetLabel(m.datum.collateral);
+    lockedBy.set(c, (lockedBy.get(c) ?? 0n) + pool.collateral);
     pools++;
   }
   let orders: Stats["orders"] = null;
@@ -80,7 +84,10 @@ export function statsOf(p: {
     const asks = live.filter((o) => o.book!.kind === "ask").length;
     orders = { live: live.length, asks, bids: live.length - asks };
   }
-  return { markets: p.markets.length, byPhase, byResolver, proposed, vetoed, decidedByGuardian, locked, pools, orders };
+  const locked = lockedBy.get("tUSD") ?? 0n;
+  lockedBy.delete("tUSD");
+  const lockedOther = lockedBy.size > 0 ? { lockedOther: Object.fromEntries([...lockedBy].map(([c, v]) => [c, v.toString()])) } : {};
+  return { markets: p.markets.length, ...lockedOther, byPhase, byResolver, proposed, vetoed, decidedByGuardian, locked, pools, orders };
 }
 
 const RESOLVER_LABEL: Record<ResolverKind, string> = {
@@ -96,14 +103,15 @@ const whole = (units: bigint) => {
   return s === "" ? "0" : s;
 };
 
-export function formatStats(s: Stats, network: string, collateral = "tUSD"): string[] {
+export function formatStats(s: Stats, network: string): string[] {
   const out = [`Verdict on ${network}`, `  markets: ${s.markets}`];
   const phases = PHASES.filter((ph) => s.byPhase[ph] > 0).map((ph) => `${ph} ${s.byPhase[ph]}`);
   if (phases.length) out.push(`    by phase: ${phases.join(", ")}`);
   const kinds = (Object.keys(s.byResolver) as ResolverKind[]).filter((k) => s.byResolver[k] > 0);
   if (kinds.length) out.push(`    resolved by: ${kinds.map((k) => `${RESOLVER_LABEL[k]} ${s.byResolver[k]}`).join(", ")}`);
   out.push(`    proposals landed: ${s.proposed}; vetoed: ${s.vetoed}; decided by the guardian: ${s.decidedByGuardian}`);
-  out.push(`  collateral locked: ${whole(s.locked)} ${collateral} in ${s.pools} canonical pool(s)`);
+  const amounts = [`${whole(s.locked)} tUSD`, ...Object.entries(s.lockedOther ?? {}).map(([c, v]) => `${whole(BigInt(v))} ${c}`)];
+  out.push(`  collateral locked: ${amounts.join(" + ")} in ${s.pools} canonical pool(s)`);
   out.push(s.orders ? `  venue: ${s.orders.live} live order(s), ${s.orders.asks} ask(s) and ${s.orders.bids} bid(s)` : "  venue: not deployed");
   return out;
 }

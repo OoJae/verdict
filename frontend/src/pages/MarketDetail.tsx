@@ -15,6 +15,7 @@ import type { Credential, DaoInfo, Market, Resolver } from "../data/types";
 import {
   credentialKind,
   formatBps,
+  collateralSymbol,
   formatCollateral,
   formatCount,
   formatDateTime,
@@ -75,8 +76,8 @@ function ResolverView({ m, dao }: { m: Market; dao: DaoInfo | null }) {
 function Terms({ m }: { m: Market }) {
   const d = m.datum;
   const rows: [string, React.ReactNode][] = [
-    ["Unit", formatCollateral(d.unit)],
-    ["Collateral asset", <Copy key="c" value={d.collateral.policy + d.collateral.name} display={`${shortHex(d.collateral.policy)}.tUSD`} />],
+    ["Unit", formatCollateral(d.unit, d.collateral)],
+    ["Collateral asset", <Copy key="c" value={d.collateral.policy + d.collateral.name} display={`${shortHex(d.collateral.policy)}.${collateralSymbol(d.collateral)}`} />],
     ["Mint fee", formatBps(d.mintFeeBps)],
     ["Creator share of residual", formatBps(d.creatorShareBps)],
     ["Cutoff", formatDateTime(d.cutoff)],
@@ -108,9 +109,10 @@ export function MarketDetailPage({ id }: { id: string }) {
     () => (actor.ctx ? client.positionsOf(actor.ctx.address) : Promise.resolve([])),
     [client, actor.ctx?.address, version],
   );
+  const held = mq.data?.datum.collateral;
   const bq = useQuery(
-    () => (actor.ctx ? client.balancesOf(actor.ctx.address) : Promise.resolve(null)),
-    [client, actor.ctx?.address, version],
+    () => (actor.ctx && held ? client.balancesOf(actor.ctx.address, held) : Promise.resolve(null)),
+    [client, actor.ctx?.address, version, held && held.policy + held.name],
   );
   const venue = client.venueStatus();
   const bookQ = useQuery(
@@ -145,6 +147,7 @@ export function MarketDetailPage({ id }: { id: string }) {
   ) : null;
   const book = (
     <OrderBookCard
+      symbol={collateralSymbol(m.datum.collateral)}
       venue={venue}
       book={bookQ.data}
       error={bookQ.error}
@@ -218,7 +221,7 @@ export function MarketDetailPage({ id }: { id: string }) {
           <div className="card">
             <h2>Pools</h2>
             <div className="row gap wrap stats">
-              <div><div className="muted small">Collateral</div><div className="mono">{formatCollateral(total)}</div></div>
+              <div><div className="muted small">Collateral</div><div className="mono">{formatCollateral(total, m.datum.collateral)}</div></div>
               <div><div className="muted small">YES supply</div><div className="mono">{formatCount(m.supply.yes)}</div></div>
               <div><div className="muted small">NO supply</div><div className="mono">{formatCount(m.supply.no)}</div></div>
               <div><div className="muted small">Pool UTxOs</div><div className="mono">{m.pools.length}</div></div>
@@ -232,7 +235,7 @@ export function MarketDetailPage({ id }: { id: string }) {
                   {m.pools.map((p) => (
                     <tr key={`${p.ref.txHash}#${p.ref.outputIndex}`}>
                       <td className="mono">{shortHex(p.ref.txHash)}#{p.ref.outputIndex}</td>
-                      <td className="num mono">{formatCollateral(p.collateral)}</td>
+                      <td className="num mono">{formatCollateral(p.collateral, m.datum.collateral)}</td>
                     </tr>
                   ))}
                 </tbody>

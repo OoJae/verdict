@@ -1,10 +1,25 @@
 // Display and input helpers. Quantities are bigint base units throughout.
 
-import type { Credential, Hex } from "../data/types";
+import type { AssetClass, Credential, Hex } from "../data/types";
 
-/** tUSD uses 6 decimals, like most Cardano stablecoins. */
+/** tUSD uses 6 decimals, like USDCx and most Cardano stablecoins. */
 export const COLLATERAL_DECIMALS = 6;
 export const COLLATERAL_SYMBOL = "tUSD";
+
+/**
+ * What to call a market's collateral: its asset name as text ("tUSD",
+ * "USDCx"), or the start of its policy when the name is not printable. Only
+ * assets the committee allow-listed can be collateral, so a look-alike name
+ * cannot get here. Defaults to tUSD.
+ */
+export function collateralSymbol(a?: AssetClass): string {
+  if (!a) return COLLATERAL_SYMBOL;
+  const bytes = a.name.match(/../g) ?? [];
+  const text = String.fromCharCode(...bytes.map((b) => parseInt(b, 16)));
+  return /^[A-Za-z0-9._-]{1,16}$/.test(text) ? text : `token ${a.policy.slice(0, 8)}`;
+}
+
+export const isFaucetAsset = (a?: AssetClass): boolean => collateralSymbol(a) === COLLATERAL_SYMBOL;
 
 /** Format base units with `decimals`, trimming trailing zeros past 2 places. */
 export function formatUnits(v: bigint, decimals = COLLATERAL_DECIMALS, minFraction = 2): string {
@@ -18,8 +33,8 @@ export function formatUnits(v: bigint, decimals = COLLATERAL_DECIMALS, minFracti
   return (neg ? "-" : "") + wholeStr + (frac.length ? "." + frac : "");
 }
 
-export function formatCollateral(v: bigint): string {
-  return `${formatUnits(v)} ${COLLATERAL_SYMBOL}`;
+export function formatCollateral(v: bigint, asset?: AssetClass): string {
+  return `${formatUnits(v)} ${collateralSymbol(asset)}`;
 }
 
 export function formatAda(lovelace: bigint): string {

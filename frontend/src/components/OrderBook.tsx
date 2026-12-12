@@ -3,9 +3,9 @@
 
 import type { BookSide, OrderBook, Side, VenueStatus } from "../data/types";
 import { depthOf, formatPrice, sideLabel, spreadOf, type DepthRow } from "../data/venue";
-import { COLLATERAL_SYMBOL, formatCount, formatDateTime, shortHex } from "../lib/format";
+import { formatCount, formatDateTime, shortHex } from "../lib/format";
 
-function Ladder({ side, s }: { side: Side; s: BookSide }) {
+function Ladder({ side, s, symbol }: { side: Side; s: BookSide; symbol: string }) {
   const { asks, bids } = depthOf(s);
   const max = [...asks, ...bids].reduce((m, r) => (r.cumulative > m ? r.cumulative : m), 0n);
   const width = (r: DepthRow) => (max > 0n ? Number((r.cumulative * 1000n) / max) / 10 : 0);
@@ -61,7 +61,7 @@ function Ladder({ side, s }: { side: Side; s: BookSide }) {
           {[...asks].reverse().map((r) => row(r, "ask"))}
           <tr className="ladder-mid">
             <td colSpan={4} className="small muted">
-              {asks.length === 0 && bids.length === 0 ? "Empty book" : spread ? `Spread ${formatPrice(spread)} ${COLLATERAL_SYMBOL}` : "—"}
+              {asks.length === 0 && bids.length === 0 ? "Empty book" : spread ? `Spread ${formatPrice(spread)} ${symbol}` : "—"}
             </td>
           </tr>
           {bids.map((r) => row(r, "bid"))}
@@ -77,6 +77,7 @@ export function OrderBookCard({
   error,
   loading,
   trading,
+  symbol,
 }: {
   venue: VenueStatus;
   book: OrderBook | undefined;
@@ -84,6 +85,8 @@ export function OrderBookCard({
   loading: boolean;
   /** Whether the market is still before its cutoff (orders expire there). */
   trading: boolean;
+  /** What the market's collateral is called. */
+  symbol: string;
 }) {
   if (!venue.deployed) {
     return (
@@ -98,15 +101,15 @@ export function OrderBookCard({
     <div className="card">
       <div className="row between wrap">
         <h2>Order book</h2>
-        <span className="small muted">Prices in {COLLATERAL_SYMBOL} per token; with a 1 {COLLATERAL_SYMBOL} unit, the price is the probability.</span>
+        <span className="small muted">Prices in {symbol} per token; with a 1 {symbol} unit, the price is the probability.</span>
       </div>
       {error && <p className="err small">{error}</p>}
       {loading && !book && <p className="muted small">Loading the book…</p>}
       {book && (
         <>
           <div className="book-grid">
-            <Ladder side="Yes" s={book.yes} />
-            <Ladder side="No" s={book.no} />
+            <Ladder side="Yes" s={book.yes} symbol={symbol} />
+            <Ladder side="No" s={book.no} symbol={symbol} />
           </div>
           {!trading && (
             <p className="muted small">

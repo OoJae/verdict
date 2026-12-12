@@ -17,6 +17,18 @@ const READS = /^(genesis|(addresses|assets|blocks|epochs|txs|scripts|accounts)\/
 const WRITES = new Set(["tx/submit", "utils/txs/evaluate", "utils/txs/evaluate/utxos"]);
 const KOIOS_PATH = /^\/api\/v1\/[a-z_]+$/;
 
+/**
+ * How long a host's shared cache (Vercel's, say) may reuse a successful read,
+ * in seconds: scripts and genesis never change, a transaction's content only
+ * with a rollback, and everything else for a moment, so visitors who load the
+ * same page together cost the provider one request. Browsers keep nothing.
+ */
+export function sharedSeconds(path) {
+  if (path === "genesis" || path.startsWith("scripts/")) return 86_400;
+  if (path.startsWith("txs/")) return 60;
+  return 3;
+}
+
 /** The configured Blockfrost-compatible base (no trailing slash), or null. */
 export function upstreamBase(env) {
   const raw = (env.DEMETER_URL ?? env.BLOCKFROST_URL ?? "").trim();
@@ -51,7 +63,8 @@ export function route(method, target, env) {
   if (!allowed) return { status: 404, message: "Not found" };
   const base = upstreamBase(env);
   if (!base) return { status: 503, message: "No provider is configured on this server" };
-  return { url: `${base}/${path}${url.search}`, projectId: env.BLOCKFROST_PROJECT_ID?.trim() || undefined };
+  const shared = method === "GET" ? sharedSeconds(path) : 0;
+  return { url: `${base}/${path}${url.search}`, shared, projectId: env.BLOCKFROST_PROJECT_ID?.trim() || undefined };
 }
 
 async function readBody(req) {
@@ -94,7 +107,7 @@ export async function handleChain(req, res, { env = process.env, fetchImpl = fet
     const data = Buffer.from(await up.arrayBuffer());
     res.writeHead(up.status, {
       "content-type": up.headers.get("content-type") ?? "application/json",
-      "cache-control": "no-store",
+      "cache-control": up.status === 200 && to.shared ? `public, max-age=0, s-maxage=${to.shared}` : "no-store",
     });
     res.end(data);
   } catch {

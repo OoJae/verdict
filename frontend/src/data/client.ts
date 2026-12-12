@@ -7,6 +7,7 @@
 
 import type { BrowserWallet } from "@meshsdk/core";
 import type {
+  AssetClass,
   AttestationEvidence,
   AttestorInfo,
   Balances,
@@ -130,7 +131,8 @@ export interface VerdictClient {
   listMarkets(): Promise<Market[]>;
   getMarket(marketId: Hex): Promise<Market | null>;
   positionsOf(address: string): Promise<Position[]>;
-  balancesOf(address: string): Promise<Balances>;
+  /** ADA and one collateral asset (default: tUSD) held at an address. */
+  balancesOf(address: string, collateral?: AssetClass): Promise<Balances>;
   readConfig(): Promise<ProtocolConfig>;
 
   // Actions: each builds, signs and submits one transaction and returns its hash.

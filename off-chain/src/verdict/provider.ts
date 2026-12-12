@@ -130,3 +130,41 @@ function koiosAddressReader(http: Http, toUTxO: NonNullable<Internals["toUTxO"]>
       else queue.set(address, [{ resolve, reject }]);
     });
 }
+
+/** Waits before each retry of a rate-limited request. */
+export const RETRY_MS = [400, 900, 2_000, 4_000];
+
+/**
+ * Retry the requests a provider refuses for coming too fast. Demeter's shared
+ * Blockfrost endpoint lets through about a dozen at once and answers the rest
+ * 429; a second later it answers again. A 429 was not processed, so a
+ * submission is safe to repeat. Koios's daily limit is not retried: it lasts.
+ * Wraps the provider's HTTP client in place; a provider without one is
+ * returned unchanged.
+ */
+export function retryRateLimited<P extends object>(
+  p: P,
+  opts: { waits?: number[]; sleep?: (ms: number) => Promise<void> } = {},
+): P {
+  const http = (p as unknown as Internals)._axiosInstance;
+  if (!http) return p;
+  const waits = opts.waits ?? RETRY_MS;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const lasting = (e: unknown) => /tier limit/i.test(String((e as { response?: { data?: unknown } } | null)?.response?.data ?? ""));
+  const retrying =
+    <A extends unknown[], R>(call: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      for (let n = 0; ; n++) {
+        try {
+          return await call(...a);
+        } catch (e) {
+          if (statusOf(e) !== 429 || lasting(e) || n >= waits.length) throw e;
+          // Spread out, so requests refused together do not return together.
+          await sleep(waits[n]! * (0.75 + Math.random() / 2));
+        }
+      }
+    };
+  http.get = retrying(http.get.bind(http) as Http["get"]);
+  http.post = retrying(http.post.bind(http) as Http["post"]);
+  return p;
+}

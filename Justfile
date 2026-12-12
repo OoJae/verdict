@@ -48,6 +48,13 @@ frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · dev server · Vite{{NORMAL}}'
     @just -f frontend/Justfile dev
 
+# Is the preprod deployment alive and as recorded? Reads the chain (needs
+# off-chain/.env.local); add --tx to mint and burn a set as well.
+smoke-preprod *args:
+    @echo '{{BOLD + CYAN}}▶ preprod · smoke test{{NORMAL}}'
+    @node scripts/gen-readme.mjs --check
+    @just -f off-chain/Justfile smoke --network preprod --site https://verdict-cardano.vercel.app {{args}}
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain build-frontend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'

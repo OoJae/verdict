@@ -6,8 +6,9 @@
 // price of 620000 is 0.62 tUSD per token; with a 1 tUSD unit that is the
 // probability.
 
-import { COLLATERAL_SYMBOL, formatAda, formatCollateral, formatUnits } from "../lib/format";
+import { collateralSymbol, formatAda, formatCollateral, formatUnits } from "../lib/format";
 import type {
+  AssetClass,
   BookSide,
   OrderView,
   Price,
@@ -78,7 +79,7 @@ const upper = (s: string) => s.replace(SDK_SIDE, (x) => (x === "Yes" ? "YES" : "
  * reasons are developer-facing ("the No bids buy 0 of 10"); unknown ones are
  * passed through.
  */
-export function humanRouteError(route: TradeRoute, error: string): string {
+export function humanRouteError(route: TradeRoute, error: string, asset?: AssetClass): string {
   const e = error.trim();
   let m = /^the (Yes|No) (asks|bids) (sell|buy) (\d+) of (\d+)$/.exec(e);
   if (m) {
@@ -90,10 +91,10 @@ export function humanRouteError(route: TradeRoute, error: string): string {
   }
   m = /^the (Yes|No) asks cost (\d+), at least the (\d+) the sets pay$/.exec(e);
   if (m) {
-    return `buying ${upper(m[1]!)} costs ${formatCollateral(BigInt(m[2]!))}, at least the ${formatCollateral(BigInt(m[3]!))} the sets pay back`;
+    return `buying ${upper(m[1]!)} costs ${formatCollateral(BigInt(m[2]!), asset)}, at least the ${formatCollateral(BigInt(m[3]!), asset)} the sets pay back`;
   }
   m = /^Pools hold (\d+), short of the (\d+) owed$/.exec(e);
-  if (m) return `the pools hold ${formatCollateral(BigInt(m[1]!))}, short of the ${formatCollateral(BigInt(m[2]!))} owed`;
+  if (m) return `the pools hold ${formatCollateral(BigInt(m[1]!), asset)}, short of the ${formatCollateral(BigInt(m[2]!), asset)} owed`;
   if (/^Window closed/.test(e)) {
     return route === "mint" ? "minting closed at the cutoff" : route === "burn" ? "the claim deadline has passed" : "the orders have expired";
   }
@@ -101,7 +102,7 @@ export function humanRouteError(route: TradeRoute, error: string): string {
   if (/^the protocol is paused$/.test(e)) return "new positions are paused by governance";
   if (/^Minting is closed/.test(e)) return "minting is closed: the market is no longer open";
   m = /^outside the price limit \((\d+)\)$/.exec(e);
-  if (m) return `${formatCollateral(BigInt(m[1]!))}, worse than the price limit`;
+  if (m) return `${formatCollateral(BigInt(m[1]!), asset)}, worse than the price limit`;
   return upper(e.replace(/\.$/, ""));
 }
 
@@ -141,27 +142,27 @@ export interface QuoteSummary {
   limit: Price | null;
 }
 
-function costText(q: RouteQuote, qty: bigint): string {
+function costText(q: RouteQuote, qty: bigint, asset?: AssetClass): string {
   const lovelace = q.lovelace > 0n ? `, ${formatAda(q.lovelace)} left in outputs` : "";
-  return `${formatCollateral(q.collateral)} (${formatPrice(perToken(q.collateral, qty))} per token${lovelace})`;
+  return `${formatCollateral(q.collateral, asset)} (${formatPrice(perToken(q.collateral, qty))} per token${lovelace})`;
 }
 
-/** What a quote shows: the chosen route's totals, and every alternative's cost or why it is unavailable. */
-export function describeQuote(q: TradeQuote): QuoteSummary {
+/** What a quote shows: the chosen route's totals, and every alternative's cost or why it is unavailable. `asset` is the market's collateral. */
+export function describeQuote(q: TradeQuote, asset?: AssetClass): QuoteSummary {
   const label = (r: TradeRoute) => routeLabel(r, q.action, q.side, q.qty);
   const others = q.options.filter((o) => !q.chosen || o.route !== q.chosen.route);
   const alternatives = others.map((o) => {
-    if (!isQuote(o)) return `${label(o.route)}: unavailable, ${humanRouteError(o.route, o.error)}`;
+    if (!isQuote(o)) return `${label(o.route)}: unavailable, ${humanRouteError(o.route, o.error, asset)}`;
     let delta = "";
     if (q.chosen) {
       const d = q.action === "buy" ? o.collateral - q.chosen.collateral : q.chosen.collateral - o.collateral;
-      if (d > 0n) delta = `; ${formatCollateral(d)} ${q.action === "buy" ? "more" : "less"}`;
+      if (d > 0n) delta = `; ${formatCollateral(d, asset)} ${q.action === "buy" ? "more" : "less"}`;
       else if (d === 0n) delta = "; the same";
     }
-    return `${label(o.route)}: ${costText(o, q.qty)}${delta}`;
+    return `${label(o.route)}: ${costText(o, q.qty, asset)}${delta}`;
   });
   if (!q.chosen) {
-    const why = q.options.filter((o) => !isQuote(o)).map((o) => humanRouteError(o.route, (o as { error: string }).error));
+    const why = q.options.filter((o) => !isQuote(o)).map((o) => humanRouteError(o.route, (o as { error: string }).error, asset));
     return {
       rows: [],
       alternatives,
@@ -172,8 +173,8 @@ export function describeQuote(q: TradeQuote): QuoteSummary {
   const c = q.chosen;
   const rows: QuoteRow[] = [
     { label: "Route", value: label(c.route) },
-    { label: q.action === "buy" ? "You pay" : "You receive", value: formatCollateral(c.collateral), strong: true },
-    { label: "Per token", value: `${formatPrice(perToken(c.collateral, q.qty))} ${COLLATERAL_SYMBOL}` },
+    { label: q.action === "buy" ? "You pay" : "You receive", value: formatCollateral(c.collateral, asset), strong: true },
+    { label: "Per token", value: `${formatPrice(perToken(c.collateral, q.qty))} ${collateralSymbol(asset)}` },
     { label: "ADA left in outputs", value: formatAda(c.lovelace) },
     { label: "Orders filled", value: String(c.fills.length) },
   ];

@@ -103,7 +103,7 @@ export function MyOrders({ ctx, markets }: { ctx: ActionContext; markets: Map<st
                   <td className="num mono">
                     {o.kind === "bid" ? (
                       <>
-                        {formatCollateral(o.offered)}
+                        {formatCollateral(o.offered, o.collateral ?? undefined)}
                         <div className="muted small">buys {formatCount(o.size)} more</div>
                       </>
                     ) : (
@@ -111,7 +111,7 @@ export function MyOrders({ ctx, markets }: { ctx: ActionContext; markets: Map<st
                     )}
                   </td>
                   <td className="num mono">
-                    {o.kind === "bid" ? `${formatCount(o.proceeds)} ${side}` : formatCollateral(o.proceeds)}
+                    {o.kind === "bid" ? `${formatCount(o.proceeds)} ${side}` : formatCollateral(o.proceeds, o.collateral ?? undefined)}
                   </td>
                   <td className="small">
                     <span className={st.cls}>{st.label}</span>

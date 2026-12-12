@@ -38,7 +38,9 @@ import {
   type Action,
   adaUsdQuestion,
   adaUsdTimeline,
+  type AssetClass as SdkAssetClass,
   asOrder,
+  assetUnit,
   attestorResolver,
   burnSetParts,
   buyParts,
@@ -106,6 +108,7 @@ import { VerdictError } from "../client";
 import { cip20Lines, evidenceFromLines } from "../resolution";
 import { resolutionTxs, stageEvidence, type StageMarket } from "../stage";
 import type {
+  AssetClass,
   AttestationEvidence,
   AttestorInfo,
   Balances,
@@ -467,7 +470,7 @@ export class ChainClient implements VerdictClient {
     m: MarketUtxo,
     pools: PoolUtxo[],
     supply: PositionSupply,
-    orders: OrderUtxo[] | null = null,
+    orders: UTxO[] | null = null,
     dao: MarketDao | null = null,
   ): Promise<Market> {
     const q = await this.questions();
@@ -488,14 +491,18 @@ export class ChainClient implements VerdictClient {
       b.networkId,
     );
     // Indicative YES probability: the mid of the market's YES book, when there is one.
-    if (orders) market.impliedYes = impliedYesOf(bookOf(orders, m.datum.marketId, Date.now()).yes, m.datum.unit);
+    // Only orders against this market's own collateral are in its book.
+    if (orders) {
+      const own = orders.map((u) => asOrder(u, b.scripts, m.datum.collateral)).filter((o): o is OrderUtxo => o !== null);
+      market.impliedYes = impliedYesOf(bookOf(own, m.datum.marketId, Date.now()).yes, m.datum.unit);
+    }
     return market;
   }
 
-  /** Every book's orders (best effort: null without the venue or when unreadable). */
-  private async venueOrders(b: Base): Promise<OrderUtxo[] | null> {
+  /** Everything at the order address (best effort: null without the venue or when unreadable). */
+  private async venueOrders(b: Base): Promise<UTxO[] | null> {
     if (!hasVenue(b.scripts)) return null;
-    return listOrders(this.provider, b.scripts).catch(() => null);
+    return this.provider.fetchAddressUTxOs(b.scripts.order.address).catch(() => null);
   }
 
   /**
@@ -625,15 +632,16 @@ export class ChainClient implements VerdictClient {
     }
   }
 
-  async balancesOf(address: string): Promise<Balances> {
+  async balancesOf(address: string, asset?: AssetClass): Promise<Balances> {
     const b = this.resolve();
+    const unit = asset ? asset.policy + asset.name : b.record.tusdUnit;
     try {
       const utxos = await this.provider.fetchAddressUTxOs(address);
       let lovelace = 0n;
       let collateralTotal = 0n;
       for (const u of utxos) {
         lovelace += quantityOf(u, "lovelace");
-        collateralTotal += quantityOf(u, b.record.tusdUnit);
+        collateralTotal += quantityOf(u, unit);
       }
       return { lovelace, collateral: collateralTotal };
     } catch (e) {
@@ -930,8 +938,12 @@ export class ChainClient implements VerdictClient {
     }
   }
 
-  /** Every well-formed order at the order address, filled-out ones included (their owners can still cancel). */
-  private async allOrders(b: Base): Promise<OrderUtxo[]> {
+  /**
+   * Every well-formed order at the order address, filled-out ones included
+   * (their owners can still cancel), each read against whichever of
+   * `collaterals` it trades.
+   */
+  private async allOrders(b: Base, collaterals: SdkAssetClass[] = []): Promise<OrderUtxo[]> {
     let utxos;
     try {
       utxos = await this.provider.fetchAddressUTxOs(b.scripts.order.address);
@@ -940,9 +952,12 @@ export class ChainClient implements VerdictClient {
       if (isNotFound(e)) return [];
       throw readError(e);
     }
-    const collateral = tusdClass(b.scripts);
+    const known = [tusdClass(b.scripts), ...collaterals];
     return utxos
-      .map((u) => asOrder(u, b.scripts, collateral, { allowEmpty: true }))
+      .map((u) => {
+        const read = known.map((c) => asOrder(u, b.scripts, c, { allowEmpty: true }));
+        return read.find((o) => o?.book) ?? read[0] ?? null;
+      })
       .filter((o): o is OrderUtxo => o !== null);
   }
 
@@ -968,11 +983,16 @@ export class ChainClient implements VerdictClient {
     } catch (e) {
       throw readError(e);
     }
-    const orders = await this.allOrders(b);
-    const marketIds = markets.map((m) => m.datum.marketId);
+    const kinds = new Map(markets.map((m) => [assetUnit(m.datum.collateral), m.datum.collateral]));
+    const orders = await this.allOrders(b, [...kinds.values()]);
     return orders
       .filter((o) => sameCredential(o.datum.owner, owner))
-      .map((o) => orderViewOf(o, { marketIds, viewer: owner }));
+      .map((o) => {
+        // An order trades a market only against that market's own collateral.
+        const unit = o.book && assetUnit(o.book.collateral);
+        const marketIds = markets.filter((m) => assetUnit(m.datum.collateral) === unit).map((m) => m.datum.marketId);
+        return orderViewOf(o, { marketIds, viewer: owner });
+      });
   }
 
   private async readMarket(b: Base, marketId: string): Promise<MarketUtxo> {

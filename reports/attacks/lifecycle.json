@@ -47,6 +47,24 @@
           ]
         }
       ]
+    },
+    {
+      "group": "Verdict lifecycle on the TxEmulator",
+      "test": "E13: the committee allows a second stablecoin; a market in it settles in it, and its orders stay out of a tUSD market's book",
+      "rules": [
+        "C6"
+      ],
+      "rejections": [
+        {
+          "note": "C6: a market in collateral the committee has not allowed",
+          "rules": [
+            "C6"
+          ],
+          "rejectedBy": [
+            "outcome · mint"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -95,6 +95,16 @@ market-sweep id *args: _install
 market-retire id *args: _install
     npx tsx src/cli.ts market-retire {{id}} {{args}}
 
+# The committee (c1 + c2) adds an asset to the collateral list: `usdcx` or a
+# unit. The first run proposes it; rerun after the delay to apply it.
+collateral-allow asset *args: _install
+    npx tsx src/cli.ts collateral-allow {{asset}} {{args}}
+
+# Check the deployment against the chain (src/smoke.ts). `--tx` also mints a set
+# and burns it; `--site <url>` also checks a hosted copy of the app.
+smoke *args: _install
+    npx tsx src/cli.ts smoke {{args}}
+
 # Stage the demo markets (one per lifecycle phase, plus a pause episode) and
 # record them in ../deployments/<network>.stage.json. A keeper: it waits for
 # each deadline, takes about two hours on preprod, and resumes when rerun.

@@ -107,7 +107,7 @@ export function MarketsPage() {
                 </div>
                 <div>
                   <div className="muted small">Collateral</div>
-                  <div className="mono">{formatCollateral(poolTotal(m))}</div>
+                  <div className="mono">{formatCollateral(poolTotal(m), m.datum.collateral)}</div>
                 </div>
               </div>
             </a>

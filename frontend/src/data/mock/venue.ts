@@ -124,6 +124,7 @@ export function viewOf(o: MockOrder, viewer?: string | null): OrderView {
     marketId: o.marketId,
     side: o.side,
     kind: o.kind,
+    collateral: null,
     price: bookPrice(o),
     size: sizeOf(o),
     minFill: o.kind === "ask" ? o.minFill : ceilDiv(o.minFill * o.priceNum, o.priceDen),

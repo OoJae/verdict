@@ -10,7 +10,7 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
-import { strictAddressUtxos } from "./verdict/provider.js";
+import { retryRateLimited, strictAddressUtxos } from "./verdict/provider.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up
 // a provider and a wallet. Importing this in a browser bundle would pull in
@@ -164,17 +164,17 @@ function providerOf(config: ProviderConfig): ChainProvider {
         : new YaciProvider(config.url);
     case "demeter":
       // The URL form sends no project_id header; the key is in the host name.
-      return strictAddressUtxos(new BlockfrostProvider(config.url), "blockfrost");
+      return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(config.url)), "blockfrost");
     case "koios":
       // Without a token the network form sends no Authorization header (the
       // URL form would send "Bearer undefined").
       // Koios names mainnet "api" (https://api.koios.rest).
       return strictAddressUtxos(
-        new KoiosProvider(config.network === "mainnet" ? "api" : config.network, config.token as string),
+        retryRateLimited(new KoiosProvider(config.network === "mainnet" ? "api" : config.network, config.token as string)),
         "koios",
       );
     case "blockfrost":
-      return strictAddressUtxos(new BlockfrostProvider(config.projectId), "blockfrost");
+      return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(config.projectId)), "blockfrost");
   }
 }
 

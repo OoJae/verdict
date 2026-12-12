@@ -265,6 +265,7 @@ describe("ChainClient readers", () => {
       { marketId: idB, yes: 0n, no: 1n },
     ]);
     expect(await client.balancesOf(ME)).toEqual({ lovelace: 21_000_000n, collateral: 4_000_000n });
+    expect(await client.balancesOf(ME, { policy: h28("7"), name: "5553444378" })).toEqual({ lovelace: 21_000_000n, collateral: 0n });
   });
 
   it("reads the governed configuration", async () => {
@@ -409,6 +410,21 @@ describe("L1 venue", () => {
     // Without a viewer nothing is marked as mine.
     const anon = await client.orderBook(idA);
     expect([...anon.yes.asks, ...anon.yes.bids].some((o) => o.mine)).toBe(false);
+  });
+
+  it("keeps an order priced in another collateral out of a market's book", async () => {
+    const usdcx: AssetClass = { policy: h28("7"), name: "5553444378" };
+    const { client, idA } = await world(VENUE_RECORD, (id) => {
+      const yes: AssetClass = { policy: POOL, name: yesName(id) };
+      // 1 YES of a tUSD market for 0.01 USDCx: it would be the best ask by far.
+      return [...book(id), orderUtxo(MY_KEY, yes, usdcx, [10_000n, 1n], { [yes.policy + yes.name]: 7n })];
+    });
+    const b = await client.orderBook(idA, MY_ADDR);
+    expect(b.yes.asks.map((o) => o.size)).toEqual([40n, 60n]);
+    const plain = (await (await world(VENUE_RECORD, book)).client.getMarket(idA))!.impliedYes;
+    expect((await client.getMarket(idA))!.impliedYes).toBe(plain);
+    const mine = (await client.ordersOf(MY_ADDR)).find((o) => o.offered === 7n)!;
+    expect([mine.marketId, mine.collateral]).toEqual([null, null]); // still listed, so its owner can cancel it
   });
 
   it("lists the wallet's own orders, filled-out ones holding proceeds included", async () => {

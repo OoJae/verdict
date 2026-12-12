@@ -10,7 +10,9 @@ import { DATA_MODE, NETWORK } from "../env";
 import {
   formatAda,
   formatBps,
+  collateralSymbol,
   formatCollateral,
+  formatUnits,
   formatCount,
   formatDateTime,
   formatWindow,
@@ -25,12 +27,12 @@ import { friendlyWalletError } from "../wallet/errors";
 type Field = { label: string; get: (c: MarketConfig) => string };
 
 const cred = (c: Credential) => `${c.type === "Script" ? "Script" : "Key"} ${shortHex(c.hash)}`;
-const asset = (a: AssetClass) => `${shortHex(a.policy, 6, 4)}.${a.name}`;
+const asset = (a: AssetClass) => `${collateralSymbol(a)} (${shortHex(a.policy, 6, 4)})`;
 
 const FIELDS: Field[] = [
   { label: "Paused", get: (c) => (c.paused ? "Yes" : "No") },
   { label: "Allowed collateral", get: (c) => c.allowedCollateral.map(asset).join(", ") },
-  { label: "Minimum unit", get: (c) => formatCollateral(c.minUnit) },
+  { label: "Minimum unit", get: (c) => formatUnits(c.minUnit) },
   { label: "Creation fee", get: (c) => formatAda(c.creationFeeLovelace) },
   { label: "Mint fee", get: (c) => formatBps(c.mintFeeBps) },
   { label: "Creator share", get: (c) => formatBps(c.creatorShareBps) },

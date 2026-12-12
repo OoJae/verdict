@@ -380,6 +380,28 @@ export type OrderUtxo = {
 
 export const assetUnit = (c: AssetClass) => c.policy + c.name;
 
+/** An asset class from a unit (policy id + asset name, hex). */
+export function assetClassOf(unit: string): AssetClass {
+  if (!/^[0-9a-fA-F]{56}([0-9a-fA-F]{2}){0,32}$/.test(unit)) throw new Error(`Not an asset unit (policy id + asset name in hex): ${unit}`);
+  return { policy: unit.slice(0, 56).toLowerCase(), name: unit.slice(56).toLowerCase() };
+}
+
+/** An asset's name as text ("tUSD", "USDCx"), or the start of its policy when it is not printable. */
+export function assetLabel(c: AssetClass): string {
+  const text = String.fromCharCode(...(c.name.match(/../g) ?? []).map((b) => parseInt(b, 16)));
+  return /^[A-Za-z0-9._-]{1,16}$/.test(text) ? text : `token ${c.policy.slice(0, 8)}`;
+}
+
+/**
+ * Circle's USDCx by network, from
+ * https://developers.circle.com/xreserve/references/supported-blockchains-and-domains
+ * (read 2026-12-12). A plain native token with 6 decimals.
+ */
+export const USDCX: Partial<Record<string, string>> = {
+  preprod: "31dde3db98ad05feb688d4dbb146b3b6054e1246cbcef98c79b0bf665553444378",
+  mainnet: "1f3aec8bfe7ea4fe14c5f121e2a92e301afe414147860d557cac7e345553444378",
+};
+
 /** The deployment's tUSD as an asset class (the default collateral of the venue readers). */
 export function tusdClass(scripts: VerdictScripts): AssetClass {
   return { policy: scripts.testUsd.hash, name: TUSD_NAME };
@@ -474,6 +496,13 @@ export type OrderFilter = {
   allowEmpty?: boolean;
 };
 
+/** Whether a failed read only says the indexer has never seen the address (a 404); any other failure is one. */
+function isUnseen(e: unknown): boolean {
+  const status = (e as { response?: { status?: number } } | null)?.response?.status;
+  if (status !== undefined) return status === 404;
+  return /\b404\b|\bnot found\b/i.test(e instanceof Error ? e.message : String(e));
+}
+
 /** Well-formed orders at the order address (see `asOrder`), optionally one market's book. */
 export async function listOrders(
   fetcher: IFetcher,
@@ -483,8 +512,9 @@ export async function listOrders(
   let utxos: UTxO[];
   try {
     utxos = await fetcher.fetchAddressUTxOs(scripts.order.address);
-  } catch {
-    return []; // an address the indexer has never seen
+  } catch (e) {
+    if (isUnseen(e)) return [];
+    throw e;
   }
   const collateral = filter.collateral ?? tusdClass(scripts);
   return utxos
@@ -508,8 +538,9 @@ export async function readOrder(
   let utxos: UTxO[];
   try {
     utxos = await fetcher.fetchAddressUTxOs(scripts.order.address);
-  } catch {
-    return null;
+  } catch (e) {
+    if (isUnseen(e)) return null;
+    throw e;
   }
   const u = utxos.find((x) => x.input.txHash === ref.txHash && x.input.outputIndex === ref.outputIndex);
   return u ? asOrder(u, scripts, collateral, { allowEmpty: true }) : null;

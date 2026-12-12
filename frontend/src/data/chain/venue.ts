@@ -54,6 +54,7 @@ export function orderViewOf(o: OrderUtxo, opts: OrderViewOptions = {}): OrderVie
     marketId: b ? ((opts.marketIds ?? []).find((id) => inMarket(b, id)) ?? null) : null,
     side: b?.side ?? null,
     kind: b?.kind ?? null,
+    collateral: b ? { policy: b.collateral.policy, name: b.collateral.name } : null,
     price: b ? { num: b.price.num, den: b.price.den } : null,
     size: b?.size ?? 0n,
     minFill,

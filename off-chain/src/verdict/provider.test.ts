@@ -6,7 +6,7 @@
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { KOIOS_BATCH_MAX, KOIOS_BODY_MAX, strictAddressUtxos } from "./provider.js";
+import { KOIOS_BATCH_MAX, KOIOS_BODY_MAX, RETRY_MS, retryRateLimited, strictAddressUtxos } from "./provider.js";
 
 const ADDR = "addr_test1wz0000000000000000000000000000000000000000000000000000";
 const ADDR2 = "addr_test1wz1111111111111111111111111111111111111111111111111111";
@@ -153,5 +153,46 @@ describe("strict address reads", () => {
   it("leaves a provider without the expected internals unchanged", () => {
     const other = { fetchAddressUTxOs: async () => [] };
     expect(strictAddressUtxos(other, "koios").fetchAddressUTxOs).toBe(other.fetchAddressUTxOs);
+  });
+});
+
+describe("rate-limited requests", () => {
+  const limited = (data?: string) => ({ status: 429, data });
+  /** A client that refuses `refusals` times, then answers. */
+  function refusing(refusals: { status: number; data?: string }[]) {
+    const calls: unknown[][] = [];
+    const waits: number[] = [];
+    const go = async (...a: unknown[]) => {
+      calls.push(a);
+      const r = refusals.shift();
+      if (r) throw Object.assign(new Error(`Request failed with status code ${r.status}`), { response: r });
+      return { data: "ok", status: 200 };
+    };
+    const p = retryRateLimited({ _axiosInstance: { get: go, post: go } }, { sleep: async (ms) => void waits.push(ms) });
+    return { http: p._axiosInstance, calls, waits };
+  }
+
+  it("retries a 429 after a growing wait, a submission included", async () => {
+    const r = refusing([limited(), limited()]);
+    expect(await r.http.get("blocks/latest")).toEqual({ data: "ok", status: 200 });
+    expect(r.calls).toHaveLength(3);
+    for (const [i, ms] of r.waits.entries()) expect(Math.abs(ms / RETRY_MS[i]! - 1)).toBeLessThanOrEqual(0.25);
+    const s = refusing([limited()]);
+    const headers = { headers: { "Content-Type": "application/cbor" } };
+    await s.http.post("tx/submit", "cbor", headers);
+    expect(s.calls).toEqual([["tx/submit", "cbor", headers], ["tx/submit", "cbor", headers]]);
+  });
+
+  it("gives up after the last wait, and at once on any other error or Koios's daily limit", async () => {
+    const long = refusing(Array.from({ length: 9 }, () => limited()));
+    await expect(long.http.get("x")).rejects.toThrow(/429/);
+    expect(long.calls).toHaveLength(RETRY_MS.length + 1);
+    for (const e of [{ status: 500 }, { status: 404 }, limited("Exceeded Tier Limit, count was 5437")]) {
+      const r = refusing([e]);
+      await expect(r.http.get("x")).rejects.toThrow(String(e.status));
+      expect(r.calls).toHaveLength(1);
+    }
+    const bare = { fetchAddressUTxOs: async () => [] };
+    expect(retryRateLimited(bare)).toBe(bare);
   });
 });

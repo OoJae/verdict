@@ -8,10 +8,10 @@ import { useClient } from "../data/ClientContext";
 import type { PhaseInfo } from "../data/phase";
 import type { Market, OrderBook, OrderKind, Position, Side, TradeAction, VenueStatus } from "../data/types";
 import { describeQuote, formatPrice, parsePrice, sideLabel } from "../data/venue";
-import { COLLATERAL_SYMBOL, formatAda, formatCollateral, formatCount, formatDateTime, formatPercent, parseCount } from "../lib/format";
+import { collateralSymbol, formatAda, formatCollateral, formatCount, formatDateTime, formatPercent, parseCount } from "../lib/format";
 import { useDebounced, useQuery } from "../lib/hooks";
 import { useActor } from "../wallet/useActor";
-import { Quote } from "./ActionPanel";
+import { LowBalance, Quote } from "./ActionPanel";
 import { useRunner } from "./useRunner";
 
 type Tab = "buy" | "sell" | "limit";
@@ -77,7 +77,7 @@ function MarketTrade({
     [client, id, action, debounced, version],
   );
   const fresh = q.data && q.data.side === side && q.data.qty === qty;
-  const summary = fresh && q.data ? describeQuote(q.data) : null;
+  const summary = fresh && q.data ? describeQuote(q.data, market.datum.collateral) : null;
   const holding = side === "Yes" ? held.yes : held.no;
   const short = action === "sell" && valid && qty! > holding;
   const cost = summary?.limit && action === "buy" && q.data?.chosen ? q.data.chosen.collateral : null;
@@ -115,7 +115,7 @@ function MarketTrade({
         </div>
       )}
       {short && <p className="warn small">You hold {formatCount(holding)} {sideLabel(side)}.</p>}
-      {poor && <p className="warn small">Your tUSD balance is lower than this. Use the faucet on the Protocol page.</p>}
+      {poor && <LowBalance asset={market.datum.collateral} />}
       <button
         type="button"
         className="btn primary block"
@@ -154,6 +154,7 @@ function LimitOrder({
   const actor = useActor();
   const { run, busy } = useRunner();
   const d = market.datum;
+  const symbol = collateralSymbol(d.collateral);
   const [side, setSide] = useState<Side>("Yes");
   const [kind, setKind] = useState<OrderKind>("bid");
   const [qtyIn, setQtyIn] = useState("10");
@@ -175,8 +176,8 @@ function LimitOrder({
   const validUntil = ms === null ? null : base + ms;
   const errors: string[] = [];
   if (qty === null || qty <= 0n) errors.push("Enter a whole number of tokens.");
-  if (price === null) errors.push(`Enter a price in ${COLLATERAL_SYMBOL} per token (at most 6 decimals).`);
-  else if (price >= d.unit) errors.push(`The price must be below the unit (${formatCollateral(d.unit)}): a complete set always pays one unit.`);
+  if (price === null) errors.push(`Enter a price in ${symbol} per token (at most 6 decimals).`);
+  else if (price >= d.unit) errors.push(`The price must be below the unit (${formatCollateral(d.unit, d.collateral)}): a complete set always pays one unit.`);
   if (minFill === null) errors.push("The minimum fill is a whole number of tokens.");
   else if (minFill !== undefined && qty !== null && (minFill < 1n || minFill > qty)) errors.push("The minimum fill must be between 1 and the quantity.");
   const valid = errors.length === 0;
@@ -213,7 +214,7 @@ function LimitOrder({
           <input inputMode="numeric" value={qtyIn} onChange={(e) => setQtyIn(e.target.value)} />
         </label>
         <label className="field">
-          <span>Price ({COLLATERAL_SYMBOL} per token)</span>
+          <span>Price ({symbol} per token)</span>
           <input inputMode="decimal" placeholder={placeholder} value={priceIn} onChange={(e) => setPriceIn(e.target.value)} />
         </label>
         <label className="field">
@@ -236,10 +237,10 @@ function LimitOrder({
           rows={[
             [
               "Locks",
-              kind === "bid" ? formatCollateral(qty! * price!) : `${formatCount(qty!)} ${sideLabel(side)}`,
+              kind === "bid" ? formatCollateral(qty! * price!, d.collateral) : `${formatCount(qty!)} ${sideLabel(side)}`,
               true,
             ],
-            ["Price", `${formatPrice(price!)} ${COLLATERAL_SYMBOL}${d.unit === 1_000_000n ? ` (${formatPercent(Number(price!) / 1e6)})` : ""}`],
+            ["Price", `${formatPrice(price!)} ${symbol}${d.unit === 1_000_000n ? ` (${formatPercent(Number(price!) / 1e6)})` : ""}`],
             ["ADA locked (returned on cancel)", pv.data ? formatAda(pv.data.lovelace) : "…"],
             ["Expires", pv.data ? (pv.data.validUntil === null ? "never" : formatDateTime(pv.data.validUntil)) : "…"],
           ]}
@@ -257,7 +258,7 @@ function LimitOrder({
         </p>
       )}
       {short && <p className="warn small">An ask locks the tokens it sells; you hold {formatCount(holding)} {sideLabel(side)}.</p>}
-      {poor && <p className="warn small">A bid locks its tUSD; your balance is lower than {formatCollateral(cost!)}.</p>}
+      {poor && <p className="warn small">A bid locks its {symbol}; your balance is lower than {formatCollateral(cost!, d.collateral)}.</p>}
       <button
         type="button"
         className="btn primary block"

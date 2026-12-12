@@ -183,6 +183,8 @@ export interface OrderView {
   /** Null when the order is not position-for-collateral (outside every book). */
   side: Side | null;
   kind: OrderKind | null;
+  /** What it is priced in (null outside every book). */
+  collateral: AssetClass | null;
   /** Collateral base units per token (null outside every book). */
   price: Price | null;
   /** Whole tokens it still sells (ask) or can still buy (bid). */

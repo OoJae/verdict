@@ -10,6 +10,9 @@
 //   market-create <question> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit 2000000] [--resolver role]
 //   market-create --doc question.json …    the same, for a question document (title, description, sources, voidRule)
 //   market-create --ada-usd 0.13 …         the standard ADA/USD question, observed at the cutoff (rounded up to the minute)
+//   market-create ... --collateral usdcx|<unit>   lock this allow-listed asset instead of tUSD
+//   collateral-allow usdcx|<unit>          the committee (c1 + c2) adds an asset to the market config's collateral
+//                                          list: proposes it, then applies it when rerun after the delay
 //   market-mint <id> <k>                   mint k complete sets
 //   market-burn <id> <k>                   burn k complete sets
 //   market-propose <id> yes|no|void        the resolver proposes
@@ -19,6 +22,7 @@
 //   market-merge <id>                      merge the market's pools into one
 //   market-sweep <id>                      split the residual after the claim deadline
 //   market-retire <id>                     the creator burns the beacon after the claim deadline
+//   smoke [--tx] [--site url]              check the deployment against the chain (see src/smoke.ts)
 //   stage-demo                             stage the demo markets (see src/stage-demo.ts); rerun to resume
 //
 // Resolution as a service (src/keepers/watch.ts). Each reads the question
@@ -75,7 +79,12 @@ import {
   type Action,
   adaUsdQuestion,
   adaUsdTimeline,
+  applyConfigParts,
   arbitrateParts,
+  type AssetClass,
+  assetClassOf,
+  assetLabel,
+  assetUnit,
   bestBidAsk,
   burnSetParts,
   buyParts,
@@ -98,6 +107,7 @@ import {
   listMarkets,
   listOrders,
   listPools,
+  type MarketConfig,
   marketTimeline,
   type MarketUtxo,
   mergePoolsParts,
@@ -109,23 +119,29 @@ import {
   placeOrderParts,
   type PoolUtxo,
   positionsOf,
+  proposeConfigParts,
   proposeResolutionParts,
   type QuestionDoc,
   questionText,
   type Rational,
+  readCommittee,
   readConfig,
   readOrder,
   redeemParts,
   retiredPoolGroups,
   retireParts,
+  sameAssetClass,
   sellParts,
   type Side,
   sweepParts,
   type TradeOption,
   type TradeQuote,
+  tusdClass,
+  USDCX,
   vetoParts,
   yesName,
 } from "./verdict/index.js";
+import { smoke } from "./smoke.js";
 import { nodeStageDeps, stageDemo, stagePath, stageProfileFor } from "./stage-demo.js";
 import { guardianRound, type KeeperEvent, questionsByHash, resolverRound } from "./keepers/watch.js";
 import { txMessage, withChainQuestions } from "./keepers/questions.js";
@@ -166,7 +182,9 @@ export const VERDICT_COMMANDS = [
   "market-merge",
   "market-sweep",
   "market-retire",
+  "collateral-allow",
   "stage-demo",
+  "smoke",
   "resolver-run",
   "guardian-watch",
   "orders",
@@ -315,6 +333,17 @@ export function parseOutRef(s: string): { txHash: string; outputIndex: number } 
 
 const refText = (o: OrderUtxo) => `${o.utxo.input.txHash}#${o.utxo.input.outputIndex}`;
 
+/** `--collateral`: "usdcx" on a network that has it, "tusd", or a unit (policy id + asset name, hex). */
+function collateralOf(rt: VerdictRuntime, v: string): AssetClass {
+  if (v.toLowerCase() === "tusd") return tusdClass(rt.scripts);
+  if (v.toLowerCase() === "usdcx") {
+    const unit = USDCX[rt.network];
+    if (!unit) throw new Error(`USDCx is not on ${rt.network}`);
+    return assetClassOf(unit);
+  }
+  return assetClassOf(v);
+}
+
 /** A market's book, with exact asset classes against its own collateral. */
 async function marketOrders(rt: VerdictRuntime, m: MarketUtxo): Promise<OrderUtxo[]> {
   return listOrders(rt.provider, rt.scripts, { marketId: m.datum.marketId, collateral: m.datum.collateral });
@@ -326,15 +355,15 @@ function roleName(rt: VerdictRuntime, o: OrderUtxo): string {
   return role ?? `${owner.kind}:${owner.hash.slice(0, 12)}…`;
 }
 
-function printQuote(q: TradeQuote & { options: TradeOption[] }): void {
+function printQuote(q: TradeQuote & { options: TradeOption[] }, symbol: string): void {
   const per = { num: q.collateral, den: q.qty };
-  console.log(`  route ${q.route}: ${fmtPrice(q.collateral)} tUSD (${fmtPrice(per)} per token), ${q.lovelace} lovelace left in outputs`);
+  console.log(`  route ${q.route}: ${fmtPrice(q.collateral)} ${symbol} (${fmtPrice(per)} per token), ${q.lovelace} lovelace left in outputs`);
   for (const f of q.fills) {
     console.log(`  fill ${f.order.utxo.input.txHash}#${f.order.utxo.input.outputIndex}: takes ${f.take}, gives ${f.give}`);
   }
   for (const o of q.options) {
     if (o.route === q.route) continue;
-    console.log(`  (${o.route}: ${"error" in o ? o.error : `${fmtPrice(o.collateral)} tUSD, ${o.lovelace} lovelace`})`);
+    console.log(`  (${o.route}: ${"error" in o ? o.error : `${fmtPrice(o.collateral)} ${symbol}, ${o.lovelace} lovelace`})`);
   }
 }
 
@@ -450,7 +479,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
 
     case "market-create": {
       const usage =
-        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role | --dao | --attestor]";
+        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--collateral usdcx|<unit>] [--resolver role | --dao | --attestor]";
       let question: string | QuestionDoc | null = null;
       const adaUsd = typeof flags["ada-usd"] === "string" ? flags["ada-usd"] : undefined;
       if (adaUsd !== undefined) {
@@ -486,6 +515,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           : adaUsdTimeline(settings.datum.current, now, windows);
       if (adaUsd !== undefined) question = adaUsdQuestion(adaUsd, timeline.cutoff);
       if (question === null) throw new Error(`usage: ${usage}`);
+      const collateral = typeof flags.collateral === "string" ? collateralOf(rt, flags.collateral) : tusdClass(rt.scripts);
       const utxos = await rt.wallets[creator].wallet.getUtxos();
       const seed = utxos.find((u) => u.output.amount.length === 1 && !u.output.scriptRef);
       if (!seed) throw new Error(`${creator} has no ADA-only UTxO to use as the market seed`);
@@ -497,7 +527,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         settings,
         terms: {
           questionHash,
-          collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+          collateral,
           unit: BigInt(typeof flags.unit === "string" ? flags.unit : "2000000"),
           ...timeline,
           resolver: { kind: "single" as const, credential: { kind: "key" as const, hash: rt.wallets[resolver].pkh } },
@@ -652,6 +682,55 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const m = await marketOf(rt, args[0]!);
       const built = await rt.send(who, retireParts(rt.ctx, { market: m, auth: creatorAuth(m.datum), now: await rt.now() }));
       printTx(`Retired ${m.datum.marketId}.`, built.txHash);
+      return;
+    }
+
+    case "collateral-allow": {
+      need(args, 1, "collateral-allow usdcx|<unit>");
+      const asset = collateralOf(rt, args[0]!);
+      const label = `${assetLabel(asset)} (${assetUnit(asset)})`;
+      const [settings, sc] = await Promise.all([readConfig(rt.provider, rt.scripts), readCommittee(rt.provider, rt.scripts)]);
+      if (!settings || !sc) throw new Error("S_M or S_C is not on chain: deploy first");
+      const { current, next, nextApply } = settings.datum;
+      const has = (c: MarketConfig) => c.allowedCollateral.some((x) => sameAssetClass(x, asset));
+      if (has(current)) {
+        console.log(`${label} is already allowed.`);
+        return;
+      }
+      const now = await rt.now();
+      const signers = [rt.wallets.c1.pkh, rt.wallets.c2.pkh];
+      if (next === null) {
+        const a = proposeConfigParts(rt.ctx, {
+          settings,
+          next: { ...current, allowedCollateral: [...current.allowedCollateral, asset] },
+          scUtxo: sc.utxo,
+          signers,
+          now,
+        });
+        const built = await rt.send("deployer", a, ["c1", "c2"]);
+        printTx(`The committee proposed allowing ${label}.`, built.txHash);
+        console.log(`  rerun after ${fmtTime(a.nextApply)} to apply it`);
+        return;
+      }
+      if (!has(next) || nextApply === null) throw new Error("S_M has another proposal pending; apply or replace that one first");
+      if (now < nextApply) {
+        console.log(`${label} is proposed; it can be applied from ${fmtTime(nextApply)}.`);
+        return;
+      }
+      const built = await rt.send("deployer", applyConfigParts(rt.ctx, { settings, scUtxo: sc.utxo, signers, now }), ["c1", "c2"]);
+      printTx(`The committee allowed ${label} as market collateral.`, built.txHash);
+      return;
+    }
+
+    case "smoke": {
+      const results = await smoke(
+        rt,
+        { trader: flags.tx === true ? as("alice") : undefined, site: typeof flags.site === "string" ? flags.site : undefined, ttlMs },
+        (r) => console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}: ${r.detail}`),
+      );
+      const failed = results.filter((r) => !r.ok).length;
+      if (failed > 0) throw new Error(`${failed} of ${results.length} checks failed`);
+      console.log(`All ${results.length} checks passed.`);
       return;
     }
 
@@ -837,7 +916,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const book = await marketOrders(rt, m);
       const top = bestBidAsk(book, m.datum.marketId);
       const now = await rt.now();
-      console.log(`${m.datum.marketId}  ${phaseOf(m.datum, now)}; unit ${fmtPrice(m.datum.unit)} tUSD; prices in tUSD per token`);
+      console.log(`${m.datum.marketId}  ${phaseOf(m.datum, now)}; unit ${fmtPrice(m.datum.unit)} ${assetLabel(m.datum.collateral)}; prices in ${assetLabel(m.datum.collateral)} per token`);
       for (const [label, s] of [["YES", top.yes], ["NO", top.no]] as const) {
         const best = (l: typeof s.bid) => (l ? `${fmtPrice(l.price)} x ${l.size}` : "-");
         console.log(`${label}  bid ${best(s.bid)}  |  ask ${best(s.ask)}`);
@@ -879,7 +958,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           : placeOrderParts(rt.ctx, { ...common, offer: md.collateral, amount: qty * price, ask: token, price: { num: 1n, den: price }, minFill: minFill * price });
       const built = await rt.send(who, action);
       const ix = built.outputs.findIndex((o) => o.label === "order");
-      printTx(`Placed a ${side} ${kind}: ${qty} at ${fmtPrice(price)} tUSD as ${who} (order ${built.txHash}#${ix}).`, built.txHash);
+      printTx(`Placed a ${side} ${kind}: ${qty} at ${fmtPrice(price)} ${assetLabel(m.datum.collateral)} as ${who} (order ${built.txHash}#${ix}).`, built.txHash);
       console.log(`  min fill ${minFill} token(s); valid until ${action.datum.validUntil === null ? "cancelled" : fmtTime(action.datum.validUntil)}; ${action.lovelace} lovelace locked`);
       return;
     }
@@ -919,7 +998,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       }
       const built = await rt.send(who, action);
       printTx(`${command === "buy" ? "Bought" : "Sold"} ${qty} ${side} of ${m.datum.marketId} as ${who}.`, built.txHash);
-      printQuote(action);
+      printQuote(action, assetLabel(m.datum.collateral));
       return;
     }
 
@@ -932,7 +1011,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const mid = typeof flags.mid === "string" ? parsePrice(flags.mid) : md.unit / 2n;
       const spread = typeof flags.spread === "string" ? parsePrice(flags.spread) : 40_000n;
       const size = typeof flags.size === "string" ? positiveInt(flags.size, "--size") : 10n;
-      if (mid >= md.unit) throw new Error(`--mid must be below the unit (${fmtPrice(md.unit)} tUSD)`);
+      if (mid >= md.unit) throw new Error(`--mid must be below the unit (${fmtPrice(md.unit)} ${assetLabel(md.collateral)})`);
       const half = spread / 2n;
       const prices = { Yes: { ask: mid + half, bid: mid - half }, No: { ask: md.unit - mid + half, bid: md.unit - mid - half } };
       if (prices.Yes.bid <= 0n || prices.No.bid <= 0n) throw new Error("The spread puts a bid at or below zero");
