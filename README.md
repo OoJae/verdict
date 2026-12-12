@@ -6,7 +6,7 @@
 
 ## Team
 
-- **O.O. Jae** ([github.com/OoJae](https://github.com/OoJae)): design, on-chain, off-chain, frontend.
+- **OoJae** ([github.com/OoJae](https://github.com/OoJae)): design, on-chain, off-chain, frontend.
 
 ## Overview
 
