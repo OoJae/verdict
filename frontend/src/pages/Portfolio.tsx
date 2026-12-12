@@ -20,8 +20,9 @@ export function PortfolioPage() {
   const now = useNow(1000);
   const address = actor.ctx?.address ?? null;
   const mq = useQuery(() => client.listMarkets(), [client, version]);
-  const pq = useQuery(() => (address ? client.positionsOf(address) : Promise.resolve([])), [client, address, version]);
-  const bq = useQuery(() => (address ? client.balancesOf(address) : Promise.resolve(null)), [client, address, version]);
+  // Read through the action context: every address of the connected account, not only its change address.
+  const pq = useQuery(() => (actor.ctx ? client.positionsOf(actor.ctx) : Promise.resolve([])), [client, address, version]);
+  const bq = useQuery(() => (actor.ctx ? client.balancesOf(actor.ctx) : Promise.resolve(null)), [client, address, version]);
   const [busy, setBusy] = useState<string | null>(null);
 
   if (!actor.ctx) {

@@ -149,8 +149,8 @@ export type PositionSupply = ReadonlyMap<string, bigint>;
 export interface MarketExtras {
   /** Every canonical pool of the market. */
   pools: PoolUtxo[];
-  /** YES / NO circulating supply, when the provider reported it. */
-  supply: { yes: bigint; no: bigint };
+  /** YES / NO circulating supply, or null when the provider could not report it. */
+  supply: { yes: bigint; no: bigint } | null;
   question: QuestionDoc | null;
   labels: RoleLabels;
   /** Set for a DAO-resolved market (see ./dao.ts). */

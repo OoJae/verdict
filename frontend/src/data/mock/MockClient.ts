@@ -8,6 +8,7 @@ import { sha256Hex } from "../chain/questions";
 import { allowedActions, mintCostOf, payoutOf, phaseOf } from "../phase";
 import type {
   ActionContext,
+  Holder,
   BurnRequest,
   CancelOrdersRequest,
   CreatedMarket,
@@ -21,6 +22,7 @@ import type {
   VerdictClient,
 } from "../client";
 import { VerdictError } from "../client";
+import { marketWarnings, sortMarkets } from "../checks";
 import { pollPhaseAt } from "../dao";
 import { evidenceFromLines, krakenCovers } from "../resolution";
 import type {
@@ -202,12 +204,22 @@ export class MockClient implements VerdictClient {
     const implied = impliedYesOf(orderBookView(this.orders, m.datum.marketId, this.now()).yes, m.datum.unit);
     if (implied !== null) m.impliedYes = implied;
     for (const p of m.dao?.polls ?? []) p.phase = pollPhaseAt(p, this.now());
+    m.warnings = marketWarnings(m, this.now());
     return m;
+  }
+
+  /** A demo market's supply (always known here). */
+  private supply(m: Market): { yes: bigint; no: bigint } {
+    m.supply ??= { yes: 0n, no: 0n };
+    return m.supply;
   }
 
   async listMarkets(): Promise<Market[]> {
     await this.delay();
-    return clone(this.markets).map((m) => this.withBook(m));
+    return sortMarkets(
+      clone(this.markets).map((m) => this.withBook(m)),
+      this.now(),
+    );
   }
 
   async getMarket(marketId: Hex): Promise<Market | null> {
@@ -221,17 +233,17 @@ export class MockClient implements VerdictClient {
     return clone(this.dao);
   }
 
-  async positionsOf(address: string): Promise<Position[]> {
+  async positionsOf(who: Holder): Promise<Position[]> {
     await this.delay();
-    const a = this.account(address);
+    const a = this.account(typeof who === "string" ? who : who.address);
     return [...a.positions.entries()]
       .filter(([, p]) => p.yes > 0n || p.no > 0n)
       .map(([marketId, p]) => ({ marketId, yes: p.yes, no: p.no }));
   }
 
-  async balancesOf(address: string): Promise<Balances> {
+  async balancesOf(who: Holder): Promise<Balances> {
     await this.delay();
-    return { lovelace: 0n, collateral: this.account(address).collateral };
+    return { lovelace: 0n, collateral: this.account(typeof who === "string" ? who : who.address).collateral };
   }
 
   async readConfig(): Promise<ProtocolConfig> {
@@ -260,8 +272,8 @@ export class MockClient implements VerdictClient {
     const p = this.position(a, m.datum.marketId);
     p.yes += req.sets;
     p.no += req.sets;
-    m.supply.yes += req.sets;
-    m.supply.no += req.sets;
+    this.supply(m).yes += req.sets;
+    this.supply(m).no += req.sets;
     return randomTxHash();
   }
 
@@ -282,8 +294,8 @@ export class MockClient implements VerdictClient {
     this.withdraw(m, pay);
     p.yes -= req.sets;
     p.no -= req.sets;
-    m.supply.yes -= req.sets;
-    m.supply.no -= req.sets;
+    this.supply(m).yes -= req.sets;
+    this.supply(m).no -= req.sets;
     a.collateral += pay;
     return randomTxHash();
   }
@@ -310,8 +322,8 @@ export class MockClient implements VerdictClient {
     this.withdraw(m, pay);
     p.yes -= req.yes;
     p.no -= req.no;
-    m.supply.yes -= req.yes;
-    m.supply.no -= req.no;
+    this.supply(m).yes -= req.yes;
+    this.supply(m).no -= req.no;
     a.collateral += pay;
     return randomTxHash();
   }
@@ -424,8 +436,8 @@ export class MockClient implements VerdictClient {
       if (chosen.route === "mint") {
         // Mint qty sets into the pools, then sell the other side into its bids.
         this.deposit(m, mintCostOf(req.qty, unit, m.datum.mintFeeBps));
-        m.supply.yes += req.qty;
-        m.supply.no += req.qty;
+        this.supply(m).yes += req.qty;
+        this.supply(m).no += req.qty;
       }
     } else if (p[side] < req.qty) {
       throw new VerdictError(`You hold ${p[side]} ${req.side.toUpperCase()}.`);
@@ -446,8 +458,8 @@ export class MockClient implements VerdictClient {
       if (chosen.route === "burn") {
         // Bought qty of the other side, then burned qty complete sets for qty * unit.
         this.withdraw(m, req.qty * unit);
-        m.supply.yes -= req.qty;
-        m.supply.no -= req.qty;
+        this.supply(m).yes -= req.qty;
+        this.supply(m).no -= req.qty;
       }
     }
     return randomTxHash();

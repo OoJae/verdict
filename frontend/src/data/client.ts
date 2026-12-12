@@ -41,6 +41,12 @@ export interface ActionContext {
   wallet: BrowserWallet | null;
 }
 
+/**
+ * Whose holdings to read: the connected account (its wallet's UTxOs, every
+ * address of it) or a bare address (the UTxOs at that one address).
+ */
+export type Holder = string | ActionContext;
+
 export interface MintRequest {
   marketId: Hex;
   /** Number of complete sets (1 YES + 1 NO each). */
@@ -131,9 +137,10 @@ export interface VerdictClient {
   // Readers
   listMarkets(): Promise<Market[]>;
   getMarket(marketId: Hex): Promise<Market | null>;
-  positionsOf(address: string): Promise<Position[]>;
-  /** ADA and one collateral asset (default: tUSD) held at an address. */
-  balancesOf(address: string, collateral?: AssetClass): Promise<Balances>;
+  /** YES / NO held, per market. Pass the action context to read every address of the connected account. */
+  positionsOf(who: Holder): Promise<Position[]>;
+  /** ADA and one collateral asset (default: tUSD) held by the account (or at an address). */
+  balancesOf(who: Holder, collateral?: AssetClass): Promise<Balances>;
   readConfig(): Promise<ProtocolConfig>;
 
   // Actions: each builds, signs and submits one transaction and returns its hash.

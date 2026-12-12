@@ -1,12 +1,23 @@
 // CIP-30 wallet connection through Mesh's BrowserWallet, with network and
 // collateral checks.
+//
+// The user can switch accounts (or networks) in the extension at any time,
+// and CIP-30 has no standard event for it. The wallet is looked at again
+// when the page gets focus or is shown, every WALLET_POLL_MS while it is
+// visible (a side panel switch never blurs the page), and when the wallet
+// reports a change (the `experimental.on` events some wallets offer). A
+// look that finds another change address or network reads the wallet again,
+// so the page acts and reads for the account the wallet speaks for now.
+// Actions check again just before building (ChainClient.checkAccount).
 
 import { BrowserWallet } from "@meshsdk/core";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { EXPECTED_NETWORK_ID, NETWORK } from "../env";
 import { collateralUnit } from "../deployments";
+import { isNotFoundError } from "../provider/httpError";
 import { useProvider } from "../provider/ProviderContext";
-import { friendlyWalletError } from "./errors";
+import { accountMoved } from "./account";
+import { friendlyWalletError, isAccountChange } from "./errors";
 
 export interface InstalledWallet {
   id: string;
@@ -43,6 +54,12 @@ interface WalletApi extends WalletState {
 }
 
 const LAST_WALLET = "verdict.wallet";
+
+/** How often a visible page looks at which account the wallet speaks for (a local CIP-30 call, no chain read). */
+export const WALLET_POLL_MS = 10_000;
+
+
+type WalletEvents = { on?: (event: string, cb: () => void) => void; off?: (event: string, cb: () => void) => void };
 
 const initial: WalletState = {
   status: "disconnected",
@@ -116,8 +133,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
             try {
               await provider.fetchTxInfo(utxos[0].input.txHash);
             } catch (e) {
-              const msg = typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
-              if (/404|not.?found/i.test(msg)) {
+              // By the answer's status: header values can hold "404" in any error.
+              if (isNotFoundError(e)) {
                 warnings.push(`This wallet's funds were not found on ${NETWORK}. It may be set to a different testnet.`);
               }
             }
@@ -171,9 +188,75 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       const info = await inspect(w);
       setState((s) => (s.wallet === w ? { ...s, ...info, error: null } : s));
     } catch (e) {
+      // CIP-30 AccountChange: the connection must be enabled again (no prompt for a site already approved).
+      if (isAccountChange(e) && state.walletId) return connect(state.walletId);
       setState((s) => (s.wallet === w ? { ...s, error: friendlyWalletError(e, "read") } : s));
     }
-  }, [state.wallet, inspect]);
+  }, [state.wallet, state.walletId, inspect, connect]);
+
+  // Look at which account and network the wallet speaks for now; read it again when they moved.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const looking = useRef(false);
+  const recheck = useCallback(async () => {
+    const s = stateRef.current;
+    const w = s.wallet;
+    if (!w || s.status !== "connected" || looking.current) return;
+    looking.current = true;
+    try {
+      let now: { address: string; networkId: number };
+      try {
+        const [networkId, address] = await Promise.all([w.getNetworkId(), w.getChangeAddress()]);
+        now = { address, networkId };
+      } catch (e) {
+        if (isAccountChange(e) && s.walletId) await connect(s.walletId);
+        return;
+      }
+      if (!accountMoved(s, now)) return;
+      try {
+        const info = await inspect(w);
+        setState((cur) => (cur.wallet === w ? { ...cur, ...info, error: null } : cur));
+      } catch (e) {
+        if (isAccountChange(e) && s.walletId) await connect(s.walletId);
+        else setState((cur) => (cur.wallet === w ? { ...cur, error: friendlyWalletError(e, "read") } : cur));
+      }
+    } finally {
+      looking.current = false;
+    }
+  }, [inspect, connect]);
+
+  useEffect(() => {
+    const w = state.wallet;
+    if (!w) return;
+    const look = () => void recheck();
+    const onVisibility = () => {
+      if (!document.hidden) look();
+    };
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", onVisibility);
+    const poll = setInterval(() => {
+      if (!document.hidden) look();
+    }, WALLET_POLL_MS);
+    // Wallets that report changes (Nami-style `experimental.on`); others are caught by the looks above.
+    const events = (w.walletInstance as unknown as { experimental?: WalletEvents } | undefined)?.experimental;
+    try {
+      events?.on?.("accountChange", look);
+      events?.on?.("networkChange", look);
+    } catch {
+      // not offered by this wallet
+    }
+    return () => {
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearInterval(poll);
+      try {
+        events?.off?.("accountChange", look);
+        events?.off?.("networkChange", look);
+      } catch {
+        // not offered by this wallet
+      }
+    };
+  }, [state.wallet, recheck]);
 
   // Reconnect silently to a wallet the user already approved.
   useEffect(() => {

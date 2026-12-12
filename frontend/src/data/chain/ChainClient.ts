@@ -3,8 +3,9 @@
 // Readers (all through the active Mesh provider, an IFetcher):
 //   listMarkets  -> listMarkets + listPools (filtered by isCanonicalPool) + position supply
 //   getMarket    -> getMarket   + listPools(marketId)                    + position supply
-//   positionsOf  -> fetchAddressUTxOs(address) + positionsOf per listed market
-//   balancesOf   -> fetchAddressUTxOs(address), lovelace and the record's tUSD unit summed
+//   positionsOf  -> the connected wallet's UTxOs (every address of the account;
+//                   fetchAddressUTxOs for a bare address) + positionsOf per listed market
+//   balancesOf   -> the same UTxOs, lovelace and the record's tUSD unit summed
 //   readConfig   -> readConfig (the S_M Settings UTxO)
 //   DAO markets  -> listPolls once per listMarkets / getMarket (when the build
 //                   has a DAO record, ./dao.ts); getMarket also reads the
@@ -19,9 +20,11 @@
 //   redeem -> redeemParts      (validity starts where the payout is fixed)
 //   merge  -> mergePoolsParts  (the N smallest canonical pools into one)
 //   faucet -> faucetParts      (tUSD to the wallet's change address)
-// Each action: compose -> builder.build({ payer: wallet }) (scripts evaluated
-// locally) -> wallet.signTx(tx, partial) -> addWitnesses -> submit through the
-// provider (the wallet's own submitTx if the provider cannot be reached).
+// Each action: check that the wallet still speaks for the account the page
+// acts for (its change address and network) -> compose ->
+// builder.build({ payer: wallet }) (scripts evaluated locally) ->
+// wallet.signTx(tx, partial) -> addWitnesses -> submit through the provider
+// (the wallet's own submitTx if the provider cannot be reached).
 
 import {
   type BuiltTx,
@@ -100,10 +103,14 @@ import {
 import { disputeInfoOf, type LoadedDispute } from "./dispute";
 import type { BrowserWallet } from "@meshsdk/core";
 
-import { describeProviderError } from "../../provider/mesh";
+import { isNotFoundError } from "../../provider/httpError";
+import { type DescribeOptions, describeProviderError } from "../../provider/mesh";
 import type { Network } from "../../provider/resolve";
+import { ACCOUNT_CHANGED, friendlyWalletError, isAccountChange } from "../../wallet/errors";
+import { marketWarnings, sortMarkets } from "../checks";
 import type {
   ActionContext,
+  Holder,
   BurnRequest,
   CancelOrdersRequest,
   CreatedMarket,
@@ -146,7 +153,7 @@ import type {
 import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
 import { daoEffectsOf, DaoResolvers, daoInfoOf, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
-import { friendlyChainError } from "./errors";
+import { friendlyChainError, type Stage } from "./errors";
 import { castVotesOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
 import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
@@ -177,6 +184,10 @@ export interface ChainClientOptions {
   observe?: (observeAt: number) => Promise<Observation>;
   /** Called once a submitted transaction is seen in a block. */
   onSettled?: (txHash: TxHash) => void;
+  /** The provider is this site's own /chain proxy (see `isOwnProxy`): its refusals are worded for that. */
+  ownProxy?: boolean;
+  /** Called when an action finds the wallet on another account than the one the page acts for. */
+  onAccountChange?: () => void;
 }
 
 export function notDeployedMessage(network: string): string {
@@ -230,12 +241,14 @@ export async function chainTime(provider: ChainProvider): Promise<number> {
 const KOIOS_PAGE = 1000;
 
 /**
- * Circulating supply of every asset under `policy`, by asset name (hex). Best effort.
- * On Koios it is the sum of every holder's balance (policy_asset_addresses, read from
- * the UTxO set): policy_asset_info's total_supply comes from a cache that was seen
- * lagging burns by more than an hour on preprod. That cache is the fallback.
+ * Circulating supply of every asset under `policy`, by asset name (hex), or
+ * null when it could not be read. A policy nothing was minted under yet (404)
+ * is an empty map. On Koios it is the sum of every holder's balance
+ * (policy_asset_addresses, read from the UTxO set): policy_asset_info's
+ * total_supply comes from a cache that was seen lagging burns by more than an
+ * hour on preprod. That cache is the fallback.
  */
-export async function policySupply(provider: ChainProvider, policy: string): Promise<Map<string, bigint>> {
+export async function policySupply(provider: ChainProvider, policy: string): Promise<Map<string, bigint> | null> {
   const out = new Map<string, bigint>();
   try {
     if (provider instanceof KoiosProvider) {
@@ -273,8 +286,9 @@ export async function policySupply(provider: ChainProvider, policy: string): Pro
         if (!Array.isArray(rows) || rows.length < 100) break;
       }
     }
-  } catch {
-    // No position minted yet (404) or an unsupported endpoint: supply unknown.
+  } catch (e) {
+    // No position minted yet (404): nothing in circulation. Anything else: unknown, not zero.
+    return isNotFoundError(e) ? new Map() : null;
   }
   return out;
 }
@@ -299,13 +313,15 @@ export async function fetchTxCbor(provider: ChainProvider, txHash: string): Prom
   }
 }
 
-function supplyOf(supply: PositionSupply, marketId: string): { yes: bigint; no: bigint } {
+/** A market's YES / NO supply, or null when the supply could not be read. */
+function supplyOf(supply: PositionSupply | null, marketId: string): { yes: bigint; no: bigint } | null {
+  if (!supply) return null;
   return { yes: supply.get(yesName(marketId)) ?? 0n, no: supply.get(noName(marketId)) ?? 0n };
 }
 
-function readError(e: unknown): VerdictError {
+function readError(e: unknown, opts: DescribeOptions = {}): VerdictError {
   if (e instanceof VerdictError) return e;
-  return new VerdictError(`Could not read the chain: ${describeProviderError(e)}`);
+  return new VerdictError(`Could not read the chain: ${describeProviderError(e, opts)}`);
 }
 
 function requireWallet(ctx: ActionContext): BrowserWallet {
@@ -356,8 +372,12 @@ async function seedOf(wallet: BrowserWallet): Promise<UTxO> {
   return seed;
 }
 
-/** An address the indexer has never seen reads as a 404 on some providers: nothing there. */
-const isNotFound = (e: unknown) => /404|not.?found/i.test(describeProviderError(e));
+/**
+ * An address the indexer has never seen reads as a 404 on some providers:
+ * nothing there. Judged by the answer's status, not by searching its text
+ * (header values such as request ids hold digits like "404").
+ */
+const isNotFound = isNotFoundError;
 
 /** The DAO, with each market's DAO resolver cached. */
 interface DaoBase {
@@ -375,6 +395,8 @@ export class ChainClient implements VerdictClient {
   private readonly chainQuestions = new Map<string, QuestionDoc>();
   /** Market transactions whose message names no question of theirs (a transaction never changes). */
   private readonly noQuestionIn = new Set<string>();
+  /** Why a question's transaction could not be read on the last try, by question hash (tried again on the next read). */
+  private readonly questionReadErrors = new Map<string, string>();
   private daoLoaded: LoadedDao | null | undefined = undefined;
   private daoBase: DaoBase | null = null;
   private attestorLoaded: { attestor: LoadedAttestor; info: AttestorInfo } | null | undefined = undefined;
@@ -435,6 +457,24 @@ export class ChainClient implements VerdictClient {
 
   private get provider(): ChainProvider {
     return this.options.provider;
+  }
+
+  /** How provider failures are worded for this provider. */
+  private get errorOptions(): DescribeOptions {
+    return { ownProxy: this.options.ownProxy === true };
+  }
+
+  /** A provider failure in a sentence (message and status only). */
+  private describe(e: unknown): string {
+    return describeProviderError(e, this.errorOptions);
+  }
+
+  private readError(e: unknown): VerdictError {
+    return readError(e, this.errorOptions);
+  }
+
+  private friendly(e: unknown, stage: Stage = "build"): VerdictError {
+    return friendlyChainError(e, stage, this.errorOptions);
   }
 
   /** The deployment and its scripts; throws "not deployed" without a record. */
@@ -533,16 +573,30 @@ export class ChainClient implements VerdictClient {
       const { keys, threshold } = b.record.params.guardian;
       labels.guardian = `${threshold}-of-${keys.length} guardian multisig`;
     }
+    // Overwritten by toMarket for the resolvers this build knows (its DAO, its attestor group).
     const r = m.datum.resolver;
-    if (r.kind === "single" && r.credential.kind === "key") labels.resolver = "single key";
+    if (r.kind === "single" && r.credential.kind === "key") {
+      labels.resolver = this.isStaged(m.datum.marketId) ? "single key, the operator's (this build's stage record)" : "a single key, unknown to this app";
+    } else {
+      labels.resolver = r.kind === "single" ? "a script unknown to this app" : "scripts unknown to this app";
+    }
     return labels;
+  }
+
+  /** True when this build's stage record names the market: one the deployment's operator staged. */
+  private isStaged(marketId: string): boolean {
+    try {
+      return this.options.stage?.().some((s) => s.marketId === marketId) ?? false;
+    } catch {
+      return false;
+    }
   }
 
   private async toMarket(
     b: Base,
     m: MarketUtxo,
     pools: PoolUtxo[],
-    supply: PositionSupply,
+    supply: PositionSupply | null,
     orders: UTxO[] | null = null,
     dao: MarketDao | null = null,
   ): Promise<Market> {
@@ -563,12 +617,16 @@ export class ChainClient implements VerdictClient {
       },
       b.networkId,
     );
-    // Indicative YES probability: the mid of the market's YES book, when there is one.
-    // Only orders against this market's own collateral are in its book.
+    market.staged = this.isStaged(m.datum.marketId);
+    market.questionError = market.question ? null : (this.questionReadErrors.get(m.datum.questionHash) ?? null);
+    // Indicative YES probability: the mid of the market's YES book, when it has
+    // a bid and an ask of some size. Only orders against this market's own
+    // collateral are in its book.
     if (orders) {
       const own = orders.map((u) => asOrder(u, b.scripts, m.datum.collateral)).filter((o): o is OrderUtxo => o !== null);
       market.impliedYes = impliedYesOf(bookOf(own, m.datum.marketId, Date.now()).yes, m.datum.unit);
     }
+    market.warnings = marketWarnings(market, Date.now());
     return market;
   }
 
@@ -595,14 +653,18 @@ export class ChainClient implements VerdictClient {
         !this.noQuestionIn.has(m.utxo.input.txHash),
     );
     if (missing.length === 0) return;
-    let messages: Map<string, string[] | null>;
-    try {
-      messages = await this.txMessages([...new Set(missing.map((m) => m.utxo.input.txHash))]);
-    } catch {
-      return;
-    }
+    // A transaction whose message could not be read (a provider error, not a
+    // 404) is tried again on the next read, and its market says so instead of
+    // "no question reproduces the hash".
+    const { messages, failed } = await this.txMessagesSettled([...new Set(missing.map((m) => m.utxo.input.txHash))]);
     for (const m of missing) {
       const tx = m.utxo.input.txHash;
+      const err = failed.get(tx);
+      if (err !== undefined) {
+        this.questionReadErrors.set(m.datum.questionHash, this.describe(err));
+        continue;
+      }
+      this.questionReadErrors.delete(m.datum.questionHash);
       if (!messages.has(tx)) continue;
       const lines = messages.get(tx) ?? null;
       const found = lines ? questionInLines(lines) : null;
@@ -636,9 +698,9 @@ export class ChainClient implements VerdictClient {
           dispute: this.disputeOf(b, m, null, now),
         })),
       );
-      return out.sort((x, y) => y.datum.cutoff - x.datum.cutoff);
+      return sortMarkets(out, now);
     } catch (e) {
-      throw readError(e);
+      throw this.readError(e);
     }
   }
 
@@ -662,7 +724,7 @@ export class ChainClient implements VerdictClient {
       }
       return market;
     } catch (e) {
-      throw readError(e);
+      throw this.readError(e);
     }
   }
 
@@ -697,26 +759,45 @@ export class ChainClient implements VerdictClient {
     return daoInfoOf(dao, settings, positions, `deployments/${this.options.network}.dao.json`);
   }
 
-  async positionsOf(address: string): Promise<Position[]> {
+  /**
+   * What a holder holds: the connected wallet's UTxOs (every address of its
+   * account, not only the change address), or a bare address's.
+   */
+  private async holderUtxos(who: Holder): Promise<UTxO[]> {
+    if (typeof who !== "string" && who.wallet) {
+      try {
+        return await who.wallet.getUtxos();
+      } catch (e) {
+        if (isAccountChange(e)) throw new VerdictError(ACCOUNT_CHANGED);
+        throw new VerdictError(`The wallet's UTxOs could not be read: ${friendlyWalletError(e, "read")}`);
+      }
+    }
+    const address = typeof who === "string" ? who : who.address;
+    try {
+      return await this.provider.fetchAddressUTxOs(address);
+    } catch (e) {
+      if (isNotFound(e)) return [];
+      throw this.readError(e);
+    }
+  }
+
+  async positionsOf(who: Holder): Promise<Position[]> {
     const b = this.resolve();
     try {
-      const [utxos, markets] = await Promise.all([
-        this.provider.fetchAddressUTxOs(address),
-        sdkListMarkets(this.provider, b.scripts),
-      ]);
+      const [utxos, markets] = await Promise.all([this.holderUtxos(who), sdkListMarkets(this.provider, b.scripts)]);
       return markets
         .map((m) => ({ marketId: m.datum.marketId, ...sdkPositionsOf(utxos, b.scripts, m.datum.marketId) }))
         .filter((p) => p.yes > 0n || p.no > 0n);
     } catch (e) {
-      throw readError(e);
+      throw this.readError(e);
     }
   }
 
-  async balancesOf(address: string, asset?: AssetClass): Promise<Balances> {
+  async balancesOf(who: Holder, asset?: AssetClass): Promise<Balances> {
     const b = this.resolve();
     const unit = asset ? asset.policy + asset.name : b.record.tusdUnit;
     try {
-      const utxos = await this.provider.fetchAddressUTxOs(address);
+      const utxos = await this.holderUtxos(who);
       let lovelace = 0n;
       let collateralTotal = 0n;
       for (const u of utxos) {
@@ -725,7 +806,7 @@ export class ChainClient implements VerdictClient {
       }
       return { lovelace, collateral: collateralTotal };
     } catch (e) {
-      throw readError(e);
+      throw this.readError(e);
     }
   }
 
@@ -735,7 +816,7 @@ export class ChainClient implements VerdictClient {
     try {
       read = await sdkReadConfig(this.provider, b.scripts);
     } catch (e) {
-      throw readError(e);
+      throw this.readError(e);
     }
     if (!read) {
       throw new VerdictError("The market settings (S_M) UTxO was not found on chain. The deployment may be incomplete.");
@@ -755,7 +836,7 @@ export class ChainClient implements VerdictClient {
     const b = this.resolve();
     this.refs ??= refsFromRecord(this.provider, b.record).catch((e) => {
       this.refs = null;
-      throw readError(e);
+      throw this.readError(e);
     });
     return this.refs;
   }
@@ -794,7 +875,7 @@ export class ChainClient implements VerdictClient {
       );
       return { m, pools };
     } catch (e) {
-      throw readError(e);
+      throw this.readError(e);
     }
   }
 
@@ -821,14 +902,14 @@ export class ChainClient implements VerdictClient {
         canSelect: (u) => !heldKeys.has(`${u.txHash}#${u.outputIndex}`),
       });
     } catch (e) {
-      throw friendlyChainError(e, "build");
+      throw this.friendly(e, "build");
     }
 
     try {
       const witnesses = await wallet.signTx(built.tx, true, false);
       await built.addWitnesses(witnesses);
     } catch (e) {
-      throw friendlyChainError(e, "sign");
+      throw this.friendly(e, "sign");
     }
     if (built.missing.length > 0) {
       throw new VerdictError("The wallet did not sign for every key this transaction needs. Check the connected account.");
@@ -839,11 +920,11 @@ export class ChainClient implements VerdictClient {
     } catch (e) {
       // The provider may be unreachable from the browser: send the same bytes through the wallet.
       const code = (e as { code?: string }).code;
-      if (code === "REJECTED") throw friendlyChainError(e, "submit");
+      if (code === "REJECTED") throw this.friendly(e, "submit");
       try {
         await built.submit({ submitter: wallet });
       } catch (e2) {
-        throw friendlyChainError(e2, "submit");
+        throw this.friendly(e2, "submit");
       }
     }
 
@@ -858,15 +939,45 @@ export class ChainClient implements VerdictClient {
     return txHash;
   }
 
+  /**
+   * Refuse when the wallet no longer speaks for the account the page acts
+   * for: the user switched accounts (or networks) in the extension after
+   * connecting. Order owners, a market's creator and a dispute's challenger
+   * come from `ctx.address`, while the builder pays from the wallet as it is
+   * now, so the two must agree.
+   */
+  private async checkAccount(ctx: ActionContext, wallet: BrowserWallet): Promise<void> {
+    const b = this.resolve();
+    let networkId: number;
+    let address: string;
+    try {
+      [networkId, address] = await Promise.all([wallet.getNetworkId(), wallet.getChangeAddress()]);
+    } catch (e) {
+      if (isAccountChange(e)) {
+        this.options.onAccountChange?.();
+        throw new VerdictError(ACCOUNT_CHANGED);
+      }
+      throw new VerdictError(friendlyWalletError(e, "read"));
+    }
+    if (networkId !== b.networkId) {
+      this.options.onAccountChange?.();
+      throw new VerdictError(`Your wallet is on another network than this app (${this.options.network}). Switch the wallet's network and reconnect.`);
+    }
+    if (address !== ctx.address) {
+      this.options.onAccountChange?.();
+      throw new VerdictError(ACCOUNT_CHANGED);
+    }
+  }
+
   private async act(ctx: ActionContext, needs: (keyof ScriptRefs)[], make: (v: VerdictContext, now: number) => Promise<Action> | Action): Promise<TxHash> {
-    requireWallet(ctx);
+    await this.checkAccount(ctx, requireWallet(ctx));
     const v = await this.context(needs);
     const now = await chainTime(this.provider);
     let action: Action;
     try {
       action = await make(v, now);
     } catch (e) {
-      throw friendlyChainError(e, "build");
+      throw this.friendly(e, "build");
     }
     return this.send(ctx, action);
   }
@@ -878,7 +989,7 @@ export class ChainClient implements VerdictClient {
       const [{ m, pools }, settings] = await Promise.all([
         this.market(req.marketId),
         sdkReadConfig(this.provider, b.scripts).catch((e) => {
-          throw readError(e);
+          throw this.readError(e);
         }),
       ]);
       if (!settings) throw new VerdictError("The market settings (S_M) UTxO was not found on chain.");
@@ -950,7 +1061,7 @@ export class ChainClient implements VerdictClient {
     let marketId = "";
     const txHash = await this.act(ctx, ["outcome"], async (v, now) => {
       const settings = await sdkReadConfig(this.provider, b.scripts).catch((e) => {
-        throw readError(e);
+        throw this.readError(e);
       });
       if (!settings) throw new VerdictError("The market settings (S_M) UTxO was not found on chain.");
       if (settings.datum.current.paused) throw new VerdictError("Governance has paused new markets.");
@@ -1014,7 +1125,7 @@ export class ChainClient implements VerdictClient {
     try {
       return await listOrders(this.provider, b.scripts, { marketId: m.datum.marketId, collateral: m.datum.collateral });
     } catch (e) {
-      throw readError(e);
+      throw this.readError(e);
     }
   }
 
@@ -1030,7 +1141,7 @@ export class ChainClient implements VerdictClient {
     } catch (e) {
       // An address the indexer has never seen is an empty book.
       if (isNotFound(e)) return [];
-      throw readError(e);
+      throw this.readError(e);
     }
     const known = [tusdClass(b.scripts), ...collaterals];
     return utxos
@@ -1061,7 +1172,7 @@ export class ChainClient implements VerdictClient {
     try {
       markets = await sdkListMarkets(this.provider, b.scripts);
     } catch (e) {
-      throw readError(e);
+      throw this.readError(e);
     }
     const kinds = new Map(markets.map((m) => [assetUnit(m.datum.collateral), m.datum.collateral]));
     const orders = await this.allOrders(b, [...kinds.values()]);
@@ -1080,7 +1191,7 @@ export class ChainClient implements VerdictClient {
     try {
       m = await sdkGetMarket(this.provider, b.scripts, marketId.toLowerCase());
     } catch (e) {
-      throw readError(e);
+      throw this.readError(e);
     }
     if (!m) throw new VerdictError("Market not found on chain.");
     return m;
@@ -1163,7 +1274,7 @@ export class ChainClient implements VerdictClient {
       const a = this.orderAction({ scripts: b.scripts, clock: this.txBuilder() }, m.datum, req, PREVIEW_OWNER, now);
       return { locks: req.kind === "ask" ? req.qty : req.qty * req.price, lovelace: a.lovelace, validUntil: a.datum.validUntil };
     } catch (e) {
-      throw friendlyChainError(e, "build");
+      throw this.friendly(e, "build");
     }
   }
 
@@ -1199,23 +1310,39 @@ export class ChainClient implements VerdictClient {
    * providers per transaction.
    */
   private async txMessages(hashes: string[]): Promise<Map<string, string[] | null>> {
-    const out = new Map<string, string[] | null>();
-    if (hashes.length === 0) return out;
+    const { messages, failed } = await this.txMessagesSettled(hashes);
+    for (const e of failed.values()) throw e;
+    return messages;
+  }
+
+  /**
+   * Like `txMessages`, but a read that fails is reported in `failed` (by
+   * hash, with its error) instead of failing them all. A transaction the
+   * provider does not know (404) has no message: null in `messages`.
+   */
+  private async txMessagesSettled(hashes: string[]): Promise<{ messages: Map<string, string[] | null>; failed: Map<string, unknown> }> {
+    const messages = new Map<string, string[] | null>();
+    const failed = new Map<string, unknown>();
+    if (hashes.length === 0) return { messages, failed };
     const p = this.provider;
     if (p instanceof KoiosProvider && p.post) {
-      const rows = (await p.post("tx_metadata", { _tx_hashes: hashes })) as Array<{ tx_hash?: string; metadata?: unknown }>;
-      for (const r of Array.isArray(rows) ? rows : []) if (r.tx_hash) out.set(r.tx_hash, cip20Lines(r.metadata ?? null));
-      return out;
+      try {
+        const rows = (await p.post("tx_metadata", { _tx_hashes: hashes })) as Array<{ tx_hash?: string; metadata?: unknown }>;
+        for (const r of Array.isArray(rows) ? rows : []) if (r.tx_hash) messages.set(r.tx_hash, cip20Lines(r.metadata ?? null));
+      } catch (e) {
+        for (const h of hashes) failed.set(h, e);
+      }
+      return { messages, failed };
     }
     for (const h of hashes) {
       try {
-        out.set(h, cip20Lines(await p.get(`txs/${h}/metadata`)));
+        messages.set(h, cip20Lines(await p.get(`txs/${h}/metadata`)));
       } catch (e) {
-        if (!/404|not.?found/i.test(describeProviderError(e))) throw e;
-        out.set(h, null);
+        if (isNotFound(e)) messages.set(h, null);
+        else failed.set(h, e);
       }
     }
-    return out;
+    return { messages, failed };
   }
 
   async evidenceOf(market: Market): Promise<EvidenceSet> {
@@ -1239,7 +1366,7 @@ export class ChainClient implements VerdictClient {
         notes.push("The resolution transactions carry no Verdict evidence in a CIP-20 message.");
       }
     } catch (e) {
-      notes.push(`The resolution transactions' messages could not be read: ${describeProviderError(e)}`);
+      notes.push(`The resolution transactions' messages could not be read: ${this.describe(e)}`);
     }
     return { onChain, stage: staged ? stageEvidence(staged) : null, checkedTxs, notes };
   }
@@ -1334,7 +1461,7 @@ export class ChainClient implements VerdictClient {
         try {
           r = await this.resolutionTx(h, reward);
         } catch (e) {
-          reason = `transaction ${h.slice(0, 8)}… could not be read: ${describeProviderError(e)}`;
+          reason = `transaction ${h.slice(0, 8)}… could not be read: ${this.describe(e)}`;
           break;
         }
         if (!r) {

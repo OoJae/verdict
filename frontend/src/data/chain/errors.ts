@@ -5,7 +5,8 @@
 // that are not valid at this time. Matched by name and code so the mapping
 // is testable without Mesh.
 
-import { describeProviderError } from "../../provider/mesh";
+import { type DescribeOptions, describeProviderError } from "../../provider/mesh";
+import { httpErrorInfo, shortHttpError } from "../../provider/httpError";
 import { friendlyWalletError } from "../../wallet/errors";
 import { VerdictError } from "../client";
 
@@ -68,6 +69,9 @@ export function describeFailure(f: ScriptFailureInfo): string {
   return `the ${who} (${tag} redeemer ${f.index})${why ? `: ${why}` : ""}`;
 }
 
+/** A provider error serialised with its HTTP headers (Mesh's `{"data":…,"headers":…}`). */
+const HEADERS = /"headers"\s*:/;
+
 function cut(s: string, n = 220): string {
   return s.length > n ? s.slice(0, n) + "…" : s;
 }
@@ -105,7 +109,8 @@ function fromSdk(msg: string): string | null {
 
 export type Stage = "build" | "sign" | "submit";
 
-export function friendlyChainError(e: unknown, stage: Stage = "build"): VerdictError {
+/** `opts` says how to word provider failures (see `describeProviderError`). */
+export function friendlyChainError(e: unknown, stage: Stage = "build", opts: DescribeOptions = {}): VerdictError {
   if (e instanceof VerdictError) return e;
   const m = meshError(e);
   if (m) {
@@ -137,7 +142,7 @@ export function friendlyChainError(e: unknown, stage: Stage = "build"): VerdictE
         return new VerdictError("Connect a wallet to continue.");
       case "PROVIDER_FAILED":
       case "MISSING_PARAMETER":
-        return new VerdictError(`The chain provider could not be read: ${describeProviderError(m.cause ?? m.message)}`);
+        return new VerdictError(`The chain provider could not be read: ${describeProviderError(m.cause ?? m.message, opts)}`);
       case "SIGN_DECLINED":
         return new VerdictError("Signing was declined in the wallet.");
       case "SIGNER_FAILED":
@@ -154,14 +159,14 @@ export function friendlyChainError(e: unknown, stage: Stage = "build"): VerdictE
       case "NOT_YET_VALID":
         return new VerdictError("The transaction's validity window does not match the chain's time. Try again.");
       default:
-        return new VerdictError(cut(m.message));
+        return new VerdictError(cut(HEADERS.test(m.message) ? shortHttpError(m.message) : m.message));
     }
   }
   const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
   const sdk = msg ? fromSdk(msg) : null;
   if (sdk) return new VerdictError(sdk);
-  if (stage === "build" && /fetch|network|40[0-9]|429|5\d\d/i.test(msg)) {
-    return new VerdictError(describeProviderError(e));
+  if (stage === "build" && (httpErrorInfo(e).status !== null || /fetch|network/i.test(msg))) {
+    return new VerdictError(describeProviderError(e, opts));
   }
   return new VerdictError(friendlyWalletError(e, stage === "build" ? "read" : stage));
 }

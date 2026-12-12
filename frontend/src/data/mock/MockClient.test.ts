@@ -1,6 +1,7 @@
 import { adaUsdTerms, questionText } from "verdict-off-chain";
 import { describe, expect, it } from "vitest";
 import { checkAttestation } from "../attestor";
+import { isUnverified } from "../checks";
 import { sha256Hex } from "../chain/questions";
 import { phaseOf } from "../phase";
 import { checkResolution, pickEvidence } from "../resolution";
@@ -32,11 +33,19 @@ describe("MockClient fixtures", () => {
     }
   });
 
+  it("no demo market fails a serious check of its terms, so the demo list shows them all", async () => {
+    const ms = await client().listMarkets();
+    expect(ms.filter(isUnverified).map((m) => [m.datum.marketId, m.warnings])).toEqual([]);
+    // The list comes in the market list's order: by phase, trading at the top.
+    expect(phaseOf(ms[0]!.datum, NOW).phase).toBe("Trading");
+  });
+
   it("every live market is solvent: collateral >= unit * max(S_Y, S_N)", async () => {
     for (const m of await client().listMarkets()) {
       if (phaseOf(m.datum, NOW).phase === "Expired") continue;
       const c = m.pools.reduce((s, p) => s + p.collateral, 0n);
-      const max = m.supply.yes > m.supply.no ? m.supply.yes : m.supply.no;
+      const s = m.supply!;
+      const max = s.yes > s.no ? s.yes : s.no;
       expect(c >= m.datum.unit * max).toBe(true);
     }
   });
