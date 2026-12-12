@@ -1,0 +1,32 @@
+{
+  "network": "preprod",
+  "grants": [
+    {
+      "marketId": "a42638fd48ddd0a035b1b39572f8dd291cd8c46742104dc7ef00dfd6b5864034",
+      "side": "Yes",
+      "then": {
+        "kind": "key",
+        "hash": "2703de07a5df8cf90f296b18cde33819f151717a60ae2e82d21a7d04"
+      },
+      "hash": "3c200920bbe49784f6822346557bf98cf6128296fa372c5f31715aa1",
+      "rewardAddress": "stake_test17q7zqzfqh0jf0p8ksg35v4tmlxx0vy5zjmarwtzlx9c44ggngutep",
+      "lovelace": "10000000",
+      "locker": {
+        "kind": "key",
+        "hash": "7d24009fc5665a398a8cfe6b18151a0aea1703df692db31b54ffbcfc"
+      },
+      "startTime": 1797045906000,
+      "endTime": 1797045966000,
+      "recoveryTime": 1797650706000,
+      "txs": {
+        "register": "c1b6628ea476af8ad20b0aa648975467e130344742ee3ba5a18b17c81ad5a6dd",
+        "lock": "a904a4e6462414f5d92a76a9e0fab4915c4d06d5253396328283b60490b5f088",
+        "claim": "8ec336d8f852d9a449f9ce8f99df3355eabc41466e20ee6bcc2cbbcf8699db4a"
+      },
+      "lockedAt": {
+        "txHash": "a904a4e6462414f5d92a76a9e0fab4915c4d06d5253396328283b60490b5f088",
+        "outputIndex": 0
+      }
+    }
+  ]
+}
