@@ -214,6 +214,28 @@ describe("wallet reads", () => {
     expect((await (await wallet(walletFetcher(provider))).getUtxos()).map((u) => u.input.outputIndex)).toEqual([0]);
     expect(await (walletFetcher(provider) as unknown as { fetchProtocolParameters(): Promise<string> }).fetchProtocolParameters()).toBe("pp");
   });
+
+  it("a wallet reads its UTxOs afresh each time: no cache keeps an input the last transaction spent", async () => {
+    await ready();
+    const words = MeshWallet.brew() as string[];
+    const probe = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words } });
+    await probe.init();
+    const address = await probe.getChangeAddress();
+    const at = (txHash: string): UTxO => ({
+      input: { txHash, outputIndex: 0 },
+      output: { address, amount: [{ unit: "lovelace", quantity: "5000000" }] },
+    });
+    let current = [at("aa".repeat(32))];
+    let reads = 0;
+    const provider = { fetchAddressUTxOs: async () => (reads++, current) } as unknown as ChainProvider;
+    const w = new MeshWallet({ networkId: 0, fetcher: walletFetcher(provider), key: { type: "mnemonic", words } });
+    await w.init();
+    expect((await w.getUtxos()).map((u) => u.input.txHash)).toEqual(["aa".repeat(32)]);
+    // A transaction spends it; the next read, a moment later, must not answer from a cache.
+    current = [at("bb".repeat(32))];
+    expect((await w.getUtxos()).map((u) => u.input.txHash)).toEqual(["bb".repeat(32)]);
+    expect(reads).toBe(2);
+  });
 });
 
 describe("deploy with role wallets (emulator)", () => {

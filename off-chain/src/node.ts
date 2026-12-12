@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
+  CachedFetcher,
   customNetwork,
   type IFetcher,
   KoiosProvider,
@@ -203,18 +204,25 @@ function providerOf(config: ProviderConfig): ChainProvider {
  * is given, and spending such a UTxO would pay for its script. The roles that
  * pay never hold one of their own (reference scripts go to the refs role or the
  * vault), so one a stranger sends them is left where it is.
+ *
+ * It is a CachedFetcher that keeps no address reads (`volatileTtlMs: 0`), and
+ * a MeshWallet uses a CachedFetcher it is given as it is. Otherwise the wallet
+ * would wrap it in a cache of its own that keeps address reads for 10 s, and a
+ * builder's submit clears only the provider's cache: the next transaction,
+ * built within those 10 s, would spend inputs the last one already spent.
  */
 export function walletFetcher(provider: ChainProvider): IFetcher {
   const read = async (address: string, asset?: string) =>
     (await provider.fetchAddressUTxOs(address, asset)).filter((u) => !u.output.scriptRef);
   // Everything else is the provider's own, called on the provider itself.
-  return new Proxy(provider, {
+  const filtered = new Proxy(provider, {
     get: (target, key) => {
       if (key === "fetchAddressUTxOs") return read;
       const v: unknown = Reflect.get(target, key, target);
       return typeof v === "function" ? v.bind(target) : v;
     },
   });
+  return new CachedFetcher(filtered, { volatileTtlMs: 0 }) as unknown as IFetcher;
 }
 
 /**
