@@ -15,7 +15,7 @@ import {
 } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { bech32Of, credentialReads, paymentScriptOf, type ScriptReads, scriptTokenUtxos } from "./credential.js";
+import { bech32Of, credentialReads, paymentScriptOf, type ScriptReads, scriptTokenUtxos, stakePartOf } from "./credential.js";
 
 const HASH = "ab".repeat(28);
 const STAKE = "cd".repeat(28);
@@ -66,6 +66,21 @@ describe("bech32 of a hash", () => {
     expect(paymentScriptOf(VARIANT)).toBe(HASH);
     expect(paymentScriptOf(KEYED)).toBeNull();
     expect(paymentScriptOf("not an address")).toBeNull();
+  });
+
+  it("reads an address's stake part from its header: a key, a script, a pointer, or none", () => {
+    expect(stakePartOf(VARIANT)).toBe("key");
+    expect(stakePartOf(serializeAddressObj(pubKeyAddress(KEY, STAKE), 0))).toBe("key");
+    expect(stakePartOf(serializeAddressObj(scriptAddress(HASH, STAKE, true), 0))).toBe("script");
+    expect(stakePartOf(serializeAddressObj(pubKeyAddress(KEY, STAKE, true), 1))).toBe("script");
+    // Pointer addresses (CIP-19 types 4 and 5): the payment hash, then a pointer of three variable-length numbers.
+    expect(stakePartOf(bech32Of("addr_test", `50${HASH}010203`))).toBe("pointer");
+    expect(stakePartOf(bech32Of("addr", `41${KEY}8101`))).toBe("pointer");
+    expect(stakePartOf(OWN)).toBeNull();
+    expect(stakePartOf(KEYED)).toBeNull();
+    expect(stakePartOf(bech32Of("stake_test", `e0${STAKE}`))).toBeNull();
+    expect(stakePartOf("not an address")).toBeNull();
+    expect(stakePartOf("")).toBeNull();
   });
 });
 

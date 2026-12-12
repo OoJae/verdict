@@ -43,7 +43,8 @@
 //   market-create ... --dao                the market's resolver is the DAO (no resolver key)
 //   dao-poll <marketId> [--as creator] [--start 4m]   open and accept a poll on a DAO-resolved market
 //   dao-vote <marketId> yes|no|void [--as role] [--poll <id>|all]   vote the role's whole stake
-//                                          (default: the poll taking votes whose voting ends soonest)
+//                                          (default: the poll taking votes whose voting ends soonest,
+//                                          of those that can propose and the role has not voted in)
 //   dao-polls                              every poll, its phase and tally
 //   dao-advance [--every 1m] [--as role]   accept, end voting, tally, then end + propose (or close)
 //
@@ -109,6 +110,7 @@ import {
   creatorAuth,
   atStakeVariant,
   listPolls,
+  pollCannotPropose,
   pollPhase,
   pollsForMarket,
   POLL_START_MS,
@@ -149,6 +151,7 @@ import {
   sameAssetClass,
   sellParts,
   type Side,
+  stakePartOf,
   sweepParts,
   type TradeOption,
   type TradeQuote,
@@ -375,15 +378,26 @@ const fmtTime = (ms: number) => new Date(ms).toISOString();
 
 // ------------------------------------------------------------------ DAO helpers
 
-const STAKE_VARIANT =
-  "this poll sits at the proposal script with a stake key attached, not at the DAO's poll address. " +
-  "The DAO and the market's effects count it like any other poll.";
+const STAKE_PART = { key: "a stake key", script: "a stake script", pointer: "a stake pointer" } as const;
 
-/** The market's other polls, and how to vote in them. */
-function otherPolls(others: PollUtxo[], now: number): string {
-  const lines = others.map((p) => `  ${p.id}  ${pollPhase(p.datum, now)}, voting until ${fmtTime(pollTimes(p.datum).votingEnd)}`);
+/** The caution for a poll at a stake-variant address, which names the kind of stake part it has. */
+export function stakeVariantNote(address: string): string {
+  const part = stakePartOf(address);
+  return (
+    `this poll sits at the proposal script with ${part ? STAKE_PART[part] : "a stake part"} attached, not at the DAO's poll address. ` +
+    "The DAO and the market's effects count it like any other poll."
+  );
+}
+
+/** The market's other polls, and how to vote in them. `unable`: why a poll can never propose it. */
+function otherPolls(others: PollUtxo[], now: number, unable: ReadonlyMap<string, string>): string {
+  const lines = others.map((p) => {
+    const why = unable.get(p.id);
+    return `  ${p.id}  ${pollPhase(p.datum, now)}, voting until ${fmtTime(pollTimes(p.datum).votingEnd)}${why ? `; cannot propose: ${why}` : ""}`;
+  });
   return [
-    `${others.length} other poll(s) on this market (whichever ends with a winner earliest proposes); dao-vote --poll <id> votes in one, --poll all in each:`,
+    `${others.length} other poll(s) on this market (the earliest ended with a winner proposes; one that cannot propose never does); ` +
+      "dao-vote --poll <id> votes in one, --poll all in each that can propose:",
     ...lines,
   ].join("\n");
 }
@@ -990,7 +1004,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const t = pollTimes(r.poll.datum);
       printTx(`Opened poll ${r.pollId} on ${m.datum.marketId} as ${who}.`, r.create);
       printTx(`Accepted it: voting until ${fmtTime(t.votingEnd)}, tally until ${fmtTime(t.tallyEnd)}.`, r.accept);
-      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now()));
+      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now(), r.unable));
       return;
     }
 
@@ -1005,9 +1019,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         if (v.pruned) printTx(`Pruned ${who}'s expired draft lock on poll ${v.poll.id} (it opened or cosigned the poll).`, v.pruned);
         const t = pollTimes(v.poll.datum);
         printTx(`${who} voted ${args[1]} on ${m.datum.marketId} in poll ${v.poll.id} (voting until ${fmtTime(t.votingEnd)}).`, v.txHash);
-        if (atStakeVariant(v.poll.utxo, dao.proposal)) console.log(`  ${STAKE_VARIANT}`);
+        if (atStakeVariant(v.poll.utxo, dao.proposal)) console.log(`  ${stakeVariantNote(v.poll.utxo.output.address)}`);
       }
-      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now()));
+      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now(), r.unable));
       return;
     }
 
@@ -1023,7 +1037,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         const w = pollWinner(p.datum);
         console.log(`${p.id}  ${pollPhase(p.datum, now)}  market ${m?.datum.marketId ?? "(not found)"}`);
         console.log(`  voting until ${fmtTime(t.votingEnd)}, tally until ${fmtTime(t.tallyEnd)}`);
-        if (atStakeVariant(p.utxo, dao.proposal)) console.log(`  at ${p.utxo.output.address}: ${STAKE_VARIANT}`);
+        if (atStakeVariant(p.utxo, dao.proposal)) console.log(`  at ${p.utxo.output.address}: ${stakeVariantNote(p.utxo.output.address)}`);
+        const why = m && pollCannotPropose(rt.ctx, dao, m, p);
+        if (why) console.log(`  cannot propose: ${why}`);
         if (p.datum.status.kind === "Tally") {
           const [y, n, v] = p.datum.status.votes;
           console.log(`  tally: Yes ${y}, No ${n}, Void ${v}; winner ${w ? w.outcome : "none (tie or below quorum)"}`);
@@ -1036,8 +1052,10 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const who = as("resolver");
       const dao = requireDao(rt.network);
       const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
+      // A poll that cannot propose is reported once, not every round.
+      const told = new Set<string>();
       await keeperLoop(every, async () => {
-        const events = await daoRound(rt, dao, who);
+        const events = await daoRound(rt, dao, who, { told });
         const stamp = new Date().toISOString().slice(0, 19) + "Z";
         if (events.length === 0) console.log(`${stamp}  dao keeper (${who}): nothing to do`);
         for (const e of events) {

@@ -307,6 +307,28 @@ export function isDaoMarket(ctx: VerdictContext, dao: DaoScripts, market: Market
   return daoVersionOf(ctx, dao, market) !== null;
 }
 
+/**
+ * Why `poll` can never propose `market`, or null when it can. The current
+ * effects refuse a poll whose draft ends before the market's resolve_after
+ * (RE4). Such a poll also ends before any poll opened after the event, so a
+ * tool that picks the poll ending soonest would send every vote to it.
+ * Markets of the original build have no such rule and keep every poll.
+ */
+export function pollCannotPropose(ctx: VerdictContext, dao: DaoScripts, market: MarketUtxo, poll: PollUtxo): string | null {
+  if (daoVersionOf(ctx, dao, market) !== "current") return null;
+  const { draftEnd } = pollTimes(poll.datum);
+  const event = market.datum.resolveAfter;
+  if (draftEnd >= event) return null;
+  const iso = (t: number) => new Date(t).toISOString();
+  return `its draft ends at ${iso(draftEnd)}, before the market's resolve_after (${iso(event)}), so the market's effects refuse it (RE4)`;
+}
+
+/** Whether `position` has voted in `poll`: its vote lock on the poll lasts until the end of the voting. */
+export function hasVotedIn(position: PositionUtxo, poll: PollUtxo): boolean {
+  const { votingEnd } = pollTimes(poll.datum);
+  return position.datum.locks.some((l) => l.proposalId === poll.id && l.unlockTime >= votingEnd);
+}
+
 // ------------------------------------------------------------------ phases
 
 export type PollTimes = { start: number; draftEnd: number; votingEnd: number; tallyEnd: number };
@@ -565,8 +587,8 @@ export function votePollParts(
   }
   // The stake validator refuses a vote while any lock names the poll, even an
   // expired one: an opener's or cosigner's draft lock must be pruned before.
+  if (hasVotedIn(p.position, p.poll)) throw new Error("This position already voted on this poll");
   const mine = p.position.datum.locks.find((l) => l.proposalId === p.poll.id);
-  if (mine && mine.unlockTime >= votingEnd) throw new Error("This position already voted on this poll");
   if (mine) {
     const at = new Date(mine.unlockTime).toISOString();
     throw new Error(
