@@ -68,6 +68,31 @@ export function paymentScriptOf(address: string): string | null {
 const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const GENERATOR = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
 
+/**
+ * The stake part of a Shelley address (bech32), read from its header
+ * (CIP-19): a key, a script, a pointer, or null for none (an enterprise or
+ * reward address, or not an address at all).
+ */
+export function stakePartOf(address: string): "key" | "script" | "pointer" | null {
+  const sep = address.lastIndexOf("1");
+  const word = sep > 0 ? CHARSET.indexOf(address.charAt(sep + 1).toLowerCase()) : -1;
+  if (word < 0) return null;
+  // The header's type is its top four bits: the top four of the data's opening 5-bit word.
+  switch (word >> 1) {
+    case 0:
+    case 1:
+      return "key";
+    case 2:
+    case 3:
+      return "script";
+    case 4:
+    case 5:
+      return "pointer";
+    default:
+      return null;
+  }
+}
+
 /** Bytes (hex) as bech32 under `prefix` (BIP-173): `script` and `addr_vkh` are CIP-5's names for a credential's hash. */
 export function bech32Of(prefix: string, hex: string): string {
   if (!/^([0-9a-f]{2})+$/i.test(hex)) throw new Error("bech32Of: not hex bytes");

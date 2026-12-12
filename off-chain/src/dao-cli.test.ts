@@ -4,25 +4,41 @@
 // its poll; then a keeper round in which one poll's step fails and tallies
 // go in batches, and one that takes the polls by deadline. Then the
 // 2026-12-12 venue review's DAO findings: a decoy poll, a poll and a ballot
-// at stake-variant addresses, and a poll's opener voting in it.
+// at stake-variant addresses, and a poll's opener voting in it. Then the
+// follow-ups: a decoy whose draft ends before the event, a position that
+// already voted, a provider that lags behind a confirmed transaction, a poll
+// at a pointer address, and a cosigner voting.
 // `runtimeFromEnv` is an emulator runtime, and the DAO record goes to a
 // temporary directory, so nothing is written under deployments/.
 
 import { ready } from "@cardano-sdk/crypto";
-import { MeshWallet, serializePlutusScript, TxBuilder, type TxPart } from "@meshsdk/core";
+import { cosignProposalParts } from "@contracts-library/meshjs";
+import { MeshWallet, serializePlutusScript, TxBuilder, type TxPart, type UTxO } from "@meshsdk/core";
 import { TxEmulator } from "@meshsdk/tx-emulator";
 import { describe, expect, it, vi } from "vitest";
 
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { type Connection, DEPLOYMENTS_DIR as dir, deployOn, roleWallets, runtimeFromEnv, runtimeOn, type VerdictRuntime } from "./deploy-node.js";
+import {
+  type Connection,
+  DEPLOYMENTS_DIR as dir,
+  deployOn,
+  type Role,
+  roleWallets,
+  runtimeFromEnv,
+  runtimeOn,
+  type VerdictRuntime,
+} from "./deploy-node.js";
 import type { ChainProvider } from "./node.js";
-import { runVerdictCommand } from "./verdict-cli.js";
+import { runVerdictCommand, stakeVariantNote } from "./verdict-cli.js";
 import {
   type Action,
+  bech32Of,
   createPollParts,
   type DaoScripts,
+  type DaoSettingsUtxo,
+  getMarket,
   listMarkets,
   listPolls,
   listPositions,
@@ -30,11 +46,12 @@ import {
   pollsForMarket,
   pollTimes,
   type PollUtxo,
+  type PositionUtxo,
   readDaoSettings,
   votePollParts,
 } from "./verdict/index.js";
 import { flat } from "./verdict/mutate.testkit.js";
-import { choosePolls, daoRound, requireDao } from "./dao-node.js";
+import { castVote, choosePolls, daoRound, requireDao } from "./dao-node.js";
 
 vi.mock("./deploy-node.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./deploy-node.js")>();
@@ -208,9 +225,23 @@ describe("DAO commands (emulator)", () => {
     expect((await listPolls(em, dao)).filter((p) => p.datum.status.kind === "Tally").map((p) => p.id).sort()).toEqual([p1, p3].sort());
 
     // Past their tally windows, polls 1 and 3 are due to end and propose, each before its market's window ends (60 and
-    // 20 minutes on); poll 2's voting has closed, and its tally window ends sooner than both. A provider lists them backwards.
+    // 20 minutes on); poll 2's voting has closed, and its tally window ends sooner than both.
     em.advanceTo({ time: times[p1]!.tallyEnd + 1000 });
     expect(times[p2]!.votingEnd).toBeLessThan(em.time);
+    // Every order a provider may list them in, as a dry run that submits nothing: among them [p3, p2, p1], whose
+    // reverse is not the answer, so a keeper that only reversed the provider's order fails here.
+    const answer = [
+      [p2, "end-voting"],
+      [p3, "end+propose"],
+      [p1, "end+propose"],
+    ];
+    for (const ids of [[p1, p2, p3], [p1, p3, p2], [p2, p1, p3], [p2, p3, p1], [p3, p1, p2], [p3, p2, p1]]) {
+      const listed = listedIn(rt, dao, ids);
+      expect((await listPolls(listed.provider, dao)).map((p) => p.id)).toEqual(ids);
+      const dry: VerdictRuntime = { ...listed, send: async () => ({ txHash: "dry" }) as unknown as Awaited<ReturnType<VerdictRuntime["send"]>> };
+      expect((await daoRound(dry, dao, "resolver")).map((e) => [e.pollId, e.action])).toEqual(answer);
+    }
+    // Then for real, listed backwards.
     const backwards = listedIn(rt, dao, [p1, p3, p2]);
     expect((await listPolls(backwards.provider, dao)).map((p) => p.id)).toEqual([p1, p3, p2]);
     const r = await daoRound(backwards, dao, "resolver");
@@ -221,6 +252,20 @@ describe("DAO commands (emulator)", () => {
     ]);
   }, 180_000);
 });
+
+/** A poll as `choosePolls` reads it: an id, a start and a status. */
+const at = (id: string, startTime: number, kind: "Draft" | "Voting") =>
+  ({
+    id,
+    datum: {
+      startTime,
+      timingConfig: { draftLength: 60_000, votingLength: 180_000, tallyLength: 180_000 },
+      status: kind === "Draft" ? { kind, cosigningStake: 1n } : { kind },
+    },
+  }) as unknown as PollUtxo;
+
+/** A poll id as the commands list it. */
+const short = (id: string) => `${id.slice(0, 16)}…`;
 
 /** `rt` reading through a provider that lists the DAO's polls in the order of `ids`. */
 function listedIn(rt: VerdictRuntime, dao: DaoScripts, ids: string[]): VerdictRuntime {
@@ -256,17 +301,20 @@ function movedTo(a: Action, from: string, to: string): Action {
   return { ...a, parts };
 }
 
-/** A deployed DAO (1-minute drafts, 3-minute voting and tally), `stakers` with 100 VGOV each, and one DAO-resolved market at its event. */
-async function daoMarketAt(stakers: string[]) {
+/**
+ * A deployed DAO (1-minute drafts, 3-minute voting and tally), `stakers` with
+ * 100 VGOV each, and one DAO-resolved market, at its event unless `atEvent` is false.
+ */
+async function daoMarketAt(stakers: string[], atEvent = true) {
   const s = await setup();
   await s.run("dao-deploy", "--draft", "1m", "--voting", "3m", "--tally", "3m");
   for (const who of stakers) await s.run("dao-stake", "100", "--as", who);
   await s.run("market-create", "Will the DAO say yes?", "--dao", "--trading", "2m", "--resolution", "30m");
   const [m] = await listMarkets(s.em, s.rt.scripts);
-  s.em.advanceTo({ time: m!.datum.resolveAfter + 1000 });
+  if (atEvent) s.em.advanceTo({ time: m!.datum.resolveAfter + 1000 });
   const dao = requireDao("devnet", dir);
   const settings = (await readDaoSettings(s.em, dao))!;
-  const positionOf = async (who: "mm" | "bob") => (await listPositions(s.em, dao, s.rt.wallets[who].pkh))[0]!;
+  const positionOf = async (who: Role) => (await listPositions(s.em, dao, s.rt.wallets[who].pkh))[0]!;
   return { ...s, m: m!, id: m!.datum.marketId, dao, settings, positionOf };
 }
 
@@ -304,21 +352,32 @@ describe("the venue review's DAO findings (emulator)", () => {
   }, 180_000);
 
   it("choosePolls: an ambiguous --poll, and no poll taking votes", () => {
-    const at = (id: string, startTime: number, kind: "Draft" | "Voting") =>
-      ({
-        id,
-        datum: {
-          startTime,
-          timingConfig: { draftLength: 60_000, votingLength: 180_000, tallyLength: 180_000 },
-          status: kind === "Draft" ? { kind, cosigningStake: 1n } : { kind },
-        },
-      }) as unknown as PollUtxo;
     const polls = [at("aa01", 0, "Voting"), at("aa02", 1000, "Voting"), at("bb03", 0, "Draft")];
     expect(() => choosePolls(polls, 10_000, "aa")).toThrow(/aa starts 2 polls on this market: aa01… \(Voting\), aa02… \(Voting\)/);
     expect(choosePolls(polls, 10_000, "AA02").map((p) => p.id)).toEqual(["aa02"]);
     expect(() => choosePolls(polls, 10_000, "nope")).toThrow(/--poll takes a poll id/);
     expect(() => choosePolls([polls[2]!], 10_000)).toThrow(/No poll on this market is taking votes: bb03… \(Draft\)/);
     expect(() => choosePolls([], 10_000, "all")).toThrow(/No poll is open on this market/);
+  });
+
+  it("choosePolls leaves out a poll that cannot propose and one the position voted in, and refuses either by name", () => {
+    const polls = [at("aa01", 0, "Voting"), at("bb02", 1000, "Voting"), at("cc03", 2000, "Voting")];
+    const skip = { unable: new Map([["aa01", "its draft ends before the event (RE4)"]]), voted: new Set(["bb02"]) };
+    expect(choosePolls(polls, 10_000, undefined, skip).map((p) => p.id)).toEqual(["cc03"]);
+    expect(choosePolls(polls, 10_000, "all", skip).map((p) => p.id)).toEqual(["cc03"]);
+    expect(() => choosePolls(polls, 10_000, "aa", skip)).toThrow(
+      /^Poll aa01… cannot propose this market: its draft ends before the event \(RE4\)\. A vote in it decides nothing; --poll <id> names another: cc03… \(Voting\)$/,
+    );
+    expect(() => choosePolls(polls, 10_000, "bb", skip)).toThrow(
+      /^This position already voted in poll bb02…, and it votes once in each poll; --poll <id> names another: cc03… \(Voting\)$/,
+    );
+    const two = polls.slice(0, 2);
+    expect(() => choosePolls(two, 10_000, undefined, skip)).toThrow(
+      /^No poll on this market is left to vote in: aa01… \(Voting, cannot propose\), bb02… \(Voting, voted in\)\. .*--poll <id> names it$/,
+    );
+    expect(() => choosePolls(two, 10_000, "bb", skip)).toThrow(/voted in poll bb02…, .*; no other poll on this market is left for it; .*--poll <id> names it$/);
+    // Without them, the poll whose voting ends soonest, as before.
+    expect(choosePolls(polls, 10_000).map((p) => p.id)).toEqual(["aa01"]);
   });
 
   it("a poll and a ballot at stake-variant addresses: dao-polls shows the poll, dao-vote votes in it, the keeper counts the ballot", async () => {
@@ -368,5 +427,213 @@ describe("the venue review's DAO findings (emulator)", () => {
     expect(out).toMatch(new RegExp(`Pruned creator's expired draft lock on poll ${poll!.id}`));
     expect(out).toMatch(new RegExp(`creator voted yes on ${id} in poll ${poll!.id}`));
     expect((await listVotes(em, dao, poll!.id)).map((v) => [v.datum.votedOption, v.datum.stake])).toEqual([[0, 100n]]);
+  }, 120_000);
+});
+
+/**
+ * `rt` behind a provider that lags: the next read of `address` after each
+ * transaction lists it as it was before that transaction, as an indexer that
+ * has not caught up may. `stale()`: how many reads it served so.
+ */
+function lagging(rt: VerdictRuntime, address: string): { rt: VerdictRuntime; stale: () => number } {
+  let before: UTxO[] | null = null;
+  let served = 0;
+  const provider = new Proxy(rt.provider, {
+    get: (target, key) => {
+      if (key === "fetchAddressUTxOs") {
+        return async (a: string, asset?: string) => {
+          if (a !== address || asset !== undefined || !before) return target.fetchAddressUTxOs(a, asset);
+          const old = before;
+          before = null;
+          served++;
+          return old;
+        };
+      }
+      const v: unknown = Reflect.get(target, key, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+  const send: VerdictRuntime["send"] = async (payer, actions, signers) => {
+    const snapshot = await rt.provider.fetchAddressUTxOs(address);
+    const built = await rt.send(payer, actions, signers);
+    before = snapshot;
+    return built;
+  };
+  return { rt: { ...rt, provider, send }, stale: () => served };
+}
+
+/** `position` cosigns the draft `poll`: the library's Cosign, with the draft lock the stake validator pushes, until the end of the draft. */
+function cosignParts(dao: DaoScripts, settings: DaoSettingsUtxo, poll: PollUtxo, position: PositionUtxo): Action {
+  const d = poll.datum;
+  if (d.status.kind !== "Draft") throw new Error("Only a draft can be cosigned");
+  const lock = { proposalId: poll.id, unlockTime: pollTimes(d).draftEnd, stake: position.stake };
+  return {
+    window: {},
+    parts: cosignProposalParts({
+      script: dao.proposal.script,
+      proposalUtxo: poll.utxo,
+      settingsUtxo: settings.utxo,
+      datum: d,
+      stakeScript: dao.stake.script,
+      stakeUtxo: position.utxo,
+      stakeDatum: { ...position.datum, locks: [lock, ...position.datum.locks] },
+      proposalDatum: { ...d, status: { kind: "Draft", cosigningStake: d.status.cosigningStake + position.stake } },
+    }),
+  };
+}
+
+describe("follow-ups of the DAO review (emulator)", () => {
+  it("a poll whose draft ends before the event cannot propose: dao-vote leaves it out, dao-polls says why, the keeper closes it later", async () => {
+    const { em, rt, run, m, id, dao, settings, positionOf } = await daoMarketAt(["creator", "alice", "bob", "resolver", "mm"], false);
+    const event = m.datum.resolveAfter;
+    // Two minutes before the event, mm opens a poll whose draft ends 30 s before it (createPollParts is told the
+    // event is a minute earlier, so its own check passes). The keeper accepts it.
+    em.advanceTo({ time: event - 120_000 });
+    const decoy = createPollParts(rt.ctx, dao, { marketId: id, resolveAfter: event - 60_000, position: await positionOf("mm"), settings, now: em.time, startInMs: 30_000 });
+    await rt.send("mm", decoy);
+    expect(await run("dao-advance")).toMatch(/accept poll/);
+    em.advanceTo({ time: event + 1000 });
+    const why = `cannot propose: its draft ends at [^,]+, before the market's resolve_after \\(${new Date(event).toISOString()}\\), so the market's effects refuse it \\(RE4\\)`;
+
+    // The creator's poll opens after the event; the decoy is still taking votes, and its voting ends sooner.
+    const opened = await run("dao-poll", id, "--start", "30s");
+    const honest = /Opened poll ([0-9a-f]{64})/.exec(opened)![1]!;
+    const pollOf = async (pollId: string) => (await listPolls(em, dao)).find((p) => p.id === pollId)!;
+    const t = pollTimes((await pollOf(decoy.pollId)).datum);
+    expect(t.draftEnd).toBeLessThan(event);
+    expect(t.votingEnd).toBeLessThan(pollTimes((await pollOf(honest)).datum).votingEnd);
+
+    // dao-vote takes the creator's poll by default all the same.
+    for (const who of ["alice", "bob"]) {
+      expect(await run("dao-vote", id, "no", "--as", who)).toMatch(new RegExp(`${who} voted no on ${id} in poll ${honest}`));
+    }
+    // dao-poll listed the decoy as one that cannot propose, and dao-polls says why, for the decoy alone.
+    expect(opened).toMatch(new RegExp(`\\n  ${decoy.pollId}  Voting, voting until [^;]+; ${why}`));
+    const listed = await run("dao-polls");
+    expect(listed.match(/cannot propose/g)).toHaveLength(1);
+    expect(listed).toMatch(new RegExp(`${decoy.pollId}  Voting  market ${id}\\n  voting until [^\\n]+\\n  ${why}`));
+    // --poll on the decoy is refused, and --poll all leaves it out.
+    await expect(run("dao-vote", id, "yes", "--as", "resolver", "--poll", decoy.pollId.slice(0, 12))).rejects.toThrow(
+      new RegExp(`Poll ${short(decoy.pollId)} cannot propose this market: its draft ends .*\\(RE4\\)\\. A vote in it decides nothing; --poll <id> names another: ${short(honest)} \\(Voting\\)`),
+    );
+    const all = await run("dao-vote", id, "no", "--as", "resolver", "--poll", "all");
+    expect(all.match(/resolver voted no on/g)).toHaveLength(1);
+    expect(all).toContain(`in poll ${honest}`);
+    // alice and bob vote yes in the decoy all the same, through the SDK: it wins, but can never propose.
+    for (const who of ["alice", "bob"] as const) {
+      await rt.send(who, votePollParts(rt.ctx, dao, { poll: await pollOf(decoy.pollId), position: await positionOf(who), option: "Yes", settings, now: em.time }));
+    }
+
+    // The keeper ends the decoy's voting and counts it. Past its tally window, it does not try to propose with it while
+    // the market can take a proposal, and says so once; the creator's poll goes on.
+    const told = new Set<string>();
+    const round = async () =>
+      (await daoRound(rt, dao, "resolver", { told })).map((e) => [e.pollId === honest ? "honest" : "decoy", e.action, e.outcome ?? null, e.level ?? null]);
+    em.advanceTo({ time: t.votingEnd + 1000 });
+    expect(await round()).toEqual([["decoy", "end-voting", null, null]]);
+    expect(await round()).toEqual([["decoy", "tally", null, null]]);
+    expect(await run("dao-polls")).toMatch(/tally: Yes 200, No 0, Void 0; winner Yes/);
+    em.advanceTo({ time: t.tallyEnd + 1000 });
+    expect(await round()).toEqual([
+      ["honest", "end-voting", null, null],
+      ["decoy", "skip", "Yes", null],
+    ]);
+    expect(await round()).toEqual([["honest", "tally", null, null]]);
+    // A keeper started afresh says it once too, as a plain line.
+    const fresh = await run("dao-advance");
+    expect(fresh).toMatch(
+      new RegExp(`dao keeper \\(resolver\\): skip Yes poll ${short(decoy.pollId)} on ${short(id)} \\(${why}; it closes once the market can no longer take a proposal\\)`),
+    );
+    expect(fresh).not.toMatch(/ALERT/);
+
+    // The creator's poll proposes No; then the decoy closes, its market no longer able to take a proposal.
+    em.advanceTo({ time: pollTimes((await pollOf(honest)).datum).tallyEnd + 1000 });
+    expect(await round()).toEqual([["honest", "end+propose", "No", null]]);
+    expect((await getMarket(em, rt.scripts, id))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "No" });
+    expect(await round()).toEqual([["decoy", "close", "Yes", null]]);
+    expect(await listPolls(em, dao)).toEqual([]);
+  }, 180_000);
+
+  it("dao-vote leaves out the polls a position has voted in, and naming one says how to name another", async () => {
+    const { em, run, id, dao } = await daoMarketAt(["creator", "alice", "bob", "mm"]);
+    const early = /Opened poll ([0-9a-f]{64})/.exec(await run("dao-poll", id, "--start", "30s"))![1]!;
+    expect(await run("dao-vote", id, "yes", "--as", "alice")).toContain(`in poll ${early}`);
+    await expect(run("dao-vote", id, "yes", "--as", "alice")).rejects.toThrow(
+      new RegExp(`No poll on this market is left to vote in: ${short(early)} \\(Voting, voted in\\)\\. .*--poll <id> names it`),
+    );
+    // mm opens another poll. alice's rerun takes it, though the early one ends sooner.
+    em.advanceTo({ time: em.time + 20_000 });
+    const late = /Opened poll ([0-9a-f]{64})/.exec(await run("dao-poll", id, "--start", "30s", "--as", "mm"))![1]!;
+    expect(await run("dao-vote", id, "yes", "--as", "alice")).toContain(`in poll ${late}`);
+    // bob votes in the early one, then names it again: the error names --poll and the poll left to him.
+    expect(await run("dao-vote", id, "no", "--as", "bob")).toContain(`in poll ${early}`);
+    await expect(run("dao-vote", id, "no", "--as", "bob", "--poll", early.slice(0, 10))).rejects.toThrow(
+      new RegExp(`This position already voted in poll ${short(early)}, and it votes once in each poll; --poll <id> names another: ${short(late)} \\(Voting\\)$`),
+    );
+    const all = await run("dao-vote", id, "no", "--as", "bob", "--poll", "all");
+    expect(all.match(/bob voted no on/g)).toHaveLength(1);
+    expect(all).toContain(`in poll ${late}`);
+    for (const p of [early, late]) expect((await listVotes(em, dao, p)).map((v) => v.datum.votedOption).sort()).toEqual([0, 1]);
+  }, 180_000);
+
+  it("dao-vote waits while the provider still lists the position its last transaction spent", async () => {
+    const { em, rt, run, id, dao } = await daoMarketAt(["creator", "alice", "mm"]);
+    const early = /Opened poll ([0-9a-f]{64})/.exec(await run("dao-poll", id, "--start", "30s"))![1]!;
+    em.advanceTo({ time: em.time + 20_000 });
+    const late = /Opened poll ([0-9a-f]{64})/.exec(await run("dao-poll", id, "--start", "30s", "--as", "mm"))![1]!;
+    const [p1] = (await listPolls(em, dao)).filter((p) => p.id === early);
+    em.advanceTo({ time: pollTimes(p1!.datum).draftEnd });
+    // The creator prunes its draft lock on the early poll and votes in both: the position is reread after the prune
+    // and after the vote in the early one, and each time the provider lists the one just spent at its next read.
+    const lag = lagging(rt, dao.stake.address);
+    const r = await castVote(lag.rt, dao, "creator", id, "Yes", "all");
+    expect(r.votes.map((v) => [v.poll.id, v.pruned !== undefined])).toEqual([
+      [early, true],
+      [late, false],
+    ]);
+    expect(lag.stale()).toBe(2);
+    for (const p of [early, late]) expect((await listVotes(em, dao, p)).map((v) => [v.datum.votedOption, v.datum.stake])).toEqual([[0, 100n]]);
+  }, 120_000);
+
+  it("the stake-variant caution names the stake part: a key, a script or a pointer", async () => {
+    const { em, rt, run, m, id, dao, settings, positionOf } = await daoMarketAt(["creator", "mm"]);
+    // mm opens a poll at a pointer address whose payment credential is the proposal script; dao-polls lists it.
+    const pointer = bech32Of("addr_test", `50${dao.proposal.hash}010203`);
+    const create = createPollParts(rt.ctx, dao, { marketId: id, resolveAfter: m.datum.resolveAfter, position: await positionOf("mm"), settings, now: em.time, startInMs: 30_000 });
+    await rt.send("mm", movedTo(create, dao.proposal.address, pointer));
+    const listed = await run("dao-polls");
+    expect(listed).toMatch(new RegExp(`${create.pollId}  Draft  market ${id}`));
+    expect(listed).toContain(`at ${pointer}: this poll sits at the proposal script with a stake pointer attached, not at the DAO's poll address.`);
+    expect(listed).not.toContain("stake key");
+    const script = dao.proposal.script;
+    expect(stakeVariantNote(serializePlutusScript(script, rt.wallets.mm.pkh, 0).address)).toMatch(/^this poll sits at the proposal script with a stake key attached, /);
+    expect(stakeVariantNote(serializePlutusScript(script, dao.stake.hash, 0, true).address)).toMatch(/ with a stake script attached, /);
+    expect(stakeVariantNote(pointer)).toMatch(/ with a stake pointer attached, /);
+  }, 120_000);
+
+  it("a poll's cosigner votes in it: dao-vote prunes its draft lock once the draft is over, as for the opener", async () => {
+    const { em, rt, run, m, id, dao, settings, positionOf } = await daoMarketAt(["creator", "alice", "bob", "mm"]);
+    // mm opens a draft and bob cosigns it, which puts a lock naming the poll on bob's position. The keeper accepts it.
+    const create = createPollParts(rt.ctx, dao, { marketId: id, resolveAfter: m.datum.resolveAfter, position: await positionOf("mm"), settings, now: em.time, startInMs: 30_000 });
+    await rt.send("mm", create);
+    const [draft] = await listPolls(em, dao);
+    const t = pollTimes(draft!.datum);
+    await rt.send("bob", cosignParts(dao, settings, draft!, await positionOf("bob")));
+    expect((await positionOf("bob")).datum.locks).toEqual([{ proposalId: draft!.id, unlockTime: t.draftEnd, stake: 100n }]);
+    expect(await run("dao-advance")).toMatch(/accept poll/);
+    expect((await listPolls(em, dao))[0]!.datum.status).toEqual({ kind: "Voting" });
+
+    await expect(run("dao-vote", id, "no", "--as", "bob")).rejects.toThrow(/lock names it until .*\(the end of the draft\)/);
+    em.advanceTo({ time: t.draftEnd });
+    for (const who of ["bob", "mm"]) {
+      const out = await run("dao-vote", id, "no", "--as", who);
+      expect(out).toMatch(new RegExp(`Pruned ${who}'s expired draft lock on poll ${draft!.id}`));
+      expect(out).toMatch(new RegExp(`${who} voted no on ${id} in poll ${draft!.id}`));
+    }
+    expect((await positionOf("bob")).datum.locks).toEqual([{ proposalId: draft!.id, unlockTime: t.votingEnd, stake: 100n }]);
+    expect((await listVotes(em, dao, draft!.id)).map((v) => [v.datum.votedOption, v.datum.stake])).toEqual([
+      [1, 100n],
+      [1, 100n],
+    ]);
   }, 120_000);
 });
