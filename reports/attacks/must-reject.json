@@ -97,6 +97,25 @@
     },
     {
       "group": "Must-reject pairs on the TxEmulator",
+      "test": "merged collateral paid into a pool output with a planted pool datum is rejected; that pool sweeps to the attacker at once",
+      "id": "A69",
+      "rules": [
+        "AC3"
+      ],
+      "rejections": [
+        {
+          "note": "AC3: the merged collateral paid into a pool output carrying a planted pool datum",
+          "rules": [
+            "AC3"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Must-reject pairs on the TxEmulator",
       "test": "an unpaired burn during the challenge window is rejected",
       "id": "A12",
       "rules": [

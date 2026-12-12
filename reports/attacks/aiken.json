@@ -1547,6 +1547,26 @@
           "expects": "reject"
         },
         {
+          "title": "a69_merge_into_planted_pool_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a69_mint_into_planted_pool_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a69_burn_leaving_rest_in_early_deadline_pool_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a69_planted_pool_sweeps_to_attacker_at_once",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
           "title": "k13_sweep_with_tagged_outputs",
           "status": "pass",
           "expects": "accept"
