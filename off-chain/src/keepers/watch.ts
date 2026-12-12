@@ -175,8 +175,8 @@ export function failure(marketId: string, step: string, e: unknown): KeeperEvent
 
 /**
  * One resolver round: propose the answer on every Open market this resolver
- * key serves whose resolution window is open, the earliest timeout first.
- * Returns what it did.
+ * key serves whose resolution window is open, in timeout order, earliest to
+ * latest. Returns what it did.
  */
 export async function resolverRound(
   rt: VerdictRuntime,
@@ -261,9 +261,9 @@ export async function statedEvidence(
 
 /**
  * One guardian round: check every live proposal against the guardian's own
- * answer, the earliest deadline first. A proposal that differs is vetoed
- * (when `veto`), and a disputed market is decided with the guardian's answer
- * (when `arbitrate`). Without those flags it only reports. A proposal it
+ * answer, in deadline order, earliest to latest. A proposal that differs is
+ * vetoed (when `veto`), and a disputed market is decided with the guardian's
+ * answer (when `arbitrate`). Without those flags it only reports. A proposal it
  * cannot check is reported, as an alert where it is expected to check (see
  * the note at the top); `unanswered` holds the question hashes the lookup
  * could not settle because the provider did not answer. `messageOf` reads a

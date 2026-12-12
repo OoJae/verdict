@@ -279,7 +279,10 @@ describe("venue limits and expiry (emulator)", () => {
     const start = await tusd();
     await expect(run("buy", id, "yes", "1", "--max-price=0.60", "--as", "alice")).rejects.toThrow(/No route buys 1 Yes/);
     // Minting a set (1.005) and selling its NO for 0.001 costs 1.004: more than a YES can pay.
-    await expect(run("buy", id, "yes", "1", "--as", "alice")).rejects.toThrow(/No route buys 1 Yes at or below 1000000\/1 per token/);
+    // The error states the limit and each route in tUSD, not as ratios of base units.
+    await expect(run("buy", id, "yes", "1", "--as", "alice")).rejects.toThrow(
+      /^No route buys 1 Yes at or below 1 tUSD per token: book: the Yes asks sell 0 of 1; mint: outside the price limit \(1\.004 tUSD in all\)$/,
+    );
     expect(await tusd()).toBe(start);
     expect(positionsOf(await wallets.alice.wallet.getUtxos(), rt.scripts, id).yes).toBe(0n);
     // An explicit limit above the unit takes the mint route, never the 900 tUSD ask.
@@ -319,8 +322,9 @@ describe("sell's default floor (emulator)", () => {
     // alice holds 2 YES; the only bid for YES is a dust bid of 0.001 tUSD, and no NO is offered (no burn route).
     await run("market-mint", id, "2", "--as", "alice");
     await run("order-place", id, "yes", "bid", "2", "0.001");
+    // The floor is stated once, in tUSD; the route outside it says what it would pay, in tUSD too.
     await expect(run("sell", id, "yes", "1", "--as", "alice")).rejects.toThrow(
-      /No route sells 1 Yes at or above 1000000\/20 per token.*\(without --min-price a sell takes at least 0\.05 tUSD per token \(a twentieth of the unit\); pass --min-price to sell lower\)/,
+      /^No route sells 1 Yes: book: outside the price limit \(0\.001 tUSD in all\); burn: the No asks sell 0 of 1 \(without --min-price a sell takes at least 0\.05 tUSD per token \(a twentieth of the unit\); pass --min-price to sell lower\)$/,
     );
     expect(await held()).toEqual({ yes: 2n, no: 2n });
     // Asked for, the dust price is taken, and the default is not mentioned.
@@ -536,5 +540,36 @@ describe("keeper commands (emulator)", () => {
     expect(urls).toContain(`txs/${b.tx}/metadata`);
     expect(urls).not.toContain(`assets/${rt.scripts.outcome.hash}${a.id}`);
     for (const m of [a, b]) expect((await getMarket(em, rt.scripts, m.id))!.datum.status).toMatchObject({ kind: "Disputed", proposed: "No" });
+  }, 120_000);
+
+  it("guardian-watch alerts on a proposal whose question it could not look up because every metadata read failed", async () => {
+    const { em, rt, run } = await emulatorRuntime(["creator", "resolver", "g1"]);
+    // No questions file: the market reads as created elsewhere.
+    vi.mocked(questionsPath).mockReturnValue(join(mkdtempSync(join(tmpdir(), "verdict-q-")), "devnet.questions.json"));
+    // The provider names the beacon's minting transaction, but answers every metadata read with a server error.
+    const minted = new Map<string, string>();
+    const urls: string[] = [];
+    Object.assign(em, {
+      get: async (url: string) => {
+        urls.push(url);
+        const asset = /^assets\/([0-9a-f]+)$/.exec(url);
+        if (asset && minted.has(asset[1]!)) return { asset: asset[1], initial_mint_tx_hash: minted.get(asset[1]!) };
+        const status = /^txs\/[0-9a-f]{64}\/metadata$/.test(url) ? 500 : 404;
+        throw Object.assign(new Error(`Request failed with status code ${status}`), { response: { status } });
+      },
+    });
+    // A threshold no other test uses, so no question kept from an earlier test answers for it.
+    const created = await run("market-create", "--ada-usd", "0.1310", "--trading", "2m", "--resolution", "10m", "--unit", "1000000");
+    const id = /Created market ([0-9a-f]{64})/.exec(created)![1]!;
+    minted.set(rt.scripts.outcome.hash + id, /tx: ([0-9a-f]{64})/.exec(created)![1]!);
+    em.advanceTo({ time: (await getMarket(em, rt.scripts, id))!.datum.cutoff + 2 * 60_000 });
+    await run("market-propose", id, "no");
+
+    // The question may be an ADA/USD one the guardian must check: an alert, not a skip, and no veto.
+    const out = await run("guardian-watch", "--veto");
+    expect(out).toMatch(new RegExp(`ALERT guardian \\(g1\\+g2\\): cannot check on ${id.slice(0, 16)}… \\(no published question document\\)`));
+    expect(out).not.toMatch(/skip/);
+    expect(urls.filter((u) => u.endsWith("/metadata")).length).toBeGreaterThanOrEqual(2);
+    expect((await getMarket(em, rt.scripts, id))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "No" });
   }, 120_000);
 });

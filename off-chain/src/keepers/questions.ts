@@ -65,7 +65,7 @@ export async function txMessage(provider: ChainProvider | unknown, txHash: strin
 const mints = new Map<string, string>();
 
 /**
- * The transaction that first minted `unit` (for a market's beacon, its
+ * The earliest transaction that minted `unit` (for a market's beacon, its
  * creation): Blockfrost serves it as `initial_mint_tx_hash` of
  * assets/{unit}, Koios as `minting_tx_hash` of asset_info. Null when the
  * answer names none, undefined when the provider cannot say.

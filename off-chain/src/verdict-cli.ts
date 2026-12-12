@@ -499,6 +499,24 @@ function printQuote(q: TradeQuote & { options: TradeOption[] }, symbol: string):
   }
 }
 
+/**
+ * A buy or sell route error with its amounts in the collateral, as the rest
+ * of the output gives prices. buyParts and sellParts state the price limit as
+ * a ratio of base units ("at or above 1000000/20 per token") and a route
+ * outside it by the base units it moves. `floorText` states the default sell
+ * limit already, so with it the limit is not repeated.
+ */
+function plainRouteError(e: unknown, symbol: string, floorText?: string): unknown {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (!msg.startsWith("No route ")) return floorText ? new Error(`${msg} (${floorText})`, { cause: e }) : e;
+  const text = msg
+    .replace(/ at or (above|below) (\d+)\/(\d+) per token/, (_all, dir: string, num: string, den: string) =>
+      floorText ? "" : ` at or ${dir} ${fmtPrice({ num: BigInt(num), den: BigInt(den) })} ${symbol} per token`,
+    )
+    .replace(/outside the price limit \((\d+)\)/g, (_all, base: string) => `outside the price limit (${fmtPrice(BigInt(base))} ${symbol} in all)`);
+  return new Error(floorText ? `${text} (${floorText})` : text, { cause: e });
+}
+
 function printTx(label: string, txHash: string): void {
   console.log(`${label}`);
   console.log(`  tx: ${txHash}`);
@@ -1182,17 +1200,15 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const orders = await marketOrders(rt, m);
       const pools = await canonicalPools(rt, m);
       const now = await rt.now();
+      const settings = command === "buy" ? await readConfig(rt.provider, rt.scripts) : null;
       let action;
-      if (command === "buy") {
-        const settings = await readConfig(rt.provider, rt.scripts);
-        action = buyParts(rt.ctx, { market: m, side, qty, orders, settings: settings?.utxo, pools, maxPrice: limit, now, ttlMs });
-      } else {
-        try {
-          action = sellParts(rt.ctx, { market: m, side, qty, orders, pools, minPrice: limit, now, ttlMs });
-        } catch (e) {
-          if (!floor) throw e;
-          throw new Error(`${e instanceof Error ? e.message : String(e)} (${floorText})`, { cause: e });
-        }
+      try {
+        action =
+          command === "buy"
+            ? buyParts(rt.ctx, { market: m, side, qty, orders, settings: settings?.utxo, pools, maxPrice: limit, now, ttlMs })
+            : sellParts(rt.ctx, { market: m, side, qty, orders, pools, minPrice: limit, now, ttlMs });
+      } catch (e) {
+        throw plainRouteError(e, symbol, floor ? floorText : undefined);
       }
       const built = await rt.send(who, action);
       printTx(`${command === "buy" ? "Bought" : "Sold"} ${qty} ${side} of ${m.datum.marketId} as ${who}.`, built.txHash);

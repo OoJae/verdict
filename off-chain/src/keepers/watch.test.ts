@@ -14,11 +14,16 @@ import { TxEmulator } from "@meshsdk/tx-emulator";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createHash } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { type Connection, deployOn, roleWallets, runtimeOn, type VerdictRuntime } from "../deploy-node.js";
+import { deployDispute, requireDispute } from "../dispute-node.js";
 import type { ChainProvider } from "../node.js";
 import {
   applyConfigParts,
+  challengeParts,
   createMarketParts,
   creationLines,
   decodeMarketDatum,
@@ -227,7 +232,7 @@ const deadlineOf = (u: UTxO) => {
   }
 };
 
-/** `rt` reading through a provider that lists the markets in the reverse of the order the guardian should take them: the latest deadline first. */
+/** `rt` reading through a provider that lists the markets in the reverse of the order the guardian should take them: from the latest deadline to the earliest. */
 function listedBackwards(rt: VerdictRuntime): VerdictRuntime {
   const provider = new Proxy(rt.provider, {
     get: (target, key) => {
@@ -484,6 +489,43 @@ describe("a disputed market's evidence, past Kraken's 12 h", () => {
     for (const e of r) expect(messages.get(e.txHash!)).toContain("kraken close as stated on chain (past its 12 h)");
     for (const m of [bare, lied]) expect((await getMarket(em, rt.scripts, m.id))!.datum.status).toEqual({ kind: "Decided", outcome: "Yes" });
   }, 120_000);
+
+  it("an open dispute whose message states another Kraken close: the guardian, as arbiter, decides from the proposal's evidence and never reads it", async () => {
+    const { em, rt } = await world();
+    em.fund(rt.wallets.bob.address, { lovelace: 300_000_000n });
+    // dispute-deploy, whose committee proposal also sets a 24 h challenge window.
+    const dir = mkdtempSync(join(tmpdir(), "dispute-"));
+    expect((await deployDispute(rt, { dir })).step).toBe("registered");
+    const proposed = await deployDispute(rt, { dir, changes: { challengeWindow: 24 * 60 * MIN } });
+    em.advanceTo({ time: proposed.nextApply! + 1_000 });
+    expect((await deployDispute(rt, { dir })).step).toBe("applied");
+    const d = requireDispute(rt, dir);
+    const messages = recordMessages(rt);
+    const m = await market(rt, em, "0.1250");
+    const questions = questionsByHash([m.doc]);
+    stubSources(em, 0.13);
+    servedAsBlockfrost(em, messages);
+    em.advanceTo({ time: m.observeAt + 2 * MIN });
+    const terms = { threshold: "0.1250", observeAt: m.observeAt };
+    const claim = (action: string, outcome: Outcome, kraken: number) =>
+      evidenceLines({ action, outcome, marketId: m.id, questionHash: m.questionHash, observation: { kraken, coinbase: 0.13 }, terms });
+    // The resolver proposes No with evidence that gives Yes (both closes 0.13).
+    await propose(rt, em, m.id, "No", claim("propose", "No", 0.13));
+    // bob disputes with the bond and a message claiming Kraken closed at 0.12: beside Coinbase's 0.13, that would give Void.
+    const challenge = challengeParts(rt.ctx, d, { market: (await getMarket(em, rt.scripts, m.id))!, challenger: rt.wallets.bob.address, now: em.time, ttlMs: 60_000 });
+    const dispute = await rt.send("bob", withMessage(challenge, claim("dispute", "Void", 0.12)));
+    expect((await getMarket(em, rt.scripts, m.id))!.datum.status.kind).toBe("Disputed");
+
+    // 13 h on, Kraken no longer serves the minute, and the dispute is open for 11 h more.
+    em.advanceTo({ time: m.observeAt + 13 * 60 * MIN });
+    const read: string[] = [];
+    const messageOf = async (h: string) => (read.push(h), messages.get(h) ?? null);
+    const r = await guardianRound(rt, questions, { arbitrate: true, dispute: d, messageOf });
+    expect(pairs(r)).toEqual([["decide", "Yes"]]);
+    expect(read).not.toContain(dispute.txHash);
+    expect(messages.get(r[0]!.txHash!)).toEqual(expect.arrayContaining(["kraken 0.13 coinbase 0.13", "kraken close as stated on chain (past its 12 h)"]));
+    expect((await getMarket(em, rt.scripts, m.id))!.datum.status).toEqual({ kind: "Decided", outcome: "Yes" });
+  }, 120_000);
 });
 
 describe("the evidence a market states, read back through its history", () => {
@@ -630,7 +672,7 @@ describe("one market's failing step does not stop the round", () => {
     };
   }
 
-  it("the resolver reports the failed market as an alert and proposes the others, the earliest timeout first", async () => {
+  it("the resolver reports the failed market as an alert and proposes the others in timeout order, earliest to latest", async () => {
     const { em, rt } = await world();
     const later = await market(rt, em, "0.1250", { resolutionMs: 20 * MIN });
     const sooner = await market(rt, em, "0.1250", { resolutionMs: 10 * MIN });
