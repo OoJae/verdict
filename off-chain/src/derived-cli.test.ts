@@ -293,8 +293,8 @@ describe("derived commands (emulator)", () => {
   it("the guardian keeper checks a derived proposal against its legs, and as arbiter confirms one disputed, so the bond goes to the treasury", async () => {
     const { em, rt, run, created, questions } = await world();
     // The committee makes the dispute script the guardian of new markets.
-    expect(await run("dispute-deploy")).toMatch(/Registered the dispute guardian/);
-    expect(await run("dispute-deploy", "--min-claim", "1d")).toMatch(/Rerun after/);
+    // One run registers it and proposes it, with the minimum claim window, in the same proposal.
+    expect(await run("dispute-deploy", "--min-claim", "1d")).toMatch(/Registered the dispute guardian[\s\S]*Rerun after/);
     em.advanceTo({ time: (await readConfig(em, rt.scripts))!.datum.nextApply! + 1000 });
     expect(await run("dispute-deploy")).toMatch(/new markets are open to disputes/);
 
