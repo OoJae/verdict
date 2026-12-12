@@ -70,7 +70,7 @@ Prices are in the market's collateral per token (6 decimals). For a market whose
 | `just order-place <id> yes\|no ask\|bid <qty> <price> [--min-fill n] [--until 1h]` | Place a limit order (default `--as mm`) | Anyone |
 | `just order-cancel <txHash#ix>` | The owner cancels, taking back what is left and the proceeds | Anyone |
 | `just buy <id> yes\|no <qty> [--max-price p]` | Buy by the cheaper route: the asks, or minting sets and selling the other side into its bids, in one transaction | Anyone |
-| `just sell <id> yes\|no <qty> [--min-price p]` | Sell by the better route: the bids, or buying the other side and burning sets, in one transaction | Anyone |
+| `just sell <id> yes\|no <qty> [--min-price p]` | Sell by the better route: the bids, or buying the other side and burning sets, in one transaction. Without `--min-price` it sells at no less than a twentieth of the unit per token (0.05 tUSD for a 1 tUSD unit), so a dust bid is refused; pass `--min-price` to sell lower | Anyone |
 | `just mm-quote <id> [--mid 0.5] [--spread 0.04] [--size 10]` | Quote YES and NO bids and asks in one transaction, minting any missing sets | Anyone |
 
 ### DAO-resolved markets (L2)

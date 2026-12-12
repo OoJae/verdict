@@ -145,7 +145,8 @@ buy id side qty *args: _install
     npx tsx src/cli.ts buy {{id}} {{side}} {{qty}} {{args}}
 
 # Sell <qty> YES or NO by the better route: the bids, or buying the other side
-# and burning sets, in one transaction (`--min-price p`).
+# and burning sets, in one transaction (`--min-price p`; without it, no less
+# than a twentieth of the unit per token).
 sell id side qty *args: _install
     npx tsx src/cli.ts sell {{id}} {{side}} {{qty}} {{args}}
 

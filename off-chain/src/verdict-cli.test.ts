@@ -292,6 +292,51 @@ describe("venue limits and expiry (emulator)", () => {
   }, 120_000);
 });
 
+describe("sell's default floor (emulator)", () => {
+  it("without --min-price a sell takes at least a twentieth of the unit per token, and says so; --min-price sells lower", async () => {
+    const { em, rt, wallets, run } = await emulatorRuntime(["creator", "mm", "alice"]);
+    for (const r of ["mm", "alice"] as const) await run("faucet", "100000000", "--to", r);
+    const settings = (await readConfig(em, rt.scripts))!;
+    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const create = createMarketParts(rt.ctx, {
+      seed,
+      settings,
+      terms: {
+        questionHash: "cf".repeat(32),
+        collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+        unit: 1_000_000n,
+        ...marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 600_000 }),
+        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
+        creator: wallets.creator.address,
+      },
+      now: em.time,
+      ttlMs: 60_000,
+    });
+    await rt.send("creator", create, ["resolver"]);
+    const id = create.marketId;
+    const held = async () => positionsOf(await wallets.alice.wallet.getUtxos(), rt.scripts, id);
+
+    // alice holds 2 YES; the only bid for YES is a dust bid of 0.001 tUSD, and no NO is offered (no burn route).
+    await run("market-mint", id, "2", "--as", "alice");
+    await run("order-place", id, "yes", "bid", "2", "0.001");
+    await expect(run("sell", id, "yes", "1", "--as", "alice")).rejects.toThrow(
+      /No route sells 1 Yes at or above 1000000\/20 per token.*\(without --min-price a sell takes at least 0\.05 tUSD per token \(a twentieth of the unit\); pass --min-price to sell lower\)/,
+    );
+    expect(await held()).toEqual({ yes: 2n, no: 2n });
+    // Asked for, the dust price is taken, and the default is not mentioned.
+    const low = await run("sell", id, "yes", "1", "--min-price", "0.001", "--as", "alice");
+    expect(low).toMatch(/route book: 0\.001 tUSD/);
+    expect(low).not.toMatch(/without --min-price/);
+    expect(await held()).toEqual({ yes: 1n, no: 2n });
+    // A bid above the floor sells without --min-price, and the output states the floor it applied.
+    await run("order-place", id, "yes", "bid", "1", "0.4");
+    const fair = await run("sell", id, "yes", "1", "--as", "alice");
+    expect(fair).toMatch(/route book: 0\.4 tUSD/);
+    expect(fair).toMatch(/\(without --min-price a sell takes at least 0\.05 tUSD per token \(a twentieth of the unit\); pass --min-price to sell lower\)/);
+    expect(await held()).toEqual({ yes: 0n, no: 2n });
+  }, 120_000);
+});
+
 describe("collateral-allow (emulator)", () => {
   it("applies only the proposal it makes: the current config plus that asset", async () => {
     const { em, rt, run } = await emulatorRuntime([]);

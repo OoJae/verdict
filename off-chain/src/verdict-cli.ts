@@ -67,7 +67,8 @@
 //   order-cancel <txHash#ix>               the owner cancels, taking back what is left and the proceeds
 //   buy <id> yes|no <qty> [--max-price p]  the cheaper of the asks and mint-and-sell-the-other-side; at
 //                                          most the unit per token without --max-price
-//   sell <id> yes|no <qty> [--min-price p] the better of the bids and buy-the-other-side-and-burn
+//   sell <id> yes|no <qty> [--min-price p] the better of the bids and buy-the-other-side-and-burn; at
+//                                          least a twentieth of the unit per token without --min-price
 //   mm-quote <id> [--mid 0.5] [--spread 0.04] [--size 10]   YES and NO asks and bids in one transaction
 
 import { createHash } from "node:crypto";
@@ -523,6 +524,9 @@ function printEvents(who: string, events: KeeperEvent[]): void {
     if (e.txHash) console.log(`  tx: ${e.txHash}`);
   }
 }
+
+/** Without --min-price a sell takes at least the unit over this per token. */
+const SELL_FLOOR_SHARE = 20n;
 
 /** The commands that only read: they run without MNEMONIC. */
 const READ_ONLY_COMMANDS = ["markets", "stats", "smoke", "orders", "dao-polls", "bonds", "grants"];
@@ -1134,14 +1138,19 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const side = sideOf(args[1]);
       const qty = positiveInt(args[2], "The quantity");
       // Without --max-price a buy pays at most the unit per token, all a token
-      // can ever pay out; a sell without --min-price takes any positive price.
+      // can ever pay out. Without --min-price a sell takes at least a twentieth
+      // of the unit: a lower bid on a thin book (a dust bid) is more likely a
+      // stray order than a price anyone meant to sell at.
       const given = flags[limitFlag];
+      const floor = typeof given !== "string" && command === "sell";
       const limit =
         typeof given === "string"
           ? { num: parsePrice(given), den: 1n }
           : command === "buy"
             ? { num: m.datum.unit, den: 1n }
-            : undefined;
+            : { num: m.datum.unit, den: SELL_FLOOR_SHARE };
+      const symbol = assetLabel(m.datum.collateral);
+      const floorText = `without --min-price a sell takes at least ${fmtPrice(limit)} ${symbol} per token (a twentieth of the unit); pass --min-price to sell lower`;
       const orders = await marketOrders(rt, m);
       const pools = await canonicalPools(rt, m);
       const now = await rt.now();
@@ -1150,11 +1159,17 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         const settings = await readConfig(rt.provider, rt.scripts);
         action = buyParts(rt.ctx, { market: m, side, qty, orders, settings: settings?.utxo, pools, maxPrice: limit, now, ttlMs });
       } else {
-        action = sellParts(rt.ctx, { market: m, side, qty, orders, pools, minPrice: limit, now, ttlMs });
+        try {
+          action = sellParts(rt.ctx, { market: m, side, qty, orders, pools, minPrice: limit, now, ttlMs });
+        } catch (e) {
+          if (!floor) throw e;
+          throw new Error(`${e instanceof Error ? e.message : String(e)} (${floorText})`, { cause: e });
+        }
       }
       const built = await rt.send(who, action);
       printTx(`${command === "buy" ? "Bought" : "Sold"} ${qty} ${side} of ${m.datum.marketId} as ${who}.`, built.txHash);
-      printQuote(action, assetLabel(m.datum.collateral));
+      printQuote(action, symbol);
+      if (floor) console.log(`  (${floorText})`);
       return;
     }
 
