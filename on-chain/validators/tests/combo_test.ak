@@ -478,23 +478,23 @@ test cb2_quote_with_a_junk_token_rejected() {
   )
 }
 
-// --------------------------------------------------------------- CB3: take_until (A47)
+// --------------------------------------------------------------- CB3: take_until (A82)
 
-test a47_take_after_take_until_rejected() {
+test a82_take_after_take_until_rejected() {
   !take(Transaction { ..take_tx(), validity_range: interval.between(800, 901) })
 }
 
-test a47_take_without_an_upper_bound_rejected() {
+test a82_take_without_an_upper_bound_rejected() {
   !take(Transaction { ..take_tx(), validity_range: interval.after(800) })
 }
 
-// --------------------------------------------------------------- CB4: live legs (A48, A51)
+// --------------------------------------------------------------- CB4: live legs (A83, A86)
 
 fn with_refs(refs: List<Input>) -> Bool {
   take(Transaction { ..take_tx(), reference_inputs: refs })
 }
 
-test a48_leg_without_its_beacon_rejected() fail {
+test a83_leg_without_its_beacon_rejected() fail {
   with_refs(
     [
       leg_ref(0, m1, Open),
@@ -511,7 +511,7 @@ test a48_leg_without_its_beacon_rejected() fail {
   )
 }
 
-test a48_leg_beacon_at_another_address_rejected() fail {
+test a83_leg_beacon_at_another_address_rejected() fail {
   with_refs(
     [
       leg_ref(0, m1, Open),
@@ -524,7 +524,7 @@ test a48_leg_beacon_at_another_address_rejected() fail {
   )
 }
 
-test a48_leg_beacon_under_a_lookalike_policy_rejected() fail {
+test a83_leg_beacon_under_a_lookalike_policy_rejected() fail {
   with_refs(
     [
       leg_ref(0, m1, Open),
@@ -541,7 +541,7 @@ test a48_leg_beacon_under_a_lookalike_policy_rejected() fail {
   )
 }
 
-test a48_leg_datum_naming_another_market_rejected() fail {
+test a83_leg_datum_naming_another_market_rejected() fail {
   with_refs(
     [
       leg_ref(0, m1, Open),
@@ -558,11 +558,11 @@ test a48_leg_datum_naming_another_market_rejected() fail {
   )
 }
 
-test a48_leg_missing_rejected() fail {
+test a83_leg_missing_rejected() fail {
   with_refs([leg_ref(0, m1, Open), leg_ref(2, m3, Open)])
 }
 
-test a48_leg_spent_not_referenced_rejected() fail {
+test a83_leg_spent_not_referenced_rejected() fail {
   let tx = take_tx()
   take(
     Transaction {
@@ -600,17 +600,17 @@ test cb4_settle_by_at_both_ends_accepted() {
   settle_by_at(3_200) && settle_by_at(5_000)
 }
 
-test a51_settle_by_inside_the_settle_window_rejected() {
+test a86_settle_by_inside_the_settle_window_rejected() {
   // A maker could otherwise let the refund open before the legs are final.
   !settle_by_at(3_199)
 }
 
-test a51_settle_by_past_a_leg_claim_deadline_rejected() {
+test a86_settle_by_past_a_leg_claim_deadline_rejected() {
   // The leg's creator could retire it before the ticket is settled.
   !settle_by_at(5_001)
 }
 
-test a51_settle_by_past_one_leg_claim_deadline_rejected() {
+test a86_settle_by_past_one_leg_claim_deadline_rejected() {
   let early = MarketDatum { ..leg_market(m3, Open), claim_deadline: 3_900 }
   !with_refs(
     [
@@ -624,7 +624,7 @@ test a51_settle_by_past_one_leg_claim_deadline_rejected() {
   )
 }
 
-// --------------------------------------------------------------- CB4: no take after a leg's cutoff (A59)
+// --------------------------------------------------------------- CB4: no take after a leg's cutoff (A94)
 
 /// A take of `q`, valid in [`lo`, `hi`], reading `refs`.
 fn take_of_at(q: ComboDatum, lo: Int, hi: Int, refs: List<Input>) -> Bool {
@@ -669,18 +669,18 @@ test cb4_take_until_at_the_earliest_leg_cutoff_accepted() {
   take_until_at(900, 800, 900, m2_cutoff_at(900))
 }
 
-test a59_take_until_past_one_leg_cutoff_rejected() {
+test a94_take_until_past_one_leg_cutoff_rejected() {
   // m2's trading closes at 899 and the quote is takeable until 900. Even a
   // take valid only until 850 is refused: the terms are what is checked.
   !take_until_at(900, 800, 850, m2_cutoff_at(899))
 }
 
-test a59_take_after_every_leg_cutoff_rejected() {
+test a94_take_after_every_leg_cutoff_rejected() {
   // From 1_000 (= resolve_after) a leg's answer can be known.
   !take_until_at(1_800, 1_500, 1_800, open_legs())
 }
 
-test a59_take_after_a_leg_timed_out_rejected() {
+test a94_take_after_a_leg_timed_out_rejected() {
   // The legs still say Open, but each has read TimedOut (Void) since 2_000:
   // under DropLeg the taker would get 5 to 1 on fewer legs, knowing it.
   !take_of_at(
@@ -691,18 +691,18 @@ test a59_take_after_a_leg_timed_out_rejected() {
   )
 }
 
-test a59_take_until_after_settle_by_rejected() {
+test a94_take_until_after_settle_by_rejected() {
   // It would make a ticket refundable at once.
   !take_until_at(4_500, 4_100, 4_500, open_legs())
 }
 
-// --------------------------------------------------------------- CB5: the ticket (A49, A50)
+// --------------------------------------------------------------- CB5: the ticket (A84, A85)
 
 fn with_ticket(o: Output) -> Bool {
   take(Transaction { ..take_tx(), outputs: [o] })
 }
 
-test a49_ticket_naming_another_maker_rejected() {
+test a84_ticket_naming_another_maker_rejected() {
   !with_ticket(
     ticket_output_of(
       ComboDatum { ..ticket(), maker: attacker_addr() },
@@ -711,7 +711,7 @@ test a49_ticket_naming_another_maker_rejected() {
   )
 }
 
-test a49_ticket_with_other_stakes_rejected() {
+test a84_ticket_with_other_stakes_rejected() {
   !with_ticket(
     ticket_output_of(
       ComboDatum {
@@ -724,7 +724,7 @@ test a49_ticket_with_other_stakes_rejected() {
   )
 }
 
-test a49_ticket_with_another_settle_by_rejected() {
+test a84_ticket_with_another_settle_by_rejected() {
   !with_ticket(
     ticket_output_of(
       ComboDatum { ..ticket(), settle_by: 3_300 },
@@ -733,7 +733,7 @@ test a49_ticket_with_another_settle_by_rejected() {
   )
 }
 
-test a49_ticket_dropping_a_leg_rejected() {
+test a84_ticket_dropping_a_leg_rejected() {
   !with_ticket(
     ticket_output_of(
       ComboDatum { ..ticket(), legs: [Leg { market_id: m1, side: Yes }] },
@@ -742,7 +742,7 @@ test a49_ticket_dropping_a_leg_rejected() {
   )
 }
 
-test a49_ticket_naming_another_taker_than_the_redeemer_rejected() {
+test a84_ticket_naming_another_taker_than_the_redeemer_rejected() {
   !with_ticket(
     ticket_output_of(
       ComboDatum {
@@ -778,7 +778,7 @@ test cb5_malformed_taker_rejected() {
   )
 }
 
-test a49_ticket_short_of_the_taker_stake_rejected() {
+test a84_ticket_short_of_the_taker_stake_rejected() {
   !with_ticket(
     ticket_output_of(
       ticket(),
@@ -787,7 +787,7 @@ test a49_ticket_short_of_the_taker_stake_rejected() {
   )
 }
 
-test a49_ticket_short_of_the_taker_deposit_rejected() {
+test a84_ticket_short_of_the_taker_deposit_rejected() {
   !with_ticket(
     ticket_output_of(ticket(), value(deposit, maker_stake + taker_stake)),
   )
@@ -812,13 +812,13 @@ test cb5_ticket_with_extra_stake_rejected() {
   )
 }
 
-test a49_ticket_with_a_junk_token_rejected() {
+test a84_ticket_with_a_junk_token_rejected() {
   !with_ticket(
     ticket_output_of(ticket(), ticket_value() |> add(junk_policy, "junk", 1)),
   )
 }
 
-test a49_ticket_moved_to_a_stake_variant_rejected() {
+test a84_ticket_moved_to_a_stake_variant_rejected() {
   !with_ticket(
     output(
       Address {
@@ -831,7 +831,7 @@ test a49_ticket_moved_to_a_stake_variant_rejected() {
   )
 }
 
-test a49_ticket_to_the_taker_rejected() {
+test a84_ticket_to_the_taker_rejected() {
   !with_ticket(output(taker_addr(), ticket_value(), ticket()))
 }
 
@@ -852,7 +852,7 @@ test cb5_no_ticket_output_rejected() fail {
   take(Transaction { ..take_tx(), outputs: [] })
 }
 
-test a50_two_quotes_one_ticket() {
+test a85_two_quotes_one_ticket() {
   // Two identical quotes; one ticket output naming one of them. The other
   // quote's take, pointed at the same output, is rejected.
   let second = oref(tx_a, 1)
@@ -918,7 +918,7 @@ test take_a_ticket_holding_a_quote_value_rejected() fail {
   )
 }
 
-// ================================================================ Cancel (CB6, A52)
+// ================================================================ Cancel (CB6, A87)
 
 fn cancel_tx(signers: List<ByteArray>) -> Transaction {
   Transaction {
@@ -950,7 +950,7 @@ test cb6_script_maker_cancels_through_its_withdrawal() {
   }
 }
 
-test a52_cancel_after_take_rejected() {
+test a87_cancel_after_take_rejected() {
   !run(
     ticket(),
     Cancel,
@@ -1093,9 +1093,9 @@ test cb9_drop_leg_still_loses_on_a_miss() {
   )
 }
 
-// --------------------------------------------------------------- A53: before final
+// --------------------------------------------------------------- A88: before final
 
-test a53_settle_with_a_leg_in_its_challenge_window_rejected() fail {
+test a88_settle_with_a_leg_in_its_challenge_window_rejected() fail {
   settle(
     settle_tx(
       legs_as(
@@ -1108,7 +1108,7 @@ test a53_settle_with_a_leg_in_its_challenge_window_rejected() fail {
   )
 }
 
-test a53_settle_with_a_leg_open_before_its_timeout_rejected() fail {
+test a88_settle_with_a_leg_open_before_its_timeout_rejected() fail {
   settle(
     Transaction {
       ..settle_tx(
@@ -1120,7 +1120,7 @@ test a53_settle_with_a_leg_open_before_its_timeout_rejected() fail {
   )
 }
 
-test a53_settle_with_a_disputed_leg_before_decide_by_rejected() fail {
+test a88_settle_with_a_disputed_leg_before_decide_by_rejected() fail {
   settle(
     settle_tx(
       legs_as(
@@ -1133,7 +1133,7 @@ test a53_settle_with_a_disputed_leg_before_decide_by_rejected() fail {
   )
 }
 
-test a53_settle_without_a_lower_bound_rejected() fail {
+test a88_settle_without_a_lower_bound_rejected() fail {
   settle(
     Transaction {
       ..settle_tx(
@@ -1149,7 +1149,7 @@ test a53_settle_without_a_lower_bound_rejected() fail {
   )
 }
 
-test a53_settle_leaving_out_a_leg_rejected() fail {
+test a88_settle_leaving_out_a_leg_rejected() fail {
   settle(
     settle_tx(
       [
@@ -1165,13 +1165,13 @@ test settle_a_quote_rejected() fail {
   settle_as(quote(), settle_tx(all_hit(), taker_wins()))
 }
 
-// --------------------------------------------------------------- A54: the wrong side
+// --------------------------------------------------------------- A89: the wrong side
 
-test a54_all_hit_paid_to_the_maker_rejected() {
+test a89_all_hit_paid_to_the_maker_rejected() {
   !settle(settle_tx(all_hit(), maker_wins()))
 }
 
-test a54_a_miss_paid_to_the_taker_rejected() {
+test a89_a_miss_paid_to_the_taker_rejected() {
   !settle(
     settle_tx(
       legs_as(
@@ -1184,11 +1184,11 @@ test a54_a_miss_paid_to_the_taker_rejected() {
   )
 }
 
-test a54_a_refund_when_the_legs_decide_rejected() {
+test a89_a_refund_when_the_legs_decide_rejected() {
   !settle(settle_tx(all_hit(), refunded()))
 }
 
-test a54_a_void_leg_paid_to_the_taker_rejected() {
+test a89_a_void_leg_paid_to_the_taker_rejected() {
   !settle(
     settle_tx(
       legs_as(
@@ -1201,9 +1201,9 @@ test a54_a_void_leg_paid_to_the_taker_rejected() {
   )
 }
 
-// --------------------------------------------------------------- A55: forged leg results
+// --------------------------------------------------------------- A90: forged leg results
 
-test a55_settle_on_a_lookalike_hit_rejected() fail {
+test a90_settle_on_a_lookalike_hit_rejected() fail {
   // m2's real market is not read; a UTxO at the outcome address without the
   // beacon claims it was decided Yes. The leg stays unknown.
   settle(
@@ -1225,7 +1225,7 @@ test a55_settle_on_a_lookalike_hit_rejected() fail {
   )
 }
 
-test a55_settle_on_a_beacon_under_a_lookalike_policy_rejected() fail {
+test a90_settle_on_a_beacon_under_a_lookalike_policy_rejected() fail {
   settle(
     settle_tx(
       [
@@ -1245,7 +1245,7 @@ test a55_settle_on_a_beacon_under_a_lookalike_policy_rejected() fail {
   )
 }
 
-test a55_settle_on_a_miss_read_from_another_address_rejected() fail {
+test a90_settle_on_a_miss_read_from_another_address_rejected() fail {
   // A market datum with a miss, next to a beacon the attacker holds.
   settle(
     settle_tx(
@@ -1264,9 +1264,9 @@ test a55_settle_on_a_miss_read_from_another_address_rejected() fail {
   )
 }
 
-// --------------------------------------------------------------- A56: double satisfaction
+// --------------------------------------------------------------- A91: double satisfaction
 
-test a56_two_tickets_one_pair_of_payments() {
+test a91_two_tickets_one_pair_of_payments() {
   // Two identical tickets; the payments name one of them. The other's
   // settlement, pointed at the same outputs, is rejected.
   let second = oref(tx_a, 8)
@@ -1283,7 +1283,7 @@ test a56_two_tickets_one_pair_of_payments() {
   }
 }
 
-test a56_one_output_for_both_parties_rejected() {
+test a91_one_output_for_both_parties_rejected() {
   // The maker is the taker: one output cannot carry both tags.
   let self_dealt = ComboDatum { ..ticket(), maker: taker_addr() }
   !run(
@@ -1302,7 +1302,7 @@ test a56_one_output_for_both_parties_rejected() {
   )
 }
 
-test a56_payment_tagged_for_another_ticket_rejected() {
+test a91_payment_tagged_for_another_ticket_rejected() {
   !settle(
     settle_tx(
       all_hit(),
@@ -1318,7 +1318,7 @@ test a56_payment_tagged_for_another_ticket_rejected() {
   )
 }
 
-test a56_untagged_payment_rejected() {
+test a91_untagged_payment_rejected() {
   !settle(
     settle_tx(
       all_hit(),
@@ -1330,7 +1330,7 @@ test a56_untagged_payment_rejected() {
   )
 }
 
-test a56_payment_tagged_for_the_other_party_rejected() {
+test a91_payment_tagged_for_the_other_party_rejected() {
   !settle(
     settle_tx(
       all_hit(),
@@ -1342,9 +1342,9 @@ test a56_payment_tagged_for_the_other_party_rejected() {
   )
 }
 
-// --------------------------------------------------------------- A57: the payout address
+// --------------------------------------------------------------- A92: the payout address
 
-test a57_winnings_paid_to_another_address_rejected() {
+test a92_winnings_paid_to_another_address_rejected() {
   !settle(
     settle_tx(
       all_hit(),
@@ -1356,7 +1356,7 @@ test a57_winnings_paid_to_another_address_rejected() {
   )
 }
 
-test a57_winnings_paid_without_the_taker_stake_credential_rejected() {
+test a92_winnings_paid_without_the_taker_stake_credential_rejected() {
   !settle(
     settle_tx(
       all_hit(),
@@ -1368,7 +1368,7 @@ test a57_winnings_paid_without_the_taker_stake_credential_rejected() {
   )
 }
 
-test a57_deposit_paid_to_another_address_rejected() {
+test a92_deposit_paid_to_another_address_rejected() {
   !settle(
     settle_tx(
       all_hit(),
@@ -1438,7 +1438,7 @@ test cb7_settle_at_settle_by_accepted() {
   )
 }
 
-test a58_settle_after_settle_by_rejected() {
+test a93_settle_after_settle_by_rejected() {
   !settle(
     Transaction {
       ..settle_tx(all_hit(), taker_wins()),
@@ -1447,7 +1447,7 @@ test a58_settle_after_settle_by_rejected() {
   )
 }
 
-test a58_settle_without_an_upper_bound_rejected() {
+test a93_settle_without_an_upper_bound_rejected() {
   !settle(
     Transaction {
       ..settle_tx(all_hit(), taker_wins()),
@@ -1456,7 +1456,7 @@ test a58_settle_without_an_upper_bound_rejected() {
   )
 }
 
-// ================================================================ Expire (CB11, A58)
+// ================================================================ Expire (CB11, A93)
 
 test expire_after_settle_by_refunds_both() {
   expire(expire_tx(interval.after(4_001)))
@@ -1467,19 +1467,19 @@ test expire_needs_no_market() {
   expire(expire_tx(interval.between(9_000, 9_100)))
 }
 
-test a58_expire_at_settle_by_rejected() {
+test a93_expire_at_settle_by_rejected() {
   !expire(expire_tx(interval.after(4_000)))
 }
 
-test a58_expire_before_settle_by_rejected() {
+test a93_expire_before_settle_by_rejected() {
   !expire(expire_tx(interval.between(3_000, 3_500)))
 }
 
-test a58_expire_without_a_lower_bound_rejected() {
+test a93_expire_without_a_lower_bound_rejected() {
   !expire(expire_tx(interval.before(9_000)))
 }
 
-test a58_expire_paying_the_pot_to_one_side_rejected() {
+test a93_expire_paying_the_pot_to_one_side_rejected() {
   !expire(
     Transaction { ..expire_tx(interval.after(4_001)), outputs: maker_wins() },
   ) && !expire(
@@ -1487,7 +1487,7 @@ test a58_expire_paying_the_pot_to_one_side_rejected() {
   )
 }
 
-test a58_expire_paying_another_address_rejected() {
+test a93_expire_paying_another_address_rejected() {
   !expire(
     Transaction {
       ..expire_tx(interval.after(4_001)),

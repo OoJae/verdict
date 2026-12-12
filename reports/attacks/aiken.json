@@ -223,42 +223,42 @@
           "expects": "reject"
         },
         {
-          "title": "a47_take_after_take_until_rejected",
+          "title": "a82_take_after_take_until_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a47_take_without_an_upper_bound_rejected",
+          "title": "a82_take_without_an_upper_bound_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a48_leg_without_its_beacon_rejected",
+          "title": "a83_leg_without_its_beacon_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a48_leg_beacon_at_another_address_rejected",
+          "title": "a83_leg_beacon_at_another_address_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a48_leg_beacon_under_a_lookalike_policy_rejected",
+          "title": "a83_leg_beacon_under_a_lookalike_policy_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a48_leg_datum_naming_another_market_rejected",
+          "title": "a83_leg_datum_naming_another_market_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a48_leg_missing_rejected",
+          "title": "a83_leg_missing_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a48_leg_spent_not_referenced_rejected",
+          "title": "a83_leg_spent_not_referenced_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -278,17 +278,17 @@
           "expects": "accept"
         },
         {
-          "title": "a51_settle_by_inside_the_settle_window_rejected",
+          "title": "a86_settle_by_inside_the_settle_window_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a51_settle_by_past_a_leg_claim_deadline_rejected",
+          "title": "a86_settle_by_past_a_leg_claim_deadline_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a51_settle_by_past_one_leg_claim_deadline_rejected",
+          "title": "a86_settle_by_past_one_leg_claim_deadline_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -303,47 +303,47 @@
           "expects": "accept"
         },
         {
-          "title": "a59_take_until_past_one_leg_cutoff_rejected",
+          "title": "a94_take_until_past_one_leg_cutoff_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a59_take_after_every_leg_cutoff_rejected",
+          "title": "a94_take_after_every_leg_cutoff_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a59_take_after_a_leg_timed_out_rejected",
+          "title": "a94_take_after_a_leg_timed_out_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a59_take_until_after_settle_by_rejected",
+          "title": "a94_take_until_after_settle_by_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_naming_another_maker_rejected",
+          "title": "a84_ticket_naming_another_maker_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_with_other_stakes_rejected",
+          "title": "a84_ticket_with_other_stakes_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_with_another_settle_by_rejected",
+          "title": "a84_ticket_with_another_settle_by_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_dropping_a_leg_rejected",
+          "title": "a84_ticket_dropping_a_leg_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_naming_another_taker_than_the_redeemer_rejected",
+          "title": "a84_ticket_naming_another_taker_than_the_redeemer_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -353,12 +353,12 @@
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_short_of_the_taker_stake_rejected",
+          "title": "a84_ticket_short_of_the_taker_stake_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_short_of_the_taker_deposit_rejected",
+          "title": "a84_ticket_short_of_the_taker_deposit_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -373,17 +373,17 @@
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_with_a_junk_token_rejected",
+          "title": "a84_ticket_with_a_junk_token_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_moved_to_a_stake_variant_rejected",
+          "title": "a84_ticket_moved_to_a_stake_variant_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a49_ticket_to_the_taker_rejected",
+          "title": "a84_ticket_to_the_taker_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -403,7 +403,7 @@
           "expects": "reject"
         },
         {
-          "title": "a50_two_quotes_one_ticket",
+          "title": "a85_two_quotes_one_ticket",
           "status": "pass",
           "expects": "both"
         },
@@ -433,7 +433,7 @@
           "expects": "both"
         },
         {
-          "title": "a52_cancel_after_take_rejected",
+          "title": "a87_cancel_after_take_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -493,27 +493,27 @@
           "expects": "accept"
         },
         {
-          "title": "a53_settle_with_a_leg_in_its_challenge_window_rejected",
+          "title": "a88_settle_with_a_leg_in_its_challenge_window_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a53_settle_with_a_leg_open_before_its_timeout_rejected",
+          "title": "a88_settle_with_a_leg_open_before_its_timeout_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a53_settle_with_a_disputed_leg_before_decide_by_rejected",
+          "title": "a88_settle_with_a_disputed_leg_before_decide_by_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a53_settle_without_a_lower_bound_rejected",
+          "title": "a88_settle_without_a_lower_bound_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a53_settle_leaving_out_a_leg_rejected",
+          "title": "a88_settle_leaving_out_a_leg_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -523,77 +523,77 @@
           "expects": "reject"
         },
         {
-          "title": "a54_all_hit_paid_to_the_maker_rejected",
+          "title": "a89_all_hit_paid_to_the_maker_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a54_a_miss_paid_to_the_taker_rejected",
+          "title": "a89_a_miss_paid_to_the_taker_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a54_a_refund_when_the_legs_decide_rejected",
+          "title": "a89_a_refund_when_the_legs_decide_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a54_a_void_leg_paid_to_the_taker_rejected",
+          "title": "a89_a_void_leg_paid_to_the_taker_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a55_settle_on_a_lookalike_hit_rejected",
+          "title": "a90_settle_on_a_lookalike_hit_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a55_settle_on_a_beacon_under_a_lookalike_policy_rejected",
+          "title": "a90_settle_on_a_beacon_under_a_lookalike_policy_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a55_settle_on_a_miss_read_from_another_address_rejected",
+          "title": "a90_settle_on_a_miss_read_from_another_address_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a56_two_tickets_one_pair_of_payments",
+          "title": "a91_two_tickets_one_pair_of_payments",
           "status": "pass",
           "expects": "both"
         },
         {
-          "title": "a56_one_output_for_both_parties_rejected",
+          "title": "a91_one_output_for_both_parties_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a56_payment_tagged_for_another_ticket_rejected",
+          "title": "a91_payment_tagged_for_another_ticket_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a56_untagged_payment_rejected",
+          "title": "a91_untagged_payment_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a56_payment_tagged_for_the_other_party_rejected",
+          "title": "a91_payment_tagged_for_the_other_party_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a57_winnings_paid_to_another_address_rejected",
+          "title": "a92_winnings_paid_to_another_address_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a57_winnings_paid_without_the_taker_stake_credential_rejected",
+          "title": "a92_winnings_paid_without_the_taker_stake_credential_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a57_deposit_paid_to_another_address_rejected",
+          "title": "a92_deposit_paid_to_another_address_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -623,12 +623,12 @@
           "expects": "accept"
         },
         {
-          "title": "a58_settle_after_settle_by_rejected",
+          "title": "a93_settle_after_settle_by_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a58_settle_without_an_upper_bound_rejected",
+          "title": "a93_settle_without_an_upper_bound_rejected",
           "status": "pass",
           "expects": "reject"
         },
@@ -643,27 +643,27 @@
           "expects": "accept"
         },
         {
-          "title": "a58_expire_at_settle_by_rejected",
+          "title": "a93_expire_at_settle_by_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a58_expire_before_settle_by_rejected",
+          "title": "a93_expire_before_settle_by_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a58_expire_without_a_lower_bound_rejected",
+          "title": "a93_expire_without_a_lower_bound_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a58_expire_paying_the_pot_to_one_side_rejected",
+          "title": "a93_expire_paying_the_pot_to_one_side_rejected",
           "status": "pass",
           "expects": "reject"
         },
         {
-          "title": "a58_expire_paying_another_address_rejected",
+          "title": "a93_expire_paying_another_address_rejected",
           "status": "pass",
           "expects": "reject"
         },

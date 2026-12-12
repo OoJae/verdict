@@ -406,7 +406,7 @@ describe("combo tickets on the TxEmulator", () => {
 
   // -------------------------------------------------------------- must-reject
 
-  it("A47 (CB3): taking a quote after its take_until is rejected", async () => {
+  it("A82 (CB3): taking a quote after its take_until is rejected", async () => {
     const w = await fork();
     const ids = await legs(w, 1);
     const q = await quote(w, ids, ["Yes"], { takeUntil: w.now() + 30_000 });
@@ -415,7 +415,7 @@ describe("combo tickets on the TxEmulator", () => {
     expect((await w.reject(parties(w).taker, late)).map((f) => f.label)).toContain(comboLabel(q.utxo));
   });
 
-  it("A48 (CB4): taking a quote with a forged leg, or with a leg left out, is rejected", async () => {
+  it("A83 (CB4): taking a quote with a forged leg, or with a leg left out, is rejected", async () => {
     const w = await fork();
     const { taker } = parties(w);
     const ids = await legs(w, 2);
@@ -428,11 +428,11 @@ describe("combo tickets on the TxEmulator", () => {
     const window = { until: w.now() + TTL };
     const oneLeg = rawTake(w, q.utxo, ticket, [m1!.utxo], window);
     expect((await w.reject(taker, oneLeg, "CB4: only one of the two legs is read")).map((f) => f.label)).toContain(comboLabel(q.utxo));
-    // A leg already proposed cannot occur while a quote is takeable (A59); the Aiken tests cover it.
+    // A leg already proposed cannot occur while a quote is takeable (A94); the Aiken tests cover it.
     await w.send(taker, rawTake(w, q.utxo, ticket, [m1!.utxo, m2!.utxo], window));
   });
 
-  it("A59 (CB4): taking a quote whose take_until runs past a leg's cutoff is rejected", async () => {
+  it("A94 (CB4): taking a quote whose take_until runs past a leg's cutoff is rejected", async () => {
     const w = await fork();
     const { maker, taker } = parties(w);
     const ids = await legs(w, 2);
@@ -466,7 +466,7 @@ describe("combo tickets on the TxEmulator", () => {
     expect((await w.reject(taker, after, "CB4: a take after the legs' cutoff")).map((f) => f.label)).toContain(comboLabel(lateQ));
   });
 
-  it("A49 (CB5): a take that rewrites the maker, the stakes or the taker's stake in the ticket is rejected", async () => {
+  it("A84 (CB5): a take that rewrites the maker, the stakes or the taker's stake in the ticket is rejected", async () => {
     const w = await fork();
     const { taker } = parties(w);
     const ids = await legs(w, 1);
@@ -489,7 +489,7 @@ describe("combo tickets on the TxEmulator", () => {
     await w.send(taker, swap(a, label, [out(ticket, POT)]));
   });
 
-  it("A50 (CB5, I11): two quotes taken into one ticket are rejected", async () => {
+  it("A85 (CB5, I11): two quotes taken into one ticket are rejected", async () => {
     const w = await fork();
     const { maker, taker } = parties(w);
     const ids = await legs(w, 1);
@@ -511,7 +511,7 @@ describe("combo tickets on the TxEmulator", () => {
     expect(failures.map((f) => f.label)).toEqual([comboLabel(qb!.utxo)]);
   });
 
-  it("A51 (CB4): taking a quote whose settle_by leaves less than the settle window after a leg is final is rejected", async () => {
+  it("A86 (CB4): taking a quote whose settle_by leaves less than the settle window after a leg is final is rejected", async () => {
     const w = await fork();
     const { maker, taker } = parties(w);
     const ids = await legs(w, 1);
@@ -531,7 +531,7 @@ describe("combo tickets on the TxEmulator", () => {
     await w.send(taker, rawTake(w, ok.utxo, okTicket, [(await market(w, ids[0]!)).utxo], { until: w.now() + TTL }));
   });
 
-  it("A52 (CB6): cancelling a ticket after it was taken is rejected", async () => {
+  it("A87 (CB6): cancelling a ticket after it was taken is rejected", async () => {
     const w = await fork();
     const { maker } = parties(w);
     const ids = await legs(w, 1);
@@ -547,7 +547,7 @@ describe("combo tickets on the TxEmulator", () => {
     expect((await w.reject(maker, cancel)).map((f) => f.label)).toContain(comboLabel(t.utxo));
   });
 
-  it("A53 (CB8, CB9): settling before the legs are final is rejected", async () => {
+  it("A88 (CB8, CB9): settling before the legs are final is rejected", async () => {
     const w = await fork();
     const ids = await legs(w, 2);
     const t = await take(w, await quote(w, ids, ["Yes", "Yes"]));
@@ -566,7 +566,7 @@ describe("combo tickets on the TxEmulator", () => {
     await w.send(parties(w).settler, settleAs(w, t, "TakerWins", later, { from: w.now() - 1000, until: w.now() + TTL }));
   });
 
-  it("A54 (CB9, CB10): paying the pot to the wrong side is rejected", async () => {
+  it("A89 (CB9, CB10): paying the pot to the wrong side is rejected", async () => {
     const w = await fork();
     const ids = await legs(w, 2);
     const t = await take(w, await quote(w, ids, ["Yes", "Yes"]));
@@ -580,7 +580,7 @@ describe("combo tickets on the TxEmulator", () => {
     await w.send(parties(w).settler, settleAs(w, t, "MakerWins", refs, window));
   });
 
-  it("A55 (CB8): settling on a forged leg result is rejected", async () => {
+  it("A90 (CB8): settling on a forged leg result is rejected", async () => {
     const w = await fork();
     const { settler } = parties(w);
     const ids = await legs(w, 2);
@@ -594,7 +594,7 @@ describe("combo tickets on the TxEmulator", () => {
     expect((await w.reject(settler, forged)).map((x) => x.label)).toContain(comboLabel(t.utxo));
   });
 
-  it("A56 (CB10, I11): two tickets settled with one pair of payments are rejected", async () => {
+  it("A91 (CB10, I11): two tickets settled with one pair of payments are rejected", async () => {
     const w = await fork();
     const { maker, taker, settler } = parties(w);
     const ids = await legs(w, 1);
@@ -617,7 +617,7 @@ describe("combo tickets on the TxEmulator", () => {
     expect(failures.map((x) => x.label)).toEqual([comboLabel(tb.utxo)]);
   });
 
-  it("A57 (CB10): paying the winnings to another address than the ticket's is rejected", async () => {
+  it("A92 (CB10): paying the winnings to another address than the ticket's is rejected", async () => {
     const w = await fork();
     const { settler } = parties(w);
     const ids = await legs(w, 1);
@@ -632,7 +632,7 @@ describe("combo tickets on the TxEmulator", () => {
     await w.send(settler, swap(a, payLabel(t.utxo, "Taker"), [toTaker]));
   });
 
-  it("A58 (CB7, CB11): refunding before settle_by, or settling after it, is rejected", async () => {
+  it("A93 (CB7, CB11): refunding before settle_by, or settling after it, is rejected", async () => {
     const w = await fork();
     const { settler } = parties(w);
     const ids = await legs(w, 1);

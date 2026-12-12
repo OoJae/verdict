@@ -45,9 +45,9 @@ fn fill(results: List<LegResult>, later: List<LegResult>) -> List<LegResult> {
   }
 }
 
-// ---------------------------------------------------------------- shares (P16)
+// ---------------------------------------------------------------- shares (P22)
 
-test p16_shares_add_up_to_the_pot(
+test p22_shares_add_up_to_the_pot(
   args via fuzz.tuple3(
     fuzz.int_between(1, 1_000_000_000),
     fuzz.int_between(1, 1_000_000_000),
@@ -64,7 +64,7 @@ test p16_shares_add_up_to_the_pot(
   }
 }
 
-test p16_each_share_by_decision() {
+test p22_each_share_by_decision() {
   and {
     shares(MakerWins, 50, 10) == (60, 0),
     shares(TakerWins, 50, 10) == (0, 60),
@@ -72,9 +72,9 @@ test p16_each_share_by_decision() {
   }
 }
 
-// ---------------------------------------------------------- decisions (P17)
+// ---------------------------------------------------------- decisions (P23)
 
-test p17_a_decision_stands_as_legs_are_read(
+test p23_a_decision_stands_as_legs_are_read(
   args via fuzz.tuple3(
     fuzz.list_between(any_result(), 1, 8),
     fuzz.list_between(known_result(), 8, 8),
@@ -90,7 +90,7 @@ test p17_a_decision_stands_as_legs_are_read(
   }
 }
 
-test p17_a_miss_decides_for_the_maker(
+test p23_a_miss_decides_for_the_maker(
   args via fuzz.both(fuzz.list_between(any_result(), 0, 7), any_rule()),
 ) {
   let (others, rule) = args
@@ -101,7 +101,7 @@ test p17_a_miss_decides_for_the_maker(
   ) == Some(MakerWins)
 }
 
-test p17_undecided_while_a_leg_is_unknown_and_none_missed(
+test p23_undecided_while_a_leg_is_unknown_and_none_missed(
   args via fuzz.both(
     fuzz.list_between(fuzz.one_of([Hit, LegVoid, Unknown]), 0, 7),
     any_rule(),
@@ -111,7 +111,7 @@ test p17_undecided_while_a_leg_is_unknown_and_none_missed(
   decide([Unknown, ..others], rule) == None
 }
 
-test p17_the_case_table() {
+test p23_the_case_table() {
   and {
     decide([Hit, Hit, Hit], RefundAll) == Some(TakerWins),
     decide([Hit, Miss, Hit], RefundAll) == Some(MakerWins),
@@ -127,7 +127,7 @@ test p17_the_case_table() {
   }
 }
 
-test p17_leg_results_from_effective_resolution() {
+test p23_leg_results_from_effective_resolution() {
   and {
     leg_result(Final(Yes), Yes) == Hit,
     leg_result(Final(No), No) == Hit,
@@ -139,7 +139,7 @@ test p17_leg_results_from_effective_resolution() {
   }
 }
 
-test p17_a_leg_reads_as_the_pool_pays() {
+test p23_a_leg_reads_as_the_pool_pays() {
   // Fixture times: timeout 2_000; a proposal final at 1_500; a dispute
   // decided by 1_600.
   let read = fn(s, lo) { leg_result(effective(s, 2_000, Some(lo)), Yes) }
@@ -155,9 +155,9 @@ test p17_a_leg_reads_as_the_pool_pays() {
   }
 }
 
-// ------------------------------------------------------------ order (P18)
+// ------------------------------------------------------------ order (P24)
 
-test p18_the_order_of_legs_does_not_matter(
+test p24_the_order_of_legs_does_not_matter(
   args via fuzz.tuple3(
     fuzz.list_between(any_result(), 1, 8),
     fuzz.int_between(0, 7),

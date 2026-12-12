@@ -338,8 +338,8 @@ A miss decides at once, whatever the other legs read, and a final result never c
 - **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
 - **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
-- **I19 Combo conservation.** A quote's stake leaves it only to its maker (CB6) or into one ticket holding both stakes and both deposits (CB5). A ticket's pot leaves it only in the two outputs CB10 names: to the winner, or each party its own stake, and each party its own deposit in every case.
-- **I20 Combo finality.** A ticket is made only while every leg is still trading (`hi ≤ take_until ≤ cutoff`, CB3, CB4), settled only on results that are final (CB8, CB9), only while `hi ≤ settle_by`, and refunded only once `lo > settle_by` (CB7, CB11), so settling and refunding never overlap. Each leg reads final, and can still be read, for at least `settle_window` before `settle_by` (CB4).
+- **I23 Combo conservation.** A quote's stake leaves it only to its maker (CB6) or into one ticket holding both stakes and both deposits (CB5). A ticket's pot leaves it only in the two outputs CB10 names: to the winner, or each party its own stake, and each party its own deposit in every case.
+- **I24 Combo finality.** A ticket is made only while every leg is still trading (`hi ≤ take_until ≤ cutoff`, CB3, CB4), settled only on results that are final (CB8, CB9), only while `hi ≤ settle_by`, and refunded only once `lo > settle_by` (CB7, CB11), so settling and refunding never overlap. Each leg reads final, and can still be read, for at least `settle_window` before `settle_by` (CB4).
 
 ## 7. Known limitations and inherited trust
 
@@ -477,21 +477,21 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A44 | Pay two pool outputs in one accountant transaction | AC3 |
 | A45 | *Control:* a pure burn after the claim deadline is accepted | K17 |
 | A46 | *Control:* rewards credited to the pool's reward account do not block minting, since the accountant runs whatever the withdrawal amount | W1, I7 |
-| A47 | Take a combo quote after its `take_until`, or with no upper bound | CB3 |
-| A48 | Take a combo quote with a forged leg (no beacon, the beacon at another address or under a look-alike policy, a datum naming another market), a leg missing or spent instead of referenced, or a leg no longer `Open` | CB4 |
-| A49 | Take a combo quote into a ticket that rewrites it: another maker, other stakes, another `settle_by`, a dropped leg, another taker than the redeemer names, short of the taker's stake or deposit, a junk token, a stake variant of the address, or paid to the taker | CB5 |
-| A50 | Take two combo quotes into one ticket | CB5, I11 |
-| A51 | Take a combo quote whose `settle_by` falls inside the settle window after a leg is surely final, or after a leg's claim deadline | CB4, I20 |
-| A52 | Cancel a combo ticket after it was taken | CB6 |
-| A53 | Settle a combo ticket with a leg in its challenge window, open before its timeout, disputed before `decide_by`, left out, or with no lower bound | CB8, CB9, I20 |
-| A54 | Pay a combo pot to the wrong side: every leg hit paid to the maker, a miss paid to the taker, a refund when the legs decide, a Void leg paid to the taker under `RefundAll` | CB9, CB10 |
-| A55 | Settle a combo ticket on a forged leg result: a look-alike without the beacon, a beacon under a look-alike policy, or the beacon at another address | CB8 |
-| A56 | Settle two combo tickets with one pair of payments, pay both parties in one output, or tag a payment for another ticket, for the other party, or not at all | CB10, I11 |
-| A57 | Pay a combo's winnings or a deposit to another address, or without the taker's stake credential | CB10 |
-| A58 | Settle a combo ticket after `settle_by` or with no upper bound; refund it at or before `settle_by`, with no lower bound, paying the pot to one side, or to another address | CB7, CB11, I20 |
-| A59 | Take a combo quote whose `take_until` runs past a leg's cutoff: after trading closes, after a leg has timed out (with `DropLeg`, to be paid on fewer legs), after `settle_by`, or even by a take that ends before the cutoff | CB4, I20 |
+| A82 | Take a combo quote after its `take_until`, or with no upper bound | CB3 |
+| A83 | Take a combo quote with a forged leg (no beacon, the beacon at another address or under a look-alike policy, a datum naming another market), a leg missing or spent instead of referenced, or a leg no longer `Open` | CB4 |
+| A84 | Take a combo quote into a ticket that rewrites it: another maker, other stakes, another `settle_by`, a dropped leg, another taker than the redeemer names, short of the taker's stake or deposit, a junk token, a stake variant of the address, or paid to the taker | CB5 |
+| A85 | Take two combo quotes into one ticket | CB5, I11 |
+| A86 | Take a combo quote whose `settle_by` falls inside the settle window after a leg is surely final, or after a leg's claim deadline | CB4, I24 |
+| A87 | Cancel a combo ticket after it was taken | CB6 |
+| A88 | Settle a combo ticket with a leg in its challenge window, open before its timeout, disputed before `decide_by`, left out, or with no lower bound | CB8, CB9, I24 |
+| A89 | Pay a combo pot to the wrong side: every leg hit paid to the maker, a miss paid to the taker, a refund when the legs decide, a Void leg paid to the taker under `RefundAll` | CB9, CB10 |
+| A90 | Settle a combo ticket on a forged leg result: a look-alike without the beacon, a beacon under a look-alike policy, or the beacon at another address | CB8 |
+| A91 | Settle two combo tickets with one pair of payments, pay both parties in one output, or tag a payment for another ticket, for the other party, or not at all | CB10, I11 |
+| A92 | Pay a combo's winnings or a deposit to another address, or without the taker's stake credential | CB10 |
+| A93 | Settle a combo ticket after `settle_by` or with no upper bound; refund it at or before `settle_by`, with no lower bound, paying the pot to one side, or to another address | CB7, CB11, I24 |
+| A94 | Take a combo quote whose `take_until` runs past a leg's cutoff: after trading closes, after a leg has timed out (with `DropLeg`, to be paid on fewer legs), after `settle_by`, or even by a take that ends before the cutoff | CB4, I24 |
 
-A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A59.
+A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A94.
 
 **Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` and `on-chain/lib/verdict/combo_props.ak` named `p<n>_…` check properties of the pure accountant, phase and combo functions, most with random inputs:
 
@@ -508,9 +508,9 @@ A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A59.
 | P12 | Complete sets always pay `unit` each, whatever the resolution | K4, I7 |
 | P13 | Every accountant observation falls into exactly one row of the case table | K1–K12 |
 | P15 | Credentials are exactly 28 bytes, and only well-formed addresses pass | C10, CF10, CF11 |
-| P16 | A combo's two shares add up to the pot under every decision: all to the winner, or each its own stake | CB10, I19 |
-| P17 | A combo decision stands as more legs are read; a miss decides for the maker at once; nothing is decided while a leg is unknown and none missed; a leg reads as the pool pays its market | CB8, CB9, I20 |
-| P18 | The order of a combo's legs does not change its decision | CB9 |
+| P22 | A combo's two shares add up to the pot under every decision: all to the winner, or each its own stake | CB10, I23 |
+| P23 | A combo decision stands as more legs are read; a miss decides for the maker at once; nothing is decided while a leg is unknown and none missed; a leg reads as the pool pays its market | CB8, CB9, I24 |
+| P24 | The order of a combo's legs does not change its decision | CB9 |
 
 P1, P3, P6 and P14 are unused.
 

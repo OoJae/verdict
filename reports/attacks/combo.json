@@ -5,7 +5,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "taking a quote after its take_until is rejected",
-      "id": "A47",
+      "id": "A82",
       "rules": [
         "CB3"
       ],
@@ -23,7 +23,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "taking a quote with a forged leg, or with a leg left out, is rejected",
-      "id": "A48",
+      "id": "A83",
       "rules": [
         "CB4"
       ],
@@ -51,7 +51,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "taking a quote whose take_until runs past a leg's cutoff is rejected",
-      "id": "A59",
+      "id": "A94",
       "rules": [
         "CB4"
       ],
@@ -79,7 +79,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "a take that rewrites the maker, the stakes or the taker's stake in the ticket is rejected",
-      "id": "A49",
+      "id": "A84",
       "rules": [
         "CB5"
       ],
@@ -116,7 +116,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "two quotes taken into one ticket are rejected",
-      "id": "A50",
+      "id": "A85",
       "rules": [
         "CB5",
         "I11"
@@ -136,7 +136,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "taking a quote whose settle_by leaves less than the settle window after a leg is final is rejected",
-      "id": "A51",
+      "id": "A86",
       "rules": [
         "CB4"
       ],
@@ -154,7 +154,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "cancelling a ticket after it was taken is rejected",
-      "id": "A52",
+      "id": "A87",
       "rules": [
         "CB6"
       ],
@@ -172,7 +172,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "settling before the legs are final is rejected",
-      "id": "A53",
+      "id": "A88",
       "rules": [
         "CB8",
         "CB9"
@@ -201,7 +201,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "paying the pot to the wrong side is rejected",
-      "id": "A54",
+      "id": "A89",
       "rules": [
         "CB9",
         "CB10"
@@ -230,7 +230,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "settling on a forged leg result is rejected",
-      "id": "A55",
+      "id": "A90",
       "rules": [
         "CB8"
       ],
@@ -248,7 +248,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "two tickets settled with one pair of payments are rejected",
-      "id": "A56",
+      "id": "A91",
       "rules": [
         "CB10",
         "I11"
@@ -268,7 +268,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "paying the winnings to another address than the ticket's is rejected",
-      "id": "A57",
+      "id": "A92",
       "rules": [
         "CB10"
       ],
@@ -286,7 +286,7 @@
     {
       "group": "combo tickets on the TxEmulator",
       "test": "refunding before settle_by, or settling after it, is rejected",
-      "id": "A58",
+      "id": "A93",
       "rules": [
         "CB7",
         "CB11"
