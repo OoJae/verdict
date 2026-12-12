@@ -36,6 +36,8 @@ import type { Role, VerdictRuntime } from "../deploy-node.js";
 import {
   type Action,
   arbitrateParts,
+  type AuthSpec,
+  type Credential,
   type DisputeScripts,
   type Evidence,
   guardianOf,
@@ -175,22 +177,32 @@ export function failure(marketId: string, step: string, e: unknown): KeeperEvent
 
 /**
  * One resolver round: propose the answer on every Open market this resolver
- * key serves whose resolution window is open, in timeout order, earliest to
- * latest. Returns what it did.
+ * serves whose resolution window is open, in timeout order, earliest to
+ * latest. Returns what it did. The resolver is the key of the `as` role, or
+ * `serve`: a credential and how it authorizes (the hosted keeper serves its
+ * hosted resolver script this way; `as` then only pays).
  */
 export async function resolverRound(
   rt: VerdictRuntime,
   questions: Map<string, QuestionDoc>,
-  opts: { as?: Role; dryRun?: boolean; ttlMs?: number; observe?: (at: number) => Promise<Observation> } = {},
+  opts: {
+    as?: Role;
+    serve?: { credential: Credential; auth: AuthSpec };
+    dryRun?: boolean;
+    ttlMs?: number;
+    observe?: (at: number) => Promise<Observation>;
+  } = {},
 ): Promise<KeeperEvent[]> {
   const role = opts.as ?? "resolver";
-  const key = rt.wallets[role].pkh;
+  const credential: Credential = opts.serve?.credential ?? { kind: "key", hash: rt.wallets[role].pkh };
+  const auth: AuthSpec = opts.serve?.auth ?? { kind: "key", keyHash: credential.hash };
   const now = await rt.now();
   const events: KeeperEvent[] = [];
   const markets = (await listMarkets(rt.provider, rt.scripts)).sort((a, b) => a.datum.resolutionTimeout - b.datum.resolutionTimeout);
   for (const m of markets) {
     const md = m.datum;
-    const serves = md.resolver.kind === "single" && md.resolver.credential.kind === "key" && md.resolver.credential.hash === key;
+    const serves =
+      md.resolver.kind === "single" && md.resolver.credential.kind === credential.kind && md.resolver.credential.hash === credential.hash;
     if (!serves || md.status.kind !== "Open") continue;
     if (now < md.resolveAfter || now >= md.resolutionTimeout - 30_000) continue;
     try {
@@ -206,7 +218,7 @@ export async function resolverRound(
       const action = proposeResolutionParts(rt.ctx, {
         market: m,
         outcome: a.answer,
-        auth: { kind: "key", keyHash: key },
+        auth,
         now,
         ttlMs: opts.ttlMs ?? 120_000,
       });

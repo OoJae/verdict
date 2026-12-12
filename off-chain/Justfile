@@ -222,6 +222,25 @@ market-dispute id *args: _install
 bond-settle *args: _install
     npx tsx src/cli.ts bond-settle {{args}}
 
+# ----------------------------------------------------- the hosted keeper
+# Its own key: account 0 of KEEPER_MNEMONIC (or KEEPER_MNEMONIC_FILE), never
+# MNEMONIC. It proposes on markets whose resolver is its credential and takes
+# the steps anyone may take. Record: ../deployments/<network>.keeper.json.
+# See ../docs/keeper.md.
+
+# One bounded pass of every job, then exit. `--dry-run` needs no key; caps:
+# --max-tx 6 --max-ada 10 --min-balance 20; `--jobs propose,sweep`; `--summary <file>`.
+keeper *args: _install
+    npx tsx src/cli.ts keeper {{args}}
+
+# The keeper's address, key hash and resolver credential; --write records them.
+keeper-id *args: _install
+    npx tsx src/cli.ts keeper-id {{args}}
+
+# Pay <ada> to the recorded keeper address (default --as deployer).
+keeper-fund ada *args: _install
+    npx tsx src/cli.ts keeper-fund {{ada}} {{args}}
+
 # Results as credentials: a ContractsLibrary vesting grant that vests only if a market resolves <outcome>.
 grant-on id outcome ada *args: _install
     npx tsx src/cli.ts grant-on {{id}} {{outcome}} {{ada}} {{args}}

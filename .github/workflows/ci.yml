@@ -21,6 +21,28 @@ jobs:
         run: |
           ! git ls-files | grep -E '\.(mnemonic|skey|key)$|(^|/)keys/'
 
+  # The hosted keeper's pass against preprod as a dry run: no secret, no key,
+  # nothing submitted (docs/keeper.md). The same setup as keeper.yml.
+  keeper-dry-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/keeper-setup
+      # Keyless Koios limits requests per IP address, and runners share theirs:
+      # one retry after a minute rides out a burst limit.
+      - name: Keeper pass (dry run, keyless Koios)
+        working-directory: off-chain
+        run: |
+          npx tsx src/cli.ts keeper --dry-run --network preprod || {
+            sleep 60
+            npx tsx src/cli.ts keeper --dry-run --network preprod
+          }
+
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 45

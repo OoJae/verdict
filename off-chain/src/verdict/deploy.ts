@@ -226,7 +226,8 @@ function recordOf(cfg: DeployConfig, s: VerdictScripts, prev?: DeploymentRecord)
   };
 }
 
-async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
+/** Whether a stake credential's reward address is registered, as far as the provider can tell. */
+export async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
   // A Blockfrost-compatible account says whether it is registered with
   // `active` (or `active_epoch`). Yaci Store answers 200 for any credential
   // with neither field, which Mesh's YaciProvider reads as active, so the raw

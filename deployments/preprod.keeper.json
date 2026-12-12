@@ -1,0 +1,7 @@
+{
+  "network": "preprod",
+  "keyHash": null,
+  "address": null,
+  "resolver": null,
+  "runs": "https://github.com/OoJae/verdict/actions/workflows/keeper.yml"
+}

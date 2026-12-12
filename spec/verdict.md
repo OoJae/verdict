@@ -24,6 +24,7 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | Guardian | Native-script M-of-N, or the `dispute` script with an arbiter (any holder may then veto with a bond); snapshotted per market. Can Veto a live proposal, which makes the market Disputed, then Arbitrate before `decide_by` | Acts only on a proposal and only inside its windows. Inaction after a veto leads to Void |
 | Committee | M-of-N credential (`committee`) that governs the market config (S_M) | CF1–CF11 bounds, the Settings `apply_delay`, and the fact that live markets use snapshots |
 | Holders | Mint, burn, redeem, merge | Can always exit without admin, resolver or Settings cooperation (I7) |
+| Hosted keeper | Off-chain. Its own key (account 0 of `KEEPER_MNEMONIC`, not of the deployment's mnemonic) pays fees for steps anyone may take (DG3, DB3–DB5, the DAO's permissionless steps, K13). It is also the one signer of the hosted resolver, a native script `sig(keeper key hash)` that a market may name as its resolver credential: it proposes on those markets only (§8) | Holds no guardian, arbiter, committee, admin, attestor or deployer key. Its proposals face the public challenge window, the guardian and open disputes like any resolver's. If it stops, its markets time out (§4) |
 
 ## 3. Scripts
 
@@ -303,7 +304,8 @@ It holds nothing and changes nothing. A result can be proven while the market UT
   - Whoever submits an attestation or a winning poll chooses the transaction's upper bound `h`, and with it `finalize_after = h + challenge_window`. A front-runner can delay finality by up to `resolution_timeout + challenge_window`; the guardian always keeps at least a full challenge window.
 - **Open disputes.** On a market whose guardian is `dispute`, the arbiter decides every dispute and can veto any proposal itself (DG1), so the arbiter is trusted as a guardian is. What changes is who can start a dispute: any holder with the bond. A challenger the arbiter ignores gets the bond back only if the proposal is let stand (DG3) or the market expires (DB5); if nobody lets it stand, the market lapses to Void and the bond is donated (DB4). Bond size is fixed per instance, and a large holder may find it cheap.
 - **Results as credentials.** `when_verdict` can only prove a result while the market UTxO exists. A contract that waits on it should allow for the market being retired after its claim deadline (the vesting example does: the locker recovers after the recovery time). A market that times out has no result, so neither side's credential ever authorizes.
-- **Consent.** CreateMarket requires the signatures of resolver keys only (C11). A script resolver (committee, `bls_attestor`, `resolve_effect`) is named without its consent, and the creator need not sign. This affects attribution and the right to Retire, not funds.
+- **Consent.** CreateMarket requires the signatures of resolver keys only (C11). A script resolver (committee, `bls_attestor`, `resolve_effect`, the hosted resolver) is named without its consent, and the creator need not sign. This affects attribution and the right to Retire, not funds.
+- **Hosted keeper.** The hosted resolver's one key is held by a scheduled job on a hosted runner (GitHub Actions), so a market that names it trusts that host as well as the operator. Whoever holds the key can propose any outcome on those markets while they are open and inside their resolution window, bounded like any resolver by the challenge window, the guardian and disputes. They can also spend the keeper's own balance. Nothing else: the key is no protocol role. Anyone may name the hosted resolver in a market (Consent), so a creator can make the keeper spend fees; the creation fee prices each market, and the keeper's funded balance bounds the total. Its reward address needs a registration (2 tADA) before its proposals can withdraw, and only the keeper's key can deregister it.
 - **Term ceilings.** Market windows have floors (C8) but no ceilings. A creator can set a resolution timeout or claim deadline centuries away. Complete sets still burn at any time, but unpaired positions wait for that timeout, and the protocol's share of that market's mint fees cannot be swept before its claim deadline.
   - A poll whose winner is the effect of a market that has since been retired can no longer end, because RE2 needs that market as an input or a reference input. Its proposal deposit stays at the proposal address. Retiring comes after the claim deadline, long after the market's resolution window.
 - **Single operator on preprod.** The preprod guardian, committee and S_C admin keys, and the five attestor shares, are held by one operator. The M-of-N and t-of-n structures are real; the independence is not.
@@ -359,11 +361,19 @@ If a source still answers with no such candle 10 minutes after the observation t
 3. If asked to arbitrate, decides a `Disputed` market with its own answer. Otherwise the market lapses to Void at `decide_by`. Past Kraken's 12 hours it takes Kraken's close from its own veto's evidence or, without one, the proposal's, reading back through at most four of the market's transactions. A dispute's message is not read: anyone can open a dispute.
 4. Raises an alert only where it is expected to check: an ADA/USD question, or a question it could not look up because the provider did not answer. A market whose question is of another kind, or whose transactions name no question, is reported without one.
 
+**Hosted keeper** (`off-chain/src/keepers/hosted.ts`, `runPass`; jobs in `keepers/jobs.ts`; procedure in `docs/keeper.md`). A scheduled job runs one bounded pass every 10 minutes as account 0 of its own mnemonic:
+1. Checks that the keeper's balance is at least its minimum; below it, a live pass does nothing and fails.
+2. Runs its jobs in order: let disputes stand (DG3); register the hosted resolver's reward address once a market names it; propose on markets whose resolver is the hosted resolver, by the resolver's procedure above; advance DAO polls; settle bonds (DB3–DB5); sweep pools after the claim deadline (K13). Each job acts only when its step is due, so a pass right after another does nothing.
+3. Signs only as its own key, and refuses any transaction that needs another signature. It stops at a cap on transactions and on lovelace spent per pass, and stops when another pass with the same key is spending its UTxOs.
+
+It holds no guardian, arbiter, committee, admin, attestor or deployer key, and refuses to start with the deployment's mnemonic alone. If it stops, a market that names the hosted resolver and has no proposal times out at `resolution_timeout`. A proposal it made becomes final after the challenge window with no further transaction, and every permissionless step stays open to anyone.
+
 **Checks anyone can run.** Both sources answer cross-origin requests, so a browser can recompute any ADA/USD market's answer from its published document and compare it with the proposal on chain. Kraken serves 1-minute candles for only about the last 12 hours, so a later check can re-fetch only the Coinbase close and compare it with the evidence the proposal carries.
 
 **Limits.**
 - Both keepers trust the two exchanges' public data.
 - On preprod one operator runs the resolver, holds all three guardian keys and all five attestor shares, so these roles are not independent there (§7).
+- The hosted keeper is run by the same operator. Its key is separate from the protocol roles, but it is not an independent party.
 
 ## Appendix A. Attack catalogue
 

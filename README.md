@@ -207,6 +207,10 @@ A market's `question_hash` is the SHA-256 of its question: plain text, or a docu
 
 A resolver key with keepers ([`watch.ts`](off-chain/src/keepers/watch.ts)). The preprod markets resolved this way ask whether ADA/USD is at or above a threshold at a given minute, answered from the Kraken and Coinbase 1-minute closes, with a stated void rule ([`resolution.ts`](off-chain/src/verdict/resolution.ts)). `just resolver-run` proposes once the observation time has passed and attaches its evidence as a CIP-20 message. `just guardian-watch` fetches the sources itself; on markets whose guardian is `G_ns`, `--veto` vetoes a proposal that differs and `--arbitrate` decides a disputed market. Neither keeper trusts the other. In the app, **Check the resolution** re-fetches both sources in the browser and compares them with the proposal and its evidence. Kraken serves 1-minute candles for only about 12 hours, so for older markets the check compares the Coinbase close and the stated evidence. Procedure: [spec §8](spec/verdict.md#8-resolution-as-a-service-off-chain-procedure). On preprod: the [staged markets](docs/preprod-evidence.md#staged-markets-on-preprod) and [the keepers, live](docs/preprod-evidence.md#the-venue-and-the-keepers-live).
 
+### The hosted keeper
+
+A [scheduled workflow](.github/workflows/keeper.yml) runs `just keeper` every 10 minutes: one bounded pass, then exit. It signs with its own key, held in the `KEEPER_MNEMONIC` secret. That key holds no protocol role, and the deployment's mnemonic never goes on the host. A pass takes the steps anyone may take (letting a dispute stand, settling bonds, moving DAO polls along, sweeping after the claim deadline). It also proposes on ADA/USD markets created with `--resolver keeper`, whose resolver is a native script of the keeper's key. Each such proposal faces the same challenge window, guardian and disputes as any other. Each pass is capped in transactions and tADA spent, and every action is listed with its transaction in the run's summary. Without the secret, each run does nothing. What its key can and cannot do, how to run or rotate it, and what happens if it stops: [docs/keeper.md](docs/keeper.md).
+
 ### Resolution by a DAO poll
 
 A poll of a ContractsLibrary DAO, used unchanged, can resolve a market with no resolver key. Verdict adds [`resolve_effect`](on-chain/validators/resolve_effect.ak) (L2). The market's resolver is three instances of it, each bound to this DAO, this market and one side, and a poll on the market lists the three as its options. After the tally window, one transaction ends the poll, runs the winning instance as a withdraw-0, and proposes that side on the market. `resolve_effect` requires that the transaction ends exactly one poll, which declared it the winner (RE1), and proposes exactly this market, on its side (RE2a). The poll must also be this market's (RE4): its options are the market's three effects in order, and its draft ends no earlier than the event. So that a poll can always close, the transaction may instead propose nothing once the market can no longer take a proposal (RE2b). A poll can therefore only ever propose its winning side on its own market, and only once stakers have had the whole voting stage after the event.
@@ -354,7 +358,7 @@ devnet/                Yaci DevKit devnet for the integration tests
 spec/verdict.md        protocol specification: rules, case table, invariants, limitations
 deployments/           preprod records; the generated tables are built from them
 reports/               attack report, transaction budgets, the 2026-12-11 review and its proofs
-docs/                  preprod evidence, command line, tests
+docs/                  preprod evidence, command line, tests, the hosted keeper
 scripts/               table and report generators, the review-proof runner
 ```
 

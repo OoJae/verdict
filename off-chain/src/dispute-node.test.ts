@@ -109,6 +109,9 @@ describe("open disputes from the CLI", () => {
     await rule(right, "No");
     const dry = await disputeRound(rt, d, { payer: "mm", dryRun: true });
     expect(dry.map((e) => e.action).sort()).toEqual(["would settle (forfeited)", "would settle (returned)"]);
+    // A round limited to letting stand leaves the bonds alone; one limited to settling finds them.
+    expect(await disputeRound(rt, d, { payer: "mm", dryRun: true, steps: ["stand"] })).toEqual([]);
+    expect((await disputeRound(rt, d, { payer: "mm", dryRun: true, steps: ["settle"] })).length).toBe(2);
     const events = await disputeRound(rt, d, { payer: "mm" });
     expect(Object.fromEntries(events.map((e) => [e.marketId, e.action]))).toEqual({ [wrong]: "settled (returned)", [right]: "settled (forfeited)" });
     expect(await listBonds(em, d)).toEqual([]);

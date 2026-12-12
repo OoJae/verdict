@@ -333,7 +333,7 @@ export type Connection = {
   log?: (msg: string) => void;
 };
 
-function partsOf(actions: Action | Action[] | TxPart[]): TxPart[] {
+export function partsOf(actions: Action | Action[] | TxPart[]): TxPart[] {
   if (Array.isArray(actions) && actions.length > 0 && "kind" in (actions[0] as object)) {
     return actions as TxPart[];
   }
@@ -401,7 +401,7 @@ async function submitBoth(conn: Connection, built: BuiltTx): Promise<void> {
  * from a wallet or while an earlier send may have gone through, and says the
  * refusal proves nothing.
  */
-function submitOutcome(err: unknown): { outcome: "refused" | "unknown"; status?: number; error: unknown } | null {
+export function submitOutcome(err: unknown): { outcome: "refused" | "unknown"; status?: number; error: unknown } | null {
   for (let e = err, depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
     if (TxError.is(e, "REJECTED")) return { outcome: "refused", error: e };
     if (TxError.is(e, "SUBMIT_FAILED")) {
@@ -433,7 +433,7 @@ function submitOutcome(err: unknown): { outcome: "refused" | "unknown"; status?:
  * included") does not end the wait: Mesh knows those bytes were sent, and the
  * wait reports a resend's error only if it times out.
  */
-async function submitAndWait(conn: Connection, built: BuiltTx): Promise<void> {
+export async function submitAndWait(conn: Connection, built: BuiltTx): Promise<void> {
   try {
     await submitBoth(conn, built);
   } catch (err) {
@@ -506,12 +506,17 @@ export async function runtimeOn(conn: Connection, record: DeploymentRecord): Pro
  * `opts.mnemonic` replaces MNEMONIC (a throwaway devnet wallet, for example).
  * `opts.readOnly` lets a command that only reads run without MNEMONIC: the
  * role wallets then come from a throwaway mnemonic, so they hold nothing and
- * name no role of the deployment.
+ * name no role of the deployment. `opts.wallets` derives the wallets from the
+ * mnemonic in place of `roleWallets` (the hosted keeper derives one account).
  */
 export async function connectFromEnv(
   networkArg?: string,
   log?: (msg: string) => void,
-  opts: { mnemonic?: string[]; readOnly?: boolean } = {},
+  opts: {
+    mnemonic?: string[];
+    readOnly?: boolean;
+    wallets?: (words: string[], fetcher: IFetcher, submitter: ChainProvider) => Promise<RoleWallets>;
+  } = {},
 ): Promise<Connection> {
   // Before anything reads the environment (the network, the guard, the keys).
   loadEnvFiles();
@@ -534,7 +539,11 @@ export async function connectFromEnv(
   log?.(`network: ${network} via ${describeProvider(providerConfig)}`);
   await checkNetworkMagic(provider, network);
   const networkInput = await resolveNetwork(env, provider);
-  const wallets = await roleWallets(env.mnemonic, 0, walletFetcher(provider), provider);
+  const wallets = await (opts.wallets ?? ((words, fetcher, submitter) => roleWallets(words, 0, fetcher, submitter)))(
+    env.mnemonic,
+    walletFetcher(provider),
+    provider,
+  );
   const builder = new TxBuilder({ network: networkInput, provider });
   return {
     network,

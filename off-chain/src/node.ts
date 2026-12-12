@@ -257,6 +257,8 @@ export function safeErrorText(e: unknown, vars: Record<string, string | undefine
     .replace(/\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH)\s+[^\s"',)]+/g, "$1 <host>")
     .replace(/\bdmtr_[A-Za-z0-9_]+/gi, "<secret>");
   const secrets: string[] = [];
+  // A mnemonic never appears in an error; if one ever did, it would not be printed.
+  for (const k of ["MNEMONIC", "KEEPER_MNEMONIC"]) secrets.push((vars[k] ?? "").trim().split(/\s+/).join(" "));
   for (const k of ["DEMETER_URL", "BLOCKFROST_PROJECT_ID", "KOIOS_TOKEN"]) {
     const v = (vars[k] ?? "").trim();
     secrets.push(v);

@@ -1,0 +1,72 @@
+# The hosted keeper (docs/keeper.md): one bounded pass every 10 minutes on
+# preprod, as the keeper's own key (account 0 of the KEEPER_MNEMONIC secret).
+# It proposes results only on markets created with the keeper's credential as
+# their resolver, and takes the steps anyone may take. Its key holds no
+# protocol role: no guardian, arbiter, committee, admin, attestor or deployer
+# key is ever on this host.
+#
+# While the KEEPER_MNEMONIC secret is not set, every run does nothing and
+# succeeds. Each run's log and step summary list what it did, with links.
+name: keeper
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report what a pass would do and submit nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One pass at a time; a pass that is due while another runs waits for it.
+concurrency:
+  group: keeper-preprod
+  cancel-in-progress: false
+
+jobs:
+  pass:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Only whether the secret is set reaches this step, as "true" or "false".
+      - name: Is the keeper configured?
+        id: configured
+        env:
+          HAS_KEY: ${{ secrets.KEEPER_MNEMONIC != '' }}
+        run: |
+          if [ "$HAS_KEY" = "true" ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+            echo "The KEEPER_MNEMONIC secret is not set: the keeper is off and this run does nothing."
+            echo "The KEEPER_MNEMONIC secret is not set: the keeper is off and this run does nothing." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - if: steps.configured.outputs.yes == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - if: steps.configured.outputs.yes == 'true'
+        uses: ./.github/actions/keeper-setup
+
+      # The only step that sees a secret. The provider is keyless Koios unless
+      # the optional DEMETER_URL secret is set. The CLI writes the summary to
+      # GITHUB_STEP_SUMMARY and keeps provider URLs, keys and the mnemonic out
+      # of every line it prints.
+      - name: Keeper pass
+        if: steps.configured.outputs.yes == 'true'
+        working-directory: off-chain
+        env:
+          KEEPER_MNEMONIC: ${{ secrets.KEEPER_MNEMONIC }}
+          DEMETER_URL: ${{ secrets.DEMETER_URL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -eu
+          set -- --network preprod
+          if [ "${DRY_RUN:-false}" = "true" ]; then set -- "$@" --dry-run; fi
+          npx tsx src/cli.ts keeper "$@"

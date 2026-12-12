@@ -243,3 +243,13 @@ export async function marketStep(provider: ChainProvider | unknown, txHash: stri
   steps.set(key, step);
   return step;
 }
+
+/**
+ * The addresses whose outputs a transaction spent (who paid for it), or
+ * undefined when the provider cannot say. The hosted keeper refunds a vote's
+ * ada to the address its staker paid from (`daoRound`'s `refundTo`).
+ */
+export async function txPayers(provider: ChainProvider | unknown, txHash: string): Promise<string[] | undefined> {
+  // No beacon: only the inputs are read (a market step's status and previous stay empty).
+  return (await marketStep(provider, txHash, ""))?.payers;
+}

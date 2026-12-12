@@ -257,6 +257,16 @@ describe("DAO commands (emulator)", () => {
       const dry: VerdictRuntime = { ...listed, send: async () => ({ txHash: "dry" }) as unknown as Awaited<ReturnType<VerdictRuntime["send"]>> };
       expect((await daoRound(dry, dao, "resolver")).map((e) => [e.pollId, e.action])).toEqual(answer);
     }
+    // The hosted keeper's dry run names the same steps as "would …" and submits nothing.
+    const none: VerdictRuntime = {
+      ...rt,
+      send: async () => {
+        throw new Error("a dry run submits nothing");
+      },
+    };
+    expect((await daoRound(none, dao, "resolver", { dryRun: true })).map((e) => [e.pollId, e.action, e.txHash ?? null])).toEqual(
+      answer.map(([p, a]) => [p, `would ${a}`, null]),
+    );
     // Then for real, listed backwards.
     const backwards = listedIn(rt, dao, [p1, p3, p2]);
     expect((await listPolls(backwards.provider, dao)).map((p) => p.id)).toEqual([p1, p3, p2]);

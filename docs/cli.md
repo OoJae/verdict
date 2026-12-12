@@ -36,6 +36,7 @@ Then run the commands from `off-chain/`. Each takes:
 | `just market-create "<question>" [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]` | Open a market. The creator and the resolver key are accounts of your mnemonic, and both sign. `--doc <file.json>` takes a question document, `--ada-usd <threshold>` the standard ADA/USD question, `--collateral usdcx\|<unit>` an allowed asset other than tUSD | Anyone |
 | `just market-create ... --dao` | The market's resolver is the DAO (no resolver key signs) | Anyone |
 | `just market-create ... --attestor` | The market's resolver is the attestor group (no resolver key signs) | Anyone |
+| `just market-create --ada-usd <threshold> --resolver keeper` | The market's resolver is the hosted keeper's credential, a native script of the keeper's key (no resolver key signs). Only for the ADA/USD question. The credential comes from `deployments/<network>.keeper.json`, or from `KEEPER_MNEMONIC`; when both are there they must agree | Anyone |
 | `just market-mint <id> <k>` | Mint `k` complete sets | Anyone |
 | `just market-burn <id> <k>` | Burn `k` complete sets for `k × unit` | Anyone |
 | `just market-propose <id> yes\|no\|void` | The resolver proposes. Works only on a market whose resolver is a key of your mnemonic | Anyone |
@@ -117,6 +118,16 @@ Record: `deployments/<network>.dispute.json`. On a market whose guardian is the 
 | `just bonds [id]` | Every dispute bond, its market and what will happen to it; needs no mnemonic | Anyone |
 | `just market-dispute <id> [--as role]` | Dispute a proposed result by locking the bond. Overturned, it comes back; confirmed, it goes to the Cardano treasury | Anyone |
 | `just bond-settle [--dry-run] [--every 1m] [--as role]` | Let stand the disputes the arbiter left into the last third of their window, and settle every bond whose dispute is over; the payer keeps the 2 ADA tip of a forfeited bond | Anyone |
+
+### The hosted keeper
+
+Record: `deployments/<network>.keeper.json`. The keeper signs as account 0 of its own mnemonic (`KEEPER_MNEMONIC`, or `KEEPER_MNEMONIC_FILE` naming a file that holds it), never as a role of `MNEMONIC`. `keeper` and `keeper-id` take no `--as`. See [keeper.md](keeper.md).
+
+| Command | What it does | Who |
+|---|---|---|
+| `just keeper [--dry-run] [--max-tx 6] [--max-ada 10] [--min-balance 20] [--jobs a,b] [--summary <file>]` | One bounded pass of every hosted job, then exit. It lets disputes stand, registers the hosted resolver, proposes on the markets that name it, advances DAO polls, settles bonds and sweeps. It logs one line per action and writes a Markdown summary (also to `GITHUB_STEP_SUMMARY`). A dry run needs no key. A live pass fails without doing anything when the keeper's balance is under `--min-balance`, and does nothing when another pass holds its lock. It refuses to start when only `MNEMONIC` is set | Anyone, with your own keeper key; it proposes only on markets that name that key's credential |
+| `just keeper-id [--write]` | The keeper's address, key hash, hosted resolver hash and reward address, from `KEEPER_MNEMONIC`. `--write` records them, and refuses to replace another recorded key | Anyone |
+| `just keeper-fund <ada> [--as role]` | Pay the recorded keeper address (default `--as deployer`) | Anyone, with your own funds |
 
 ### Results as credentials
 

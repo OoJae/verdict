@@ -12,7 +12,7 @@
 //   faucet [amount] [--to role|addr]       mint tUSD (base units, 6 decimals)
 //   markets                                list markets with their phase
 //   stats [--json]                         markets by phase and resolver, collateral locked, live orders
-//   market-create <question> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit 2000000] [--resolver role]
+//   market-create <question> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit 2000000] [--resolver role|keeper]
 //   market-create --doc question.json …    the same, for a question document (title, description, sources, voidRule)
 //   market-create --ada-usd 0.13 …         the standard ADA/USD question, observed at the cutoff (rounded up to the minute)
 //   market-create ... --collateral usdcx|<unit>   lock this allow-listed asset instead of tUSD
@@ -59,6 +59,9 @@
 //
 // Open disputes (dispute-deploy, bonds, market-dispute, bond-settle) and results as
 // credentials (grant-on, grants, grant-claim, grant-recover): see src/dispute-cli.ts.
+//
+// The hosted keeper (keeper, keeper-id, keeper-fund): see src/keeper-cli.ts and docs/keeper.md.
+//   market-create --ada-usd 0.45 --resolver keeper   the market's resolver is the hosted keeper's credential
 //
 // The L1 venue (limit orders on YES/NO against the market's collateral).
 // Prices are tUSD per token (6 decimals): for a market whose unit is 1 tUSD,
@@ -189,6 +192,9 @@ import {
 import { formatStats, ordersOnEveryBook, statsOf } from "./stats.js";
 import { DISPUTE_COMMANDS, runDisputeCommand } from "./dispute-cli.js";
 import { disputeOrNull } from "./dispute-node.js";
+import { KEEPER_COMMANDS, runKeeperCommand, runKeeperFund } from "./keeper-cli.js";
+import { hostedResolverFor } from "./keeper-node.js";
+import { hostedResolverCredential } from "./verdict/index.js";
 
 export const VERDICT_COMMANDS = [
   "deploy",
@@ -227,6 +233,7 @@ export const VERDICT_COMMANDS = [
   "attest-propose",
   "attestor-run",
   ...DISPUTE_COMMANDS,
+  ...KEEPER_COMMANDS,
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -281,10 +288,13 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   grants: [],
   "grant-claim": [],
   "grant-recover": [],
+  keeper: ["dry-run", "max-tx", "max-ada", "min-balance", "jobs", "summary", "lock"],
+  "keeper-id": ["write"],
+  "keeper-fund": [],
 };
 
 /** The options that take no value; every other option takes one. */
-const BOOLEAN_FLAGS = new Set(["vault", "json", "dao", "attestor", "tx", "dry-run", "veto", "arbitrate"]);
+const BOOLEAN_FLAGS = new Set(["vault", "json", "dao", "attestor", "tx", "dry-run", "veto", "arbitrate", "write"]);
 
 const ALL_FLAGS = new Set([...COMMON_FLAGS, ...Object.values(COMMAND_FLAGS).flat()]);
 
@@ -645,11 +655,22 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
     return;
   }
 
+  const ttlMs = typeof flags.ttl === "string" ? parseDuration(flags.ttl) : 120_000;
+  // The keeper acts as KEEPER_MNEMONIC and never reads MNEMONIC (src/keeper-node.ts).
+  if (command === "keeper" || command === "keeper-id") {
+    await runKeeperCommand(command, args, flags, ttlMs);
+    return;
+  }
+
   // Commands that only read run without MNEMONIC (smoke trades with --tx).
   const readOnly = READ_ONLY_COMMANDS.includes(command) && !(command === "smoke" && flags.tx === true);
   const rt = await runtimeFromEnv(network, log, { readOnly });
   const as = (fallback: Role) => roleOf(flags.as, fallback);
-  const ttlMs = typeof flags.ttl === "string" ? parseDuration(flags.ttl) : 120_000;
+
+  if (command === "keeper-fund") {
+    await runKeeperFund(rt, args, as("deployer"));
+    return;
+  }
 
   if ((DISPUTE_COMMANDS as readonly string[]).includes(command)) {
     await runDisputeCommand(rt, command, args, flags, { parseDuration, outcomeOf, roleOf });
@@ -706,7 +727,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
 
     case "market-create": {
       const usage =
-        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--collateral usdcx|<unit>] [--resolver role | --dao | --attestor]";
+        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--collateral usdcx|<unit>] [--resolver role|keeper | --dao | --attestor]";
       let question: string | QuestionDoc | null = null;
       const adaUsd = typeof flags["ada-usd"] === "string" ? flags["ada-usd"] : undefined;
       if (adaUsd !== undefined) {
@@ -726,7 +747,13 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         question = args[0]!;
       }
       const creator = as("creator");
-      const resolver = roleOf(flags.resolver, "resolver");
+      // --resolver keeper: the hosted keeper's resolver credential (a script, so no key signs here).
+      const keeperResolved = flags.resolver === "keeper";
+      const resolver = keeperResolved ? "resolver" : roleOf(flags.resolver, "resolver");
+      if (keeperResolved && adaUsd === undefined) {
+        throw new Error("--resolver keeper: the hosted keeper answers only the ADA/USD question; add --ada-usd <threshold>");
+      }
+      const hosted = keeperResolved ? await hostedResolverFor(rt.network) : null;
       const settings = await readConfig(rt.provider, rt.scripts);
       if (!settings) throw new Error("S_M is not on chain: deploy before this");
       const now = await rt.now();
@@ -758,18 +785,25 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           collateral,
           unit: BigInt(typeof flags.unit === "string" ? flags.unit : "2000000"),
           ...timeline,
-          resolver: { kind: "single" as const, credential: { kind: "key" as const, hash: rt.wallets[resolver].pkh } },
+          resolver: {
+            kind: "single" as const,
+            credential: hosted ? hostedResolverCredential(hosted) : { kind: "key" as const, hash: rt.wallets[resolver].pkh },
+          },
           creator: rt.wallets[creator].address,
         },
         now,
         ttlMs,
+        // The hosted resolver is a script createMarketParts cannot verify by itself: the keeper record names it.
+        knownScriptResolvers: hosted ? [hosted.hash] : undefined,
       };
       // --dao: the resolver is the DAO's three effects for this market
       // (registered in the same transaction). --attestor: the resolver is
       // the attestor group's credential. Either way no resolver key signs.
       const dao = flags.dao === true;
       const attested = flags.attestor === true;
-      if (dao && attested) throw new Error("A market has one resolver: --dao or --attestor, not both");
+      if ([dao, attested, keeperResolved].filter(Boolean).length > 1) {
+        throw new Error("A market has one resolver: --resolver keeper, --dao or --attestor, not two");
+      }
       const made = dao
         ? createDaoMarketParts(rt.ctx, requireDao(rt.network), create)
         : attested
@@ -793,9 +827,11 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
                 }),
               ],
             };
-      const built = await rt.send(creator, action, dao || attested ? [] : [resolver]);
+      const built = await rt.send(creator, action, dao || attested || keeperResolved ? [] : [resolver]);
       recordQuestion(rt.network, question);
-      printTx(`Created ${dao ? "DAO-resolved " : attested ? "attestor-resolved " : ""}market ${action.marketId}.`, built.txHash);
+      const kind = dao ? "DAO-resolved " : attested ? "attestor-resolved " : keeperResolved ? "keeper-resolved " : "";
+      printTx(`Created ${kind}market ${action.marketId}.`, built.txHash);
+      if (hosted) console.log(`  resolver: the hosted keeper's credential ${hosted.hash}`);
       console.log(`  question hash ${questionHash} (text in ${questionsPath(rt.network)})`);
       console.log(`  trading until ${fmtTime(timeline.cutoff)}; claim by ${fmtTime(timeline.claimDeadline)}`);
       return;
