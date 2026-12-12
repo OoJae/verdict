@@ -1,0 +1,151 @@
+/*
+ * Verdict brand tokens: the one source for the landing page, the brand sheet
+ * and the app. Read brand/DESIGN.md before using them.
+ *
+ * Dark ("Chamber") is the brand's own ground and the default. Light
+ * ("Vellum") is offered in the app. Contrast, measured with the WCAG formula:
+ * every text colour is at least 5:1 on --ink and --chamber in both themes;
+ * --edge (form controls, focus-adjacent borders) is at least 3:1; --rule is a
+ * hairline for structure only and never carries meaning alone.
+ */
+
+/* Metric-matched fallbacks, so text does not jump when the web fonts land. */
+@font-face {
+  font-family: "Bodoni Fallback";
+  src: local("Bodoni 72"), local("Didot"), local("Georgia");
+  size-adjust: 96%;
+  ascent-override: 92%;
+  descent-override: 24%;
+}
+@font-face {
+  font-family: "Public Sans Fallback";
+  src: local("Helvetica Neue"), local("Arial");
+  size-adjust: 101%;
+  ascent-override: 95%;
+  descent-override: 22%;
+}
+
+:root {
+  /* colour: Chamber (dark) */
+  --ink: #0e0d0b;
+  --chamber: #171512;
+  --chamber-2: #1e1b17;
+  --rule: #2b2823;
+  --edge: #746c60;
+  --vellum: #eee7d8;
+  --ash: #9d9587;
+  --verdigris: #43b3ae;
+  --verdigris-ink: #0e0d0b; /* text on a verdigris fill */
+  --verdigris-wash: rgba(67, 179, 174, 0.12);
+  --ochre: #d9a441;
+  --ochre-wash: rgba(217, 164, 65, 0.12);
+  --cinnabar: #e5634d;
+  --cinnabar-wash: rgba(229, 99, 77, 0.12);
+
+  /* 3D and illustration only, never UI text */
+  --bronze: #a9824e;
+  --patina: #3e8c78;
+
+  /* type */
+  --font-display: "Bodoni Moda Variable", "Bodoni Fallback", Didot, Georgia, serif;
+  --font-body: "Public Sans Variable", "Public Sans Fallback", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* fluid scale (320 px to 1600 px) */
+  --step--2: clamp(0.69rem, 0.66rem + 0.12vw, 0.75rem);
+  --step--1: clamp(0.81rem, 0.78rem + 0.15vw, 0.88rem);
+  --step-0: clamp(0.95rem, 0.91rem + 0.2vw, 1.08rem);
+  --step-1: clamp(1.15rem, 1.06rem + 0.4vw, 1.4rem);
+  --step-2: clamp(1.4rem, 1.24rem + 0.75vw, 1.9rem);
+  --step-3: clamp(1.75rem, 1.45rem + 1.4vw, 2.75rem);
+  --step-4: clamp(2rem, 1.35rem + 2.9vw, 4.25rem);
+  --step-5: clamp(3rem, 1.15rem + 7.6vw, 9rem);
+
+  /* space */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: clamp(2.5rem, 1.8rem + 3vw, 4rem);
+  --space-8: clamp(4rem, 2.5rem + 6vw, 8rem);
+  --space-9: clamp(6rem, 3rem + 12vw, 14rem);
+  --gutter: clamp(1rem, 0.6rem + 2vw, 2.5rem);
+  --measure: 62ch;
+
+  /* shape: documents, not bubbles */
+  --radius: 3px;
+  --radius-lg: 6px;
+  --hairline: 1px solid var(--rule);
+
+  /* motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-press: 120ms;
+  --dur-hover: 240ms;
+  --dur-route: 450ms;
+  --dur-reveal: 800ms;
+  --dur-hero: 1200ms;
+  --stagger: 80ms;
+
+  /* film: static grain, laid over the page at 4% */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --grain-opacity: 0.045;
+
+  --shadow: none;
+  color-scheme: dark;
+}
+
+/* Vellum (light). The app follows the system unless the visitor picks one. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --ink: #f2ecdf;
+    --chamber: #fbf8f1;
+    --chamber-2: #f6f1e6;
+    --rule: #ddd4c3;
+    --edge: #857b69;
+    --vellum: #1a1814;
+    --ash: #5f584c;
+    --verdigris: #1f6e6a;
+    --verdigris-ink: #fbf8f1;
+    --verdigris-wash: rgba(31, 110, 106, 0.1);
+    --ochre: #8a5a00;
+    --ochre-wash: rgba(138, 90, 0, 0.1);
+    --cinnabar: #b3361f;
+    --cinnabar-wash: rgba(179, 54, 31, 0.08);
+    --grain-opacity: 0.035;
+    --shadow: 0 1px 0 rgba(26, 24, 20, 0.04), 0 8px 24px -16px rgba(26, 24, 20, 0.18);
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --ink: #f2ecdf;
+  --chamber: #fbf8f1;
+  --chamber-2: #f6f1e6;
+  --rule: #ddd4c3;
+  --edge: #857b69;
+  --vellum: #1a1814;
+  --ash: #5f584c;
+  --verdigris: #1f6e6a;
+  --verdigris-ink: #fbf8f1;
+  --verdigris-wash: rgba(31, 110, 106, 0.1);
+  --ochre: #8a5a00;
+  --ochre-wash: rgba(138, 90, 0, 0.1);
+  --cinnabar: #b3361f;
+  --cinnabar-wash: rgba(179, 54, 31, 0.08);
+  --grain-opacity: 0.035;
+  --shadow: 0 1px 0 rgba(26, 24, 20, 0.04), 0 8px 24px -16px rgba(26, 24, 20, 0.18);
+  color-scheme: light;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0ms;
+    --dur-hover: 0ms;
+    --dur-route: 0ms;
+    --dur-reveal: 0ms;
+    --dur-hero: 0ms;
+    --stagger: 0ms;
+  }
+}
