@@ -1,5 +1,5 @@
 import { proposalDatumToData } from "@contracts-library/meshjs";
-import { serializeData, type UTxO } from "@meshsdk/core";
+import { scriptAddress, serializeAddressObj, serializeData, type UTxO } from "@meshsdk/core";
 import {
   decodeMarketDatum,
   decodeMarketSettingsDatum,
@@ -235,8 +235,22 @@ describe("poll mapping (SDK -> UI)", () => {
       tally: null,
       winner: null,
       uncounted: null,
+      stakeVariantAddress: null,
     });
     expect(pollOf(pollUtxo({ kind: "Draft", cosigningStake: 5n }), T0).cosigningStake).toBe(5n);
+  });
+
+  it("marks a poll at the proposal script with a stake key attached", () => {
+    const hash = h28("4");
+    const proposal = { hash, address: serializeAddressObj(scriptAddress(hash), 0) };
+    const at = (address: string): PollUtxo => {
+      const p = pollUtxo({ kind: "Voting" });
+      return { ...p, utxo: { ...p.utxo, output: { ...p.utxo.output, address } } };
+    };
+    const variant = serializeAddressObj(scriptAddress(hash, h28("5")), 0);
+    expect(pollOf(at(variant), T0, null, proposal).stakeVariantAddress).toBe(variant);
+    expect(pollOf(at(proposal.address), T0, null, proposal).stakeVariantAddress).toBeNull();
+    expect(pollOf(at(variant), T0).stakeVariantAddress).toBeNull(); // without the DAO's script, nothing to compare
   });
 
   it("the poll phase, at read time and as the UI recomputes it, agrees with the SDK at every boundary", () => {

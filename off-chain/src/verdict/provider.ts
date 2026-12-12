@@ -88,7 +88,7 @@ export function redactHttpErrors<P extends object>(p: P): P {
 }
 
 /** A UTxO's reference script, by hash only (see the note at the top). */
-function markScript(u: UTxO, hash: unknown): UTxO {
+export function markScript(u: UTxO, hash: unknown): UTxO {
   if (hash === null || hash === undefined) return u;
   if (typeof hash !== "string" || !/^[0-9a-f]{56}$/i.test(hash)) throw new Error("Address read: a reference script without its hash");
   return { ...u, output: { ...u.output, scriptRef: hash, scriptHash: hash } };

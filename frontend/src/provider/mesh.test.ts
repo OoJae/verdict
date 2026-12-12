@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { describeProviderError, isOwnProxy, PROXY_BROWSER_MESSAGE } from "./mesh";
+import { createMeshProvider, describeProviderError, isOwnProxy, PROXY_BROWSER_MESSAGE } from "./mesh";
 import type { ProviderChoice } from "./resolve";
+
+describe("the provider", () => {
+  it("lists a script's UTxOs by payment credential, which the DAO's polls need", () => {
+    const choices: ProviderChoice[] = [
+      { kind: "blockfrost-url", url: "https://example.org/chain/api/v0", source: "env", network: "preprod" },
+      { kind: "koios", token: null, source: "default", network: "preprod" },
+    ];
+    for (const c of choices) {
+      expect(typeof (createMeshProvider(c) as unknown as { fetchScriptUTxOs?: unknown }).fetchScriptUTxOs).toBe("function");
+    }
+  });
+});
 
 const httpError = (status: number, data: unknown) =>
   Object.assign(new Error(`Request failed with status code ${status}`), { response: { status, data } });

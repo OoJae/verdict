@@ -14,6 +14,7 @@ import {
   type Resolver as SdkResolver,
   type Status as SdkStatus,
   type VoteUtxo,
+  atStakeVariant,
   plutusAddressToBech32,
   pollPhase,
   pollTimes,
@@ -191,8 +192,17 @@ export function castVotesOf(votes: readonly VoteUtxo[]): { totals: VoteTotals; v
   return { totals: totalsOf(sums), votes: n };
 }
 
-/** A poll as the UI sees it, its phase at `now`; `uncounted` when its ballots were read. */
-export function pollOf(p: PollUtxo, now: number, uncounted: PollView["uncounted"] = null): PollView {
+/**
+ * A poll as the UI sees it, its phase at `now`; `uncounted` when its ballots
+ * were read. With the DAO's `proposal` script, a poll at that script with a
+ * stake key attached is marked (`stakeVariantAddress`).
+ */
+export function pollOf(
+  p: PollUtxo,
+  now: number,
+  uncounted: PollView["uncounted"] = null,
+  proposal: { hash: string; address: string } | null = null,
+): PollView {
   const d = p.datum;
   const w = pollWinner(d);
   return {
@@ -206,5 +216,6 @@ export function pollOf(p: PollUtxo, now: number, uncounted: PollView["uncounted"
     tally: d.status.kind === "Tally" ? totalsOf(d.status.votes) : null,
     winner: w ? { outcome: w.outcome, votes: w.votes } : null,
     uncounted,
+    stakeVariantAddress: proposal && atStakeVariant(p.utxo, proposal) ? p.utxo.output.address : null,
   };
 }

@@ -8,7 +8,7 @@ import {
   stakePositionDatumToData,
   voteDatumToData,
 } from "@contracts-library/meshjs";
-import { type BrowserWallet, KoiosProvider, serializeData, type UTxO } from "@meshsdk/core";
+import { type BrowserWallet, KoiosProvider, scriptAddress, serializeAddressObj, serializeData, type UTxO } from "@meshsdk/core";
 import {
   adaUsdQuestion,
   type AssetClass,
@@ -30,6 +30,7 @@ import {
   type Outcome,
   type OutcomeSpend,
   partialSign,
+  paymentScriptOf,
   plutusAddressToBech32,
   poolDatumToData,
   questionText,
@@ -52,6 +53,8 @@ import { ownerOf, quoteFromError } from "./venue";
 
 const h28 = (c: string) => c.repeat(56);
 const h32 = (c: string) => c.repeat(64);
+/** A script's address with a stake key attached. */
+const VARIANT = (hash: string) => serializeAddressObj(scriptAddress(hash, h28("5")), 0);
 const cbor = (d: Parameters<typeof serializeData>[0]) => serializeData(d, "Mesh");
 
 const OUTCOME = h28("1");
@@ -597,9 +600,11 @@ function loadedDao(): LoadedDao {
 /**
  * Market A is DAO-resolved, B has a key resolver, C names A's effects (not
  * its own). One poll on A is voting, with two ballots cast; another poll is
- * about other effects; a look-alike poll carries no NFT.
+ * about other effects; a look-alike poll carries no NFT. With `variant`, a
+ * second poll on A and a ballot in the original one sit at the proposal and vote
+ * scripts with a stake key attached.
  */
-async function daoWorld(opts: { dao?: boolean; pollsFail?: boolean } = {}) {
+async function daoWorld(opts: { dao?: boolean; pollsFail?: boolean; variant?: boolean } = {}) {
   const loaded = loadedDao();
   const dao = loaded.scripts;
   const [idA, idB, idC, idD] = [h32("a"), h32("b"), h32("c"), h32("d")];
@@ -648,6 +653,16 @@ async function daoWorld(opts: { dao?: boolean; pollsFail?: boolean } = {}) {
     ballot("03", h32("2"), 2, 999n), // another poll's
     position("0a", 100n),
     position("0b", 150n),
+    ...(opts.variant
+      ? [
+          utxo(VARIANT(dao.proposal.hash), { lovelace: 3_000_000n, [dao.proposal.hash + h32("4")]: 1n }, pollDatum(fx)),
+          utxo(
+            VARIANT(dao.vote.hash),
+            { lovelace: 2_000_000n, [dao.vote.hash + "04"]: 1n },
+            cbor(voteDatumToData({ stakeOwner: { kind: "key", hash: h28("e") }, proposal: pollId, votedOption: 2, stake: 70n })),
+          ),
+        ]
+      : []),
     utxo(
       dao.settings.address,
       { lovelace: 3_000_000n, [dao.settings.nftUnit]: 1n },
@@ -674,6 +689,11 @@ async function daoWorld(opts: { dao?: boolean; pollsFail?: boolean } = {}) {
       return utxos.filter(
         (u) => u.output.address === address && (asset === undefined || u.output.amount.some((a) => a.unit === asset)),
       );
+    },
+    // What credentialReads adds to a Blockfrost or Koios provider.
+    async fetchScriptUTxOs(hash: string) {
+      reads.set(`script:${hash}`, (reads.get(`script:${hash}`) ?? 0) + 1);
+      return utxos.filter((u) => paymentScriptOf(u.output.address) === hash);
     },
     async get(url: string) {
       if (url === "blocks/latest") return { time: NOW / 1000 };
@@ -723,6 +743,18 @@ describe("DAO markets", () => {
     expect(reads.get(dao.vote.address)).toBe(1);
     expect((await client.getMarket(idB))!.dao).toBeNull();
     expect(reads.get(dao.proposal.address)).toBe(1); // a key-resolved market reads no polls
+  });
+
+  it.skipIf(!hasBlueprint)("lists a poll and a ballot at the DAO's scripts with a stake key attached, and marks the poll", async () => {
+    const { client, dao, idA, pollId, reads } = await daoWorld({ variant: true });
+    const a = (await client.getMarket(idA))!;
+    expect(reads.get(`script:${dao.proposal.hash}`)).toBe(1);
+    expect(a.dao!.polls!.map((p) => [p.id, p.stakeVariantAddress])).toEqual([
+      [pollId, null],
+      [h32("4"), VARIANT(dao.proposal.hash)],
+    ]);
+    // The ballot at the vote script with a stake key counts with the others.
+    expect(a.dao!.polls![0]!.uncounted).toEqual({ totals: { yes: 100n, no: 50n, void: 70n }, votes: 3 });
   });
 
   it.skipIf(!hasBlueprint)("still lists a DAO market when its polls cannot be read", async () => {

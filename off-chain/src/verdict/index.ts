@@ -12,5 +12,6 @@ export * from "./dao.js";
 export * from "./attest.js";
 export * from "./attestor.js";
 export * from "./provider.js";
+export * from "./credential.js";
 export * from "./dispute.js";
 export * from "./when-verdict.js";

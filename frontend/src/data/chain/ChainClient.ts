@@ -606,7 +606,10 @@ export class ChainClient implements VerdictClient {
     return {
       effects,
       version,
-      polls: polls === null ? null : pollsWithEffects(effects, polls).map((p) => pollOf(p, now, votes?.get(p.id) ?? null)),
+      polls:
+        polls === null
+          ? null
+          : pollsWithEffects(effects, polls).map((p) => pollOf(p, now, votes?.get(p.id) ?? null, d.dao.scripts.proposal)),
     };
   }
 

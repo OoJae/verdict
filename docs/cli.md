@@ -82,11 +82,15 @@ Record: `deployments/<network>.dao.json`.
 | `just dao-deploy [--execute 150] [--draft 2m] [--voting 6m] [--tally 6m]` | Launch the DAO: VGOV is staked, `A_ns` governs its thresholds and phase lengths | Deployment operator only |
 | `just dao-stake <amount>` | Open a stake position. The deployer's key mints the VGOV in the same transaction | Deployment operator only |
 | `just dao-poll <id> [--start 4m]` | Open and accept a poll on a DAO-resolved market (default `--as creator`). Needs a stake position | Anyone |
-| `just dao-vote <id> yes\|no\|void` | Vote the role's whole stake. Needs a stake position | Anyone |
-| `just dao-polls` | Every poll, its phase and tally | Anyone |
-| `just dao-advance [--every 1m]` | Move every poll along: accept, end voting, tally, then end the poll and propose its winner (or close it). Each step is permissionless; the role pays the fees | Anyone |
+| `just dao-vote <id> yes\|no\|void [--poll <id>\|all]` | Vote the role's whole stake. With several polls on the market, it votes in the one whose voting ends soonest, since whichever poll ends with a winner earliest proposes; `--poll` takes a poll id or its start, or `all` for every poll taking votes. A poll's opener can vote in it once the draft is over: the command prunes the opener's draft lock before voting. Needs a stake position | Anyone |
+| `just dao-polls` | Every poll, its phase and tally. A poll at a stake-variant address is marked | Anyone |
+| `just dao-advance [--every 1m]` | Move every poll along: accept, end voting, tally, then end the poll and propose its winner (or close it). Each step is permissionless; the role pays the fees. A poll at a stake-variant address is reported each round | Anyone |
 
 `dao-poll` and `dao-vote` need no deployment key, but they need a VGOV stake position, and on preprod only the deployer's key mints VGOV. In practice only the operator's roles hold positions there.
+
+Anyone with the DAO's `create` threshold can open a poll, so a market can have more than one. `dao-poll` opens and accepts its own poll whatever else is open, and both commands list the market's other polls.
+
+The DAO's validators and the market's effects check only the payment credential of a poll or a ballot, so they also accept one at the proposal or vote script with a stake key attached: a stake-variant address. The commands list polls and ballots by payment credential, so these are found and counted. That read needs a provider that lists by credential. Blockfrost and Demeter do (`addresses/script1…/utxos`; an endpoint that refuses it is read by the script's tokens instead), and so do Koios (`credential_utxos`) and Yaci (`addresses/addr_vkh1…/utxos`).
 
 ### Attestor-resolved markets (L3)
 

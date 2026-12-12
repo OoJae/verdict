@@ -42,7 +42,8 @@
 //   dao-stake <amount> [--as role]         open a stake position; the deployer's key mints the VGOV
 //   market-create ... --dao                the market's resolver is the DAO (no resolver key)
 //   dao-poll <marketId> [--as creator] [--start 4m]   open and accept a poll on a DAO-resolved market
-//   dao-vote <marketId> yes|no|void [--as role]       vote the role's whole stake
+//   dao-vote <marketId> yes|no|void [--as role] [--poll <id>|all]   vote the role's whole stake
+//                                          (default: the poll taking votes whose voting ends soonest)
 //   dao-polls                              every poll, its phase and tally
 //   dao-advance [--every 1m] [--as role]   accept, end voting, tally, then end + propose (or close)
 //
@@ -106,6 +107,7 @@ import {
   createDaoMarketParts,
   createMarketParts,
   creatorAuth,
+  atStakeVariant,
   listPolls,
   pollPhase,
   pollsForMarket,
@@ -130,6 +132,7 @@ import {
   type Outcome,
   phaseOf,
   placeOrderParts,
+  type PollUtxo,
   type PoolUtxo,
   positionsOf,
   proposeConfigParts,
@@ -260,7 +263,7 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   "dao-deploy": ["execute", "draft", "voting", "tally"],
   "dao-stake": [],
   "dao-poll": ["start"],
-  "dao-vote": [],
+  "dao-vote": ["poll"],
   "dao-polls": [],
   "dao-advance": ["every"],
   "attest-deploy": ["threshold", "size"],
@@ -369,6 +372,21 @@ async function canonicalPools(rt: VerdictRuntime, m: MarketUtxo): Promise<PoolUt
 }
 
 const fmtTime = (ms: number) => new Date(ms).toISOString();
+
+// ------------------------------------------------------------------ DAO helpers
+
+const STAKE_VARIANT =
+  "this poll sits at the proposal script with a stake key attached, not at the DAO's poll address. " +
+  "The DAO and the market's effects count it like any other poll.";
+
+/** The market's other polls, and how to vote in them. */
+function otherPolls(others: PollUtxo[], now: number): string {
+  const lines = others.map((p) => `  ${p.id}  ${pollPhase(p.datum, now)}, voting until ${fmtTime(pollTimes(p.datum).votingEnd)}`);
+  return [
+    `${others.length} other poll(s) on this market (whichever ends with a winner earliest proposes); dao-vote --poll <id> votes in one, --poll all in each:`,
+    ...lines,
+  ].join("\n");
+}
 
 // ------------------------------------------------------------------ venue helpers
 
@@ -954,15 +972,24 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const t = pollTimes(r.poll.datum);
       printTx(`Opened poll ${r.pollId} on ${m.datum.marketId} as ${who}.`, r.create);
       printTx(`Accepted it: voting until ${fmtTime(t.votingEnd)}, tally until ${fmtTime(t.tallyEnd)}.`, r.accept);
+      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now()));
       return;
     }
 
     case "dao-vote": {
-      need(args, 2, "dao-vote <marketId> yes|no|void [--as role]");
+      need(args, 2, "dao-vote <marketId> yes|no|void [--as role] [--poll <id>|all]");
       const who = as("alice");
       const m = await marketOf(rt, args[0]!);
-      const tx = await castVote(rt, requireDao(rt.network), who, m.datum.marketId, outcomeOf(args[1]));
-      printTx(`${who} voted ${args[1]} on ${m.datum.marketId}.`, tx);
+      const pick = typeof flags.poll === "string" ? flags.poll : undefined;
+      const dao = requireDao(rt.network);
+      const r = await castVote(rt, dao, who, m.datum.marketId, outcomeOf(args[1]), pick);
+      for (const v of r.votes) {
+        if (v.pruned) printTx(`Pruned ${who}'s expired draft lock on poll ${v.poll.id} (it opened or cosigned the poll).`, v.pruned);
+        const t = pollTimes(v.poll.datum);
+        printTx(`${who} voted ${args[1]} on ${m.datum.marketId} in poll ${v.poll.id} (voting until ${fmtTime(t.votingEnd)}).`, v.txHash);
+        if (atStakeVariant(v.poll.utxo, dao.proposal)) console.log(`  ${STAKE_VARIANT}`);
+      }
+      if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now()));
       return;
     }
 
@@ -978,6 +1005,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         const w = pollWinner(p.datum);
         console.log(`${p.id}  ${pollPhase(p.datum, now)}  market ${m?.datum.marketId ?? "(not found)"}`);
         console.log(`  voting until ${fmtTime(t.votingEnd)}, tally until ${fmtTime(t.tallyEnd)}`);
+        if (atStakeVariant(p.utxo, dao.proposal)) console.log(`  at ${p.utxo.output.address}: ${STAKE_VARIANT}`);
         if (p.datum.status.kind === "Tally") {
           const [y, n, v] = p.datum.status.votes;
           console.log(`  tally: Yes ${y}, No ${n}, Void ${v}; winner ${w ? w.outcome : "none (tie or below quorum)"}`);

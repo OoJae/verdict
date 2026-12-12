@@ -33,6 +33,7 @@ import {
   createStakePositionParts,
   type DaoSettings,
   daoSettingsToData,
+  depositParts,
   endProposalParts,
   endVotingStageParts,
   launchParts,
@@ -72,6 +73,7 @@ import {
   upperBound,
   type VerdictContext,
 } from "./parts.js";
+import { paymentScriptOf, scriptTokenUtxos } from "./credential.js";
 import { type MarketUtxo, quantityOf } from "./readers.js";
 import { daoEffects, daoResolver, EFFECT_VERSIONS, type EffectVersion } from "./scripts.js";
 import type { Credential, OutRef, Outcome } from "./types.js";
@@ -205,15 +207,50 @@ export async function readDaoSettings(fetcher: IFetcher, dao: DaoScripts): Promi
   return null;
 }
 
+/** Whether `script` locks `u`: at its own address, or at the same payment credential with any stake part. */
+const lockedBy = (u: UTxO, script: { hash: string; address: string }) =>
+  u.output.address === script.address || paymentScriptOf(u.output.address) === script.hash;
+
+/**
+ * Whether `u` is locked by `script` at an address with a stake part, not at
+ * the DAO's own address for it. The DAO's validators and resolve_effect check
+ * only the payment credential, so such a poll or ballot counts like any other;
+ * it only escapes a reader that looks at the DAO's address alone.
+ */
+export function atStakeVariant(u: UTxO, script: { hash: string; address: string }): boolean {
+  return u.output.address !== script.address && paymentScriptOf(u.output.address) === script.hash;
+}
+
+/**
+ * The UTxOs `script` locks that hold one of its own tokens: its own address,
+ * read as always, and every address with its payment credential (see
+ * ./credential.ts), each UTxO once.
+ */
+async function lockedUtxos(fetcher: IFetcher, script: { hash: string; address: string }): Promise<UTxO[]> {
+  const [own, all] = await Promise.all([fetcher.fetchAddressUTxOs(script.address), scriptTokenUtxos(fetcher, script.hash)]);
+  const seen = new Set<string>();
+  return [...own, ...all].filter((u) => {
+    const ref = `${u.input.txHash}#${u.input.outputIndex}`;
+    if (seen.has(ref)) return false;
+    seen.add(ref);
+    return true;
+  });
+}
+
 export function asPoll(u: UTxO, dao: DaoScripts): PollUtxo | null {
-  if (u.output.address !== dao.proposal.address) return null;
+  if (!lockedBy(u, dao.proposal)) return null;
   const id = nftUnder(u, dao.proposal.hash);
   const datum = id === null ? null : decoded(u, decodeProposalDatum);
   return id !== null && datum ? { utxo: u, id, datum } : null;
 }
 
+/**
+ * Every poll of the DAO, wherever the proposal script locks it: the library
+ * accepts a poll at its address with any stake key attached (`atStakeVariant`).
+ * The fetcher must list by payment credential (`scriptTokenUtxos`).
+ */
 export async function listPolls(fetcher: IFetcher, dao: DaoScripts): Promise<PollUtxo[]> {
-  const utxos = await fetcher.fetchAddressUTxOs(dao.proposal.address);
+  const utxos = await lockedUtxos(fetcher, dao.proposal);
   return utxos.map((u) => asPoll(u, dao)).filter((p): p is PollUtxo => p !== null);
 }
 
@@ -231,8 +268,9 @@ export async function listPositions(fetcher: IFetcher, dao: DaoScripts, owner?: 
   return out;
 }
 
+/** The ballots cast in a poll and not yet counted, wherever the vote script locks them (as for `listPolls`). */
 export async function listVotes(fetcher: IFetcher, dao: DaoScripts, pollId: string): Promise<VoteUtxo[]> {
-  const utxos = await fetcher.fetchAddressUTxOs(dao.vote.address);
+  const utxos = await lockedUtxos(fetcher, dao.vote);
   const out: VoteUtxo[] = [];
   for (const u of utxos) {
     if (nftUnder(u, dao.vote.hash) === null) continue;
@@ -525,8 +563,19 @@ export function votePollParts(
   if (p.position.stake < d.thresholds.vote) {
     throw new Error(`Voting needs ${d.thresholds.vote} staked; this position has ${p.position.stake}`);
   }
-  if (p.position.datum.locks.some((l) => l.proposalId === p.poll.id)) {
-    throw new Error("This position already voted on (or opened) this poll; it can vote again once that lock is pruned");
+  // The stake validator refuses a vote while any lock names the poll, even an
+  // expired one: an opener's or cosigner's draft lock must be pruned before.
+  const mine = p.position.datum.locks.find((l) => l.proposalId === p.poll.id);
+  if (mine && mine.unlockTime >= votingEnd) throw new Error("This position already voted on this poll");
+  if (mine) {
+    const at = new Date(mine.unlockTime).toISOString();
+    throw new Error(
+      mine.unlockTime <= p.now
+        ? `This position opened or cosigned this poll, and that lock (expired at ${at}) still names it. ` +
+            "Prune it (pruneLocksParts; the CLI's dao-vote does this), then vote."
+        : `This position opened or cosigned this poll, and that lock names it until ${at} (the end of the draft). ` +
+            "After that, prune it (pruneLocksParts; the CLI's dao-vote does this) and vote.",
+    );
   }
   const from = slotStart(ctx.clock, p.now - FROM_SLACK_MS);
   const until = upperBound(ctx, p.now, DEFAULT_TTL_MS, votingEnd);
@@ -552,6 +601,42 @@ export function votePollParts(
       },
       validFrom: from,
       networkId: dao.params.networkId,
+    }),
+  };
+}
+
+/**
+ * Drop a position's expired locks, signed by its owner: a Deposit of
+ * nothing, which the stake validator lets prune every lock whose unlock time
+ * is at or before the transaction's lower bound. A poll's opener (or a
+ * cosigner) needs it before voting in that poll, since its draft lock names
+ * the poll until pruned (`votePollParts`). The lower bound is the latest
+ * unlock time already passed, when that is after the usual slack, so a lock
+ * can go as soon as it expires.
+ */
+export function pruneLocksParts(ctx: VerdictContext, dao: DaoScripts, p: { position: PositionUtxo; now: number }): Action {
+  const locks = p.position.datum.locks;
+  // Unlock times are slot-exact (they come from slot-exact bounds), so the script's lower bound equals `from`.
+  const passed = locks.map((l) => l.unlockTime).filter((t) => t <= p.now && slotStart(ctx.clock, t) === t);
+  const from = Math.max(slotStart(ctx.clock, p.now - FROM_SLACK_MS), ...passed);
+  const kept = locks.filter((l) => l.unlockTime > from);
+  if (kept.length === locks.length) {
+    const next = Math.min(...locks.map((l) => l.unlockTime));
+    throw new Error(
+      locks.length === 0
+        ? "This position has no locks to prune"
+        : `None of this position's locks has expired yet; the earliest expires at ${new Date(next).toISOString()}`,
+    );
+  }
+  return {
+    window: { from },
+    parts: depositParts({
+      script: dao.stake.script,
+      stakeUtxo: p.position.utxo,
+      owner: p.position.datum.owner,
+      validFrom: from,
+      datum: { ...p.position.datum, locks: kept },
+      addedTokens: [],
     }),
   };
 }
