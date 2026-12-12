@@ -1,6 +1,11 @@
 # Frontend component (Vite + React 19 + MeshJS BrowserWallet)
 # Part of verdict
 #
+# One site in three parts: the landing page at / (landing/index.html, built by
+# vite.landing.config.ts), the brand sheet at /brand (landing/brand.html, same
+# build) and the app at /app/ (index.html and src/, built by vite.config.ts).
+# The routes are in hosting.mjs, shared by server.mjs and the Vercel output.
+#
 # Reads chain data through a provider chosen at runtime: a key saved in the
 # app's Settings, then VITE_* variables in frontend/.env (see .env.example),
 # then public keyless Koios. Markets are read and transactions built with the
@@ -16,7 +21,8 @@
 _install:
     @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
 
-# Type-check and build the static site into dist/.
+# Type-check and build the whole site: the landing page and the brand sheet
+# into dist/, then the app into dist/app/.
 build: _install
     @npm run --silent build
 
@@ -24,9 +30,27 @@ build: _install
 test: _install
     @npm run --silent test
 
-# Start the dev server (http://localhost:5173). Also proxies Koios.
+# Start the app's dev server (http://localhost:5173, the app at the root).
+# Also proxies Koios.
 dev:
     npm install --no-fund --no-audit --loglevel=error && npm run dev
+
+# Start the landing page's dev server (the landing page and, at /brand, the
+# brand sheet). Its links into the app point at /app/, which `just build`
+# then `npm start` serves; `just dev` serves the app on its own.
+landing:
+    npm install --no-fund --no-audit --loglevel=error && npm run dev:landing
+
+# Serve a finished build as it is hosted (http://localhost:8080): the landing
+# page, /brand, the app at /app/ and the chain proxy at /chain.
+start:
+    @npm start
+
+# Redraw the brand's raster files into landing/public/ (icon-512.png,
+# apple-touch-icon.png, og.png, mark-lockup-*.png) with headless Chrome.
+# Set PLAYWRIGHT_CORE to a playwright-core install if this package has none.
+render-brand:
+    @node scripts/render-brand.mjs
 
 clean:
     @rm -rf node_modules dist coverage

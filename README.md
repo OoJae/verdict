@@ -1,6 +1,6 @@
 # Verdict
 
-**Conditional-token markets for Cardano, built on ContractsLibrary.** Lock collateral and receive one YES and one NO token; a complete set redeems for its collateral at any time until the claim deadline, and after resolution the winning side redeems for the full unit. Resolution is any Cardano `Credential` behind a public challenge window, with a guardian veto and a timeout. **Try it on preprod at [verdict-cardano.vercel.app](https://verdict-cardano.vercel.app)**: nothing to install; connect a CIP-30 wallet set to preprod and trade one of the [markets open now](docs/preprod-evidence.md#markets-to-trade-now).
+**Conditional-token markets for Cardano, built on ContractsLibrary.** Lock collateral and receive one YES and one NO token; a complete set redeems for its collateral at any time until the claim deadline, and after resolution the winning side redeems for the full unit. Resolution is any Cardano `Credential` behind a public challenge window, with a guardian veto and a timeout. **Try it on preprod at [verdict-cardano.vercel.app](https://verdict-cardano.vercel.app)**, or go straight to [the markets](https://verdict-cardano.vercel.app/app/#/): nothing to install; connect a CIP-30 wallet set to preprod and trade one of the [markets open now](docs/preprod-evidence.md#markets-to-trade-now).
 
 > **Status:** not audited. ContractsLibrary is a 0.x preview and is not audited either. Verdict runs on preprod and on a local devnet only. `tUSD` is a test token.
 
@@ -101,10 +101,11 @@ With `CARDANO_INIT_REQUIRE_DEVNET=1`, `just test` fails instead of skipping when
 
 ```bash
 cp frontend/.env.example frontend/.env   # optional: put a provider URL or key here
-just frontend                            # http://localhost:5173
+just frontend                            # the app, on http://localhost:5173
+just landing                             # the landing page and the brand sheet
 ```
 
-The app works without a key through a local Koios proxy, but keyless Koios allows about 5,000 requests a day from one IP address. The app batches and shares its reads, refreshes every 20 s, backs off when the provider fails and stops reading while its tab is hidden, but a long session can still reach that limit. For a long session, paste a Demeter Blockfrost-compatible URL (`https://<key>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`), a Blockfrost preprod project id or a Koios token into **Settings** in the app, or set `VITE_BLOCKFROST_URL`, `VITE_BLOCKFROST_PROJECT_ID` or `VITE_KOIOS_TOKEN` in `frontend/.env`. Then connect a CIP-30 wallet (Lace, Eternl, …) on preprod with collateral set, take tUSD from the faucet on the Protocol page, and mint, burn and redeem. The **Create** page opens your own ADA/USD market, resolved by the attestor group, in one transaction signed by you alone. The hosted copy is the same build behind a same-origin proxy ([`chain-proxy.mjs`](frontend/chain-proxy.mjs)) that forwards only the endpoints the app uses and keeps the provider key on the server. The host may share identical reads between visitors for 3 seconds, and scripts, which never change, for a day. [`vercel-output.mjs`](frontend/scripts/vercel-output.mjs) packs it for Vercel, and `npm start` in `frontend/` serves it anywhere Node runs.
+The app works without a key through a local Koios proxy, but keyless Koios allows about 5,000 requests a day from one IP address. The app batches and shares its reads, refreshes every 20 s, backs off when the provider fails and stops reading while its tab is hidden, but a long session can still reach that limit. For a long session, paste a Demeter Blockfrost-compatible URL (`https://<key>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`), a Blockfrost preprod project id or a Koios token into **Settings** in the app, or set `VITE_BLOCKFROST_URL`, `VITE_BLOCKFROST_PROJECT_ID` or `VITE_KOIOS_TOKEN` in `frontend/.env`. Then connect a CIP-30 wallet (Lace, Eternl, …) on preprod with collateral set, take tUSD from the faucet on the Protocol page, and mint, burn and redeem. The **Create** page opens your own ADA/USD market, resolved by the attestor group, in one transaction signed by you alone. The hosted site serves a landing page at `/`, the [brand sheet](https://verdict-cardano.vercel.app/brand) at `/brand` and the app at [`/app/`](https://verdict-cardano.vercel.app/app/#/), whose pages keep their hash routes (`/app/#/market/<id>`, `/app/#/protocol`); an old link of the form `/#/…` is sent on to `/app/#/…`. The app there is the same build behind a same-origin proxy ([`chain-proxy.mjs`](frontend/chain-proxy.mjs)) that forwards only the endpoints the app uses and keeps the provider key on the server. The host may share identical reads between visitors for 3 seconds, and scripts, which never change, for a day. [`vercel-output.mjs`](frontend/scripts/vercel-output.mjs) packs it for Vercel, and `npm start` in `frontend/` serves it anywhere Node runs; both follow the routes in [`hosting.mjs`](frontend/hosting.mjs).
 
 ### Command line (preprod)
 
@@ -349,7 +350,7 @@ on-chain/validators/
 on-chain/lib/verdict/  pure modules: types, tokens, phase, config, accountant, venue, attest, dispute
 off-chain/src/verdict/ the SDK (browser-safe) and the TxEmulator suites
 off-chain/src/         command line, deployment records, keepers, stage-demo, smoke test
-frontend/              Vite + React app (CIP-30 via Mesh BrowserWallet)
+frontend/              Vite + React app (CIP-30 via Mesh BrowserWallet), the landing page and brand sheet (landing/), the brand's tokens, mark and fonts (brand/)
 devnet/                Yaci DevKit devnet for the integration tests
 spec/verdict.md        protocol specification: rules, case table, invariants, limitations
 deployments/           preprod records; the generated tables are built from them

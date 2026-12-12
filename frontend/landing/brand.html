@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0E0D0B" />
+    <title>Brand sheet · Verdict</title>
+    <meta
+      name="description"
+      content="How Verdict looks: the split seal, its colours, type, motion and the parts the app is built from."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Brand sheet · Verdict" />
+    <meta property="og:description" content="The split seal, its colours, type, motion and the parts the app is built from." />
+    <meta property="og:url" content="https://verdict-cardano.vercel.app/brand" />
+    <meta property="og:image" content="https://verdict-cardano.vercel.app/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="module" src="./brand/brand.ts"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the sheet</a>
+
+    <header class="site-header" data-header>
+      <div class="wrap site-header__row">
+        <a class="lockup" href="/">
+          <img class="lockup__mark" src="../brand/mark-on-dark.svg" width="28" height="28" alt="" />
+          <span class="wordmark">Verdict</span>
+        </a>
+        <span class="site-header__label label">Brand sheet</span>
+        <nav class="site-nav" aria-label="Site">
+          <a href="/app/#/">Markets</a>
+          <a href="/#settle">How it settles</a>
+          <a href="/app/#/protocol">Protocol</a>
+          <a href="/app/#/attacks">Attacks</a>
+        </nav>
+        <a class="btn btn--primary site-header__cta" href="/app/#/" data-strike>Open the markets</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- The thesis and the construction plate -->
+      <section class="hero wrap" aria-labelledby="hero-title">
+        <div class="hero__copy">
+          <p class="label hero__eyebrow">Identity · 1 mark · 2 palettes · 3 typefaces</p>
+          <h1 class="hero__title" id="hero-title">
+            <span class="line"><span class="line__in" style="--i: 0">A seal, split</span></span>
+            <span class="line"><span class="line__in" style="--i: 1">into a pair.</span></span>
+          </h1>
+          <p class="hero__lede">
+            Everything Verdict shows comes from one object: a bronze seal cut by a V into two pieces, the YES and the NO
+            that one unit of collateral becomes. This sheet holds the rules for the mark, colour, type, motion and the parts
+            the app is built from. Its colours, sizes and timings are read from the brand's token file as the page loads,
+            so the sheet and the product cannot drift apart.
+          </p>
+          <nav class="contents" aria-label="On this sheet">
+            <p class="label">On this sheet</p>
+            <ul>
+              <li><a href="#mark">The mark</a></li>
+              <li><a href="#space">Clear space and size</a></li>
+              <li><a href="#lockup">Wordmark lockup</a></li>
+              <li><a href="#colour">Colour</a></li>
+              <li><a href="#type">Type</a></li>
+              <li><a href="#motion">Motion</a></li>
+              <li><a href="#components">Components</a></li>
+              <li><a href="#voice">Voice</a></li>
+              <li><a href="#rules">Do and don't</a></li>
+            </ul>
+          </nav>
+        </div>
+
+        <figure class="plate" data-plate aria-labelledby="plate-caption">
+          <div class="plate__stage">
+            <svg class="plate__svg" viewBox="-6 -6 76 76" role="img" aria-labelledby="plate-title" data-plate-svg>
+              <title id="plate-title">The Verdict mark on its 64-unit construction grid</title>
+            </svg>
+            <span class="plate__tag plate__tag--yes label" aria-hidden="true">Yes · wedge</span>
+            <span class="plate__tag plate__tag--no label" aria-hidden="true">No · body</span>
+            <span class="plate__tag plate__tag--r label" data-construct aria-hidden="true">r 28</span>
+            <span class="plate__tag plate__tag--angle label" data-construct aria-hidden="true" data-angle>49°</span>
+            <span class="plate__tag plate__tag--seam label" data-construct aria-hidden="true">seam 4</span>
+          </div>
+          <figcaption class="plate__caption" id="plate-caption">
+            <span class="label">Plate · the mark on a 64-unit square</span>
+            <span class="plate__controls">
+              <button class="btn btn--secondary btn--small" type="button" aria-pressed="false" data-toggle="construct">
+                Show construction
+              </button>
+              <button class="btn btn--secondary btn--small" type="button" aria-pressed="false" data-toggle="part">
+                Part the seam
+              </button>
+            </span>
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- The mark -->
+      <section class="section wrap" id="mark" aria-labelledby="mark-title">
+        <header class="section__head">
+          <p class="label">The mark</p>
+          <h2 class="section__title" id="mark-title" data-reveal>
+            <span class="line"><span class="line__in">One shape,</span></span>
+            <span class="line"><span class="line__in">three grounds.</span></span>
+          </h2>
+          <p class="section__lede">
+            The mark is a seal split by a V-shaped seam into two pieces: the pair a unit becomes. The wedge carries the
+            accent. Use the file made for the ground it sits on.
+          </p>
+        </header>
+
+        <div class="tiles">
+          <figure class="tile tile--dark">
+            <div class="tile__ground"><img src="../brand/mark-on-dark.svg" width="144" height="144" alt="The mark on a dark ground" /></div>
+            <figcaption>
+              <span class="label">On dark · default</span>
+              <span class="tile__file">mark-on-dark.svg</span>
+              <a class="quiet" href="#" data-download="mark-on-dark.svg">Download SVG</a>
+            </figcaption>
+          </figure>
+          <figure class="tile tile--light">
+            <div class="tile__ground" data-palette="light"><img src="../brand/mark-on-light.svg" width="144" height="144" alt="The mark on a light ground" /></div>
+            <figcaption>
+              <span class="label">On light</span>
+              <span class="tile__file">mark-on-light.svg</span>
+              <a class="quiet" href="#" data-download="mark-on-light.svg">Download SVG</a>
+            </figcaption>
+          </figure>
+          <figure class="tile tile--mono">
+            <div class="tile__ground"><span class="mark-slot" data-mark="mono" role="img" aria-label="The mark in one colour"></span></div>
+            <figcaption>
+              <span class="label">Mono · currentColor</span>
+              <span class="tile__file">mark-mono.svg</span>
+              <a class="quiet" href="#" data-download="mark-mono.svg">Download SVG</a>
+            </figcaption>
+          </figure>
+        </div>
+
+        <dl class="notes">
+          <div>
+            <dt class="label">Grid</dt>
+            <dd>A 64-unit square. The seal is a circle of radius 28 at its centre, 4 units in from every edge.</dd>
+          </div>
+          <div>
+            <dt class="label">Seam</dt>
+            <dd>
+              A V cut 4 units wide by a mask, so the two pieces never touch. Its arms start beyond the rim and meet
+              <span data-apex>20</span> units below the centre, opening at <span data-angle>49°</span>.
+            </dd>
+          </div>
+          <div>
+            <dt class="label">Pieces</dt>
+            <dd>
+              The seam is the V that splits a unit into a pair. The wedge takes verdigris, the colour of YES in the app; the
+              body takes the text colour. Neither piece appears alone.
+            </dd>
+          </div>
+          <div>
+            <dt class="label">Files</dt>
+            <dd>
+              <code>frontend/brand/</code> holds the three SVGs above, <code>favicon.svg</code> (it follows the system theme)
+              and <code>mark.ts</code>, the paths for inline use. Raster copies are at
+              <a href="/mark-lockup-on-dark.png">/mark-lockup-on-dark.png</a> and
+              <a href="/mark-lockup-on-light.png">/mark-lockup-on-light.png</a>.
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <!-- Clear space and minimum size -->
+      <section class="section wrap" id="space" aria-labelledby="space-title">
+        <header class="section__head">
+          <p class="label">Clear space and size</p>
+          <h2 class="section__title" id="space-title" data-reveal>
+            <span class="line"><span class="line__in">Room to read</span></span>
+            <span class="line"><span class="line__in">as a seal.</span></span>
+          </h2>
+          <p class="section__lede">
+            Keep half the mark's width clear on every side. Nothing else enters that square: no text, no edge, no other
+            mark.
+          </p>
+        </header>
+        <div class="space">
+          <figure class="space__clear">
+            <div class="clear" aria-hidden="true">
+              <span class="clear__box"></span>
+              <img class="clear__mark" src="../brand/mark-on-dark.svg" width="120" height="120" alt="" />
+              <span class="clear__dim clear__dim--top label">½ w</span>
+              <span class="clear__dim clear__dim--right label">½ w</span>
+              <span class="clear__dim clear__dim--bottom label">½ w</span>
+              <span class="clear__dim clear__dim--left label">½ w</span>
+            </div>
+            <figcaption class="label">Clear space: half the mark's width (w) on every side</figcaption>
+          </figure>
+          <figure class="space__sizes">
+            <div class="sizes" aria-hidden="true">
+              <div class="sizes__row">
+                <span class="size"><img src="../brand/mark-on-dark.svg" width="48" height="48" alt="" /><span class="label">48</span></span>
+                <span class="size"><img src="../brand/mark-on-dark.svg" width="32" height="32" alt="" /><span class="label">32</span></span>
+                <span class="size"><img src="../brand/mark-on-dark.svg" width="24" height="24" alt="" /><span class="label">24</span></span>
+                <span class="size size--min"><img src="../brand/mark-on-dark.svg" width="16" height="16" alt="" /><span class="label">16 · smallest mark</span></span>
+              </div>
+              <div class="sizes__row sizes__row--lockups">
+                <span class="size"><span class="lockup lockup--static" data-width="160" style="--h: 34px"><img class="lockup__mark" src="../brand/mark-on-dark.svg" width="34" height="34" alt="" /><span class="wordmark">Verdict</span></span><span class="label">160</span></span>
+                <span class="size"><span class="lockup lockup--static" data-width="72" style="--h: 15.3px"><img class="lockup__mark" src="../brand/mark-on-dark.svg" width="15" height="15" alt="" /><span class="wordmark">Verdict</span></span><span class="label">72 · smallest lockup</span></span>
+              </div>
+            </div>
+            <figcaption class="label">Minimum: 16 px for the mark, 72 px wide for the lockup</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- The lockup -->
+      <section class="section wrap" id="lockup" aria-labelledby="lockup-title">
+        <header class="section__head">
+          <p class="label">Wordmark lockup</p>
+          <h2 class="section__title" id="lockup-title" data-reveal>
+            <span class="line"><span class="line__in">The name, set</span></span>
+            <span class="line"><span class="line__in">beside the seal.</span></span>
+          </h2>
+          <p class="section__lede">
+            “Verdict” in Bodoni Moda italic, weight 500, optical size 96, tracking −0.01em. The gap is 0.35 of the mark's
+            height and the capitals stand 0.62 of it, centred on the mark.
+          </p>
+        </header>
+        <figure class="build">
+          <div class="build__stage" aria-hidden="true">
+            <span class="lockup lockup--build" data-build>
+              <img class="lockup__mark" src="../brand/mark-on-dark.svg" width="128" height="128" alt="" />
+              <span class="wordmark">Verdict</span>
+              <span class="dim dim--h"><span class="label">H</span></span>
+              <span class="dim dim--gap"><span class="label">0.35 H</span></span>
+              <span class="dim dim--cap"><span class="label">0.62 H</span></span>
+            </span>
+          </div>
+          <figcaption class="build__caption">
+            <span class="label">Measured here</span>
+            <span class="build__readout" data-build-readout>Cap height of Bodoni Moda italic: measuring…</span>
+          </figcaption>
+        </figure>
+        <div class="lockup-pair">
+          <div class="lockup-pair__ground lockup-pair__ground--dark">
+            <span class="lockup lockup--static" style="--h: 48px"><img class="lockup__mark" src="../brand/mark-on-dark.svg" width="48" height="48" alt="" /><span class="wordmark">Verdict</span></span>
+          </div>
+          <div class="lockup-pair__ground lockup-pair__ground--light" data-palette="light">
+            <span class="lockup lockup--static" style="--h: 48px"><img class="lockup__mark" src="../brand/mark-on-light.svg" width="48" height="48" alt="" /><span class="wordmark">Verdict</span></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Colour -->
+      <section class="section wrap" id="colour" aria-labelledby="colour-title">
+        <header class="section__head">
+          <p class="label">Colour</p>
+          <h2 class="section__title" id="colour-title" data-reveal>
+            <span class="line"><span class="line__in">Ink, vellum</span></span>
+            <span class="line"><span class="line__in">and one patina.</span></span>
+          </h2>
+          <p class="section__lede">
+            Chamber is the brand's own ground; Vellum is offered in the app. Verdigris is the only accent: a link, focus,
+            the primary action, or the YES side of the seam. Ochre and cinnabar are status pigments and appear only where
+            something needs attention. Every ratio below is computed in this page from <code>tokens.css</code>.
+          </p>
+        </header>
+        <div class="palettes" data-palettes>
+          <noscript><p class="section__lede">The swatches are drawn from the token file by the page's script.</p></noscript>
+        </div>
+        <p class="note">
+          Bronze and patina live only in the 3D seal and in illustrations, never in interface text. Over everything sits a
+          static grain at about 4%, and the only gradient is one soft vignette behind the seal on the landing page.
+        </p>
+      </section>
+
+      <!-- Type -->
+      <section class="section wrap" id="type" aria-labelledby="type-title">
+        <header class="section__head">
+          <p class="label">Type</p>
+          <h2 class="section__title" id="type-title" data-reveal>
+            <span class="line"><span class="line__in">The ruling, the record</span></span>
+            <span class="line"><span class="line__in">and the ledger.</span></span>
+          </h2>
+          <p class="section__lede">
+            Three faces, each in its own voice. All three are open-licensed and served from this site.
+          </p>
+        </header>
+
+        <div class="faces">
+          <article class="face face--display">
+            <div class="face__meta">
+              <p class="label">Display · the ruling</p>
+              <h3 class="face__name">Bodoni Moda</h3>
+              <p>Variable: optical size and weight 400–900, with italic. The landing's thesis, chapter titles, app page titles and a market's question.</p>
+              <p class="face__rule">Optical size 72–96 above 1.4rem; never below 1.1rem, never in capitals, never letter-spaced.</p>
+            </div>
+            <div class="face__specimen">
+              <p class="face__glyphs" aria-hidden="true">Aa</p>
+              <p class="face__case">Will ADA/USD be at or above 0.1300&nbsp;USD at 2026-12-31 00:00&nbsp;UTC?</p>
+              <p class="face__outcomes"><em>Yes.</em> <em>No.</em> <em>Void.</em></p>
+            </div>
+          </article>
+
+          <article class="face face--body">
+            <div class="face__meta">
+              <p class="label">Body · the public record</p>
+              <h3 class="face__name">Public Sans</h3>
+              <p>Variable, used from 400 to 700. Running text, buttons, navigation and form labels.</p>
+              <p class="face__rule">Running text stops at 62 characters a line.</p>
+            </div>
+            <div class="face__specimen">
+              <p class="face__glyphs" aria-hidden="true">Aa</p>
+              <p class="face__para">
+                Lock one unit of collateral in the market's pool, plus a small mint fee, and you receive one YES and one NO. Hand both back at any
+                time before the claim deadline and the pool returns the unit. When the challenge window closes, the
+                proposal is final by time alone.
+              </p>
+              <p class="face__weights" aria-label="Weights 400, 500, 600 and 700">
+                <span style="font-weight: 400">Redeem</span>
+                <span style="font-weight: 500">Burn sets</span>
+                <span style="font-weight: 600">Mint sets</span>
+                <span style="font-weight: 700">Final</span>
+              </p>
+            </div>
+          </article>
+
+          <article class="face face--mono">
+            <div class="face__meta">
+              <p class="label">Utility · the ledger</p>
+              <h3 class="face__name">IBM Plex Mono</h3>
+              <p>400 and 500. Numbers, prices, hashes, times and counts, in tabular figures; small labels in capitals.</p>
+              <p class="face__rule">Data and labels only. A sentence in mono is a mistake.</p>
+            </div>
+            <div class="face__specimen">
+              <p class="face__glyphs" aria-hidden="true">0.35</p>
+              <table class="ledger">
+                <caption class="sr-only">Ledger lines set in IBM Plex Mono</caption>
+                <tbody>
+                  <tr><th scope="row" class="label">Price</th><td>YES 0.35 · NO 0.65 · together 1.00 tUSD</td></tr>
+                  <tr><th scope="row" class="label">Mint</th><td>1 tUSD → 1 YES + 1 NO</td></tr>
+                  <tr><th scope="row" class="label">Payout</th><td>YES → 1 tUSD · NO → 0 · Void → ½ each</td></tr>
+                  <tr><th scope="row" class="label">Tx</th><td>9e4c985d9d…6aae4914</td></tr>
+                  <tr><th scope="row" class="label">Closes</th><td>2026-12-31 00:00 UTC</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <div class="scale">
+          <div class="scale__head">
+            <p class="label">Type scale · fluid from 320 to 1600 px</p>
+            <p class="label scale__width" data-viewport>At this width</p>
+          </div>
+          <ol class="scale__list" data-scale>
+            <li data-step="5" data-face="display"><span class="scale__sample">One unit.</span><span class="scale__meta"><span class="label">--step-5 · hero</span><span class="scale__px" data-px></span></span></li>
+            <li data-step="4" data-face="display"><span class="scale__sample">How it settles</span><span class="scale__meta"><span class="label">--step-4 · section and chapter titles</span><span class="scale__px" data-px></span></span></li>
+            <li data-step="3" data-face="display"><span class="scale__sample">Portfolio</span><span class="scale__meta"><span class="label">--step-3 · app page titles</span><span class="scale__px" data-px></span></span></li>
+            <li data-step="2" data-face="display"><span class="scale__sample">Did CI pass on Verdict commit 205f68a?</span><span class="scale__meta"><span class="label">--step-2 · a market's question</span><span class="scale__px" data-px></span></span></li>
+            <li data-step="1" data-face="display"><span class="scale__sample">Resolved by the attestor group</span><span class="scale__meta"><span class="label">--step-1 · sub-titles</span><span class="scale__px" data-px></span></span></li>
+            <li data-step="0" data-face="body"><span class="scale__sample">Connect a CIP-30 wallet set to preprod.</span><span class="scale__meta"><span class="label">--step-0 · body</span><span class="scale__px" data-px></span></span></li>
+            <li data-step="-1" data-face="body"><span class="scale__sample">Minting closes at the cutoff.</span><span class="scale__meta"><span class="label">--step--1 · secondary</span><span class="scale__px" data-px></span></span></li>
+            <li data-step="-2" data-face="mono"><span class="scale__sample">Challenge window</span><span class="scale__meta"><span class="label">--step--2 · labels</span><span class="scale__px" data-px></span></span></li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- Motion -->
+      <section class="section wrap" id="motion" aria-labelledby="motion-title">
+        <header class="section__head">
+          <p class="label">Motion</p>
+          <h2 class="section__title" id="motion-title" data-reveal>
+            <span class="line"><span class="line__in">One moment,</span></span>
+            <span class="line"><span class="line__in">then stillness.</span></span>
+          </h2>
+          <p class="section__lede">
+            Each surface has one choreographed moment and everything else holds still. Only transform and opacity move.
+            With reduced motion, these become short fades or nothing at all.
+          </p>
+        </header>
+
+        <div class="motion">
+          <div class="curves" data-curves></div>
+          <table class="durations" data-durations>
+            <caption class="label">Durations</caption>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="demos">
+          <article class="demo">
+            <h3 class="demo__title">Press</h3>
+            <p class="demo__spec"><span data-token="--dur-press"></span> · scale 0.97</p>
+            <div class="demo__stage"><button class="btn btn--primary" type="button">Open the markets</button></div>
+            <p class="demo__hint label">Press and hold it</p>
+            <p class="demo__rm label">Reduced motion: no scale</p>
+          </article>
+          <article class="demo">
+            <h3 class="demo__title">Strike</h3>
+            <p class="demo__spec">500&nbsp;ms · <span class="mono">--ease-out</span> · once per primary click</p>
+            <div class="demo__stage"><button class="btn btn--primary" type="button" data-strike>Mint sets</button></div>
+            <p class="demo__hint label">Click it</p>
+            <p class="demo__rm label">Reduced motion: no strike</p>
+          </article>
+          <article class="demo">
+            <h3 class="demo__title">Stamp</h3>
+            <p class="demo__spec">450&nbsp;ms · scale 1.5, −14° to rest, one 2&nbsp;px settle</p>
+            <div class="demo__stage">
+              <div class="notice notice--ok" data-stamp-notice>
+                <img class="notice__stamp" src="../brand/mark-on-dark.svg" width="28" height="28" alt="" data-stamp />
+                <span><strong>Mint sets</strong><br /><span class="notice__detail">Confirmed in a block.</span></span>
+              </div>
+            </div>
+            <button class="btn btn--quiet demo__play" type="button" data-play="stamp">Play again</button>
+            <p class="demo__rm label">Reduced motion: a fade</p>
+          </article>
+          <article class="demo">
+            <h3 class="demo__title">Reveal</h3>
+            <p class="demo__spec">line by line in masks · <span data-token="--stagger"></span> apart</p>
+            <div class="demo__stage demo__stage--reveal" data-reveal-demo>
+              <span class="line"><span class="line__in">One unit.</span></span>
+              <span class="line"><span class="line__in">Two answers.</span></span>
+              <span class="line"><span class="line__in">One <em>verdict.</em></span></span>
+            </div>
+            <button class="btn btn--quiet demo__play" type="button" data-play="reveal">Play again</button>
+            <p class="demo__rm label">Reduced motion: a fade</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Components -->
+      <section class="section wrap" id="components" aria-labelledby="components-title">
+        <header class="section__head">
+          <p class="label">Components</p>
+          <h2 class="section__title" id="components-title" data-reveal>
+            <span class="line"><span class="line__in">Documents,</span></span>
+            <span class="line"><span class="line__in">not bubbles.</span></span>
+          </h2>
+          <p class="section__lede">
+            The app's vocabulary in both themes. Surfaces are chamber with a hairline and a 3 px radius; phases read as
+            rubber stamps on a docket.
+          </p>
+        </header>
+        <div class="kits">
+          <div class="kit" data-kit="dark">
+            <p class="kit__name label">Chamber · dark</p>
+            <div class="kit__body"></div>
+          </div>
+          <div class="kit" data-kit="light">
+            <p class="kit__name label">Vellum · light</p>
+            <div class="kit__body"></div>
+          </div>
+        </div>
+        <template id="kit">
+          <div class="kit__group">
+            <p class="label">Buttons</p>
+            <div class="kit__row">
+              <button class="btn btn--primary" type="button" data-strike>Mint sets</button>
+              <button class="btn btn--secondary" type="button">Burn sets</button>
+              <button class="btn btn--quiet" type="button">Cancel</button>
+              <button class="btn btn--primary" type="button" disabled>Redeem</button>
+            </div>
+          </div>
+          <div class="kit__group">
+            <p class="label">Phase stamps and tags</p>
+            <div class="kit__row kit__row--tight">
+              <span class="stamp stamp--trading">Trading</span>
+              <span class="stamp stamp--muted">Closed</span>
+              <span class="stamp stamp--challenge">Challenge window</span>
+              <span class="stamp stamp--disputed">Disputed</span>
+              <span class="stamp stamp--final">Final · Yes</span>
+              <span class="stamp stamp--muted">Timed out</span>
+              <span class="stamp stamp--muted">Expired</span>
+              <span class="tag">DAO</span>
+              <span class="tag">Attestors</span>
+            </div>
+          </div>
+          <div class="kit__group">
+            <p class="label">Seam bar · implied YES</p>
+            <div class="seam" style="--p: 0.35">
+              <span class="seam__bar" aria-hidden="true"><span class="seam__yes"></span><span class="seam__no"></span></span>
+              <span class="seam__value">YES 35%</span>
+            </div>
+            <div class="seam seam--empty" title="No price yet: nobody has quoted this market.">
+              <span class="seam__bar" aria-hidden="true"><span class="seam__no"></span></span>
+              <span class="seam__value">—</span>
+            </div>
+          </div>
+          <div class="kit__group">
+            <p class="label">Input and tabs</p>
+            <div class="kit__row kit__row--form">
+              <label class="field">
+                <span class="field__label">Price per YES</span>
+                <span class="field__box"><input type="text" inputmode="decimal" value="0.35" /><span class="field__unit">tUSD</span></span>
+              </label>
+              <div class="tabs" role="group" aria-label="Trade">
+                <button class="tabs__tab" type="button" aria-pressed="true">Buy</button>
+                <button class="tabs__tab" type="button" aria-pressed="false">Sell</button>
+                <button class="tabs__tab" type="button" aria-pressed="false">Limit order</button>
+                <span class="tabs__bar" aria-hidden="true"></span>
+              </div>
+            </div>
+          </div>
+          <div class="kit__group">
+            <p class="label">Notices</p>
+            <div class="kit__stack">
+              <div class="notice notice--ok"><span class="notice__stamp mark-slot" data-mark="theme"></span><span><strong>Mint sets</strong><br /><span class="notice__detail">Confirmed in a block.</span></span></div>
+              <div class="notice notice--warn"><span><strong>Still waiting</strong><br /><span class="notice__detail">Not seen in a block after 5 minutes. Check it on Cardanoscan before trying again.</span></span></div>
+              <div class="notice notice--error"><span><strong>Not sent</strong><br /><span class="notice__detail">Signing was declined in the wallet.</span></span></div>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <!-- Voice -->
+      <section class="section wrap" id="voice" aria-labelledby="voice-title">
+        <header class="section__head">
+          <p class="label">Voice</p>
+          <h2 class="section__title" id="voice-title" data-reveal>
+            <span class="line"><span class="line__in">Say what is true,</span></span>
+            <span class="line"><span class="line__in">and no more.</span></span>
+          </h2>
+          <p class="section__lede">
+            Write from the visitor's side of the screen, in plain verbs and sentence case. Be specific rather than clever.
+            The code is not audited, tUSD is a test asset with no value, and everything runs on preprod: say so wherever it
+            matters.
+          </p>
+        </header>
+        <div class="voice">
+          <div class="voice__head label" aria-hidden="true"><span>Write</span><span>Not</span></div>
+          <dl class="voice__list">
+            <div class="voice__row">
+              <dt>Lock 1 tUSD, plus the 0.5% mint fee, and you hold one YES and one NO.</dt>
+              <dd><s>Unlock the future of decentralised forecasting.</s></dd>
+            </div>
+            <div class="voice__row">
+              <dt>When the challenge window closes, the proposal is final. Nobody has to send a transaction for that.</dt>
+              <dd><s>Instant, trustless, fully automated settlement.</s></dd>
+            </div>
+            <div class="voice__row">
+              <dt>Experimental. Not audited. tUSD is a test asset with no value.</dt>
+              <dd><s>Secure, battle-tested and built for scale.</s></dd>
+            </div>
+            <div class="voice__row">
+              <dt>Signing was declined in the wallet.</dt>
+              <dd><s>Oops! Something went wrong.</s></dd>
+            </div>
+            <div class="voice__row">
+              <dt>Mint sets</dt>
+              <dd><s>Let's go</s></dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <!-- Do and don't -->
+      <section class="section wrap" id="rules" aria-labelledby="rules-title">
+        <header class="section__head">
+          <p class="label">Do and don't</p>
+          <h2 class="section__title" id="rules-title" data-reveal>
+            <span class="line"><span class="line__in">Keep the seal</span></span>
+            <span class="line"><span class="line__in">as it was struck.</span></span>
+          </h2>
+        </header>
+        <ul class="rules">
+          <li class="rule rule--do">
+            <div class="rule__stage"><img src="../brand/mark-on-dark.svg" width="72" height="72" alt="" /></div>
+            <p><span class="label rule__verdict">Do</span> Set the mark on ink or vellum with its clear space.</p>
+          </li>
+          <li class="rule rule--do">
+            <div class="rule__stage rule__stage--mono"><span class="mark-slot" data-mark="mono"></span></div>
+            <p><span class="label rule__verdict">Do</span> Use the mono file in one colour where colour is not available.</p>
+          </li>
+          <li class="rule rule--dont">
+            <div class="rule__stage"><span class="mark-slot" data-mark="recolour"></span></div>
+            <p><span class="label rule__verdict">Don't</span> Recolour the wedge in anything but verdigris or the mono colour.</p>
+          </li>
+          <li class="rule rule--dont">
+            <div class="rule__stage"><span class="rule__box"><img src="../brand/mark-on-dark.svg" width="56" height="56" alt="" /></span></div>
+            <p><span class="label rule__verdict">Don't</span> Put it in a container, or add a shadow or gradient.</p>
+          </li>
+          <li class="rule rule--dont">
+            <div class="rule__stage"><img class="rule__rotate" src="../brand/mark-on-dark.svg" width="72" height="72" alt="" /></div>
+            <p><span class="label rule__verdict">Don't</span> Rotate it. The seam always opens upward.</p>
+          </li>
+          <li class="rule rule--dont">
+            <div class="rule__stage"><span class="rule__caps">VERDICT</span></div>
+            <p><span class="label rule__verdict">Don't</span> Set Bodoni in capitals or letter-space it.</p>
+          </li>
+          <li class="rule rule--dont">
+            <div class="rule__stage"><span class="rule__tiny wordmark">Verdict</span></div>
+            <p><span class="label rule__verdict">Don't</span> Use the wordmark without the mark below 24 px.</p>
+          </li>
+          <li class="rule rule--dont">
+            <div class="rule__stage"><span class="rule__wash">Trade the seam</span></div>
+            <p><span class="label rule__verdict">Don't</span> Use verdigris as a wash, a fill behind text or a gradient.</p>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap site-footer__grid">
+        <div class="site-footer__id">
+          <img src="../brand/mark-on-dark.svg" width="32" height="32" alt="" />
+          <p>Verdict · conditional-token markets on Cardano · preprod</p>
+        </div>
+        <nav class="site-footer__nav" aria-label="Footer">
+          <a href="/">Landing page</a>
+          <a href="/app/#/">Open the markets</a>
+          <a href="/app/#/protocol">Protocol</a>
+          <a href="/app/#/attacks">Attacks</a>
+          <a href="https://github.com/OoJae/verdict">Repository</a>
+          <a href="/brand" aria-current="page">Brand sheet</a>
+        </nav>
+        <p class="site-footer__fine">Experimental. Not audited. tUSD is a test asset with no value.</p>
+      </div>
+    </footer>
+  </body>
+</html>

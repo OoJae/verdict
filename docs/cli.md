@@ -24,7 +24,7 @@ Then run the commands from `off-chain/`. Each takes:
 | `just deploy [--vault]` | Deploy Verdict, or resume a deploy, and write `deployments/<network>.json`. Refuses a public network while `INDEXER_URL` is set. `--vault` publishes the reference scripts to `reference_vault` | Deployment operator only |
 | `just collateral-allow usdcx\|<unit>` | The committee (c1 + c2) adds an asset to the market config's collateral list. One run proposes it; a rerun after the delay applies it | Deployment operator only |
 | `just stage-demo` | Stage the demo markets (one per lifecycle phase, plus a pause episode) and record them in `deployments/<network>.stage.json`. A keeper: it waits for each deadline and resumes when rerun | Deployment operator only |
-| `just smoke [--tx] [--site <url>]` | Check the deployment against the chain: reference scripts, market config, committee, DAO, markets and pools, the order venue. `--tx` also mints a set and burns it; `--site` also checks a hosted copy of the app | Anyone |
+| `just smoke [--tx] [--site <url>]` | Check the deployment against the chain: reference scripts, market config, committee, DAO, markets and pools, the order venue. `--tx` also mints a set and burns it; `--site` also checks a hosted copy: its landing page at `/`, the app at `/app/` and its chain proxy | Anyone |
 
 ### Markets
 
@@ -175,8 +175,9 @@ Run from the repository root. They need no chain keys, except `smoke-preprod`, w
 | `just build` | Build on-chain (writes `blueprint/plutus.json`), then off-chain and the frontend |
 | `just test` | Aiken tests, off-chain unit and emulator tests, frontend tests, devnet integration. With `CARDANO_INIT_REQUIRE_DEVNET=1` it fails instead of skipping when no devnet can start |
 | `just frontend` | The app's dev server, on http://localhost:5173 |
+| `just landing` | The dev server for the landing page and the brand sheet (`/brand`) |
 | `just budget` | Measure each transaction's size and execution units on the TxEmulator, then refresh the budget table in the README |
 | `just attack-report` | Regenerate `reports/attacks/`: every validator test and every rejection the end-to-end suites assert |
 | `just review-proofs` | Rerun the 2026-12-11 review's proof tests against the current validators |
-| `just smoke-preprod [--tx]` | Check the generated tables in the README and `docs/`, then run `smoke` against preprod and the hosted app (needs `off-chain/.env.local`) |
+| `just smoke-preprod [--tx]` | Check the generated tables in the README and `docs/`, then run `smoke` against preprod and the hosted site at https://verdict-cardano.vercel.app (needs `off-chain/.env.local`) |
 | `just clean` | Remove build artifacts and `blueprint/plutus.json` |

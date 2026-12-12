@@ -31,7 +31,13 @@ const koiosProxy = Object.fromEntries(
   ]),
 );
 
-export default defineConfig({
+// The app is served under /app/ (the landing page owns the site root, built
+// by vite.landing.config.ts into dist/), so a build writes dist/app/ with
+// /app/ as its base. The dev server keeps the app at its own root. Hash routes
+// (#/market/<id>) are unchanged; the chain proxy stays at the site root
+// (/chain), which the app resolves against its origin, not its base.
+export default defineConfig(({ command }) => ({
+  base: command === "build" ? "/app/" : "/",
   server: {
     proxy: koiosProxy,
     // The SDK sources, the deployment record, the blueprint and the attack
@@ -71,6 +77,8 @@ export default defineConfig({
     ],
   },
   build: {
+    outDir: "dist/app",
+    emptyOutDir: true,
     target: "esnext",
     chunkSizeWarningLimit: 8000,
     rollupOptions: {
@@ -96,4 +104,4 @@ export default defineConfig({
     include: ["src/**/*.test.ts", "landing/**/*.test.ts", "*.test.mjs"],
     environment: "node",
   },
-});
+}));

@@ -1,6 +1,7 @@
-// A minimal production server for a hosted build: serves dist/ (with an SPA
-// fallback and the security headers of hosting.mjs) and the same-origin chain
-// proxy (chain-proxy.mjs). No dependencies.
+// A minimal production server for a hosted build: serves dist/ by the same
+// routes as the Vercel deployment (hosting.mjs: the landing page at /, the
+// brand sheet at /brand, the app at /app/, and the security headers) and the
+// same-origin chain proxy (chain-proxy.mjs). No dependencies.
 //
 // With a provider key, kept on the server:
 //   VITE_BLOCKFROST_URL=/chain npm run build
