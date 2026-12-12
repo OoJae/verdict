@@ -15,18 +15,25 @@ const STRIKE_CLASS = "is-striking";
  * A primary click runs one strike: a narrow band of light crosses the button
  * once (the ::after animation in styles.css). One listener on the document
  * serves every primary button, whichever component drew it.
+ *
+ * It listens in the capture phase, so it runs before React's own handler at
+ * the root: a transaction button disables itself ("Working…") as it is
+ * clicked, and a listener that ran after React would find it disabled and
+ * skip it. A keyboard press (Enter, Space) fires the same click.
  */
-export function installStrike(doc: Document = document): void {
-  doc.addEventListener("click", (e) => {
-    if (!motionAllowed()) return;
-    const target = e.target instanceof Element ? e.target.closest(".btn.primary") : null;
-    if (!(target instanceof HTMLElement) || target.matches(":disabled, [aria-disabled='true']")) return;
-    target.classList.remove(STRIKE_CLASS);
-    // Reading layout restarts the animation when the button is clicked again mid-strike.
-    void target.offsetWidth;
-    target.classList.add(STRIKE_CLASS);
-  });
+export function installStrike(doc: Pick<Document, "addEventListener"> = document): void {
+  doc.addEventListener("click", strikeOn, true);
   doc.addEventListener("animationend", (e) => {
     if (e.animationName === "strike" && e.target instanceof Element) e.target.classList.remove(STRIKE_CLASS);
   });
+}
+
+function strikeOn(e: Event): void {
+  if (!motionAllowed()) return;
+  const target = e.target instanceof Element ? e.target.closest(".btn.primary") : null;
+  if (!(target instanceof HTMLElement) || target.matches(":disabled, [aria-disabled='true']")) return;
+  target.classList.remove(STRIKE_CLASS);
+  // Reading layout restarts the animation when the button is clicked again mid-strike.
+  void target.offsetWidth;
+  target.classList.add(STRIKE_CLASS);
 }
