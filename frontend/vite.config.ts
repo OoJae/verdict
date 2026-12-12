@@ -153,7 +153,7 @@ export default defineConfig(({ command }) => ({
   },
   esbuild: { target: "esnext" },
   test: {
-    include: ["src/**/*.test.ts", "landing/**/*.test.ts", "*.test.mjs"],
+    include: ["src/**/*.test.ts", "landing/**/*.test.ts", "brand/**/*.test.ts", "*.test.mjs"],
     environment: "node",
     // Some tests rebuild scripts or replay a ledger for a few seconds; on a
     // busy machine that passes vitest's 5 s default.
