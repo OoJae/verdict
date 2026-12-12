@@ -259,7 +259,8 @@ export class PracticeSession {
       const settings = await readConfig(this.ledger, v.scripts);
       if (!settings) throw new VerdictError("The market settings (S_M) UTxO is not in the practice ledger.");
       const timeline = adaUsdTimeline(settings.datum.current, now, { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs, claimMs: CLAIM_MS });
-      const question = adaUsdQuestion(threshold, timeline.cutoff);
+      // The challenge sentence names the guardian new markets take, as on the chain (the dispute script here).
+      const question = adaUsdQuestion(threshold, timeline.cutoff, this.client.questionChallenge(settings.datum.current.guardian));
       const questionHash = await sha256Hex(questionText(question));
       // Any of the wallet's UTxOs names the market; an ADA-only one keeps the change simple.
       const own = await wallet.getUtxos();

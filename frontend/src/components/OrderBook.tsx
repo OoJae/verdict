@@ -4,7 +4,7 @@
 
 import type { AssetClass, BookSide, OrderBook, Side, VenueStatus } from "../data/types";
 import { depthOf, formatPrice, sideLabel, sizeAt, spreadOf, type DepthRow } from "../data/venue";
-import { formatCount, formatDateTime, shortHex } from "../lib/format";
+import { formatCount, formatDateTime, isFaucetAsset, shortHex } from "../lib/format";
 import { bookPriceNote, formatImplied } from "../lib/price";
 
 function Ladder({ side, s, symbol, unit }: { side: Side; s: BookSide; symbol: string; unit: bigint }) {
@@ -79,6 +79,24 @@ function Ladder({ side, s, symbol, unit }: { side: Side; s: BookSide; symbol: st
   );
 }
 
+const isEmpty = (b: OrderBook): boolean =>
+  b.yes.asks.length + b.yes.bids.length + b.no.asks.length + b.no.bids.length === 0;
+
+/**
+ * Why a trading market's book has no orders, and what a visitor can do. On a
+ * tUSD market anyone can mint sets and quote; on any other collateral only a
+ * wallet that holds it can, and the demo's market maker holds only tUSD.
+ */
+export function emptyBookNote(symbol: string, collateral?: AssetClass): string {
+  if (collateral && !isFaucetAsset(collateral)) {
+    return (
+      `No orders yet. This market's collateral is ${symbol}, and the demo's market maker holds only tUSD, so ` +
+      `nobody has quoted it. A wallet that holds ${symbol} can mint sets in the Trade panel and place orders on both sides.`
+    );
+  }
+  return "No orders yet. Mint sets in the Trade panel, then place an order on either side.";
+}
+
 export function OrderBookCard({
   venue,
   book,
@@ -128,6 +146,7 @@ export function OrderBookCard({
               expired orders from their portfolio to take back what is left and the proceeds.
             </p>
           )}
+          {trading && isEmpty(book) && <p className="muted small book-empty">{emptyBookNote(symbol, collateral)}</p>}
           {book.expired > 0 && trading && (
             <p className="muted small">{book.expired} expired order(s) not shown.</p>
           )}

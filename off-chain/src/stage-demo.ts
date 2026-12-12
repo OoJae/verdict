@@ -19,7 +19,7 @@
 // still go through while it is paused (exits never read Settings), and the
 // committee unpauses it.
 
-import { disputeOrNull } from "./dispute-node.js";
+import { challengeFor, disputeOrNull } from "./dispute-node.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -516,7 +516,8 @@ async function nextStep(
         if (p === null) throw new Error("Neither price source answered");
         sm.threshold = plan.threshold(p).toFixed(4);
       }
-      const question = adaUsdQuestion(sm.threshold, tl.observeAt);
+      // The challenge sentence names the guardian the market takes: the dispute script once it is the config's.
+      const question = adaUsdQuestion(sm.threshold, tl.observeAt, challengeFor(rt, view.settings.datum.current.guardian));
       const questionHash = sha256(questionText(question));
       const seed = (await rt.wallets.creator.wallet.getUtxos()).find(
         (u) => u.output.amount.length === 1 && !u.output.scriptRef,

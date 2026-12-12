@@ -806,6 +806,11 @@ export class ChainClient implements VerdictClient {
     return challengeOf(guardianOf(credentialOf(guardian), { dispute: this.disputeFor(b)?.info ?? null }));
   }
 
+  /** The same, for a market opened elsewhere on this deployment (the practice session's own markets). */
+  questionChallenge(guardian: SdkCredential): Challenge {
+    return this.challengeFor(this.resolve(), guardian);
+  }
+
   /** The stage record's entry for a market, or null. */
   private stagedEntry(marketId: string): StageMarket | null {
     try {
@@ -901,6 +906,9 @@ export class ChainClient implements VerdictClient {
     market.keeper = keeper;
     if (practiceResolver) market.practiceResolver = true;
     market.questionError = market.question ? null : (this.questionReadErrors.get(m.datum.marketId) ?? null);
+    // The guardian, before the checks: one of them compares it with the question's challenge sentence. The market
+    // page adds the bonds afterwards (getMarket); whether this is null does not change.
+    market.dispute = this.disputeOf(b, m, null, this.now());
     // Indicative YES probability: the mid of the market's YES book, when it has
     // a bid and an ask of some size. Only orders against this market's own
     // collateral are in its book.
@@ -1243,10 +1251,7 @@ export class ChainClient implements VerdictClient {
       this.operatorKeys = this.stagedKeysOf(markets);
       await this.findQuestions(markets);
       const out = await Promise.all(
-        markets.map(async (m) => ({
-          ...(await this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now), await this.derivedOf(m, markets))),
-          dispute: this.disputeOf(b, m, null, now),
-        })),
+        markets.map(async (m) => this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now), await this.derivedOf(m, markets))),
       );
       return sortMarkets(out, now);
     } catch (e) {

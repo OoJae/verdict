@@ -37,8 +37,8 @@ export function KeeperCard({ m }: { m: Market }) {
       <h2 id={`keeper-${m.datum.marketId}`}>The hosted keeper</h2>
       <p>
         A scheduled job proposes this market's result from its ADA/USD terms: Yes or No from the Kraken and Coinbase closes
-        the question names, or Void where its void rule says. It runs every 10 minutes and signs with its own key, which
-        holds no protocol role.
+        the question names, or Void where its void rule says. It is scheduled every 10 minutes, though GitHub starts
+        scheduled runs late or skips them when busy, and it signs with its own key, which holds no protocol role.
       </p>
       <p className="muted small">
         Its proposal faces the same challenge window as any other: {challenge(m)}. With no proposal by the timeout, every

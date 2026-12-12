@@ -7,7 +7,7 @@
 // the default market list. Pure: no I/O, so both clients and the pages share
 // them and they are unit-tested.
 
-import { adaUsdTerms, formulaMarketIds } from "verdict-off-chain";
+import { adaUsdQuestion, adaUsdTerms, CHALLENGES, type Challenge, formulaMarketIds, questionText } from "verdict-off-chain";
 import { phaseOf } from "./phase";
 import { PHASES, type Market, type MarketWarning, type PosixMs } from "./types";
 
@@ -80,6 +80,26 @@ export function marketWarnings(m: Market, now: PosixMs): MarketWarning[] {
         text: `The question is observed at ${utc(at)}, not when trading closes (${utc(d.cutoff)}). Markets opened in this app are observed at the cutoff.`,
       });
     }
+  }
+
+  // How the question says a wrong proposal is stopped, against the guardian the market recorded. The text is fixed by
+  // the question hash, so a market opened from the older template keeps the veto sentence after its guardian became
+  // the dispute script; the recorded guardian is what applies.
+  const stated = terms && m.question ? challengeStated(m.question, terms.threshold, terms.observeAt) : null;
+  if (stated === "veto" && m.dispute) {
+    out.push({
+      level: "caution",
+      code: "challenge-text",
+      tag: "Question names a veto",
+      text: "The question says a 2-of-3 guardian may veto a wrong proposal, but the guardian this market recorded is the open dispute script: anyone may dispute a proposal by locking the bond, and the arbiter decides. The question's text is fixed by its hash, so it cannot be corrected; the recorded guardian is what applies.",
+    });
+  } else if (stated === "dispute" && m.dispute === null) {
+    out.push({
+      level: "caution",
+      code: "challenge-text",
+      tag: "Question names disputes",
+      text: "The question says anyone may dispute a wrong proposal by locking a bond, but the guardian this market recorded is not this deployment's dispute script, so no dispute can be opened here. The recorded guardian is what applies.",
+    });
   }
 
   // Resolved by other markets: the derived instance takes only the outcome its
@@ -161,6 +181,12 @@ export function marketWarnings(m: Market, now: PosixMs): MarketWarning[] {
   }
 
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === "serious" ? -1 : 1));
+}
+
+/** Which version of the ADA/USD question's challenge sentence a question carries, or null when it is neither. */
+export function challengeStated(q: NonNullable<Market["question"]>, threshold: string, observeAt: PosixMs): Challenge | null {
+  const text = questionText(q);
+  return CHALLENGES.find((c) => questionText(adaUsdQuestion(threshold, observeAt, c)) === text) ?? null;
 }
 
 /** True when a check found something serious: the market is left out of the default list. */

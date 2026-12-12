@@ -141,7 +141,7 @@ export function AttacksPage() {
               ledger suite by the practice ledger. "Rejected by" names the script whose evaluation failed and its purpose, or
               the ledger rule that refused the transaction, as in <span className="mono">ledger · BadInputsUTxO</span>.
             </p>
-            <div className="chips" role="group" aria-label="Show attacks by suite">
+            <div className="chips suite-chips" role="group" aria-label="Show attacks by suite">
               <button
                 type="button"
                 aria-pressed={suite === "All"}
