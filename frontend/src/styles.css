@@ -446,7 +446,8 @@ li + li {
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 500;
-  font-size: calc(var(--mark) * 0.94);
+  /* Bodoni Moda's caps are --cap em tall (tokens.css), so this sets them at 0.62 × the mark, as on the landing. */
+  font-size: calc(var(--mark) * 0.62 / var(--cap, 0.75));
   line-height: 1;
   letter-spacing: -0.01em;
   font-variation-settings: "opsz" 96;
@@ -1331,6 +1332,28 @@ select:hover {
     display: none;
   }
   .filters .chip {
+    flex: none;
+  }
+}
+/* The Attacks page's suite filter: on a phone, one row that scrolls sideways
+   to the card's edges, as the market filters do, instead of six ragged rows. */
+.chip {
+  white-space: nowrap;
+}
+@media (max-width: 599px) {
+  .suite-chips {
+    flex-wrap: nowrap;
+    margin: -5px calc(-1 * var(--space-5)) var(--space-4);
+    padding: 5px var(--space-5);
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 2.5rem), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 2.5rem), transparent);
+  }
+  .suite-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .suite-chips .chip {
     flex: none;
   }
 }
