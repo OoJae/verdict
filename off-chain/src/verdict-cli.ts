@@ -193,7 +193,7 @@ import { formatStats, ordersOnEveryBook, statsOf } from "./stats.js";
 import { DISPUTE_COMMANDS, runDisputeCommand } from "./dispute-cli.js";
 import { disputeOrNull } from "./dispute-node.js";
 import { KEEPER_COMMANDS, runKeeperCommand, runKeeperFund } from "./keeper-cli.js";
-import { hostedResolverFor } from "./keeper-node.js";
+import { addKeeperMarket, hostedResolverFor, keeperPath } from "./keeper-node.js";
 import { hostedResolverCredential } from "./verdict/index.js";
 
 export const VERDICT_COMMANDS = [
@@ -288,7 +288,7 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   grants: [],
   "grant-claim": [],
   "grant-recover": [],
-  keeper: ["dry-run", "max-tx", "max-ada", "min-balance", "jobs", "summary", "lock"],
+  keeper: ["dry-run", "max-tx", "max-ada", "min-balance", "others", "jobs", "summary", "lock"],
   "keeper-id": ["write"],
   "keeper-fund": [],
 };
@@ -831,7 +831,12 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       recordQuestion(rt.network, question);
       const kind = dao ? "DAO-resolved " : attested ? "attestor-resolved " : keeperResolved ? "keeper-resolved " : "";
       printTx(`Created ${kind}market ${action.marketId}.`, built.txHash);
-      if (hosted) console.log(`  resolver: the hosted keeper's credential ${hosted.hash}`);
+      if (hosted) {
+        // Recorded, the keeper serves it before markets strangers open, and alerts if it goes unanswered.
+        addKeeperMarket(rt.network, action.marketId);
+        console.log(`  resolver: the hosted keeper's credential ${hosted.hash}`);
+        console.log(`  recorded in ${keeperPath(rt.network)}: commit it so the hosted keeper serves this market ahead of others`);
+      }
       console.log(`  question hash ${questionHash} (text in ${questionsPath(rt.network)})`);
       console.log(`  trading until ${fmtTime(timeline.cutoff)}; claim by ${fmtTime(timeline.claimDeadline)}`);
       return;

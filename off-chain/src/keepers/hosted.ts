@@ -7,12 +7,18 @@
 //   - pays and signs only as the keeper, and refuses a transaction that needs
 //     any other key;
 //   - submits nothing in a dry run;
-//   - stops the pass at the cap on transactions or on lovelace spent;
-//   - pays from the keeper's UTxOs as this pass knows them (never one it has
-//     already spent), and stops the pass when a UTxO it listed at the start
-//     is gone without its own doing: another pass holds the same key and is
-//     spending. A submission the ledger refuses because an input is already
-//     spent is read the same way;
+//   - stops the pass at the cap on transactions or on lovelace spent, and
+//     starts no transaction after the pass's deadline;
+//   - pays from the keeper's UTxOs as the provider lists them now, less those
+//     this pass spent, plus the change it made that the provider does not
+//     list yet; and stops the pass when a keeper UTxO it has seen (listed, or
+//     its own change once listed) is gone without its own doing: another pass
+//     holds the same key and is spending;
+//   - writes the pass's own id into every transaction (metadata label
+//     PASS_LABEL), so two passes never build the same transaction: of two
+//     that spend the same UTxO the ledger takes one and refuses the other as
+//     spending a spent input, and the refused pass stops ("another pass is at
+//     work") instead of both reporting one transaction;
 //   - treats a submission whose outcome is unknown as spent (its inputs are
 //     never reused, its cost counts) and stops the pass.
 // Jobs are entries of a small registry (keepers/jobs.ts): a name, what the
@@ -22,10 +28,11 @@
 // lock file (`acquireLock`); hosted passes by the workflow's concurrency
 // group; any other pair by the checks above.
 
-import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { linkSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 
-import type { BuiltTx, MeshWallet, Utxo, UTxO } from "@meshsdk/core";
+import { type BuiltTx, type MeshWallet, metadata, type Utxo, type UTxO } from "@meshsdk/core";
 
 import { type Connection, partsOf, submitAndWait, submitOutcome, type VerdictRuntime, causeText } from "../deploy-node.js";
 import type { KeeperIdentity } from "../keeper-node.js";
@@ -38,6 +45,7 @@ import type { Observation } from "./ada-usd.js";
 export const MARK = {
   cap: "[keeper cap]",
   conflict: "[keeper conflict]",
+  deadline: "[keeper deadline]",
   dryRun: "[keeper dry run]",
   refused: "[keeper refused]",
   unknown: "[keeper unknown outcome]",
@@ -50,9 +58,28 @@ export type Caps = {
   maxLovelace: bigint;
   /** Below this balance a live pass submits nothing and fails. */
   minBalance: bigint;
+  /**
+   * Per job, the markets a pass looks at that the operator did not record
+   * (deployments/<network>.keeper.json `markets`): anyone can name the hosted
+   * resolver, so strangers' markets get a small share of each pass and never
+   * crowd out the operator's.
+   */
+  maxOthers: number;
 };
 
-export const DEFAULT_CAPS: Caps = { maxTx: 6, maxLovelace: 10_000_000n, minBalance: 20_000_000n };
+export const DEFAULT_CAPS: Caps = { maxTx: 6, maxLovelace: 10_000_000n, minBalance: 20_000_000n, maxOthers: 2 };
+
+/** A pass starts no transaction this long after it started, so it ends well inside the workflow's 15 minutes. */
+export const PASS_DEADLINE_MS = 10 * 60_000;
+
+/**
+ * The transaction metadata label under which each keeper transaction carries
+ * its pass's id (an unregistered label; see the note at the top).
+ */
+export const PASS_LABEL = 7465;
+
+/** A new pass id: 8 random bytes in hex. */
+export const newPassId = (): string => randomBytes(8).toString("hex");
 
 export type SentTx = { txHash: string; cost: bigint; fee: bigint; outcome: "confirmed" | "unknown" };
 
@@ -64,15 +91,23 @@ const addressOf = (u: AnyUtxo) => (flat(u) ? u.address : u.output.address);
 const lovelaceOf = (u: AnyUtxo) =>
   flat(u) ? u.value.lovelace : u.output.amount.filter((a) => a.unit === "lovelace").reduce((s, a) => s + BigInt(a.quantity), 0n);
 
-/** A ledger refusal that says an input was already spent: another transaction took it before this one. */
-const SPENT_INPUT = /BadInputs|unknownUtxoReference|All inputs are spent|ConflictingInputs|already been included|inputs? (are|were) (already )?spent/i;
+/**
+ * A ledger refusal that says an input was already spent: another transaction
+ * took it before this one. The node says BadInputsUTxO (Ogmios:
+ * unknownUtxoReference), Yaci "All inputs are spent", the Scalus emulator
+ * "UtxoNotAvailable: Missing inputs".
+ */
+export const SPENT_INPUT =
+  /BadInputs|unknownUtxoReference|All inputs are spent|ConflictingInputs|already been included|inputs? (are|were) (already )?spent|UtxoNotAvailable|Missing inputs/i;
+
+type StopKind = "cap" | "conflict" | "deadline" | "unknown";
 
 /** What one pass may spend, and what it has spent (see the note at the top). */
 export class Guard {
   readonly txs: SentTx[] = [];
   spent = 0n;
   /** Why the pass stopped submitting, once it has. */
-  stopped: { kind: "cap" | "conflict" | "unknown"; reason: string } | null = null;
+  stopped: { kind: StopKind; reason: string } | null = null;
   /** Moves on every submission, so readers can tell their snapshot is old. */
   version = 0;
   private readonly known = new Set<string>();
@@ -87,8 +122,19 @@ export class Guard {
       address: string | null;
       keyHash: string | null;
       fetch: (address: string) => Promise<UTxO[]>;
+      /** The pass's id, written into every transaction (PASS_LABEL). */
+      passId?: string;
+      /** No transaction starts after this time (ms since the epoch). */
+      deadline?: number;
+      clock?: () => number;
+      /** Told of each transaction as soon as it is counted (the log line comes at once, not when the job ends). */
+      onTx?: (tx: SentTx) => void;
     },
-  ) {}
+  ) {
+    this.passId = opts.passId ?? newPassId();
+  }
+
+  readonly passId: string;
 
   private async read(): Promise<UTxO[]> {
     if (this.opts.address === null) return [];
@@ -104,24 +150,34 @@ export class Guard {
     return utxos.reduce((s, u) => s + lovelaceOf(u), 0n);
   }
 
-  stop(kind: "cap" | "conflict" | "unknown", reason: string): void {
+  stop(kind: StopKind, reason: string): void {
     this.stopped ??= { kind, reason };
   }
 
   /** Throws when the pass may not submit another transaction. */
   open(): void {
-    if (this.stopped) throw new Error(`${MARK[this.stopped.kind === "unknown" ? "unknown" : this.stopped.kind]} ${this.stopped.reason}`);
+    if (this.stopped) throw new Error(`${MARK[this.stopped.kind]} ${this.stopped.reason}`);
     if (this.txs.length >= this.opts.caps.maxTx) {
       this.stop("cap", `the pass has submitted its ${this.opts.caps.maxTx} transaction(s)`);
       throw new Error(`${MARK.cap} ${this.stopped!.reason}`);
     }
+    if (this.opts.deadline !== undefined && (this.opts.clock ?? Date.now)() >= this.opts.deadline) {
+      this.stop("deadline", "the pass reached its deadline; the rest waits for the next pass");
+      throw new Error(`${MARK.deadline} ${this.stopped!.reason}`);
+    }
+  }
+
+  /** The part every transaction of this pass carries: the pass's id (PASS_LABEL). */
+  tag() {
+    return metadata({ metadataLabel: PASS_LABEL, value: { pass: this.passId } });
   }
 
   /**
    * The keeper's spendable UTxOs, as a payer snapshot: the provider's list
    * less what this pass spent, plus the change it made that the provider
-   * does not list yet. Stops the pass when a UTxO listed at the start is gone
-   * and this pass did not spend it.
+   * does not list yet. Stops the pass when a keeper UTxO it has seen (at the
+   * start, or in a later listing: its own change, a refund) is gone and this
+   * pass did not spend it.
    */
   async payer(): Promise<{ changeAddress: string; utxos: AnyUtxo[] }> {
     if (this.opts.address === null) throw new Error(`${MARK.dryRun} no keeper address to pay from`);
@@ -132,7 +188,10 @@ export class Guard {
       this.stop("conflict", `the keeper's UTxO ${lost[0]} was spent by a transaction this pass did not make: another pass holds the key`);
       throw new Error(`${MARK.conflict} ${this.stopped!.reason}`);
     }
-    for (const r of seen) this.pending.delete(r);
+    for (const r of seen) {
+      this.known.add(r);
+      this.pending.delete(r);
+    }
     const utxos = [...fresh, ...this.pending.values()].filter((u) => !this.spentByUs.has(refOf(u)));
     return { changeAddress: this.opts.address, utxos };
   }
@@ -160,9 +219,11 @@ export class Guard {
   private book(built: Pick<BuiltTx, "inputs" | "outputs" | "txHash" | "fee">, cost: bigint, outcome: SentTx["outcome"]): void {
     for (const u of built.inputs) this.spentByUs.add(refOf(u));
     for (const u of built.outputs) if (u.address === this.opts.address) this.pending.set(refOf(u), u);
-    this.txs.push({ txHash: built.txHash, cost, fee: BigInt(built.fee), outcome });
+    const sent: SentTx = { txHash: built.txHash, cost, fee: BigInt(built.fee), outcome };
+    this.txs.push(sent);
     this.spent += cost;
     this.version++;
+    this.opts.onTx?.(sent);
   }
 
   /** A transaction that landed. */
@@ -190,7 +251,7 @@ export function guardedRuntime(base: VerdictRuntime, conn: Connection, guard: Gu
       if (asked.length > 0) throw new Error(`${MARK.refused} the hosted keeper signs only as itself, not as ${asked.join(", ")}`);
       if (guard.opts.dryRun || wallet === null) throw new Error(`${MARK.dryRun} a dry run submits nothing`);
       guard.open();
-      const built = await conn.builder.build(partsOf(actions), { payer: await guard.payer() });
+      const built = await conn.builder.build([...partsOf(actions), guard.tag()], { payer: await guard.payer() });
       const cost = guard.admit(built);
       await built.sign({ signers: [wallet] });
       try {
@@ -223,8 +284,12 @@ export type PassEvent = {
   action: string;
   txHash?: string;
   note?: string;
-  /** "alert": an operator must look (a step failed); "skip": not done this pass, and no fault. */
-  level?: "alert" | "skip";
+  /**
+   * "alert": an operator must look (a step failed; the pass fails); "warn":
+   * worth a look, and the pass does not fail; "skip": not done this pass, and
+   * no fault.
+   */
+  level?: "alert" | "warn" | "skip";
 };
 
 /** What a job sees. `rt.send` is guarded: it pays as the keeper only, within the caps, and never in a dry run. */
@@ -239,6 +304,10 @@ export type KeeperContext = {
   network: string;
   /** deployments/ (tests use their own). */
   dir?: string;
+  /** The pass's caps (a job reads `maxOthers`). */
+  caps: Caps;
+  /** The markets the operator recorded for the keeper (KeeperRecord `markets`): served before any other. */
+  recorded: ReadonlySet<string>;
   /** The markets on chain, read once per submission (refreshed after every transaction the pass makes). */
   markets(): Promise<MarketUtxo[]>;
   /** Price sources for the ADA/USD question (tests stub them). */
@@ -247,9 +316,13 @@ export type KeeperContext = {
 
 /**
  * A hosted job. To add one, append an entry to KEEPER_JOBS in keepers/jobs.ts.
- * It must use only `ctx.rt.send` to submit, pay as `ctx.payer`, need no key but
- * the keeper's, honour `ctx.dryRun` (report "would …" and send nothing), and
- * act only when a step is due, so that a pass run again finds nothing to do.
+ * It must use only `ctx.rt.send` to submit and pay as `ctx.payer` (the
+ * guarded runtime refuses any other role, the deployer's included: every
+ * other slot is sealed), need no key but the keeper's, honour `ctx.dryRun`
+ * (report "would …" and send nothing), act only when a step is due, so that
+ * a pass run again finds nothing to do, and serve the markets in
+ * `ctx.recorded` ahead of others, taking at most `ctx.caps.maxOthers` steps for markets
+ * the operator did not record.
  */
 export type KeeperJob = {
   /** Short and unique: `--jobs` selects by it, the log and the summary print it. */
@@ -294,10 +367,11 @@ export function explorerTx(network: string, txHash: string): string | null {
   return null;
 }
 
-/** One event as the guard's markers say it: a cap or another pass is a skip, the rest of a failure an alert. */
+/** One event as the guard's markers say it: a cap, the deadline or another pass is a skip, the rest of a failure an alert. */
 export function classify(e: PassEvent): PassEvent {
   const text = `${e.action} ${e.note ?? ""}`;
   if (text.includes(MARK.cap)) return { ...e, action: "not submitted (cap reached)", level: "skip" };
+  if (text.includes(MARK.deadline)) return { ...e, action: "not submitted (the pass reached its deadline)", level: "skip" };
   if (text.includes(MARK.conflict)) return { ...e, action: "not submitted (another pass is at work)", level: "skip" };
   if (e.action === "failed" || e.action.startsWith("failed")) return { ...e, level: "alert" };
   return e;
@@ -305,7 +379,7 @@ export function classify(e: PassEvent): PassEvent {
 
 export function eventLine(job: string, e: PassEvent, network: string, at: Date): string {
   const stamp = at.toISOString().slice(0, 19) + "Z";
-  const what = e.level === "alert" ? `ALERT ${e.action}` : e.action;
+  const what = e.level === "alert" ? `ALERT ${e.action}` : e.level === "warn" ? `WARN ${e.action}` : e.action;
   const target = e.target ? `${e.target.slice(0, 16)}…` : "-";
   const tx = e.txHash ? `  tx ${e.txHash}${explorerTx(network, e.txHash) ? `  ${explorerTx(network, e.txHash)}` : ""}` : "";
   return `${stamp}  ${job.padEnd(13)} ${target.padEnd(18)} ${what}${e.note ? ` (${e.note})` : ""}${tx}`;
@@ -326,6 +400,10 @@ export async function runPass(opts: {
   network: string;
   provider: string;
   dir?: string;
+  /** The markets the operator recorded for the keeper (KeeperRecord `markets`). */
+  recorded?: Iterable<string>;
+  /** Where the markets come from (default: the chain, `listMarkets`; tests stub it). */
+  listMarkets?: () => Promise<MarketUtxo[]>;
   observe?: (at: number) => Promise<Observation>;
   log?: (line: string) => void;
   clock?: () => Date;
@@ -360,13 +438,15 @@ export async function runPass(opts: {
   report.balance = await guard.start();
   if (report.balance !== null && report.balance < guard.opts.caps.minBalance) {
     const why = `the keeper holds ${fmtAda(report.balance)}, under its minimum of ${fmtAda(guard.opts.caps.minBalance)}: fund ${opts.keeper?.address ?? "it"}`;
-    log(`${clock().toISOString().slice(0, 19)}Z  ALERT low balance: ${why}`);
     if (!opts.dryRun) {
+      log(`${clock().toISOString().slice(0, 19)}Z  ALERT low balance: ${why}`);
       report.stopped = why;
       report.status = "failed";
       return done();
     }
-    report.jobs.push({ name: "balance", may: "check the keeper's balance", events: [{ action: "low balance", note: why, level: "alert" }] });
+    // A dry run (CI's on every push) warns: the live pass is the one that fails, and turns its run red.
+    log(`${clock().toISOString().slice(0, 19)}Z  WARN low balance: ${why}; a live pass would do nothing and fail`);
+    report.jobs.push({ name: "balance", may: "check the keeper's balance", events: [{ action: "low balance", note: `${why}; a live pass would do nothing and fail`, level: "warn" }] });
   }
 
   let memo: { version: number; markets: Promise<MarketUtxo[]> } | null = null;
@@ -378,9 +458,13 @@ export async function runPass(opts: {
     ttlMs: opts.ttlMs,
     network: opts.network,
     dir: opts.dir,
+    caps: guard.opts.caps,
+    recorded: new Set(opts.recorded ?? []),
     observe: opts.observe,
     markets: () => {
-      if (memo === null || memo.version !== guard.version) memo = { version: guard.version, markets: listMarkets(rt.provider, rt.scripts) };
+      if (memo === null || memo.version !== guard.version) {
+        memo = { version: guard.version, markets: opts.listMarkets ? opts.listMarkets() : listMarkets(rt.provider, rt.scripts) };
+      }
       return memo.markets;
     },
   };
@@ -438,7 +522,8 @@ export function summaryMarkdown(r: PassReport): string {
   }
   const bal = r.balance === null ? "unknown" : fmtAda(r.balance);
   out.push(
-    `Balance at the start: ${bal}; minimum ${fmtAda(r.caps.minBalance)}. Caps: ${r.caps.maxTx} transaction(s), ${fmtAda(r.caps.maxLovelace)}. ` +
+    `Balance at the start: ${bal}; minimum ${fmtAda(r.caps.minBalance)}. ` +
+      `Caps: ${r.caps.maxTx} transaction(s), ${fmtAda(r.caps.maxLovelace)}, ${r.caps.maxOthers} market(s) per job that the operator did not record. ` +
       `Used: ${r.txs.length} transaction(s), ${fmtAda(r.spent)}.`,
   );
   if (r.stopped) out.push("", `Stopped: ${r.stopped}.`);
@@ -450,7 +535,8 @@ export function summaryMarkdown(r: PassReport): string {
     out.push("| Job | Item | What happened | Transaction |", "|---|---|---|---|");
     for (const { job, e } of rows) {
       const link = e.txHash ? (explorerTx(r.network, e.txHash) ? `[\`${e.txHash.slice(0, 12)}…\`](${explorerTx(r.network, e.txHash)})` : `\`${e.txHash}\``) : "";
-      const what = `${e.level === "alert" ? "**alert**: " : ""}${e.action}${e.note ? ` (${e.note})` : ""}`;
+      const flag = e.level === "alert" ? "**alert**: " : e.level === "warn" ? "**warning**: " : "";
+      const what = `${flag}${e.action}${e.note ? ` (${e.note})` : ""}`;
       out.push(`| ${job} | ${e.target ? `\`${e.target.slice(0, 16)}…\`` : ""} | ${cell(what)} | ${link} |`);
     }
   }
@@ -464,44 +550,101 @@ export function summaryMarkdown(r: PassReport): string {
 
 // ------------------------------------------------------------------ lock
 
+type LockBody = { pid?: number; host?: string; startedAt?: number };
+
 /**
- * Take the lock file at `path` for this pass: created exclusively, holding
- * the process id, host and start time. Returns a release function, or null
- * when another live pass holds it. A lock older than `staleMs`, or left by a
- * process on this host that has ended, is taken over.
+ * Take the lock file at `path` for this pass. Returns a release function, or
+ * null when another live pass holds it.
+ *
+ * The lock is written whole to a file of its own, then linked to `path`,
+ * which fails if `path` exists: no reader ever sees a lock half written. A
+ * lock is taken over only when its holder has certainly ended: a process on
+ * this host that is no longer running, or, for a holder this host cannot
+ * check (another host, or a body it cannot read), a lock untouched for
+ * `staleMs` (judged by the file's own time). A live holder on this host is
+ * never displaced while younger than `reuseMs` (past that its process id may
+ * have been reused; a pass starts no transaction after PASS_DEADLINE_MS). A
+ * stale lock is moved aside under a name of this process's own and checked to
+ * be the file judged, so two processes that take over at once cannot both
+ * hold the lock.
  */
-export function acquireLock(path: string, opts: { staleMs?: number; now?: () => number } = {}): (() => void) | null {
+export function acquireLock(path: string, opts: { staleMs?: number; reuseMs?: number; now?: () => number } = {}): (() => void) | null {
   const staleMs = opts.staleMs ?? 30 * 60_000;
+  const reuseMs = opts.reuseMs ?? 6 * 3_600_000;
   const now = opts.now ?? Date.now;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const mine: LockBody = { pid: process.pid, host: hostname(), startedAt: now() };
+  const token = `${process.pid}-${randomBytes(6).toString("hex")}`;
+  const release = () => {
     try {
-      const fd = openSync(path, "wx", 0o600);
-      writeSync(fd, JSON.stringify({ pid: process.pid, host: hostname(), startedAt: now() }));
-      closeSync(fd);
-      return () => {
-        try {
-          const held = JSON.parse(readFileSync(path, "utf-8")) as { pid?: number; host?: string };
-          if (held.pid === process.pid && held.host === hostname()) unlinkSync(path);
-        } catch {
-          // already gone
-        }
-      };
+      const held = JSON.parse(readFileSync(path, "utf-8")) as LockBody;
+      if (held.pid === mine.pid && held.host === mine.host && held.startedAt === mine.startedAt) unlinkSync(path);
+    } catch {
+      // already gone
+    }
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tmp = `${path}.${token}.new`;
+    writeFileSync(tmp, JSON.stringify(mine), { mode: 0o600 });
+    try {
+      linkSync(tmp, path);
+      return release;
     } catch (e) {
       if ((e as { code?: string }).code !== "EEXIST") throw e;
+    } finally {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // gone already
+      }
     }
-    let held: { pid?: number; host?: string; startedAt?: number } = {};
+    let judged: { ino: number; mtimeMs: number };
+    let held: LockBody = {};
     try {
-      held = JSON.parse(readFileSync(path, "utf-8"));
+      const st = statSync(path);
+      judged = { ino: st.ino, mtimeMs: st.mtimeMs };
     } catch {
-      // unreadable: judged by age alone (startedAt unknown counts as stale)
+      continue; // released in between: try again
     }
-    const old = typeof held.startedAt !== "number" || now() - held.startedAt > staleMs;
-    const ended = held.host === hostname() && typeof held.pid === "number" && !alive(held.pid);
-    if (!old && !ended) return null;
     try {
-      unlinkSync(path);
+      held = JSON.parse(readFileSync(path, "utf-8")) as LockBody;
     } catch {
-      // another process took it over in between; the next attempt finds out
+      // unreadable: judged by the file's age alone
+    }
+    const age = Date.now() - judged.mtimeMs;
+    const here = held.host === hostname() && typeof held.pid === "number";
+    const ended = here ? !alive(held.pid!) || age > reuseMs : age > staleMs;
+    if (!ended) return null;
+    // Move it aside, then check that what moved is the lock judged above.
+    const grave = `${path}.${token}.stale`;
+    try {
+      renameSync(path, grave);
+    } catch {
+      continue; // someone else moved it already
+    }
+    let moved: number | null = null;
+    try {
+      moved = statSync(grave).ino;
+    } catch {
+      // vanished
+    }
+    if (moved !== judged.ino) {
+      // A fresh lock another pass took in between: put it back and stand aside.
+      try {
+        linkSync(grave, path);
+      } catch {
+        // another lock is in place already
+      }
+      try {
+        unlinkSync(grave);
+      } catch {
+        // gone
+      }
+      return null;
+    }
+    try {
+      unlinkSync(grave);
+    } catch {
+      // gone
     }
   }
   return null;

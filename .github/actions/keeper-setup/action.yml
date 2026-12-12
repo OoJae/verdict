@@ -3,7 +3,8 @@ description: >
   What a keeper pass needs and nothing more: Node 22, the Aiken compiler (its
   release checked against a pinned SHA-256 on every run, cached or not), the
   blueprint built from on-chain/, and the off-chain dependencies from the
-  lockfile. No secret is read here. Used by keeper.yml and ci.yml.
+  lockfile, with their install scripts off (the step after this one holds the
+  keeper's secret). No secret is read here. Used by keeper.yml and ci.yml.
 
 runs:
   using: composite
@@ -51,10 +52,14 @@ runs:
         aiken build
         cp -f plutus.json ../blueprint/plutus.json
 
-    - name: Install the off-chain dependencies (lockfile only)
+    # --ignore-scripts: no dependency runs code at install time in the job
+    # whose next step holds KEEPER_MNEMONIC. tsx and esbuild need none (the
+    # esbuild binary comes as an optional dependency), and chacha-native is
+    # an optional native speed-up with a JavaScript fallback.
+    - name: Install the off-chain dependencies (lockfile only, no install scripts)
       shell: bash
       working-directory: off-chain
       run: |
         set -euo pipefail
-        npm ci --no-audit --no-fund
+        npm ci --ignore-scripts --no-audit --no-fund
         npm run --silent bundle-blueprint

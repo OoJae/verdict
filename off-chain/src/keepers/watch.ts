@@ -176,11 +176,27 @@ export function failure(marketId: string, step: string, e: unknown): KeeperEvent
 }
 
 /**
+ * Why a market that names a script resolver without its consent (C11) is
+ * not answered: its question is observed before trading closes (the answer
+ * is public while the market still trades; the app flags such a market as a
+ * trap) or at or after its resolution timeout (no proposal could carry it).
+ * Null when the observation time is inside [cutoff, resolution timeout).
+ */
+export function observedOutside(md: MarketDatum, terms: AdaUsdTerms): string | null {
+  if (terms.observeAt < md.cutoff) return "its question is observed before trading closes, so its answer is public while it trades";
+  if (terms.observeAt >= md.resolutionTimeout) return "its question is observed at or after its resolution timeout";
+  return null;
+}
+
+/**
  * One resolver round: propose the answer on every Open market this resolver
  * serves whose resolution window is open, in timeout order, earliest to
- * latest. Returns what it did. The resolver is the key of the `as` role, or
- * `serve`: a credential and how it authorizes (the hosted keeper serves its
- * hosted resolver script this way; `as` then only pays).
+ * latest (or in the order `markets` gives). Returns what it did. The resolver
+ * is the key of the `as` role, or `serve`: a credential and how it
+ * authorizes (the hosted keeper serves its hosted resolver script this way;
+ * `as` then only pays). A served credential was named without its consent,
+ * so a market whose question is observed outside its trading cutoff and
+ * resolution timeout is skipped (`observedOutside`).
  */
 export async function resolverRound(
   rt: VerdictRuntime,
@@ -188,6 +204,8 @@ export async function resolverRound(
   opts: {
     as?: Role;
     serve?: { credential: Credential; auth: AuthSpec };
+    /** The markets to look at, in this order (default: every market, soonest timeout at the head). */
+    markets?: MarketUtxo[];
     dryRun?: boolean;
     ttlMs?: number;
     observe?: (at: number) => Promise<Observation>;
@@ -198,13 +216,22 @@ export async function resolverRound(
   const auth: AuthSpec = opts.serve?.auth ?? { kind: "key", keyHash: credential.hash };
   const now = await rt.now();
   const events: KeeperEvent[] = [];
-  const markets = (await listMarkets(rt.provider, rt.scripts)).sort((a, b) => a.datum.resolutionTimeout - b.datum.resolutionTimeout);
+  const markets = opts.markets ?? (await listMarkets(rt.provider, rt.scripts)).sort((a, b) => a.datum.resolutionTimeout - b.datum.resolutionTimeout);
   for (const m of markets) {
     const md = m.datum;
     const serves =
       md.resolver.kind === "single" && md.resolver.credential.kind === credential.kind && md.resolver.credential.hash === credential.hash;
     if (!serves || md.status.kind !== "Open") continue;
     if (now < md.resolveAfter || now >= md.resolutionTimeout - 30_000) continue;
+    if (opts.serve) {
+      const q = questions.get(md.questionHash);
+      const terms = q ? adaUsdTerms(q) : null;
+      const outside = terms ? observedOutside(md, terms) : null;
+      if (outside) {
+        events.push({ marketId: md.marketId, action: "skip", note: outside });
+        continue;
+      }
+    }
     try {
       const a = await assess(m, questions, now, { observe: opts.observe });
       if (a.answer === undefined) {

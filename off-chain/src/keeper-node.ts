@@ -4,10 +4,21 @@
 // 0. It never reads MNEMONIC, the deployment's mnemonic whose accounts hold
 // every protocol role: a keeper started with MNEMONIC set and KEEPER_MNEMONIC
 // not set refuses to start, so the deployment's key can never be used by
-// accident where the keeper runs. In a keeper runtime only one role slot
-// holds a key (KEEPER_SLOT, account 0 of KEEPER_MNEMONIC); every other slot
-// is sealed: reading its wallet throws and its key hash is empty, so no code
-// path can sign as a guardian, the committee, an admin or the deployer.
+// accident where the keeper runs. On a host MNEMONIC is not there to compare
+// with, so the keeper also derives the public key hashes of accounts 0-15 of
+// its own words (the accounts ROLE_ACCOUNTS names) and refuses to run when
+// any of them holds a role of the deployment (`checkKeeperAccounts`): the
+// deployment's mnemonic pasted into KEEPER_MNEMONIC is caught from the
+// deployment record alone, before the keeper connects. Those accounts are
+// derived only to be compared and are then dropped.
+//
+// In a keeper runtime only one role slot holds a key (KEEPER_SLOT, account 0
+// of KEEPER_MNEMONIC); every other slot is sealed: reading its wallet throws
+// and its key hash is empty, so no code path can sign as a guardian, the
+// committee, an admin or the deployer. The slot is "refs", which no protocol
+// helper pays or signs with by default, so a helper that defaults to the
+// deployer (as several do) fails loudly on a sealed slot instead of paying as
+// the keeper.
 //
 // Its public identity (address, key hash, hosted resolver credential) is
 // recorded in deployments/<network>.keeper.json, so the deployer can open
@@ -20,16 +31,28 @@ import { dirname, join } from "node:path";
 
 import { deserializeAddress, type IFetcher, MeshWallet } from "@meshsdk/core";
 
-import { DEPLOYMENTS_DIR, type Role, ROLES, type RoleWallet, type RoleWallets, type VerdictRuntime } from "./deploy-node.js";
-import type { ChainProvider } from "./node.js";
-import { type HostedResolver, hostedResolver, readCommittee, readConfig } from "./verdict/index.js";
+import { loadDaoRecord } from "./dao-node.js";
+import {
+  DEPLOYMENTS_DIR,
+  type Role,
+  ROLE_ACCOUNTS,
+  ROLES,
+  type RoleWallet,
+  type RoleWallets,
+  type VerdictRuntime,
+} from "./deploy-node.js";
+import { loadDisputeRecord } from "./dispute-node.js";
+import { type ChainProvider, scrubAlso } from "./node.js";
+import { type DeploymentRecord, type HostedResolver, hostedResolver, readCommittee, readConfig } from "./verdict/index.js";
+import { loadWhenVerdictRecord } from "./when-verdict-node.js";
 
 /**
- * The runtime slot the keeper's one key fills: "deployer" is the name of
- * account 0 in ROLE_ACCOUNTS, and the keeper is account 0 of KEEPER_MNEMONIC.
- * It is not the deployer: the deployment's mnemonic is never read.
+ * The runtime slot the keeper's one key fills (account 0 of KEEPER_MNEMONIC).
+ * Not "deployer": helpers that pay or sign as the deployer by default must
+ * meet a sealed slot in a keeper runtime, not the keeper's key. "refs" names
+ * the account deploy sends reference scripts to, and nothing pays as it.
  */
-export const KEEPER_SLOT: Role = "deployer";
+export const KEEPER_SLOT = "refs" as const satisfies Role;
 
 export type KeeperRecord = {
   network: string;
@@ -41,6 +64,13 @@ export type KeeperRecord = {
   resolver: { hash: string; rewardAddress: string } | null;
   /** Where the hosted runs are visible. */
   runs?: string;
+  /**
+   * The markets the operator opened for the keeper (market-create --resolver
+   * keeper adds each one). A pass serves them before any other market that
+   * names the hosted resolver, and raises an alert when one of them waits too
+   * long or times out unproposed (docs/keeper.md, "Spam").
+   */
+  markets?: string[];
 };
 
 export type KeeperIdentity = { keyHash: string; address: string; resolver: HostedResolver };
@@ -61,14 +91,27 @@ export function saveKeeperRecord(rec: KeeperRecord, dir = DEPLOYMENTS_DIR): void
 }
 
 /** The record's fields for an identity. */
-export function recordOf(network: string, id: KeeperIdentity, runs?: string): KeeperRecord {
+export function recordOf(network: string, id: KeeperIdentity, runs?: string, markets?: string[]): KeeperRecord {
   return {
     network,
     keyHash: id.keyHash,
     address: id.address,
     resolver: { hash: id.resolver.hash, rewardAddress: id.resolver.rewardAddress },
     ...(runs ? { runs } : {}),
+    ...(markets && markets.length > 0 ? { markets } : {}),
   };
+}
+
+/** Add a market the operator opened for the keeper to the record (the placeholder too). */
+export function addKeeperMarket(network: string, marketId: string, dir = DEPLOYMENTS_DIR): void {
+  const rec = loadKeeperRecord(network, dir) ?? { network, keyHash: null, address: null, resolver: null };
+  const markets = rec.markets ?? [];
+  if (!markets.includes(marketId)) saveKeeperRecord({ ...rec, markets: [...markets, marketId] }, dir);
+}
+
+/** The markets the record says the operator opened for the keeper. */
+export function recordedMarkets(rec: KeeperRecord | null): Set<string> {
+  return new Set((rec?.markets ?? []).filter((m) => typeof m === "string" && /^[0-9a-f]{64}$/.test(m)));
 }
 
 /**
@@ -114,7 +157,11 @@ export function keeperWordsFromEnv(
 ): string[] | null {
   let phrase = (vars.KEEPER_MNEMONIC ?? "").trim();
   const file = (vars.KEEPER_MNEMONIC_FILE ?? "").trim();
-  if (phrase === "" && file !== "") phrase = readFile(file.replace(/^~(?=\/)/, homedir())).trim();
+  if (phrase === "" && file !== "") {
+    phrase = readFile(file.replace(/^~(?=\/)/, homedir())).trim();
+    // Not in the environment, so the scrubber would not know the words otherwise.
+    if (phrase !== "") scrubAlso(phrase.split(/\s+/).join(" "));
+  }
   const deployer = (vars.MNEMONIC ?? "").trim().split(/\s+/).join(" ");
   if (phrase === "") {
     if (deployer !== "") throw new Error(ONLY_MNEMONIC);
@@ -163,29 +210,91 @@ export async function identityFromWords(words: string[]): Promise<KeeperIdentity
   return identityOf(await keeperWallets(words));
 }
 
+type KeyMap = Map<string, string>;
+
+function addKey(out: KeyMap, k: string | undefined | null, what: string): void {
+  if (typeof k !== "string" || k === "") return;
+  const key = k.toLowerCase();
+  out.set(key, out.has(key) ? `${out.get(key)}, ${what}` : what);
+}
+
 /**
- * The keys of this deployment that hold a protected role, by what they hold:
- * the S_C admin and guardian keys (the record), the committee members (S_C)
- * and the fee address's key (S_M). The keeper's key must be none of them.
+ * The keys of this deployment that hold a protected role, as its records
+ * state them, with no chain read: the S_C admin and guardian keys (the
+ * deployment record), the DAO's stake-token mint key (the deployer's key),
+ * the arbiter of the open-dispute guardian when it is a key, and each grant's
+ * locker and holder key.
  */
-export async function protectedKeys(rt: VerdictRuntime): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  const add = (k: string, what: string) => out.set(k.toLowerCase(), out.has(k.toLowerCase()) ? `${out.get(k.toLowerCase())}, ${what}` : what);
-  rt.record.params.admin.keys.forEach((k, i) => add(k, `S_C admin key ${i + 1}`));
-  rt.record.params.guardian.keys.forEach((k, i) => add(k, `guardian key ${i + 1}`));
+export function recordedKeys(record: DeploymentRecord, network: string, dir = DEPLOYMENTS_DIR): KeyMap {
+  const out: KeyMap = new Map();
+  record.params.admin.keys.forEach((k, i) => addKey(out, k, `S_C admin key ${i + 1}`));
+  record.params.guardian.keys.forEach((k, i) => addKey(out, k, `guardian key ${i + 1}`));
+  addKey(out, loadDaoRecord(network, dir)?.govKeyHash, "the DAO's stake-token mint key (the deployer's key)");
+  const arbiter = loadDisputeRecord(network, dir)?.arbiter;
+  if (arbiter?.kind === "key") addKey(out, arbiter.hash, "the open-dispute arbiter");
+  for (const g of loadWhenVerdictRecord(network, dir).grants) {
+    if (g.locker?.kind === "key") addKey(out, g.locker.hash, "a grant's locker");
+    if (g.then?.kind === "key") addKey(out, g.then.hash, "a grant's holder");
+  }
+  return out;
+}
+
+/**
+ * Every key of this deployment that holds a protected role: `recordedKeys`,
+ * and from the chain the committee members (S_C) and the fee address's key
+ * (S_M). The keeper's key must be none of them.
+ */
+export async function protectedKeys(rt: VerdictRuntime, dir = DEPLOYMENTS_DIR): Promise<KeyMap> {
+  const out = recordedKeys(rt.record, rt.network, dir);
   const [sc, sm] = await Promise.all([readCommittee(rt.provider, rt.scripts), readConfig(rt.provider, rt.scripts)]);
-  sc?.current.members.forEach((k, i) => add(k, `committee member ${i + 1}`));
+  sc?.current.members.forEach((k, i) => addKey(out, k, `committee member ${i + 1}`));
   const fee = sm?.datum.current.feeAddress.payment;
-  if (fee?.kind === "key") add(fee.hash, "the protocol's fee address");
+  if (fee?.kind === "key") addKey(out, fee.hash, "the protocol's fee address");
   return out;
 }
 
 /** Refuse a keeper key that holds a protected role of the deployment. */
-export async function assertUnprivileged(rt: VerdictRuntime, keyHash: string): Promise<void> {
-  const held = (await protectedKeys(rt)).get(keyHash.toLowerCase());
+export async function assertUnprivileged(rt: VerdictRuntime, keyHash: string, dir = DEPLOYMENTS_DIR): Promise<void> {
+  const held = (await protectedKeys(rt, dir)).get(keyHash.toLowerCase());
   if (held) {
     throw new Error(`The keeper's key is ${held} of this deployment. The keeper must have a key of its own that holds no role.`);
   }
+}
+
+/** The payment key hash of each account ROLE_ACCOUNTS names (0-15), derived from `words` only to be compared. */
+export type AccountKeys = { account: number; keyHash: string }[];
+
+export async function accountKeys(words: string[]): Promise<AccountKeys> {
+  const indices = [...new Set(ROLES.map((r) => ROLE_ACCOUNTS[r]))].sort((a, b) => a - b);
+  const out: AccountKeys = [];
+  for (const account of indices) {
+    const w = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words }, accountIndex: account });
+    await w.init();
+    out.push({ account, keyHash: deserializeAddress(await w.getChangeAddress()).pubKeyHash });
+  }
+  return out;
+}
+
+/** Why the keeper refuses words of which an account other than 0 holds a role. */
+export function deploymentWords(account: number, held: string): string {
+  return (
+    `KEEPER_MNEMONIC is the deployment's own mnemonic: its account ${account} is ${held} of this deployment. ` +
+    "The keeper must have a mnemonic of its own. Treat these words as exposed: remove them from wherever KEEPER_MNEMONIC is set, " +
+    "and move every role of the deployment to new keys (docs/keeper.md, \"If the deployment's mnemonic was used\")."
+  );
+}
+
+/**
+ * Refuse keeper words that hold a role of the deployment: words of which any
+ * account but 0 is one of `keys` are the deployment's mnemonic (its roles are
+ * accounts 1-15 of it); words whose account 0 is one hold a role themselves.
+ */
+export function checkKeeperAccounts(accounts: AccountKeys, keys: KeyMap): void {
+  const hit = (a: { keyHash: string }) => keys.get(a.keyHash.toLowerCase());
+  const role = accounts.find((a) => a.account !== 0 && hit(a));
+  if (role) throw new Error(deploymentWords(role.account, hit(role)!));
+  const own = accounts.find((a) => a.account === 0 && hit(a));
+  if (own) throw new Error(`The keeper's key is ${hit(own)} of this deployment. The keeper must have a key of its own that holds no role.`);
 }
 
 /**

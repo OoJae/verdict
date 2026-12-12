@@ -226,8 +226,13 @@ function recordOf(cfg: DeployConfig, s: VerdictScripts, prev?: DeploymentRecord)
   };
 }
 
-/** Whether a stake credential's reward address is registered, as far as the provider can tell. */
-export async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
+/**
+ * Whether a stake credential's reward address is registered: "unknown" when
+ * the provider did not answer the question (a rate limit, a server error, a
+ * timeout, no connection), so a caller can wait instead of reading silence
+ * as "not registered".
+ */
+export async function registration(fetcher: IFetcher, rewardAddress: string): Promise<"registered" | "unregistered" | "unknown"> {
   // A Blockfrost-compatible account says whether it is registered with
   // `active` (or `active_epoch`). Yaci Store answers 200 for any credential
   // with neither field, which Mesh's YaciProvider reads as active, so the raw
@@ -236,18 +241,41 @@ export async function registered(fetcher: IFetcher, rewardAddress: string): Prom
   try {
     const raw = (await fetcher.get(`accounts/${rewardAddress}`)) as Record<string, unknown> | null;
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      if (typeof raw.active === "boolean") return raw.active;
-      if ("active_epoch" in raw) return raw.active_epoch !== null && raw.active_epoch !== undefined;
-      if ("stake_address" in raw) return false;
+      if (typeof raw.active === "boolean") return raw.active ? "registered" : "unregistered";
+      if ("active_epoch" in raw) return raw.active_epoch !== null && raw.active_epoch !== undefined ? "registered" : "unregistered";
+      if ("stake_address" in raw) return "unregistered";
     }
   } catch {
-    // not a Blockfrost-compatible account endpoint; ask the fetcher below
+    // not a Blockfrost-compatible account endpoint, or no answer; ask the fetcher below
   }
   try {
-    return (await fetcher.fetchAccountInfo(rewardAddress)).active === true;
-  } catch {
-    return false;
+    return (await fetcher.fetchAccountInfo(rewardAddress)).active === true ? "registered" : "unregistered";
+  } catch (e) {
+    // A credential the chain has never seen is a 404 (Blockfrost) or an empty
+    // answer Mesh cannot read (Koios): not registered. Anything else is silence.
+    return unanswered(e) ? "unknown" : "unregistered";
   }
+}
+
+/** Whether a failed read says the provider did not answer: an HTTP status other than 404, or a network error code. */
+export function unanswered(e: unknown): boolean {
+  let x: unknown = e;
+  if (typeof e === "string") {
+    try {
+      x = JSON.parse(e);
+    } catch {
+      return false;
+    }
+  }
+  const o = (x ?? {}) as { status?: unknown; code?: unknown; response?: { status?: unknown } };
+  const status = typeof o.status === "number" ? o.status : typeof o.response?.status === "number" ? o.response.status : undefined;
+  if (status !== undefined) return status !== 404;
+  return typeof o.code === "string" && o.code !== "";
+}
+
+/** Whether a stake credential's reward address is registered, as far as the provider can tell (silence reads as no). */
+export async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
+  return (await registration(fetcher, rewardAddress)) === "registered";
 }
 
 async function onChain(fetcher: IFetcher, txHash: string): Promise<boolean> {

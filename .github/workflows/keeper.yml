@@ -57,7 +57,10 @@ jobs:
       # The only step that sees a secret. The provider is keyless Koios unless
       # the optional DEMETER_URL secret is set. The CLI writes the summary to
       # GITHUB_STEP_SUMMARY and keeps provider URLs, keys and the mnemonic out
-      # of every line it prints.
+      # of the lines and the summary it writes. The optional KEEPER_OTHERS
+      # repository variable (not a secret) sets --others: how many markets the
+      # operator did not record each job looks at per pass; 0 serves recorded
+      # markets only. The CLI checks it is a whole number.
       - name: Keeper pass
         if: steps.configured.outputs.yes == 'true'
         working-directory: off-chain
@@ -65,8 +68,10 @@ jobs:
           KEEPER_MNEMONIC: ${{ secrets.KEEPER_MNEMONIC }}
           DEMETER_URL: ${{ secrets.DEMETER_URL }}
           DRY_RUN: ${{ inputs.dry_run }}
+          KEEPER_OTHERS: ${{ vars.KEEPER_OTHERS }}
         run: |
           set -eu
           set -- --network preprod
           if [ "${DRY_RUN:-false}" = "true" ]; then set -- "$@" --dry-run; fi
+          if [ -n "${KEEPER_OTHERS:-}" ]; then set -- "$@" --others "$KEEPER_OTHERS"; fi
           npx tsx src/cli.ts keeper "$@"

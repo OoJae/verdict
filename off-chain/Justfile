@@ -229,7 +229,7 @@ bond-settle *args: _install
 # See ../docs/keeper.md.
 
 # One bounded pass of every job, then exit. `--dry-run` needs no key; caps:
-# --max-tx 6 --max-ada 10 --min-balance 20; `--jobs propose,sweep`; `--summary <file>`.
+# --max-tx 6 --max-ada 10 --min-balance 20 --others 2; `--jobs propose,sweep`; `--summary <file>`.
 keeper *args: _install
     npx tsx src/cli.ts keeper {{args}}
 
