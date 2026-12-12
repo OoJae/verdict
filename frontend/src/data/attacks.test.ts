@@ -42,7 +42,7 @@ describe("attack report", () => {
     }
     const order = r.modules.find((m) => m.validator === "order")!;
     expect(order.tests.some((t) => t.property)).toBe(true);
-    expect([order.rejects, order.accepts, order.both]).toEqual([21, 10, 1]);
+    expect([order.rejects, order.accepts, order.both]).toEqual([23, 13, 1]);
     // A rejection named without "rejected" is still read as one (from the source, not the title).
     expect(order.tests.find((t) => t.title === "fill_missing_continuation")!.expects).toBe("reject");
     expect(order.tests.find((t) => t.title === "a31_two_fills_one_continuation")!.expects).toBe("both");
