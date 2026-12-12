@@ -269,7 +269,7 @@ A signature authorizes one proposal: that outcome, on that market, for this depl
 - **Order owners.** An order whose owner is the pool credential can be cancelled by anyone, because the pool credential is satisfiable by anyone (I17). The SDK refuses to place one; a hand-built order with that owner is exposed.
 - **Unspendable roles.** K16 keeps the pool credential out of every role and the outcome credential out of the creator and fee address, but not other scripts that can never authorize (the order script, `reference_vault`, `test_usd`). A market whose creator is one of them sends its creator share to an address nobody can spend and can never be retired. Only that creator's share and deposit are lost.
 - **Griefing.** Touching pools and planting dust pools cost the attacker fees and affect liveness only. Off-chain readers filter non-canonical pools.
-- **Collateral.** `tUSD` is a test asset. A real stablecoin issuer can freeze assets held by pools.
+- **Collateral.** `tUSD` is a test asset. The committee can allow others (USDCx on preprod since 2026-12-12); removing one stops new markets and changes nothing for existing ones, which carry their own. A real stablecoin issuer can freeze assets held by pools. Off-chain, an order belongs to a market's book only if it is priced in that market's collateral.
 - **Regulation.** Any mainnet deployment is the deployer's regulatory responsibility.
 
 ## 8. Resolution as a service (off-chain procedure)

@@ -113,5 +113,14 @@
       "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
     ],
     "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+  },
+  {
+    "title": "Will ADA/USD be at or above 0.1270 USD at 2026-12-17 01:55 UTC?",
+    "description": "Resolves Yes if the ADA/USD price at 2026-12-17 01:55 UTC is at or above 0.1270 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.",
+    "sources": [
+      "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+      "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+    ],
+    "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
   }
 ]
