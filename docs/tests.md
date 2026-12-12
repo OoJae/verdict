@@ -27,4 +27,4 @@
 
 ## Smoke test
 
-`just smoke-preprod` checks the live deployment against this repository: the generated tables in the README and in `docs/`, every reference script's hash, the market config and committee, the DAO, the markets, the order book and the hosted app. With `--tx` it also mints a set and burns it. It needs `off-chain/.env.local` (see [the command line](cli.md#setup)).
+`just smoke-preprod` checks the live deployment against this repository: the generated tables in the README and in `docs/`, every reference script's hash, the market config and committee, the DAO, the markets, the order book and the hosted app. With `--tx` it also mints a set and burns it, on the staged M-OPEN or another market the creator role made, and only if the market's unit is at most 10 tUSD; that needs `MNEMONIC` in `off-chain/.env.local` (see [the command line](cli.md#setup)). Without `--tx` it only reads and needs no mnemonic.

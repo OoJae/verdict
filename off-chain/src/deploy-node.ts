@@ -24,13 +24,16 @@ import { parse as parseDotenv } from "dotenv";
 import {
   type ChainProvider,
   createProvider,
+  DEFAULT_NETWORK,
   describeProvider,
   type ChainEnv,
   loadEnv,
+  loadEnvFiles,
   type Network,
   providerFromEnv,
   resolveNetwork,
   topupOnDevnet,
+  walletFetcher,
 } from "./node.js";
 import { chainTime, koiosSubmitUrl, submitCbor, waitForTx } from "./chain.js";
 import {
@@ -245,10 +248,25 @@ export function checkTarget(network: string, indexerUrl: string): asserts networ
   }
 }
 
-/** The default network: devnet when a local devnet is up, else CARDANO_NETWORK. */
-export function defaultNetwork(): string {
-  if (rootIndexerUrl() !== "") return "devnet";
-  return (process.env.CARDANO_NETWORK ?? "preprod").trim() || "preprod";
+/**
+ * The default network: devnet when a local devnet is up, else CARDANO_NETWORK
+ * as the environment and the dotenv files set it (`loadEnvFiles`: .env.local
+ * wins over ../.env), else DEFAULT_NETWORK. A devnet that is up while
+ * CARDANO_NETWORK names another network somewhere other than ../.env (which
+ * always names one) is ambiguous, so it is refused: pass --network.
+ */
+export function defaultNetwork(rootEnvPath = "../.env"): string {
+  loadEnvFiles();
+  const named = (process.env.CARDANO_NETWORK ?? "").trim();
+  if (rootIndexerUrl(rootEnvPath) === "") return named || DEFAULT_NETWORK;
+  const shared = existsSync(rootEnvPath) ? (parseDotenv(readFileSync(rootEnvPath)).CARDANO_NETWORK ?? "").trim() : "";
+  if (named !== "" && named !== "devnet" && named !== shared) {
+    throw new Error(
+      `Which network? A local devnet is up (INDEXER_URL in ../.env), but CARDANO_NETWORK is ${named} ` +
+        `(set in the environment or .env.local). Pass --network devnet, or stop the devnet to use ${named}.`,
+    );
+  }
+  return "devnet";
 }
 
 /**
@@ -425,19 +443,28 @@ export async function runtimeOn(conn: Connection, record: DeploymentRecord): Pro
  * Open a connection from the environment: the network guard, the provider
  * (by `providerFromEnv` precedence), the role wallets and a TxBuilder.
  * `opts.mnemonic` replaces MNEMONIC (a throwaway devnet wallet, for example).
+ * `opts.readOnly` lets a command that only reads run without MNEMONIC: the
+ * role wallets then come from a throwaway mnemonic, so they hold nothing and
+ * name no role of the deployment.
  */
 export async function connectFromEnv(
   networkArg?: string,
   log?: (msg: string) => void,
-  opts: { mnemonic?: string[] } = {},
+  opts: { mnemonic?: string[]; readOnly?: boolean } = {},
 ): Promise<Connection> {
+  // Before anything reads the environment (the network, the guard, the keys).
+  loadEnvFiles();
   const network = networkArg ?? defaultNetwork();
   checkTarget(network, rootIndexerUrl());
   const loaded = loadEnv();
-  const mnemonic = opts.mnemonic ?? (loaded.ok ? loaded.env.mnemonic : undefined);
+  let mnemonic = opts.mnemonic ?? (loaded.ok ? loaded.env.mnemonic : undefined);
   if (mnemonic === undefined) {
     const missing = loaded.ok ? ["MNEMONIC"] : loaded.missing;
-    throw new Error(`Missing required configuration: ${missing.join(", ")}. See .env.example.`);
+    if (!opts.readOnly || missing.some((m) => m !== "MNEMONIC")) {
+      throw new Error(`Missing required configuration: ${missing.join(", ")}. See .env.example.`);
+    }
+    mnemonic = MeshWallet.brew() as string[];
+    log?.("no MNEMONIC: reading only (the roles' own wallets are not known)");
   }
   const cardanoNetwork: Network = network === "devnet" ? "preprod" : network;
   const providerConfig = providerFromEnv(process.env, cardanoNetwork);
@@ -446,7 +473,7 @@ export async function connectFromEnv(
   log?.(`network: ${network} via ${describeProvider(providerConfig)}`);
   await checkNetworkMagic(provider, network);
   const networkInput = await resolveNetwork(env, provider);
-  const wallets = await roleWallets(env.mnemonic, 0, provider, provider);
+  const wallets = await roleWallets(env.mnemonic, 0, walletFetcher(provider), provider);
   const builder = new TxBuilder({ network: networkInput, provider });
   return {
     network,
@@ -512,9 +539,13 @@ export async function deployFromEnv(
   return record;
 }
 
-/** The runtime for market commands: needs deployments/<network>.json. */
-export async function runtimeFromEnv(networkArg?: string, log?: (msg: string) => void): Promise<VerdictRuntime> {
-  const conn = await connectFromEnv(networkArg, log);
+/** The runtime for market commands: needs deployments/<network>.json. `opts.readOnly`: see `connectFromEnv`. */
+export async function runtimeFromEnv(
+  networkArg?: string,
+  log?: (msg: string) => void,
+  opts: { readOnly?: boolean } = {},
+): Promise<VerdictRuntime> {
+  const conn = await connectFromEnv(networkArg, log, opts);
   const record = loadRecord(conn.network);
   if (record === null) {
     throw new Error(`No deployment for ${conn.network} (${deploymentPath(conn.network)}). Run \`just deploy\` first.`);

@@ -4,13 +4,14 @@ import { config as loadDotenv } from "dotenv";
 import {
   BlockfrostProvider,
   customNetwork,
+  type IFetcher,
   KoiosProvider,
   MeshWallet,
   type NetworkInput,
   YaciProvider,
 } from "@meshsdk/core";
 
-import { retryRateLimited, strictAddressUtxos } from "./verdict/provider.js";
+import { redactHttpErrors, retryRateLimited, strictAddressUtxos } from "./verdict/provider.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up
 // a provider and a wallet. Importing this in a browser bundle would pull in
@@ -22,9 +23,13 @@ export { chainTime, waitForTx, waitUntil } from "./chain.js";
 const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
+/** The network when CARDANO_NETWORK is set nowhere (the deployed one). */
+export const DEFAULT_NETWORK: Network = "preprod";
+
 // How this project reaches the chain. The choice is driven by the shared
-// ../.env (the cardano-init connection seam) and the off-chain .env.local, in
-// this order; this code never names the tool that wrote a key:
+// ../.env (the cardano-init connection seam) and the off-chain .env.local
+// (see ENV_FILES), the first match below winning; this code never names the
+// tool that wrote a key:
 //
 //   1. INDEXER_URL           a local devnet is up (e.g. Yaci DevKit): a
 //                            YaciProvider against its Blockfrost-compatible
@@ -87,23 +92,34 @@ export type EnvResult =
   | { ok: false; missing: string[] };
 
 /**
- * Load configuration from the environment. Reads the given dotenv files (the
- * shared `../.env` for CARDANO_NETWORK + the infrastructure connection details,
- * and the gitignored `.env.local` for secrets) without overriding anything
- * already set in `process.env`.
- *
- * Requires MNEMONIC. The provider is chosen by `providerFromEnv` and always
- * resolves (keyless Koios is the last fallback). CARDANO_NETWORK is optional
- * (preview | preprod | mainnet; default preview).
+ * The dotenv files, the most specific first: the gitignored `.env.local`
+ * (secrets, and any local choice of CARDANO_NETWORK), `.env`, then the shared
+ * `../.env` (CARDANO_NETWORK and the infrastructure connection details).
  */
-export function loadEnv(
-  envFiles = ["../.env", ".env.local", ".env"],
-): EnvResult {
+export const ENV_FILES = [".env.local", ".env", "../.env"];
+
+/**
+ * Load the dotenv files into `process.env`. A variable already set wins, then
+ * the first file that sets it, so `.env.local` can override `../.env`.
+ */
+export function loadEnvFiles(envFiles = ENV_FILES): void {
   for (const path of envFiles) {
     if (existsSync(path)) loadDotenv({ path, override: false });
   }
+}
 
-  const network = (process.env.CARDANO_NETWORK ?? "preview") as Network;
+/**
+ * Load configuration from the environment and the dotenv files
+ * (`loadEnvFiles`).
+ *
+ * Requires MNEMONIC. The provider is chosen by `providerFromEnv` and always
+ * resolves (keyless Koios is the last fallback). CARDANO_NETWORK is optional
+ * (preview | preprod | mainnet; default DEFAULT_NETWORK).
+ */
+export function loadEnv(envFiles = ENV_FILES): EnvResult {
+  loadEnvFiles(envFiles);
+
+  const network = ((process.env.CARDANO_NETWORK ?? "").trim() || DEFAULT_NETWORK) as Network;
   const mnemonicRaw = process.env.MNEMONIC ?? "";
   const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 
@@ -162,20 +178,82 @@ function providerOf(config: ProviderConfig): ChainProvider {
       return config.adminUrl
         ? new YaciProvider(config.url, config.adminUrl)
         : new YaciProvider(config.url);
+    // Every failed request of a public provider throws a redacted error: the
+    // raw one carries the URL (Demeter's key is its host name) and the headers.
     case "demeter":
       // The URL form sends no project_id header; the key is in the host name.
-      return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(config.url)), "blockfrost");
+      return strictAddressUtxos(retryRateLimited(redactHttpErrors(new BlockfrostProvider(config.url))), "blockfrost");
     case "koios":
       // Without a token the network form sends no Authorization header (the
       // URL form would send "Bearer undefined").
       // Koios names mainnet "api" (https://api.koios.rest).
       return strictAddressUtxos(
-        retryRateLimited(new KoiosProvider(config.network === "mainnet" ? "api" : config.network, config.token as string)),
+        retryRateLimited(redactHttpErrors(new KoiosProvider(config.network === "mainnet" ? "api" : config.network, config.token as string))),
         "koios",
       );
     case "blockfrost":
-      return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(config.projectId)), "blockfrost");
+      return strictAddressUtxos(retryRateLimited(redactHttpErrors(new BlockfrostProvider(config.projectId))), "blockfrost");
   }
+}
+
+/**
+ * What a MeshWallet reads through: the provider, without the UTxOs that carry
+ * a reference script. Address reads mark those scripts by hash instead of
+ * reading them (see verdict/provider.ts), Mesh's wallet decodes every script it
+ * is given, and spending such a UTxO would pay for its script. The roles that
+ * pay never hold one of their own (reference scripts go to the refs role or the
+ * vault), so one a stranger sends them is left where it is.
+ */
+export function walletFetcher(provider: ChainProvider): IFetcher {
+  const read = async (address: string, asset?: string) =>
+    (await provider.fetchAddressUTxOs(address, asset)).filter((u) => !u.output.scriptRef);
+  // Everything else is the provider's own, called on the provider itself.
+  return new Proxy(provider, {
+    get: (target, key) => {
+      if (key === "fetchAddressUTxOs") return read;
+      const v: unknown = Reflect.get(target, key, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+/**
+ * Error text that is safe to print or to write to a tracked file. Provider
+ * errors are already reduced to their status and code (`redactHttpErrors`);
+ * this also replaces URLs, the host a connection error names, anything shaped
+ * like a Demeter key, and the configured provider secrets wherever they appear.
+ * Koios's daily limit is said plainly.
+ */
+export function safeErrorText(e: unknown, vars: Record<string, string | undefined> = process.env): string {
+  let text: string;
+  try {
+    text = typeof e === "string" ? e : e instanceof Error ? e.message : (JSON.stringify(e) ?? String(e));
+  } catch {
+    text = String(e);
+  }
+  const body = (e as { response?: { data?: unknown } } | null)?.response?.data;
+  if (/tier limit/i.test(text) || (typeof body === "string" && /tier limit/i.test(body))) {
+    return (
+      "Koios has reached its daily limit for this IP address (about 5,000 requests a day without a token). " +
+      "Set KOIOS_TOKEN, BLOCKFROST_PROJECT_ID or DEMETER_URL in .env.local, or wait until tomorrow."
+    );
+  }
+  text = text
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi, "<url>")
+    .replace(/\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH)\s+[^\s"',)]+/g, "$1 <host>")
+    .replace(/\bdmtr_[A-Za-z0-9_]+/gi, "<secret>");
+  const secrets: string[] = [];
+  for (const k of ["DEMETER_URL", "BLOCKFROST_PROJECT_ID", "KOIOS_TOKEN"]) {
+    const v = (vars[k] ?? "").trim();
+    secrets.push(v);
+    // Demeter's key is the first label of the URL's host.
+    const host = /^[a-z][a-z0-9+.-]*:\/\/([^/:?#]+)/i.exec(v)?.[1];
+    if (host) secrets.push(host, host.split(".")[0]!);
+  }
+  for (const v of secrets.filter((x) => x.length >= 8).sort((a, b) => b.length - a.length)) {
+    text = text.split(v).join("<secret>").split(v.toLowerCase()).join("<secret>");
+  }
+  return text;
 }
 
 /**
@@ -232,7 +310,7 @@ export async function createWalletFromEnv(env: ChainEnv): Promise<{
   const provider = createProvider(env.provider);
   const wallet = new MeshWallet({
     networkId: env.networkId,
-    fetcher: provider,
+    fetcher: walletFetcher(provider),
     submitter: provider,
     key: { type: "mnemonic", words: env.mnemonic },
   });

@@ -141,4 +141,34 @@ describe("stage-demo (emulator)", () => {
     await stageDemo(rt, DEVNET_STAGE, deps);
     expect(JSON.stringify(saved)).toBe(before);
   }, 300_000);
+
+  it("a step given up on is logged and saved without the provider's host or key", async () => {
+    await ready();
+    const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+    const provider = em as unknown as ChainProvider;
+    const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
+    const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+    em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+    const conn: Connection = { network: "devnet", provider, networkInput: "preprod", builder, wallets, now: async () => em.time, waitFor: async () => {} };
+    const { record } = await deployOn(conn);
+    const rt = await runtimeOn(conn, record);
+    // How a raw provider error reads when DNS fails on a Demeter URL: the host, with the key in it.
+    rt.send = async () => {
+      throw Object.assign(new Error("getaddrinfo ENOTFOUND dmtr_blockfrost1fakekeyfakekey.cardano-preprod.blockfrost-m1.dmtr.host"), { code: "ENOTFOUND" });
+    };
+    let saved = "";
+    const log: string[] = [];
+    await stageDemo(rt, DEVNET_STAGE, {
+      sleep: async () => {},
+      observe: async () => ({ kraken: 0.13, coinbase: 0.13 }),
+      spot: async () => 0.13,
+      load: () => null,
+      save: (r: StageRecord) => void (saved = JSON.stringify(r, null, 2)),
+      recordQuestion: () => {},
+      log: (m: string) => void log.push(m),
+      maxRounds: 5,
+    }).catch(() => {});
+    expect(saved).toMatch(/"failed": \{\n\s+"[^"]+": "getaddrinfo ENOTFOUND <host>"/);
+    expect(`${saved}\n${log.join("\n")}`).not.toMatch(/fakekey/i);
+  }, 120_000);
 });

@@ -108,7 +108,7 @@ The app works without a key through a local Koios proxy, but keyless Koios allow
 
 ### Command line (preprod)
 
-Put `MNEMONIC` (a throwaway test wallet) and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local` (see [`off-chain/.env.example`](off-chain/.env.example)). Then `just markets`, run in `off-chain/`, lists every preprod market and its phase. [docs/cli.md](docs/cli.md) lists the commands and marks which ones need the deployment operator's keys.
+Put `MNEMONIC` (a throwaway test wallet) and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local` (see [`off-chain/.env.example`](off-chain/.env.example)). Then `just markets`, run in `off-chain/`, lists every preprod market and its phase. The commands that only read (`markets`, `stats`, `orders`, `dao-polls`, and `smoke` without `--tx`) run without `MNEMONIC`. [docs/cli.md](docs/cli.md) lists the commands and marks which ones need the deployment operator's keys.
 
 ## Preprod deployment
 

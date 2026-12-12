@@ -25,6 +25,7 @@ import { dirname, join } from "node:path";
 
 import { DEPLOYMENTS_DIR, recordQuestion, type Role, type VerdictRuntime } from "./deploy-node.js";
 import { adaUsdQuestion, answer, type Observation, observe, spot } from "./keepers/ada-usd.js";
+import { safeErrorText } from "./node.js";
 import {
   applyConfigParts,
   arbitrateParts,
@@ -314,7 +315,9 @@ const isoTimeline = (t: Timeline) =>
   Object.fromEntries(Object.entries(t).map(([k, v]) => [k, new Date(v).toISOString()])) as Record<keyof Timeline, string>;
 const ms = (iso: string | undefined) => (iso === undefined ? Number.NaN : Date.parse(iso));
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n").slice(0, 3).join(" | ");
+// Logged, and saved to deployments/<network>.stage.json, a tracked file: never
+// the raw error, which can carry a provider's URL (and a Demeter key with it).
+const errText = (e: unknown) => safeErrorText(e).split("\n").slice(0, 3).join(" | ");
 
 /** Bob's redeem on M-TIMEOUT happens while S_M is paused. */
 const PAUSED_BURN = "paused:burn";

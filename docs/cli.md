@@ -4,7 +4,7 @@ The off-chain package has a command line for the Verdict transactions and for th
 
 ## Setup
 
-Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](../off-chain/.env.example). Use a throwaway test wallet. Every chain command needs the mnemonic, even one that only reads. With no provider set, the commands use keyless Koios, which is rate limited.
+Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](../off-chain/.env.example). Use a throwaway test wallet. Every command that submits a transaction needs the mnemonic; the commands that only read (`markets`, `stats`, `orders`, `dao-polls`, and `smoke` without `--tx`) run without it. With no provider set, the commands use keyless Koios, which is rate limited.
 
 `npm start` in `off-chain/` needs no mnemonic: it prints the bundled blueprint, the environment and the deployment record, and submits nothing.
 

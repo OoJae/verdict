@@ -1,19 +1,22 @@
 // The node-side deploy path (role wallets from one mnemonic, MeshWallet payer
-// and signers, record round trip) on the TxEmulator, plus the network guard and
-// the provider precedence. No network access.
+// and signers, record round trip) on the TxEmulator, plus the network guard,
+// the provider precedence, the choice of network from the env files, and what
+// a failed request says. No network access.
 
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ready } from "@cardano-sdk/crypto";
-import { MeshWallet, TxBuilder } from "@meshsdk/core";
+import { type IFetcher, MeshWallet, TxBuilder, type UTxO } from "@meshsdk/core";
 import { TxEmulator } from "@meshsdk/tx-emulator";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   checkTarget,
+  connectFromEnv,
   type Connection,
+  defaultNetwork,
   deployOn,
   loadRecord,
   roleWallets,
@@ -21,7 +24,7 @@ import {
   saveRecord,
 } from "./deploy-node.js";
 import type { ChainProvider } from "./node.js";
-import { describeProvider, providerFromEnv } from "./node.js";
+import { createProvider, describeProvider, loadEnv, providerFromEnv, safeErrorText, walletFetcher } from "./node.js";
 import {
   createMarketParts,
   type DeploymentRecord,
@@ -33,6 +36,39 @@ import {
   positionsOf,
   readConfig,
 } from "./verdict/index.js";
+
+// createProvider as it is, unless a test answers for it.
+vi.mock("./node.js", async (orig) => {
+  const actual = await orig<typeof import("./node.js")>();
+  return { ...actual, createProvider: vi.fn(actual.createProvider) };
+});
+
+const CONFIG_VARS = ["CARDANO_NETWORK", "INDEXER_URL", "YACI_ADMIN_URL", "MNEMONIC", "DEMETER_URL", "KOIOS_TOKEN", "BLOCKFROST_PROJECT_ID"];
+
+/**
+ * Run `fn` from <root>/off-chain of a fresh layout (`root` is <root>/.env,
+ * `local` is <root>/off-chain/.env.local) with none of the configuration
+ * variables set, so no real env file or variable is read.
+ */
+async function inLayout<T>(files: { root?: string; local?: string }, fn: () => T | Promise<T>): Promise<T> {
+  const root = mkdtempSync(join(tmpdir(), "verdict-env-"));
+  mkdirSync(join(root, "off-chain"));
+  if (files.root !== undefined) writeFileSync(join(root, ".env"), files.root);
+  if (files.local !== undefined) writeFileSync(join(root, "off-chain", ".env.local"), files.local);
+  const saved = new Map(CONFIG_VARS.map((k) => [k, process.env[k]]));
+  for (const k of CONFIG_VARS) delete process.env[k];
+  const cwd = process.cwd();
+  process.chdir(join(root, "off-chain"));
+  try {
+    return await fn();
+  } finally {
+    process.chdir(cwd);
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
 
 describe("network guard", () => {
   it("refuses a public network while a devnet indexer is set", () => {
@@ -64,6 +100,115 @@ describe("provider precedence", () => {
     });
     expect(providerFromEnv({ BLOCKFROST_PROJECT_ID: "p" }, "preprod")).toEqual({ kind: "blockfrost", projectId: "p" });
     expect(providerFromEnv({}, "preview")).toEqual({ kind: "koios", network: "preview" });
+  });
+});
+
+describe("network selection", () => {
+  // As connectFromEnv does: the default network first, then the rest of the configuration.
+  const chosen = () => {
+    const network = defaultNetwork();
+    const env = loadEnv();
+    return [network, env.ok ? env.env.network : env.missing];
+  };
+  const NO_DEVNET = "CARDANO_NETWORK=preview\nINDEXER_URL=\n";
+
+  it("CARDANO_NETWORK in ../.env sets the default network, .env.local overrides it, and loadEnv agrees", async () => {
+    await inLayout({ root: NO_DEVNET, local: "MNEMONIC=test words only\n" }, () => expect(chosen()).toEqual(["preview", "preview"]));
+    await inLayout({ root: NO_DEVNET, local: "CARDANO_NETWORK=preprod\nMNEMONIC=test words only\n" }, () =>
+      expect(chosen()).toEqual(["preprod", "preprod"]),
+    );
+    // Set nowhere: one default for both.
+    await inLayout({ local: "MNEMONIC=test words only\n" }, () => expect(chosen()).toEqual(["preprod", "preprod"]));
+  });
+
+  it("refuses to guess when a devnet is up and CARDANO_NETWORK names another network outside ../.env", async () => {
+    const devnet = "CARDANO_NETWORK=preprod\nINDEXER_URL=http://localhost:8080/api/v1\n";
+    await inLayout({ root: devnet }, () => expect(defaultNetwork()).toBe("devnet"));
+    await inLayout({ root: devnet, local: "CARDANO_NETWORK=preview\n" }, () =>
+      expect(() => defaultNetwork()).toThrow(/Which network\?.*CARDANO_NETWORK is preview.*--network devnet/),
+    );
+  });
+
+  it("the read-only commands connect without MNEMONIC; the others still need it", async () => {
+    // A provider that answers as preprod (magic 1) and nothing else.
+    const offline = {
+      get: async (u: string) => (u === "genesis" ? { network_magic: 1 } : Promise.reject(new Error("offline"))),
+      fetchAddressUTxOs: async () => [],
+    } as unknown as ChainProvider;
+    const actual = await vi.importActual<typeof import("./node.js")>("./node.js");
+    vi.mocked(createProvider).mockReturnValue(offline);
+    try {
+      await inLayout({ root: "CARDANO_NETWORK=preprod\nINDEXER_URL=\n" }, async () => {
+        await expect(connectFromEnv(undefined, () => {})).rejects.toThrow(/Missing required configuration: MNEMONIC/);
+        const logs: string[] = [];
+        const conn = await connectFromEnv(undefined, (m) => void logs.push(m), { readOnly: true });
+        expect(conn.network).toBe("preprod");
+        expect(logs.join("\n")).toMatch(/no MNEMONIC: reading only/);
+      });
+    } finally {
+      vi.mocked(createProvider).mockImplementation(actual.createProvider);
+    }
+  });
+});
+
+describe("secrets in errors", () => {
+  const KEY = "dmtr_blockfrost1fakekeyfakekeyfakekey";
+  const HOST = `${KEY}.cardano-preprod.blockfrost-m1.dmtr.host`;
+
+  it("a failed request on a Demeter URL names neither its host nor its key, in the strict read or in Mesh's own", async () => {
+    const p = createProvider({ kind: "demeter", url: `https://${HOST}/api/v0` });
+    // No network: the HTTP client fails as it does when DNS does, naming the host.
+    const ax = (p as unknown as { _axiosInstance: { defaults: { adapter: unknown } } })._axiosInstance;
+    ax.defaults.adapter = async (config: { baseURL?: string }) => {
+      throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${new URL(config.baseURL!).host}`), {
+        code: "ENOTFOUND",
+        isAxiosError: true,
+        config,
+        request: {},
+      });
+    };
+    const read = await p.fetchAddressUTxOs("addr_test1wz0000").catch((e: unknown) => e);
+    const mesh = await p.fetchUTxOs("cd".repeat(32)).catch((e: unknown) => e);
+    expect(String(read)).toMatch(/ENOTFOUND/);
+    for (const e of [read, mesh]) {
+      expect(`${String(e)} ${JSON.stringify(e)} ${(e as Error).stack ?? ""}`).not.toMatch(/fakekey/i);
+    }
+  });
+
+  it("error text to print or save names no URL, host or configured secret, and says Koios's daily limit plainly", () => {
+    const vars = { DEMETER_URL: `https://${HOST}/api/v0`, BLOCKFROST_PROJECT_ID: "preprodPROJECTIDPROJECTID", KOIOS_TOKEN: "koios.token.secret" };
+    const raw = new Error(
+      `getaddrinfo ENOTFOUND ${HOST}; GET https://${HOST}/api/v0/addresses failed; project_id preprodPROJECTIDPROJECTID; Bearer koios.token.secret; at ${KEY}`,
+    );
+    const text = safeErrorText(raw, vars);
+    expect(text).not.toMatch(/fakekey|PROJECTID|token\.secret/i);
+    expect(text).toContain("ENOTFOUND <host>");
+    expect(safeErrorText(JSON.stringify({ data: "Exceeded Tier Limit, count was 5437", status: 429 }), {})).toMatch(
+      /^Koios has reached its daily limit .* Set KOIOS_TOKEN, BLOCKFROST_PROJECT_ID or DEMETER_URL/,
+    );
+    expect(safeErrorText(new Error("Script evaluation failed: trace mint"), vars)).toBe("Script evaluation failed: trace mint");
+  });
+});
+
+describe("wallet reads", () => {
+  it("a wallet reads past a UTxO whose reference script is marked by hash; the bare provider would not", async () => {
+    await ready();
+    const words = MeshWallet.brew() as string[];
+    const wallet = async (fetcher: IFetcher) => {
+      const w = new MeshWallet({ networkId: 0, fetcher, key: { type: "mnemonic", words } });
+      await w.init();
+      return w;
+    };
+    const address = await (await wallet(undefined as never)).getChangeAddress();
+    const at = (ix: number, scriptRef?: string): UTxO => ({
+      input: { txHash: "cd".repeat(32), outputIndex: ix },
+      output: { address, amount: [{ unit: "lovelace", quantity: "5000000" }], ...(scriptRef && { scriptRef, scriptHash: scriptRef }) },
+    });
+    // What an address read gives for a UTxO with a reference script: its hash as a marker.
+    const provider = { fetchAddressUTxOs: async () => [at(0), at(1, "ab".repeat(28))], fetchProtocolParameters: async () => "pp" } as unknown as ChainProvider;
+    await expect((await wallet(provider)).getUtxos()).rejects.toThrow();
+    expect((await (await wallet(walletFetcher(provider))).getUtxos()).map((u) => u.input.outputIndex)).toEqual([0]);
+    expect(await (walletFetcher(provider) as unknown as { fetchProtocolParameters(): Promise<string> }).fetchProtocolParameters()).toBe("pp");
   });
 });
 

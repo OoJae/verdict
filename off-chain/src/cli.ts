@@ -1,6 +1,6 @@
 import { bundledBlueprint } from "./blueprint.generated.js";
 import { defaultNetwork, deploymentPath, loadRecord } from "./deploy-node.js";
-import { describeProvider, loadEnv } from "./node.js";
+import { describeProvider, loadEnv, safeErrorText } from "./node.js";
 import { runVerdictCommand, VERDICT_COMMANDS } from "./verdict-cli.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Verdict commands.
@@ -64,6 +64,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+  // Never the raw error: a provider's can carry its URL, and a Demeter key is part of it.
+  console.error(safeErrorText(err));
   process.exit(1);
 });
