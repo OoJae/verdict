@@ -405,7 +405,10 @@ describe("a submit the provider refused fails at once; one whose outcome is unkn
   /** A request that got no answer, as Mesh's providers throw it once the error is redacted. */
   const unanswered = (code: string, message: string) => JSON.stringify({ code, message });
 
-  /** Verdict on a fresh emulator; each `runtime` submits through `submitTx` instead of the emulator. */
+  /**
+   * Verdict on a fresh emulator; each `runtime` submits through `submitTx` instead of the emulator,
+   * as a wallet when `wallet` is set (Mesh counts every failure of a wallet as possibly delivered).
+   */
   async function deployed() {
     await ready();
     const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
@@ -415,10 +418,11 @@ describe("a submit the provider refused fails at once; one whose outcome is unkn
     em.fund(wallets.alice.address, { lovelace: 500_000_000n });
     const base = { network: "devnet" as const, provider, networkInput: "preprod" as const, wallets, now: async () => em.time };
     const { record } = await deployOn({ ...base, builder: new TxBuilder({ network: "preprod", provider: em, evaluator: em }), waitFor: async () => {} });
-    const runtime = async (submitTx: (tx: string, n: number) => Promise<string>) => {
+    const runtime = async (submitTx: (tx: string, n: number) => Promise<string>, wallet = false) => {
       let n = 0;
       const calls = () => n;
-      const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em, submitter: { submitTx: (tx: string) => submitTx(tx, n++) } });
+      const submitter = { submitTx: (tx: string) => submitTx(tx, n++), ...(wallet ? { getChangeAddress: async () => wallets.alice.address } : {}) };
+      const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em, submitter });
       const waits: string[] = [];
       const resendErrors: string[] = [];
       const logs: string[] = [];
@@ -466,9 +470,9 @@ describe("a submit the provider refused fails at once; one whose outcome is unkn
     expect(await tusd()).toBe(before);
   }, 60_000);
 
-  it("no answer, a timeout, a 425, a server error or an error that says nothing: the hash is waited for and the same bytes resent", async () => {
+  it("no answer, a timeout, a 425, a server error, an error that says nothing or a refusal Mesh says proves nothing: the hash is waited for and the same bytes resent", async () => {
     const { em, runtime, tusd } = await deployed();
-    const cases: [string, unknown][] = [
+    const cases: [string, unknown, boolean?][] = [
       ["no answer", unanswered("ECONNRESET", "socket hang up")],
       ["a timeout", unanswered("ECONNABORTED", "timeout of 30000ms exceeded")],
       ["a request timeout (408)", answered(408, "Request Timeout")],
@@ -476,15 +480,19 @@ describe("a submit the provider refused fails at once; one whose outcome is unkn
       ["a server error", answered(500, { status_code: 500, error: "Internal Server Error" })],
       ["a gateway that did not answer", answered(502, "Bad Gateway")],
       ["an error that says nothing", new Error("boom")],
+      // A wallet's ledger refusal is SUBMIT_FAILED with the reason "refused", which Mesh says
+      // proves nothing: the wallet may have sent the transaction on.
+      ["a wallet's ledger refusal, with no status", new ProviderError("ValueNotConservedUTxO", { kind: "rejected" }), true],
+      ["a wallet's ledger refusal, with HTTP 400", answered(400, { status_code: 400, error: "Bad Request", message: "ValueNotConservedUTxO" }), true],
     ];
-    for (const [what, error] of cases) {
+    for (const [what, error, wallet] of cases) {
       const sent: string[] = [];
       const { rt, waits, resendErrors, logs } = await runtime(async (tx, n) => {
         if (n === 0) throw error;
         const hash = await em.submitTx(tx);
         sent.push(hash);
         return hash;
-      });
+      }, wallet);
       const before = await tusd();
       const built = await rt.send("alice", faucetParts(rt.ctx, { amount: 1_000_000n }));
       expect([what, waits, sent, resendErrors]).toEqual([what, [built.txHash], [built.txHash], []]);

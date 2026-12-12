@@ -396,19 +396,23 @@ async function submitBoth(conn: Connection, built: BuiltTx): Promise<void> {
  * answer that proves the request was not taken: a wrong or missing key (401,
  * 403), a rate limit (429), a body it would not read (413). Those are refusals
  * too. Only no answer, a timeout (408, or none at all), a 425 or a server
- * error (5xx) leaves the outcome unknown.
+ * error (5xx) leaves the outcome unknown. So does a SUBMIT_FAILED whose
+ * reason is "refused": Mesh gives it to a ledger refusal it could not count,
+ * from a wallet or while an earlier send may have gone through, and says the
+ * refusal proves nothing.
  */
 function submitOutcome(err: unknown): { outcome: "refused" | "unknown"; status?: number; error: unknown } | null {
   for (let e = err, depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
     if (TxError.is(e, "REJECTED")) return { outcome: "refused", error: e };
     if (TxError.is(e, "SUBMIT_FAILED")) {
       const d = ((e as { details?: unknown }).details ?? {}) as { reason?: string; status?: number };
+      if (d.reason === "refused") return { outcome: "unknown", error: e };
       const s = d.status;
       if (s !== undefined) {
         const answered = s >= 400 && s < 500 && s !== 408 && s !== 425;
         return { outcome: answered ? "refused" : "unknown", status: s, error: e };
       }
-      const said = d.reason === "unauthorized" || d.reason === "rateLimited" || d.reason === "refused";
+      const said = d.reason === "unauthorized" || d.reason === "rateLimited";
       return { outcome: said ? "refused" : "unknown", error: e };
     }
     e = (e as { cause?: unknown }).cause;
