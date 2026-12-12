@@ -54,7 +54,7 @@ Both keepers read the question documents in `deployments/<network>.questions.jso
 
 | Command | What it does | Who |
 |---|---|---|
-| `just resolver-run [--dry-run] [--every 1m]` | The resolver proposes the answer on every open market its key serves. Works only on markets whose resolver is a key of your mnemonic | Anyone |
+| `just resolver-run [--dry-run] [--every 1m]` | The resolver proposes the answer on every open market its key serves. Works only on markets whose resolver is a key of your mnemonic. Then it proposes every derived market whose legs decide it, which any wallet may do (see [Derived markets](#derived-markets)) | Anyone |
 | `just guardian-watch [--every 1m]` | Check every live proposal against the guardian's own answer and report; submits nothing | Anyone |
 | `just guardian-watch --veto [--arbitrate]` | The same, and the guardian (g1 + g2) vetoes a proposal that differs from its answer; `--arbitrate` decides disputed markets. On markets whose guardian is `G_ns` or the `dispute` script | Deployment operator only |
 
@@ -106,6 +106,18 @@ Anyone who gets the deployer key to sign that label, for example through a walle
 | `just attestor-run --dry-run [--every 1m]` | Each attestor recomputes the answer from the sources, and the command reports what `t` of them would propose; submits nothing | Anyone |
 | `just attestor-run [--signers 1,2,3,4,5] [--every 1m]` | The same, and when `t` agree, their partial signatures combine and the group proposes | Deployment operator only |
 
+### Derived markets
+
+Record: `deployments/<network>.derived.json`. A derived market is resolved by other markets' final results through a `derived` instance: once its legs decide it, anyone may propose the outcome they give, and the chain checks it against the legs. The question is written from the legs, so none is given. The instance is registered in the creation transaction (2 tADA deposit, which cannot be taken back), unless an earlier market with the same formula registered it. The formula also goes into the creation's CIP-20 message, so the keeper finds derived markets created elsewhere. See `derived` in [spec/verdict.md](../spec/verdict.md) §5.
+
+| Command | What it does | Who |
+|---|---|---|
+| `just market-create --combo <id>[:yes\|no],<id>[:yes\|no],… [--trading 10m] [--resolution 10m] [--claim 30m]` | A combo of up to 8 legs, each on Yes unless `:no`: Yes when every leg ends on its side, No as soon as one ends on the other side, otherwise Void | Anyone |
+| `just market-create --range <aboveLowId>,<aboveHighId>` | A range: Yes when the lower threshold's market ends Yes and the higher one's ends No | Anyone |
+| `just market-create --given <id>[:yes\|no] --then <id>` | A conditional: if the `--given` market ends on its side (Yes unless `:no`), as the `--then` market ends; otherwise Void | Anyone |
+| `just derived-propose <id> [--as role]` | Propose the outcome the legs give now; refuses, naming the legs still pending, while they do not decide it | Anyone |
+
+Trading closes with the earliest leg's cutoff unless `--trading` is given. The resolution timeout falls after every leg can have a result (its timeout plus two challenge windows) and before any leg's claim deadline, after which a leg may be retired and can no longer be read; `market-create` refuses legs that already decide the formula.
 
 ### Open disputes
 
@@ -161,6 +173,10 @@ just market-create --ada-usd 0.13 --attestor    # the market's resolver is the 3
 just attest-sign <market-id> yes --signers 1,3,5   # each attestor's partial signature and the combined one
 just attestor-run --dry-run                     # each attestor's own answer; t that agree propose (finds questions of
                                                 # markets opened elsewhere in their transactions' CIP-20 messages)
+
+just market-create --range <above-0.11-id>,<above-0.13-id>   # ADA/USD at or above 0.11 and below 0.13, from two threshold markets
+just market-create --combo <id-a>:yes,<id-b>:no              # A ends Yes and B ends No
+just derived-propose <market-id> --as alice                  # propose a derived market once its legs decide it
 
 just collateral-allow usdcx                     # the committee allows a stablecoin: propose, then rerun to apply
 just market-create --ada-usd 0.13 --attestor --collateral usdcx   # a market that settles in it

@@ -1,7 +1,7 @@
 // Regenerates the generated blocks of README.md and the docs/ pages. Each block
 // is filled in whichever of these files contains its markers:
 //   deployments:begin/end          the preprod deployment, from deployments/preprod.json (README.md only)
-//   extensions:begin/end           the attestor, DAO, dispute and when_verdict scripts, from their records
+//   extensions:begin/end           the attestor, DAO, dispute, when_verdict and derived scripts, from their records
 //   staged:begin/end               the staged demo markets, from deployments/preprod.stage.json
 //   dao:begin/end                  the DAO that resolves DAO markets, from deployments/preprod.dao.json
 //   attestor:begin/end             the attestor group, from deployments/preprod.attestor.json
@@ -10,6 +10,8 @@
 //   dispute-status:begin/end       one line: what of open disputes is on preprod
 //   when-verdict:begin/end         grants gated on a market's result, from deployments/preprod.when-verdict.json
 //   when-verdict-status:begin/end  one line: what of results as credentials is on preprod
+//   derived:begin/end              markets resolved by other markets, from deployments/preprod.derived.json
+//   derived-status:begin/end       one line: what of derived markets is on preprod
 //   budget:begin/end               transaction sizes and execution units, from reports/budget.json
 // `node scripts/gen-readme.mjs --check` fails if any of these files is out of date.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -25,6 +27,7 @@ const attestorPath = root + "deployments/preprod.attestor.json";
 const disputePath = root + "deployments/preprod.dispute.json";
 const whenVerdictPath = root + "deployments/preprod.when-verdict.json";
 const disputeDemoPath = root + "deployments/preprod.dispute-demo.json";
+const derivedPath = root + "deployments/preprod.derived.json";
 const budgetPath = root + "reports/budget.json";
 
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
@@ -196,8 +199,8 @@ function disputeDemo(dd) {
   return rows.join("\n");
 }
 
-/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian and each when_verdict instance. */
-function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv }) {
+/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian, each when_verdict instance and each derived instance. */
+function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, derived: dv }) {
   const rows = [];
   rows.push("| Script | Hash / policy id | Address |", "|---|---|---|");
   if (a) rows.push(`| \`bls_attestor\` (L3: the ${a.threshold}-of-${a.size} attestor group's credential, withdraw-0) | \`${a.hash}\` | ${addr(a.rewardAddress)} |`);
@@ -211,6 +214,46 @@ function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv }) {
   for (const g of wv?.grants ?? []) {
     if (!isTx(g.txs?.register)) continue;
     rows.push(`| \`when_verdict\` instance (market \`${g.marketId.slice(0, 10)}…\`, ${g.side}; withdraw-0) | \`${g.hash}\` | ${addr(g.rewardAddress)} |`);
+  }
+  // One row per instance: markets with the same formula share it.
+  const instances = new Map();
+  for (const m of dv?.markets ?? []) if (isTx(m.txs?.create)) instances.set(m.hash, [...(instances.get(m.hash) ?? []), m]);
+  for (const [hash, ms] of instances) {
+    const which = ms.map((m) => `\`${m.marketId.slice(0, 10)}…\``).join(", ");
+    rows.push(`| \`derived\` instance (${formulaName(ms[0].formula)}; resolves ${which}; withdraw-0) | \`${hash}\` | ${addr(ms[0].rewardAddress)} |`);
+  }
+  return rows.join("\n");
+}
+
+/** "a combo of 2 legs", "a conditional". */
+function formulaName(f) {
+  return f.kind === "allOf" ? `a combo of ${f.legs.length} leg${f.legs.length === 1 ? "" : "s"}` : "a conditional";
+}
+
+/** "yes `a1b2c3d4e5…`" for each leg, the way the formula reads. */
+function formulaText(f) {
+  const id = (m) => `\`${m.slice(0, 10)}…\``;
+  if (f.kind === "allOf") return f.legs.map((l) => `${id(l.marketId)} ${l.side}`).join(" and ");
+  return `if ${id(f.condition.marketId)} ${f.condition.side}, as ${id(f.market)}; otherwise Void`;
+}
+
+/** One line for the README: what of derived markets is on preprod, as recorded. */
+function derivedStatus(dv) {
+  const ms = (dv?.markets ?? []).filter((m) => isTx(m.txs?.create));
+  if (ms.length === 0) return "Built and tested; not yet on preprod.";
+  const proposed = ms.filter((m) => isTx(m.txs?.propose)).length;
+  return `Built and tested. On preprod: ${ms.length} derived market${ms.length === 1 ? "" : "s"}, ${proposed} proposed from ${proposed === 1 ? "its" : "their"} legs ([transactions](docs/preprod-evidence.md#resolution-by-other-markets)).`;
+}
+
+/** Each recorded derived market: its formula, its instance and its transactions. */
+function derived(dv) {
+  const rows = ["| Market | Formula | `derived` instance | Transactions |", "|---|---|---|---|"];
+  for (const m of dv.markets ?? []) {
+    const txs = [["create", "create"], ["propose", "propose"]]
+      .filter(([k]) => isTx(m.txs?.[k]))
+      .map(([k, l]) => link(l, m.txs[k]))
+      .join(" · ");
+    rows.push(`| \`${m.marketId.slice(0, 10)}…\` | ${formulaText(m.formula)} | \`${m.hash.slice(0, 10)}…\` | ${txs} |`);
   }
   return rows.join("\n");
 }
@@ -314,13 +357,14 @@ const attestorRecord = existsSync(attestorPath) ? readJson(attestorPath) : null;
 const disputeRecord = existsSync(disputePath) ? readJson(disputePath) : null;
 const whenVerdictRecord = existsSync(whenVerdictPath) ? readJson(whenVerdictPath) : null;
 const disputeDemoRecord = existsSync(disputeDemoPath) ? readJson(disputeDemoPath) : null;
+const derivedRecord = existsSync(derivedPath) ? readJson(derivedPath) : null;
 
 /** Each block's body. A block is filled wherever its markers are; each must appear in at least one file. */
 const blocks = {
   deployments: () => (record ? table(record) : "_Not deployed yet._"),
   extensions: () =>
-    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord
-      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord })
+    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord || derivedRecord
+      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord, derived: derivedRecord })
       : "_None deployed yet._",
   staged: () => (existsSync(stagePath) ? staged(readJson(stagePath)) : "_Not staged yet._"),
   dao: () => (daoRecord ? dao(daoRecord) : "_No DAO deployed yet._"),
@@ -332,6 +376,8 @@ const blocks = {
   "dispute-status": () => disputeStatus(disputeRecord),
   "when-verdict": () => (whenVerdictRecord?.grants?.length ? whenVerdict(whenVerdictRecord) : "_Not on preprod yet._"),
   "when-verdict-status": () => whenVerdictStatus(whenVerdictRecord),
+  derived: () => (derivedRecord?.markets?.length ? derived(derivedRecord) : "_Not on preprod yet._"),
+  "derived-status": () => derivedStatus(derivedRecord),
   budget: () => (existsSync(budgetPath) ? budget(readJson(budgetPath)) : "_Run `just budget` to measure._"),
 };
 

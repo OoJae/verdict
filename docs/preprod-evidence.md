@@ -187,6 +187,14 @@ Two staged disputes. The resolver key proposed D1's answer wrong on purpose; D2'
 | D2 confirmed `be8be5144f…` | ADA/USD above 0.13 at 2026-12-12T03:47Z | No | No | No | alice: forfeited: 48 tADA donated to the Cardano treasury, 2 tADA tip to the settler | [create](https://preprod.cardanoscan.io/transaction/fbbf9d705287526ca121cd24fb3a82d21b6b3a07865fc1d3a429a933c6a835a0) · [propose](https://preprod.cardanoscan.io/transaction/136c8a2dd599b1e8fc4b34808c36033b99d181b284ee39c5feff8b378976fe3c) · [dispute](https://preprod.cardanoscan.io/transaction/c5a123dad7be83df9c581ef2787b37601a3455fffd3bf219dcad27caf4a5236c) · [decide](https://preprod.cardanoscan.io/transaction/8035f7c363a6088f1cfc2e7aa5104f7a33ed5478c453e3280117f41e5ed64cff) · [settle](https://preprod.cardanoscan.io/transaction/c0baca1ab656e480a77d79d7eb63e91b8c0366b39c79b1263cf0e657c271d8e5) |
 <!-- dispute:end -->
 
+## Resolution by other markets
+
+How it works: [README, Resolution by other markets](../README.md#resolution-by-other-markets) and `derived` in [`spec/verdict.md`](../spec/verdict.md#derived-markets-resolved-by-other-markets). Each row is a market resolved by other markets' final results, generated from `deployments/preprod.derived.json`, which `market-create` writes when it creates one.
+
+<!-- derived:begin -->
+_Not on preprod yet._
+<!-- derived:end -->
+
 ## Results as credentials
 
 How it works: [README, Results as credentials](../README.md#results-as-credentials) and `when_verdict` in [`spec/verdict.md`](../spec/verdict.md#when_verdict-results-as-credentials). Each row is a ContractsLibrary linear vesting grant whose beneficiary is a `when_verdict` credential, generated from [`deployments/preprod.when-verdict.json`](../deployments/preprod.when-verdict.json).
