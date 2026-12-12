@@ -32,6 +32,8 @@ import {
   poolDatumToData,
   tagToData,
 } from "./codec.js";
+import { daoSettingsToData, proposalDatumToData, stakePositionDatumToData, voteDatumToData } from "@contracts-library/meshjs";
+import { decodeDaoSettings, decodeProposalDatum, decodeStakePositionDatum, decodeVoteDatum } from "./codec.js";
 import { loadRecord } from "../deploy-node.js";
 import { scriptsFromRecord } from "./deploy.js";
 import { type Action, compose, placeOrderParts, sweepParts, type VerdictContext } from "./parts.js";
@@ -210,6 +212,28 @@ describe("codec", () => {
   it("rejects malformed data", () => {
     expect(() => decodeMarketDatum(cbor(mConStr0([1, 2])))).toThrow(/Malformed/);
     expect(() => decodeTag(cbor(mConStr0([])))).toThrow(/Malformed/);
+  });
+});
+
+describe("DAO data (the library encodes, these decode)", () => {
+  const key = { kind: "key" as const, hash: "ab".repeat(28) };
+  const script = { kind: "script" as const, hash: "cd".repeat(28) };
+  const thresholds = { create: 1n, cosign: 2n, accept: 3n, vote: 4n, execute: 150n };
+  const timings = { draftLength: 120_000, votingLength: 360_000, tallyLength: 360_000 };
+
+  it("round-trips every datum a client reads, through @contracts-library/meshjs's own encoders", () => {
+    for (const status of [{ kind: "Draft" as const, cosigningStake: 7n }, { kind: "Voting" as const }, { kind: "Tally" as const, votes: [200n, 0n, 100n] }]) {
+      const d = { thresholds, timingConfig: timings, startTime: 1_797_000_000_000, status, results: ["11".repeat(28), "22".repeat(28), "33".repeat(28)] };
+      expect(decodeProposalDatum(cbor(proposalDatumToData(d)))).toEqual(d);
+    }
+    const vote = { stakeOwner: key, proposal: "ef".repeat(32), votedOption: 2, stake: 150n };
+    expect(decodeVoteDatum(cbor(voteDatumToData(vote)))).toEqual(vote);
+    for (const delegatee of [null, script]) {
+      const pos = { owner: key, delegatee, locks: [{ proposalId: "ef".repeat(32), unlockTime: 1_797_000_100_000, stake: 5n }] };
+      expect(decodeStakePositionDatum(cbor(stakePositionDatumToData(pos)))).toEqual(pos);
+    }
+    const settings = { thresholds, timings, stakeValidator: "44".repeat(28), proposalValidator: "55".repeat(28), voteValidator: "66".repeat(28) };
+    expect(decodeDaoSettings(cbor(daoSettingsToData(settings)))).toEqual(settings);
   });
 });
 

@@ -1,6 +1,6 @@
 # Verdict
 
-**Conditional-token markets for Cardano, built on ContractsLibrary.** Lock collateral and receive a YES and a NO token. A complete set always redeems for its collateral. After resolution, the winning side redeems for the full unit. Resolution is any Cardano `Credential` behind a public challenge window, with a guardian veto and a timeout.
+**Conditional-token markets for Cardano, built on ContractsLibrary.** Lock collateral and receive a YES and a NO token. A complete set redeems for its collateral at any time until the claim deadline. After resolution, the winning side redeems for the full unit. Resolution is any Cardano `Credential` behind a public challenge window, with a guardian veto and a timeout.
 
 **Try it on preprod: [verdict-cardano.vercel.app](https://verdict-cardano.vercel.app).** Nothing to install; three markets are open for trading (see [Markets to trade now](#markets-to-trade-now)). To trade, connect a CIP-30 wallet set to preprod.
 
@@ -19,7 +19,7 @@ Prediction and event markets need two things that are hard to get right on a UTx
   - YES and NO are ordinary native tokens, so any wallet, DEX or order book can trade them. Price discovery happens outside the protocol.
 - **One conservation equation.**
   - Every position mint, burn, redemption, merge and sweep runs through a single withdraw-0 **accountant** in the `pool` validator.
-  - The accountant checks one collateral equation per market per transaction, following a 17-row case table. See [`spec/verdict.md`](spec/verdict.md).
+  - The accountant checks one collateral equation per market per transaction, following a 10-row case table, plus separate sweep and pure-burn modes (rules K1–K17). See [`spec/verdict.md`](spec/verdict.md).
 - **Resolution as a credential.**
   - The resolver is any `Credential`: a key, a native multisig, the `committee` M-of-N script, or a DAO effect script.
   - A proposal becomes final by time alone, after a public challenge window. No finalize transaction is needed.
@@ -33,13 +33,13 @@ Prediction and event markets need two things that are hard to get right on a UTx
 - **Resolution by an attestor group.** A market can name a group of `n` attestors as its resolver, any `t` of whom must agree. Their partial BLS signatures combine into one signature that the chain checks with one pairing, whatever `t` and `n` are. Anyone can open such a market from the app's Create page, signing alone. Two markets on preprod have been resolved by a 3-of-5 group, one of them opened through the Create page's code. See [Resolution by an attestor group](#resolution-by-an-attestor-group).
 - **Resolution as a service.** Each market commits to a question document: title, rules, sources and a void rule. A resolver keeper proposes from those sources and attaches its evidence to the transaction. An independent guardian keeper recomputes the answer and vetoes a wrong proposal. The frontend re-checks a resolution in the browser.
 
-Verdict implements the conditional-token design explored by ContractsLibrary (issues #7 and #26), using the library's own Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities rather than re-implementing them.
+Verdict implements the conditional-token design that ContractsLibrary explored and planned to build (issues #7 and #26; the team's own `26-implement-conditional-token-settlement-prediction-market` branch holds validators whose bodies return `True`). It uses the library's Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities. Where it writes a check by hand instead, the [ContractsLibrary table](#how-contractslibrary-is-used) says why. [What it answers from the exploration](#what-it-answers-from-the-exploration) lists which of the exploration's open questions Verdict settles and which stay open.
 
 > **Status:** not audited. ContractsLibrary is a 0.x preview and is not audited either. Verdict runs on preprod and on a local devnet only. `tUSD` is a test token.
 
 ## Business model
 
-Verdict earns from use, by rules its validators enforce:
+Verdict earns from use, at rates its validators enforce. When it is paid depends on the claim deadline each creator sets, which has no ceiling (spec §7, R-4); markets opened in the app give winners 30 days.
 
 | Source | Rule | Preprod setting | Bound in the config |
 |---|---|---|---|
@@ -462,7 +462,7 @@ CreateMarket ──▶ Trading ──cutoff──▶ Closed ──Propose(resolv
 
 The full rule set is in [`spec/verdict.md`](spec/verdict.md).
 
-**Solvency.** The pools for a market always hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee. Burns and redemptions may remove at most what they pay out.
+**Solvency.** Until the claim deadline, the pools for a market hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee. Burns and redemptions may remove at most what they pay out.
 
 **Exits.** Burning complete sets and redeeming never depend on the admin, the resolver or Settings.
 
@@ -473,9 +473,9 @@ The full rule set is in [`spec/verdict.md`](spec/verdict.md).
 - Fee and sweep outputs carry `(market, role)` tags, so one output cannot satisfy two obligations.
 
 **Roles.**
-- Resolver, guardian and creator are checked to be distinct and well-formed.
+- Every resolver must differ from the guardian, and neither may be the outcome script. Resolvers, the guardian and the creator are checked to be well-formed. A creator may name itself as resolver.
 - Every resolver key co-signs market creation, which rules out markets with dead keys.
-- The pool's own credential can never hold a market role: anyone can satisfy it with a pure burn.
+- The pool's own credential can never hold a market role in a market with positions (K16, checked when minting): anyone can satisfy it with a pure burn.
 
 **Inherited trust.**
 - The resolver is trusted, within the challenge window and the guardian's veto.
@@ -485,11 +485,11 @@ The full rule set is in [`spec/verdict.md`](spec/verdict.md).
 
 These limits are stated in full in [`spec/verdict.md` §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
 
-**Review.** The team reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition). The results are in [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the team's own review, not an audit. There were no critical or high findings:
+**Review.** The author reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition). The results are in [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the author's own review, not an audit. There were no critical or high findings:
 - **Two medium.** A DAO poll was not bound to its market's options or event time; this is fixed on-chain in `resolve_effect` (RE4). The off-chain sweeper trusted a planted pool datum; this is fixed in the SDK.
 - **Three low and nine informational.** Each is fixed in the SDK or stated in §7.
 
-Each finding that a transaction can show is an Aiken proof test. `just review-proofs` reruns all 40 against the current code, and CI runs it on every push: the four proofs of findings fixed on-chain must be refused, and the rest must behave as recorded.
+Each finding that a transaction can show is an Aiken proof test. `just review-proofs` reruns all 40 tests (21 proofs of findings, 17 controls showing an attack is refused, and 2 that only check the fixtures compile) against the current code, and CI runs it on every push: the four proofs of findings fixed on-chain must be refused, and the rest must behave as recorded.
 
 ## How ContractsLibrary is used
 
@@ -508,7 +508,7 @@ Each finding that a transaction can show is an Aiken proof test. `just review-pr
 
 ## Transaction budgets
 
-Each kind of transaction, measured on the TxEmulator against the real validators by [`budget.test.ts`](off-chain/src/verdict/budget.test.ts): its size, and the CPU steps and memory of all its scripts together, as a share of the per-transaction limits (preprod's: 16,384 bytes, 10 billion steps, 17.5 million memory units). The test runs in `just test` and fails if a transaction comes near a limit. The scaling rows show how the cost grows with the number of pools merged or asks filled in one transaction. The figures are from one run of `just budget`; they move by a few percent between runs, because the test keys, and so the order of inputs, are random.
+Each kind of transaction, measured on the TxEmulator against the real validators by [`budget.test.ts`](off-chain/src/verdict/budget.test.ts): its size, and the CPU steps and memory of all its scripts together, as a share of the per-transaction limits (preprod's: 16,384 bytes, 10 billion steps, 17.5 million memory units). The test runs in `just test` and fails if a transaction uses more than 80% of any limit. The scaling rows show how the cost grows with the number of pools merged or asks filled in one transaction. The figures are from one run of `just budget`; they move by a few percent between runs, because the test keys, and so the order of inputs, are random.
 
 <!-- budget:begin -->
 | Transaction | Size (of 16,384 B) | CPU steps (of 10B) | Memory (of 17.5M) | Fee |

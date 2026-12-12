@@ -82,11 +82,11 @@ Finality comes from time alone; no transaction is needed.
 **CreateMarket{seed, out_ix}:**
 - **C1** The seed UTxO is spent.
 - **C2** Exactly one beacon `token_name_from_ref(seed)` is minted.
-- **C3** The market output is at the outcome address. It holds only lovelace plus the beacon, has an inline datum, and has no reference script.
+- **C3** The market output is at the outcome address, with no stake credential. It holds only lovelace plus the beacon, has an inline datum, and has no reference script.
 - **C4** `market_id` matches the beacon, `status` is Open, and `question_hash` is 32 bytes.
 - **C5** The S_M config is read and must not be paused.
 - **C6** The collateral is allowed, `unit ≥ min_unit`, and `unit` is even.
-- **C7** The fee, creator share, fee address, guardian and challenge window equal the config (snapshots).
+- **C7** The mint fee, creator share, fee address, guardian and challenge window equal the config (snapshots).
 - **C8** Timing, with a finite upper bound `hi`:
   - `cutoff ≥ hi + min_trading_window`;
   - `resolve_after ≥ cutoff`;
@@ -95,7 +95,7 @@ Finality comes from time alone; no transaction is needed.
 - **C9** Resolvers ≠ guardian, and neither is the outcome script.
 - **C10** The creator and resolvers are well-formed.
 - **C11** Every resolver key signs.
-- **C12** A creation fee output to `fee_address` is tagged `CreationFee{m}`.
+- **C12** When the config's creation fee is non-zero, the outputs at exactly `fee_address` whose inline datum is `CreationFee{m}` hold at least that many lovelace in total.
 
 **ProposeResolution{o, out_ix}** (PR1–PR4):
 - The status is Open.
@@ -103,9 +103,9 @@ Finality comes from time alone; no transaction is needed.
 - The resolver credential for `o` authorizes.
 - The continuation keeps the address and beacon, has no less lovelace, and changes only the status, to `Proposed{o, hi + cw}`.
 
-**Veto{out_ix}** (VT1–VT3): the status is Proposed, `hi < f`, and the guardian authorizes. The status becomes `Disputed{o, hi + cw}`.
+**Veto{out_ix}** (VT1–VT3): the status is Proposed. VT1 `hi < f`; VT2 the guardian authorizes; VT3 the continuation is as in PR4 with the status `Disputed{o, hi + cw}`.
 
-**Arbitrate{o', out_ix}** (AR1–AR3): the status is Disputed, `hi < d`, and the guardian authorizes. The status becomes `Decided{o'}`.
+**Arbitrate{o', out_ix}** (AR1–AR3): the status is Disputed. AR1 `hi < d`; AR2 the guardian authorizes; AR3 the continuation is as in PR4 with the status `Decided{o'}`.
 
 **Retire** (RT1–RT3): `lo > claim_deadline`, the beacon is burnt, and the creator authorizes.
 
@@ -133,6 +133,8 @@ The `mint` and `spend` handlers only require the pool's own withdrawal. The `wit
 
 ### Accountant case table (ACCOUNT mode)
 
+Ten rows; with SWEEP (K13) and PURE_BURN (K17) above and the role rule K16 below they make up rules K1–K17. K14 is unused, and K15 (a pool spent without the accountant) is enforced by the pool's spend handler.
+
 | Label | Shape | Requirement |
 |---|---|---|
 | K12 after_deadline | `hi` missing or `> claim_deadline` | reject |
@@ -143,7 +145,7 @@ The `mint` and `spend` handlers only require the pool's own withdrawal. The `wit
 | K4 burn_set | `Y = N = −k` | `Δ ≥ −k·unit` |
 | K5–K8 redeem | unpaired burn, effective resolution final | `Δ ≥ −payout` |
 | K9 unpaired_pending | unpaired burn, effective resolution pending | reject |
-| K10 merge | no mint, ≥ 2 pools in, 1 out | `Δ ≥ 0` |
+| K10 merge | `Y = N = 0` (no mint and no burn), ≥ 2 pools in, 1 out | `Δ ≥ 0` |
 | K10x touch | no mint, any other shape | reject |
 
 **K16** (poisoned roles, checked on mint): the pool credential must not be:
@@ -227,7 +229,7 @@ A signature authorizes one proposal: that outcome, on that market, for this depl
 
 ## 6. Invariants
 
-- **I1 Solvency.** `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
+- **I1 Solvency.** Until the claim deadline, `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
 - **I4 Authentic positions.** Tokens are minted only through K1, on an authentic, open market, before the cutoff.
 - **I5 Unique markets.** There is one beacon per `market_id`, ever.
 - **I6 Immutable terms.** Only `status` changes, and only along the three arcs above. A final effective resolution never changes.
@@ -238,7 +240,7 @@ A signature authorizes one proposal: that outcome, on that market, for this depl
   - one equation per market per transaction;
   - tagged fee and sweep outputs;
   - one beacon per market continuation.
-- **I12 Time partition.** Cutoff, timeout, `f`, `d` and the claim deadline are strict boundaries.
+- **I12 Time partition.** `lo` and `hi` are the finite bounds of a transaction's validity range; the ledger treats `hi` as exclusive. Minting needs `hi ≤ cutoff`; proposing needs `lo ≥ resolve_after` and `hi ≤ resolution_timeout`; a veto needs `hi < f` and a decision `hi < d`; exits need `hi ≤ claim_deadline`, and sweeping and retiring `lo > claim_deadline`. Where `resolve_after = cutoff`, the last mint ends before the first proposal can start, because `hi` is exclusive.
 - **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
 - **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
@@ -260,12 +262,12 @@ A signature authorizes one proposal: that outcome, on that market, for this depl
 - **Single operator on preprod.** The preprod guardian, committee and S_C admin keys, and the five attestor shares, are held by one operator. The M-of-N and t-of-n structures are real; the independence is not.
 - **Unrecoverable deposits.** Pool, committee, `bls_attestor` and `resolve_effect` stake deposits are never refunded (three registrations per DAO-resolved market). Reference scripts in `reference_vault` are locked permanently.
 - **Transaction scope.**
-  - One market per transaction.
+  - One market per accountant transaction.
   - The accountant cannot share a transaction with a status change of the same market, because the market UTxO must be a reference input.
-- **Stray UTxOs.** A UTxO sent directly to the pool address without an inline `PoolDatum` can never be spent: the accountant rejects every transaction that includes it. Funds sent there by mistake are lost.
+- **Stray UTxOs.** A UTxO sent directly to the pool or outcome address without the datum and tokens those scripts expect can never be spent: the accountant rejects every transaction that includes it. Funds sent there by mistake are lost.
 - **Pool lovelace.** The accountant counts collateral only (AC4). Any accountant transaction that recreates a pool may return it with the ledger minimum and keep the rest, and a merge or sweep frees the pools' deposits. Only the min-ADA deposits of whoever opened each pool are exposed; no collateral is.
 - **Sweep snapshots.** SWEEP takes its split from the pools' own `PoolDatum`, and anyone can pay a UTxO to the pool address with any datum. The chain does not bound `creator_share_bps` there, so a planted snapshot with a share outside `[0, 10000]` asks for more than its pools hold, and the difference must come from the sweeper's other inputs. The planted pool cannot be mixed with canonical ones (identical datums), so only the sweeper's own wallet is exposed. The SDK's `sweepParts` refuses a share outside `[0, 5000]`, mixed snapshots, or a split that does not add up, and for a retired market (no `MarketDatum` left to compare against) sweeps only a group of clean pools whose snapshot pays this deployment's fee address (`retiredPoolGroups`).
-- **Market id length.** The accountant does not check that the redeemer's `market_id` is 32 bytes. Position names use its first 31 bytes, so a shorter id aliases a real market's names. Nothing is gained: such an id has no beacon, so it can never mint (ACCOUNT mode), and burns are already permissionless (K17).
+- **Market id length.** The accountant does not check that the redeemer's `market_id` is 32 bytes. Position names use its first 31 bytes, so a shorter id, or a longer one that shares the 31-byte prefix, aliases a real market's names. Nothing is gained: such an id has no beacon, so it can never mint (ACCOUNT mode), and burns are already permissionless (K17).
 - **Order owners.** An order whose owner is the pool credential can be cancelled by anyone, because the pool credential is satisfiable by anyone (I17). The SDK refuses to place one; a hand-built order with that owner is exposed.
 - **Unspendable roles.** K16 keeps the pool credential out of every role and the outcome credential out of the creator and fee address, but not other scripts that can never authorize (the order script, `reference_vault`, `test_usd`). A market whose creator is one of them sends its creator share to an address nobody can spend and can never be retired. Only that creator's share and deposit are lost.
 - **Griefing.** Touching pools and planting dust pools cost the attacker fees and affect liveness only. Off-chain readers filter non-canonical pools.
