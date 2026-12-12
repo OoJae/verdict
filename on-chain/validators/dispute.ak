@@ -37,40 +37,31 @@ use verdict/types.{
   Arbitrate, Decided, Disputed, MarketDatum, OutcomeSpend, Proposed, Veto,
 }
 
-/// The one market this guardian acts on here, and how: the input at the
-/// outcome address, spent with `Veto` or `Arbitrate`, that names this script
-/// as its guardian. Fails unless there is exactly one.
+/// The one market this guardian acts on here, and how. It must be the only
+/// input at the outcome address: this script's withdrawal is what authorizes
+/// anything that names `Script(dispute)`, so with a second market spent here
+/// it could also authorize a proposal or retirement there (a market can name
+/// any script as resolver or creator). That input is spent with `Veto` or
+/// `Arbitrate`, and its guardian is this script.
 fn guarded(
   outcome_policy: PolicyId,
   me: Credential,
   self: Transaction,
 ) -> (MarketDatum, OutcomeSpend) {
-  expect [one] = list.foldr(
-    self.inputs,
-    [],
-    fn(i, acc) {
-      if i.output.address.payment_credential == Script(outcome_policy) {
-        expect r: OutcomeSpend = spend_redeemer(self, i.output_reference)
-        let acts = when r is {
-          Veto { .. } | Arbitrate { .. } -> True
-          _ -> False
-        }
-        if acts {
-          let md = market_at(i.output, outcome_policy)
-          if md.guardian == me {
-            [(md, r), ..acc]
-          } else {
-            acc
-          }
-        } else {
-          acc
-        }
-      } else {
-        acc
-      }
-    },
-  )
-  one
+  expect [i] =
+    list.filter(
+      self.inputs,
+      fn(i) { i.output.address.payment_credential == Script(outcome_policy) },
+    )
+  expect r: OutcomeSpend = spend_redeemer(self, i.output_reference)
+  expect
+    when r is {
+      Veto { .. } | Arbitrate { .. } -> True
+      _ -> False
+    }
+  let md = market_at(i.output, outcome_policy)
+  expect md.guardian == me
+  (md, r)
 }
 
 /// The datum of a genuine market UTxO: it holds its own beacon.

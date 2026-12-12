@@ -31,7 +31,7 @@ use verdict/fixtures.{
 }
 use verdict/types.{
   Arbitrate, Decided, Disputed, MarketDatum, No, Open, Outcome, OutcomeSpend,
-  Proposed, Retire, Status, Veto, VoidOutcome, Yes,
+  ProposeResolution, Proposed, Retire, Single, Status, Veto, VoidOutcome, Yes,
 }
 use verdict/vtest.{
   attacker_key, beacon_value, input, lookalike_policy, market_output, oref,
@@ -461,6 +461,55 @@ test dg_two_guarded_markets_at_once_rejected() fail {
       redeemers: [
         spend(market_oref(), Veto { out_ix: 0 }),
         spend(oref(tx_b, 1), Veto { out_ix: 2 }),
+      ],
+    },
+  )
+}
+
+test dg_proposing_another_market_alongside_rejected() fail {
+  // A market that names this script as its resolver must not be proposed in
+  // the shadow of someone else's dispute.
+  let theirs =
+    MarketDatum {
+      ..fixtures.market(Open),
+      market_id: other_market,
+      resolver: Single(me()),
+      guardian: arbiter(),
+    }
+  acts(
+    Challenge { bond_ix: 1 },
+    Transaction {
+      ..challenge_tx(),
+      inputs: list.concat(
+        challenge_tx().inputs,
+        [input(oref(tx_b, 1), market_output(theirs))],
+      ),
+      redeemers: [
+        spend(market_oref(), Veto { out_ix: 0 }),
+        spend(oref(tx_b, 1), ProposeResolution { outcome: Yes, out_ix: 2 }),
+      ],
+    },
+  )
+}
+
+test dg_retiring_another_market_alongside_rejected() fail {
+  let theirs =
+    MarketDatum {
+      ..fixtures.market(Open),
+      market_id: other_market,
+      creator: Address { payment_credential: me(), stake_credential: None },
+    }
+  acts(
+    Rule,
+    Transaction {
+      ..rule_tx(No),
+      inputs: list.concat(
+        rule_tx(No).inputs,
+        [input(oref(tx_b, 1), market_output(theirs))],
+      ),
+      redeemers: [
+        spend(market_oref(), Arbitrate { outcome: No, out_ix: 0 }),
+        spend(oref(tx_b, 1), Retire),
       ],
     },
   )
