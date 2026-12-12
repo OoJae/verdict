@@ -70,8 +70,8 @@ const step = (a: number, b: number, x: number) => {
   const t = clamp01((x - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
-/** Opacity of a chapter away from the reading line. */
-const DIM = 0.28;
+/** Opacity of a chapter away from the reading line: vellum body text stays at 4.5:1 on ink. */
+const DIM = 0.5;
 const visible = (b: Box, vw: number, vh: number) => b.w > 0 && b.h > 0 && b.x < vw && b.x + b.w > 0 && b.y < vh && b.y + b.h > 0;
 const toBox = (r: DOMRect): Box => ({ x: r.left, y: r.top, w: r.width, h: r.height });
 const lerpBox = (a: Box, b: Box, t: number): Box => ({
