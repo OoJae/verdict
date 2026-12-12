@@ -134,6 +134,7 @@ import {
 } from "./attestor-node.js";
 import { formatStats, ordersOnEveryBook, resolverKind, statsOf } from "./stats.js";
 import { DISPUTE_COMMANDS, runDisputeCommand } from "./dispute-cli.js";
+import { COMBO_COMMANDS, runComboCommand } from "./combo-cli.js";
 import { disputeOrNull } from "./dispute-node.js";
 import { checkArity, commandHelp, takesAs, USAGE, usageLine } from "./cli-usage.js";
 import {
@@ -184,6 +185,7 @@ export const VERDICT_COMMANDS = [
   "attest-propose",
   "attestor-run",
   ...DISPUTE_COMMANDS,
+  ...COMBO_COMMANDS,
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -238,10 +240,16 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   grants: [],
   "grant-claim": [],
   "grant-recover": [],
+  "combo-deploy": ["window", "ref"],
+  combos: [],
+  "combo-quote": ["on-void", "until", "settle-by"],
+  "combo-take": [],
+  "combo-cancel": [],
+  "combo-settle": ["dry-run", "every"],
 };
 
 /** The options that take no value; every other option takes one. */
-const BOOLEAN_FLAGS = new Set(["vault", "json", "dao", "attestor", "tx", "dry-run", "veto", "arbitrate"]);
+const BOOLEAN_FLAGS = new Set(["vault", "json", "dao", "attestor", "tx", "dry-run", "veto", "arbitrate", "ref"]);
 
 const ALL_FLAGS = new Set([...COMMON_FLAGS, ...Object.values(COMMAND_FLAGS).flat()]);
 
@@ -713,6 +721,10 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
 
   if ((DISPUTE_COMMANDS as readonly string[]).includes(command)) {
     await runDisputeCommand(rt, command, args, flags, { parseDuration, outcomeOf, roleOf });
+    return;
+  }
+  if ((COMBO_COMMANDS as readonly string[]).includes(command)) {
+    await runComboCommand(rt, command, args, flags, { parseDuration, outcomeOf, roleOf });
     return;
   }
 

@@ -32,11 +32,16 @@ import type {
   AccountRedeemer,
   AssetClass,
   Bond,
+  ComboDatum,
+  ComboLeg,
+  ComboParty,
+  ComboSpend,
   ConfigBounds,
   Credential,
   MarketConfig,
   MarketDatum,
   MarketSettingsDatum,
+  OnVoid,
   OrderDatum,
   OrderRedeemer,
   Outcome,
@@ -204,6 +209,44 @@ export function orderDatumToData(d: OrderDatum): Data {
 /** `venue.OrderRedeemer`: Fill { out_ix } = Constr0[out_ix], Cancel = Constr1[]. */
 export function orderRedeemerToData(r: OrderRedeemer): Data {
   return r.kind === "Fill" ? mConStr0([r.outIx]) : mConStr1([]);
+}
+
+const ON_VOID: OnVoid[] = ["RefundAll", "DropLeg"];
+const PARTIES: ComboParty[] = ["Maker", "Taker"];
+
+/** `combo.ComboDatum`, field for field. */
+export function comboDatumToData(d: ComboDatum): Data {
+  return mConStr0([
+    plutusAddressToData(d.maker),
+    d.legs.map((l) => mConStr0([l.marketId, outcomeToData(l.side)])),
+    mConStr(ON_VOID.indexOf(d.onVoid), []),
+    assetClassToData(d.stake),
+    d.makerStake,
+    d.takerStake,
+    d.deposit,
+    d.takeUntil,
+    d.settleBy,
+    optionToData(d.taken, (t) => mConStr0([plutusAddressToData(t.taker), outputRefToData(t.quote)])),
+  ]);
+}
+
+/** `combo.ComboSpend`: Take = Constr0[out_ix, taker], Cancel = Constr1[], Settle = Constr2[maker_ix, taker_ix], Expire = Constr3[maker_ix, taker_ix]. */
+export function comboSpendToData(r: ComboSpend): Data {
+  switch (r.kind) {
+    case "Take":
+      return mConStr(0, [r.outIx, plutusAddressToData(r.taker)]);
+    case "Cancel":
+      return mConStr(1, []);
+    case "Settle":
+      return mConStr(2, [r.makerIx, r.takerIx]);
+    case "Expire":
+      return mConStr(3, [r.makerIx, r.takerIx]);
+  }
+}
+
+/** `combo.ComboPaid`: the tag of a settlement output, naming the ticket and the party. */
+export function comboPaidToData(ticket: OutRef, party: ComboParty): Data {
+  return mConStr0([outputRefToData(ticket), mConStr(PARTIES.indexOf(party), [])]);
 }
 
 export function marketSettingsDatumToData(d: MarketSettingsDatum): Data {
@@ -527,6 +570,61 @@ export function decodeBond(v: PlutusJson | string): Bond {
     proposed: decodeOutcome(fields[2]!, "proposed"),
     claimDeadline: num(fields[3]!, "claim_deadline"),
   };
+}
+
+function decodeComboLeg(v: PlutusJson, what: string): ComboLeg {
+  const { index, fields } = constr(v, what, 2);
+  if (index !== 0) throw new DecodeError(what);
+  const side = decodeOutcome(fields[1]!, `${what}.side`);
+  if (side === "Void") throw new DecodeError(`${what}: a leg on Void`);
+  return { marketId: bytes(fields[0]!, `${what}.market_id`), side };
+}
+
+/** The datum of a combo quote or ticket (see combo.ts). */
+export function decodeComboDatum(v: PlutusJson | string): ComboDatum {
+  const what = "ComboDatum";
+  const { index, fields: f } = constr(toJson(v), what, 10);
+  if (index !== 0) throw new DecodeError(what);
+  const rule = constr(f[2]!, "on_void", 0);
+  const onVoid = ON_VOID[rule.index];
+  if (!onVoid) throw new DecodeError("on_void");
+  return {
+    maker: decodePlutusAddress(f[0]!, "maker"),
+    legs: list(f[1]!, "legs").map((l, i) => decodeComboLeg(l, `legs[${i}]`)),
+    onVoid,
+    stake: decodeAssetClass(f[3]!, "stake"),
+    makerStake: int(f[4]!, "maker_stake"),
+    takerStake: int(f[5]!, "taker_stake"),
+    deposit: int(f[6]!, "deposit"),
+    takeUntil: num(f[7]!, "take_until"),
+    settleBy: num(f[8]!, "settle_by"),
+    taken: decodeOption(f[9]!, "taken", (x) => {
+      const t = constr(x, "taken", 2);
+      if (t.index !== 0) throw new DecodeError("taken");
+      return { taker: decodePlutusAddress(t.fields[0]!, "taken.taker"), quote: decodeOutRef(t.fields[1]!, "taken.quote") };
+    }),
+  };
+}
+
+/** A combo spend redeemer, as a transaction carries it. */
+export function decodeComboSpend(v: PlutusJson | string): ComboSpend {
+  const { index, fields } = constr(toJson(v), "ComboSpend");
+  if (index === 0 && fields.length === 2) return { kind: "Take", outIx: num(fields[0]!, "out_ix"), taker: decodePlutusAddress(fields[1]!, "taker") };
+  if (index === 1 && fields.length === 0) return { kind: "Cancel" };
+  if ((index === 2 || index === 3) && fields.length === 2) {
+    return { kind: index === 2 ? "Settle" : "Expire", makerIx: num(fields[0]!, "maker_ix"), takerIx: num(fields[1]!, "taker_ix") };
+  }
+  throw new DecodeError("ComboSpend");
+}
+
+/** The tag of a combo settlement output. */
+export function decodeComboPaid(v: PlutusJson | string): { ticket: OutRef; party: ComboParty } {
+  const { index, fields } = constr(toJson(v), "ComboPaid", 2);
+  if (index !== 0) throw new DecodeError("ComboPaid");
+  const p = constr(fields[1]!, "party", 0);
+  const party = PARTIES[p.index];
+  if (!party) throw new DecodeError("party");
+  return { ticket: decodeOutRef(fields[0]!, "ticket"), party };
 }
 
 export function decodeOrderDatum(v: PlutusJson | string): OrderDatum {

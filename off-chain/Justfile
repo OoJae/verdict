@@ -250,10 +250,35 @@ grant-claim id *args: _install
 grant-recover id *args: _install
     npx tsx src/cli.ts grant-recover {{id}} {{args}}
 
+# Combo tickets (src/combo-cli.ts). Record the combo instance (--window: how long after every
+# leg is final a ticket can still be settled by its legs; --ref publishes its reference script).
+combo-deploy *args: _install
+    npx tsx src/cli.ts combo-deploy {{args}}
+
+# Every quote and ticket, its legs as they read now, and what is next.
+combos *args: _install
+    npx tsx src/cli.ts combos {{args}}
+
+# Quote "every leg ends on its side": legs as id:yes,id:no, then the maker's and the taker's stake in tUSD.
+combo-quote legs maker taker *args: _install
+    npx tsx src/cli.ts combo-quote {{legs}} {{maker}} {{taker}} {{args}}
+
+# Take a whole quote (default --as alice).
+combo-take ref *args: _install
+    npx tsx src/cli.ts combo-take {{ref}} {{args}}
+
+# The maker takes back quotes nobody took.
+combo-cancel +refs: _install
+    npx tsx src/cli.ts combo-cancel {{refs}}
+
+# Settle every ticket its legs decide and refund every ticket past its settle_by.
+combo-settle *args: _install
+    npx tsx src/cli.ts combo-settle {{args}}
+
 # Rerun the end-to-end rejection suites and write ../reports/attacks/*.json
 # (every attack tried and the script that rejected it; the frontend's Attacks page).
 attack-report: _install
-    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts
+    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts src/verdict/combo.test.ts
 
 clean:
     @rm -rf node_modules dist
