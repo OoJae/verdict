@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { BookSide, OrderView } from "../data/types";
-import { OrderBookCard } from "./OrderBook";
+import { emptyBookNote, OrderBookCard } from "./OrderBook";
 
 const view = (i: number, kind: "ask" | "bid", price: bigint, size: bigint): OrderView => ({
   ref: { txHash: i.toString(16).padStart(64, "0"), outputIndex: 0 },
@@ -43,5 +43,25 @@ describe("the order book card", () => {
     );
     expect(html).toContain("0.54 × 10 (");
     expect(html).toContain("0.50 × 7 (");
+  });
+
+  it("says why a USDCx market's book is empty, and only while it trades", () => {
+    const usdcx = { policy: "ef".repeat(28), name: Buffer.from("USDCx").toString("hex") };
+    const render = (trading: boolean) =>
+      renderToStaticMarkup(
+        createElement(OrderBookCard, {
+          venue: { deployed: true },
+          book: { marketId: "aa".repeat(32), yes: sideOf([], []), no: sideOf([], []), expired: 0 },
+          error: null,
+          loading: false,
+          trading,
+          symbol: "USDCx",
+          unit: 1_000_000n,
+          collateral: usdcx,
+        }),
+      );
+    expect(render(true)).toContain("market maker holds only tUSD");
+    expect(render(false)).not.toContain("No orders yet");
+    expect(emptyBookNote("tUSD")).toContain("Mint sets in the Trade panel");
   });
 });
