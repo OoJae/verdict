@@ -16,7 +16,8 @@
     "find": "       (and mint-extra (>= (delta ob) (+ (* (yes-minted ob) u) (fee (yes-minted ob) u (mint-fee-bps md)))))",
     "replace": "       (and mint-extra (>= (delta ob) (- (+ (* (yes-minted ob) u) (fee (yes-minted ob) u (mint-fee-bps md))) 1)))",
     "queries": [
-      "I1.6"
+      "I1.6",
+      "I4.1"
     ]
   },
   {
@@ -184,7 +185,9 @@
     "find": "       (ite (and (= (status md) Open) ((_ is Some) (hi ob)) (<= (some-val (hi ob)) (cutoff md)))",
     "replace": "       (ite (and (= (status md) Open) ((_ is Some) (hi ob)) (< (some-val (hi ob)) (+ (cutoff md) 2)))",
     "queries": [
-      "T1"
+      "T1",
+      "I4.1",
+      "I12.1"
     ]
   },
   {
@@ -195,6 +198,38 @@
     "replace": "  (and (= md2 md) (= c2 c) (= sy2 sy) (= sn2 sn)))",
     "queries": [
       "I1.1"
+    ]
+  },
+  {
+    "id": "X20",
+    "broken": "a pool output may carry another PoolDatum for the market, such as an earlier claim deadline or the attacker as payee (AC3's datum check dropped)",
+    "mirrors": "pool.ak:206, 52",
+    "find": "    (not (a-oplanted tx))",
+    "replace": "    true",
+    "queries": [
+      "I1.6",
+      "I4.1"
+    ]
+  },
+  {
+    "id": "X21",
+    "broken": "a mint is accepted on a market that is not Open (K1's status check dropped)",
+    "mirrors": "accountant.ak:53",
+    "find": "       (ite (and (= (status md) Open) ((_ is Some) (hi ob)) (<= (some-val (hi ob)) (cutoff md)))",
+    "replace": "       (ite (and ((_ is Some) (hi ob)) (<= (some-val (hi ob)) (cutoff md)))",
+    "queries": [
+      "I4.1",
+      "T1"
+    ]
+  },
+  {
+    "id": "X22",
+    "broken": "a validity range includes its upper bound (ledger fact L1 read as lo <= t <= hi)",
+    "mirrors": "ledger fact L1",
+    "find": "       (=> ((_ is Some) hi) (< t (some-val hi)))))",
+    "replace": "       (=> ((_ is Some) hi) (<= t (some-val hi)))))",
+    "queries": [
+      "I12.1"
     ]
   }
 ]

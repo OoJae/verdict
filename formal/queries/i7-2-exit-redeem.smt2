@@ -17,7 +17,7 @@
 ; Paid from every canonical pool, or, when nothing is owed, a pure burn.
 (define-fun exit-tx () Acct
   (ite (> owed 0)
-       (mk-acct (- y) (- n) Canonical npin 1 c 0 (- c owed) (Some t) (Some (+ t 1)) false)
-       (mk-acct (- y) (- n) NoPools 0 0 0 0 0 (Some t) (Some (+ t 1)) false)))
+       (mk-acct (- y) (- n) Canonical npin 1 c 0 (- c owed) (Some t) (Some (+ t 1)) false false)
+       (mk-acct (- y) (- n) NoPools 0 0 0 0 0 (Some t) (Some (+ t 1)) false false)))
 (assert (not (and (acct-wf exit-tx t c sy sn) (accountant-accepts md exit-tx))))
 (check-sat)

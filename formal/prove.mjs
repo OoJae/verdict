@@ -6,12 +6,19 @@
 //                          unsat for a theorem, sat for a witness.
 //   formal/controls.json   one-line edits of the model that drop a rule; each
 //                          must turn the theorems it names sat (refuted).
-//   vectors                the model evaluated on generated inputs, written
-//                          as Aiken tests that run the validators' own
-//                          functions on the same inputs (`aiken check`).
+//   vectors                the model's pure functions evaluated on generated
+//                          inputs, written as Aiken tests that run the
+//                          validators' own functions on the same inputs
+//                          (`aiken check`).
+//   formal/sources.json    the sha256 of every Aiken file the model cites. The
+//                          withdraw modes and status arcs are matched to the
+//                          code by those citations only, so any edit to a
+//                          cited file fails the run until the model has been
+//                          compared with it again.
 //
 // Usage: node formal/prove.mjs [--write] [--show <id>]
-//   --write      regenerate on-chain/lib/verdict/formal_vectors.ak
+//   --write      regenerate on-chain/lib/verdict/formal_vectors.ak and
+//                formal/sources.json
 //   --show <id>  print z3's counterexample for a control, or its witness
 //                for a query, e.g. --show X3
 //
@@ -19,15 +26,19 @@
 // once, for up to PROVE_TIMEOUT seconds each (default 10): z3's non-linear
 // arithmetic can stall on one seed and answer at once on another. The earliest
 // definite answer (sat or unsat) is final, since z3 is sound either way; the
-// run fails if no seed gives one.
+// run fails if no seed gives one. Evaluating the vectors is one long z3 run
+// with its own limit, PROVE_EVAL_TIMEOUT seconds (default 120).
 
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const here = new URL(".", import.meta.url).pathname;
-const root = new URL("..", import.meta.url).pathname;
+const here = fileURLToPath(new URL(".", import.meta.url));
+const root = fileURLToPath(new URL("..", import.meta.url));
 const z3 = process.env.Z3 ?? "z3";
 const timeout = Number(process.env.PROVE_TIMEOUT ?? 10);
+const evalTimeout = Number(process.env.PROVE_EVAL_TIMEOUT ?? 120);
 const seeds = [0, 1, 2, 3, 4];
 const vectorsPath = root + "on-chain/lib/verdict/formal_vectors.ak";
 
@@ -47,7 +58,7 @@ function version() {
   return r.stdout.trim();
 }
 
-const z3args = (seed) => ["-in", "-smt2", `-T:${timeout}`, `smt.random_seed=${seed}`];
+const z3args = (seed, limit = timeout) => ["-in", "-smt2", `-T:${limit}`, `smt.random_seed=${seed}`];
 
 /** z3's output: the answers to the check-sats, any errors, all of it. */
 function parse(out) {
@@ -57,9 +68,9 @@ function parse(out) {
   return { answers, errors, out };
 }
 
-/** Run one SMT-LIB text and wait for it. */
-function run(text, seed) {
-  const r = spawnSync(z3, z3args(seed), { input: text, encoding: "utf8", maxBuffer: 256 << 20 });
+/** Run one SMT-LIB text and wait for it, for at most `limit` seconds. */
+function run(text, seed, limit = timeout) {
+  const r = spawnSync(z3, z3args(seed, limit), { input: text, encoding: "utf8", maxBuffer: 256 << 20 });
   return parse(r.stdout ?? "");
 }
 
@@ -126,7 +137,8 @@ const queries = readdirSync(here + "queries")
     const checks = (text.match(/\(check-sat\)/g) ?? []).length;
     if (checks !== expect.length) throw new Error(`formal/queries/${f}: ${checks} check-sats, ${expect.length} expected answers`);
     return { file: f, text, ...h, expect };
-  });
+  })
+  .sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
 const byId = new Map(queries.map((q) => [q.id, q]));
 
 let failures = 0;
@@ -278,13 +290,15 @@ const smtMarket = (v) =>
   `(mk-market ${v.u} ${terms.cutoff} ${terms.ra} ${terms.rt} ${terms.cw} ${terms.cd} ${terms.bps} ${terms.share} ${statuses[v.st][0]})`;
 const smtObs = (v) => `(mk-obs ${smtInt(v.y)} ${smtInt(v.n)} ${v.pin} ${v.pout} ${smtInt(v.delta)} ${smtOpt(v.lo)} ${smtOpt(v.hi)})`;
 
-/** Evaluate ground terms of the model, one z3 run. */
+/** Evaluate ground terms of the model, one z3 run of up to PROVE_EVAL_TIMEOUT seconds. */
 function evaluate(terms) {
   const text = `${model}\n(check-sat)\n${terms.map((t) => `(eval ${t})`).join("\n")}\n`;
-  const r = run(text, 0);
+  const r = run(text, 0, evalTimeout);
   if (r.errors.length > 0) throw new Error(`z3 could not evaluate the vectors: ${r.errors[0]}`);
   const lines = r.out.split("\n").slice(1).filter((l) => l.trim() !== "");
-  if (lines.length !== terms.length) throw new Error(`z3 evaluated ${lines.length} of ${terms.length} vector terms`);
+  if (lines.length !== terms.length) {
+    throw new Error(`z3 evaluated ${lines.length} of ${terms.length} vector terms within ${evalTimeout} s (raise PROVE_EVAL_TIMEOUT on a slow machine)`);
+  }
   return lines.map((l) => l.trim());
 }
 
@@ -342,6 +356,11 @@ function sweepVectors() {
   return vs.map((v, i) => ({ ...v, pc: readInt(results[2 * i]), cc: readInt(results[2 * i + 1]) }));
 }
 
+/** An Aiken integer literal with `_` every three digits, as the code base writes them. */
+const ak = (x) => {
+  const s = (x < 0n ? -x : x).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "_");
+  return x < 0n ? `-${s}` : s;
+};
 const akEff = (s) => s.replace(/^\(Final (\w+)\)$/, "Final($1)");
 const akOptInt = (s) => {
   if (s === "None") return "None";
@@ -363,7 +382,9 @@ function aikenModule() {
   lines.push("//// Each vector is an input and the answer z3 computed for it from the SMT");
   lines.push("//// model of the accountant. The tests run the validators' own functions on");
   lines.push("//// the same inputs, so a model that drifts from the Aiken it mirrors fails");
-  lines.push("//// `aiken check`. Markets are the fixtures' market with the unit given.");
+  lines.push("//// `aiken check`. Only these pure functions are checked this way; the");
+  lines.push("//// withdraw modes and status arcs are matched to the code by the line");
+  lines.push("//// citations in the model, pinned by formal/sources.json.");
   lines.push("");
   lines.push("use aiken/collection/list");
   lines.push("use verdict/accountant.{");
@@ -378,8 +399,20 @@ function aikenModule() {
   lines.push("  TimedOut, Pending, VoidOutcome, Yes,");
   lines.push("}");
   lines.push("");
+  lines.push("/// The market the vectors were computed for: every term the model reads is");
+  lines.push("/// written here, so the vectors do not depend on the fixtures' values.");
   lines.push("fn md(status: Status, unit: Int) -> MarketDatum {");
-  lines.push("  MarketDatum { ..market(status), unit: unit }");
+  lines.push("  MarketDatum {");
+  lines.push("    ..market(status),");
+  lines.push("    unit: unit,");
+  lines.push(`    cutoff: ${ak(terms.cutoff)},`);
+  lines.push(`    resolve_after: ${ak(terms.ra)},`);
+  lines.push(`    resolution_timeout: ${ak(terms.rt)},`);
+  lines.push(`    challenge_window: ${ak(terms.cw)},`);
+  lines.push(`    claim_deadline: ${ak(terms.cd)},`);
+  lines.push(`    mint_fee_bps: ${ak(terms.bps)},`);
+  lines.push(`    creator_share_bps: ${ak(terms.share)},`);
+  lines.push("  }");
   lines.push("}");
   lines.push("");
   lines.push("/// (status, unit, YES minted, NO minted, pools in, pools out, delta, lo, hi,");
@@ -402,7 +435,7 @@ function aikenModule() {
   lines.push("  )");
   lines.push("}");
   lines.push("");
-  lines.push("/// (status, lo, the model's effective resolution), resolution timeout 2_000");
+  lines.push(`/// (status, lo, the model's effective resolution), resolution timeout ${ak(terms.rt)}`);
   lines.push("fn effective_vectors() -> List<(Status, Option<Int>, Effective)> {");
   lines.push("  [");
   for (const v of eff) lines.push(`    (${st(v.st)}, ${akOpt(v.lo)}, ${akEff(v.e)}),`);
@@ -412,7 +445,7 @@ function aikenModule() {
   lines.push("test model_agrees_on_effective() {");
   lines.push("  list.all(effective_vectors(), fn(v) {");
   lines.push("    let (status, lo, e) = v");
-  lines.push("    effective(status, 2_000, lo) == e");
+  lines.push(`    effective(status, ${ak(terms.rt)}, lo) == e`);
   lines.push("  })");
   lines.push("}");
   lines.push("");
@@ -461,7 +494,7 @@ function aikenModule() {
   return { text: lines.join("\n"), counts: { acct: acct.length, eff: eff.length, pay: pay.length, fees: fees.length, sweeps: sweeps.length } };
 }
 
-{
+try {
   const started = Date.now();
   const { text, counts } = aikenModule();
   const took = `${((Date.now() - started) / 1000).toFixed(1)} s`;
@@ -475,6 +508,44 @@ function aikenModule() {
     fail(`${rel} differs from what the model gives: run node formal/prove.mjs --write, then aiken check`);
   } else {
     console.log(`ok    vectors   ${pad(took, 14)} ${rel} is current: ${summary}; aiken check runs them against the validators' functions`);
+  }
+} catch (e) {
+  fail(`vectors: ${e.message}`);
+}
+
+// ---------------------------------------------------------------- sources
+//
+// The withdraw modes, the pool-input rules and the status arcs are tied to
+// the code by the model's line citations, not by vectors. So the run pins
+// every Aiken file the model, the queries or the controls cite: an edit to
+// one fails `just prove` until someone has compared the model with the new
+// code and run --write.
+
+{
+  const rel = "formal/sources.json";
+  const cited = new Set();
+  const texts = [model, ...queries.map((q) => q.text), JSON.stringify(controls)];
+  for (const t of texts) for (const m of t.matchAll(/\b([a-z_]+)\.ak:\d/g)) cited.add(m[1]);
+  const dirs = ["on-chain/validators/", "on-chain/lib/verdict/"];
+  const files = {};
+  for (const name of [...cited].sort()) {
+    const found = dirs.map((d) => `${d}${name}.ak`).filter((f) => existsSync(root + f));
+    if (found.length !== 1) {
+      fail(`sources: ${name}.ak is cited by the model but found ${found.length === 0 ? "nowhere" : "twice"} under ${dirs.join(" and ")}`);
+      continue;
+    }
+    files[found[0]] = createHash("sha256").update(readFileSync(root + found[0])).digest("hex");
+  }
+  const pinned = existsSync(here + "sources.json") ? JSON.parse(readFileSync(here + "sources.json", "utf8")).files ?? {} : {};
+  if (write) {
+    const note = "sha256 of every Aiken file formal/model.smt2 cites. `just prove` fails when one changes: compare the model's citations with the new code, then run node formal/prove.mjs --write.";
+    const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
+    writeFileSync(here + "sources.json", JSON.stringify({ note, files: sorted }, null, 2) + "\n");
+    console.log(`wrote ${rel}: ${Object.keys(files).length} cited files`);
+  } else {
+    const changed = [...new Set([...Object.keys(files), ...Object.keys(pinned)])].filter((f) => files[f] !== pinned[f]).sort();
+    if (changed.length > 0) fail(`sources: ${changed.join(", ")} changed since the model was last compared with them (${rel}): check the model's citations against the new code, then run node formal/prove.mjs --write`);
+    else console.log(`ok    sources                  ${Object.keys(files).length} cited Aiken files match ${rel}: ${Object.keys(files).map((f) => f.split("/").pop()).join(", ")}`);
   }
 }
 

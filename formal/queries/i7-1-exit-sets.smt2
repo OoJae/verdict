@@ -12,8 +12,9 @@
 (assert (and (> k 0) (<= k sy) (<= k sn)))
 (assert (>= npin 1))
 ; Spend every canonical pool (npin of them, holding c), write back one pool
-; with the rest, no lower bound, upper bound t + 1, Settings checks failing.
+; with the rest and the canonical datum, no lower bound, upper bound t + 1,
+; Settings checks failing.
 (define-fun exit-tx () Acct
-  (mk-acct (- k) (- k) Canonical npin 1 c 0 (- c (* k (unit md))) None (Some (+ t 1)) false))
+  (mk-acct (- k) (- k) Canonical npin 1 c 0 (- c (* k (unit md))) None (Some (+ t 1)) false false))
 (assert (not (and (acct-wf exit-tx t c sy sn) (accountant-accepts md exit-tx))))
 (check-sat)

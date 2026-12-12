@@ -4,7 +4,9 @@
 //// Each vector is an input and the answer z3 computed for it from the SMT
 //// model of the accountant. The tests run the validators' own functions on
 //// the same inputs, so a model that drifts from the Aiken it mirrors fails
-//// `aiken check`. Markets are the fixtures' market with the unit given.
+//// `aiken check`. Only these pure functions are checked this way; the
+//// withdraw modes and status arcs are matched to the code by the line
+//// citations in the model, pinned by formal/sources.json.
 
 use aiken/collection/list
 use verdict/accountant.{
@@ -19,8 +21,20 @@ use verdict/types.{
   TimedOut, Pending, VoidOutcome, Yes,
 }
 
+/// The market the vectors were computed for: every term the model reads is
+/// written here, so the vectors do not depend on the fixtures' values.
 fn md(status: Status, unit: Int) -> MarketDatum {
-  MarketDatum { ..market(status), unit: unit }
+  MarketDatum {
+    ..market(status),
+    unit: unit,
+    cutoff: 1_000,
+    resolve_after: 1_000,
+    resolution_timeout: 2_000,
+    challenge_window: 100,
+    claim_deadline: 5_000,
+    mint_fee_bps: 50,
+    creator_share_bps: 3_000,
+  }
 }
 
 /// (status, unit, YES minted, NO minted, pools in, pools out, delta, lo, hi,

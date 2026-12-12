@@ -178,9 +178,14 @@
 ;   a-out           collateral in the pool outputs
 ;   a-lo, a-hi      finite validity bounds, if any (pool.ak:135-136)
 ;   a-extra         the mint-only checks of pool.ak:225-244
+;   a-oplanted      the pool output carries a datum other than canonical(md),
+;                   for example a PoolDatum for the market with an earlier
+;                   claim deadline or other payees. Its collateral is then not
+;                   part of C, since a sweep reads that datum (pool.ak:141-145)
 (declare-datatypes ((Acct 0))
   (((mk-acct (a-yes Int) (a-no Int) (a-pools PoolsIn) (a-npin Int) (a-npout Int)
-             (a-in Int) (a-pin Int) (a-out Int) (a-lo OptInt) (a-hi OptInt) (a-extra Bool)))))
+             (a-in Int) (a-pin Int) (a-out Int) (a-lo OptInt) (a-hi OptInt) (a-extra Bool)
+             (a-oplanted Bool)))))
 
 ; pool.ak:137-139
 (define-fun pure-burn ((tx Acct)) Bool
@@ -219,9 +224,11 @@
   (and
     ; pool.ak:204 (AC2): every pool input carries canonical(md).
     (or (= (a-pools tx) NoPools) (= (a-pools tx) Canonical))
-    ; pool.ak:205-206 (AC3): at most one pool output, and it is clean, so
-    ; it carries canonical(md) and its collateral is part of C.
+    ; pool.ak:205 (AC3): at most one pool output.
     (<= (a-npout tx) 1)
+    ; pool.ak:206 with pool.ak:52 (AC3): the pool output is clean, so it
+    ; carries canonical(md) and its collateral stays part of C.
+    (not (a-oplanted tx))
     ; pool.ak:222-245
     (account-ok md (acct-obs tx) (a-extra tx))))
 
@@ -260,6 +267,7 @@
        (>= (a-npout tx) 0)
        (>= (a-out tx) 0)
        (=> (= (a-npout tx) 0) (= (a-out tx) 0))
+       (=> (= (a-npout tx) 0) (not (a-oplanted tx)))
        (=> ((_ is Mixed) (a-pools tx)) (>= (a-npin tx) 2))
        (>= (a-in tx) 0)
        (<= (a-in tx) c)
@@ -407,13 +415,13 @@
        (= t2 t) (= c2 c) (= sy2 sy) (= sn2 sn)))
 
 ; One accountant transaction: C loses the canonical collateral spent and
-; gains what the pool output holds (AC3 makes that output canonical); the
+; gains what the pool output holds if that output carries canonical(md); the
 ; supplies move by what was minted (negative: burnt).
 (define-fun step-acct ((md Market) (t Int) (c Int) (sy Int) (sn Int) (tx Acct)
                        (md2 Market) (t2 Int) (c2 Int) (sy2 Int) (sn2 Int)) Bool
   (and (acct-wf tx t c sy sn) (accountant-accepts md tx)
        (= md2 md) (= t2 t)
-       (= c2 (+ (- c (a-in tx)) (a-out tx)))
+       (= c2 (+ (- c (a-in tx)) (ite (a-oplanted tx) 0 (a-out tx))))
        (= sy2 (+ sy (a-yes tx)))
        (= sn2 (+ sn (a-no tx)))))
 
