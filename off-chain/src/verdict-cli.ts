@@ -156,7 +156,7 @@ import { formatStats, ordersOnEveryBook, resolverKind, statsOf } from "./stats.j
 import { DISPUTE_COMMANDS, runDisputeCommand } from "./dispute-cli.js";
 import { EVENT_COMMANDS, runEventCommand } from "./event-cli.js";
 import { COMBO_COMMANDS, runComboCommand } from "./combo-cli.js";
-import { disputeOrNull } from "./dispute-node.js";
+import { challengeFor, disputeOrNull } from "./dispute-node.js";
 import { KEEPER_COMMANDS, runKeeperCommand, runKeeperFund } from "./keeper-cli.js";
 import { addKeeperMarket, hostedResolverFor, keeperPath } from "./keeper-node.js";
 import { hostedResolverCredential } from "./verdict/index.js";
@@ -1024,7 +1024,8 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         adaUsd === undefined
           ? marketTimeline(settings.datum.current, now, windows)
           : adaUsdTimeline(settings.datum.current, now, windows);
-      if (adaUsd !== undefined) question = adaUsdQuestion(adaUsd, timeline.cutoff);
+      // The question says how a proposal can be challenged under the live guardian.
+      if (adaUsd !== undefined) question = adaUsdQuestion(adaUsd, timeline.cutoff, challengeFor(rt, cfg.guardian));
       if (question === null) throw new Error(usageLine(command));
       // A window shorter than the config's minimum is raised to it: say so, rather than run a market other than the one asked for.
       const raised = (

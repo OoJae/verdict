@@ -12,6 +12,7 @@ import {
   applyConfigParts,
   bondFate,
   type BondUtxo,
+  type Challenge,
   challengeParts,
   type Credential,
   disputeScripts,
@@ -78,6 +79,17 @@ export function requireDispute(rt: VerdictRuntime, dir = DEPLOYMENTS_DIR): Dispu
 export function disputeOrNull(rt: VerdictRuntime, dir = DEPLOYMENTS_DIR): DisputeScripts | null {
   const rec = loadDisputeRecord(rt.network, dir);
   return rec?.txs.register ? disputeFromRecord(rt, rec) : null;
+}
+
+/**
+ * The version of the ADA/USD question a new market commits to: open disputes
+ * when the config's guardian is this network's dispute script, else the
+ * guardian veto. The app's Create page words it the same way
+ * (frontend/src/data/guardian.ts), so a market says how it can be challenged.
+ */
+export function challengeFor(rt: VerdictRuntime, guardian: Credential, dir = DEPLOYMENTS_DIR): Challenge {
+  const d = disputeOrNull(rt, dir);
+  return d && guardian.kind === "script" && guardian.hash === d.hash ? "dispute" : "veto";
 }
 
 /**
