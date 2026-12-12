@@ -83,7 +83,7 @@ describe("a curve as the market page lists it", () => {
     expect(v.costs).toEqual([{ qty: 100n, collateral: null }]);
   });
 
-  it("orders curves cheapest YES first, then the deeper one", () => {
+  it("orders curves from the cheapest YES down, the deeper one ahead on a tie", () => {
     const a = curveViewOf(curve(600n, 400n, 30, 1), MD, 0, null);
     const b = curveViewOf(curve(400n, 600n, 30, 2), MD, 0, null);
     const c = curveViewOf(curve(1_200n, 800n, 30, 3), MD, 0, null);

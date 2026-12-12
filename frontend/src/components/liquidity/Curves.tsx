@@ -85,7 +85,8 @@ export function OpenCurveForm({
   market: Market;
   /** Complete sets the wallet holds. */
   sets: bigint;
-  onOpen: (req: { sets: bigint; priceBps: number; feeBps: number }) => void;
+  /** Opens the curve; a result of false (the runner's, on failure) keeps the form as it is. */
+  onOpen: (req: { sets: bigint; priceBps: number; feeBps: number }) => Promise<boolean> | void;
   busy?: boolean;
   blocked?: string | null;
 }) {
@@ -142,7 +143,11 @@ export function OpenCurveForm({
         type="button"
         className="btn block"
         disabled={!!blocked || !valid || busy}
-        onClick={() => valid && onOpen({ sets: k!, priceBps: priceBps!, feeBps: feeBps! })}
+        onClick={() => {
+          if (!valid) return;
+          // Once opened, the sets field goes back to what the wallet holds then.
+          void Promise.resolve(onOpen({ sets: k!, priceBps: priceBps!, feeBps: feeBps! })).then((ok) => ok !== false && setSetsIn(""));
+        }}
       >
         {busy ? "Working…" : "Open curve"}
       </button>
@@ -192,7 +197,7 @@ export function CurvesCard({ market, info, position }: { market: Market; info: P
           sets={sets}
           busy={busy}
           blocked={actor.blocked}
-          onOpen={(req) => actor.ctx && run(`Opened a curve of ${req.sets} set(s)`, () => lc.openCurve(actor.ctx!, { marketId: id, ...req }))}
+          onOpen={(req) => (actor.ctx ? run(`Opened a curve of ${req.sets} set(s)`, () => lc.openCurve(actor.ctx!, { marketId: id, ...req })) : undefined)}
         />
       )}
       <p className="muted small">Curves are built and tested on the TxEmulator, not yet on preprod.</p>

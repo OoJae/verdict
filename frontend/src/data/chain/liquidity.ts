@@ -53,7 +53,7 @@ export function curveViewOf(
   };
 }
 
-/** Cheapest YES first: the lowest marginal price, then the larger reserve. */
+/** From the cheapest YES down: the lowest marginal price, then the larger reserve. */
 export function byYesPrice(a: CurveView, b: CurveView): number {
   const l = a.yesPrice.num * b.yesPrice.den;
   const r = b.yesPrice.num * a.yesPrice.den;

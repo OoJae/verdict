@@ -1949,7 +1949,7 @@ export class ChainClient implements VerdictClient, LiquidityClient {
       const { yes, no } = openingReserves(req.sets, req.priceBps);
       const held = sdkPositionsOf(await this.holderUtxos(ctx), b.scripts, m.datum.marketId);
       if (held.yes < yes || held.no < no) {
-        throw new VerdictError(`This curve locks ${yes} YES and ${no} NO; the wallet holds ${held.yes} YES and ${held.no} NO. Mint sets first.`);
+        throw new VerdictError(`This curve locks ${yes} YES and ${no} NO; the wallet holds ${held.yes} YES and ${held.no} NO. Mint more sets, then open it.`);
       }
       return openCurveParts(v, { owner, market: m.datum, yes, no, feeBps: req.feeBps, now });
     });

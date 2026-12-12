@@ -27,7 +27,7 @@ export interface CollectOrderRequest {
 }
 
 export interface LiquidityClient {
-  /** The market's curves, each checked as the router checks it (CR1), best price for YES first. */
+  /** The market's curves, each checked as the router checks it (CR1), from the best price for YES down. */
   curvesOf(marketId: Hex, viewer?: string | null): Promise<CurveView[]>;
   openCurve(ctx: ActionContext, req: OpenCurveRequest): Promise<TxHash>;
   closeCurve(ctx: ActionContext, ref: OutRef): Promise<TxHash>;
