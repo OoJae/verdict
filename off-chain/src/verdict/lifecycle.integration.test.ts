@@ -182,7 +182,21 @@ async function rejected(payer: Role, action: Action) {
     index: f.index,
     label: f.label,
   }));
-  const chain = chainFailures(await evaluationFailure(chainBuilder, payer, action));
+  // Under load the devnet's evaluator sometimes answers with an empty 500, or
+  // does not know the latest UTxOs yet. That is no verdict on the scripts: ask
+  // again. A transaction it accepts still fails the test at once.
+  const ask = async (tries: number): Promise<{ purpose: string; index: number }[]> => {
+    const err = await evaluationFailure(chainBuilder, payer, action);
+    try {
+      return chainFailures(err);
+    } catch (e) {
+      if (tries <= 1) throw e;
+      log(`the chain's evaluator gave no answer, asking again: ${causeText(err).slice(0, 120)}`);
+      await new Promise((r) => setTimeout(r, 2_500));
+      return ask(tries - 1);
+    }
+  };
+  const chain = await ask(6);
   expect(chain.sort(byPointer)).toEqual(local.map((f) => ({ purpose: PURPOSE[f.tag] ?? f.tag, index: f.index })).sort(byPointer));
   return { failures: local };
 }
