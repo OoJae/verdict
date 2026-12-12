@@ -289,6 +289,8 @@ It holds nothing and changes nothing. A result can be proven while the market UT
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
 - **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
 
+I1, I6 and the arithmetic of I7 are also proved by z3 for all integers, on a model of the code that moves numbers (§9).
+
 ## 7. Known limitations and inherited trust
 
 - **Not audited.** Neither Verdict nor ContractsLibrary has been audited.
@@ -364,6 +366,67 @@ If a source still answers with no such candle 10 minutes after the observation t
 **Limits.**
 - Both keepers trust the two exchanges' public data.
 - On preprod one operator runs the resolver, holds all three guardian keys and all five attestor shares, so these roles are not independent there (§7).
+
+## 9. Solvency as a theorem (`formal/`)
+
+[`formal/model.smt2`](../formal/model.smt2) restates in SMT-LIB the code that decides how much collateral enters or leaves one market: `phase.effective`, `phase.fee`, `phase.payout`, `accountant.classify`, `accountant.account_ok` and `accountant.sweep_split`; the three modes of the pool's withdraw handler, with W2, AC2–AC4; and the status arcs of `outcome` with their time guards. Every definition cites the lines it mirrors. `just prove` has z3 check the queries in `formal/queries/` over unbounded integers, and CI runs it on every push.
+
+It is a model of the arithmetic, not of Plutus: it does not cover script evaluation, the encoding of datums and values, hashes, signatures, or who may act. The resolver and the guardian are left free, so every result holds whatever they decide.
+
+**State and steps.** One market: its terms, its status, the time `t`, its collateral `C` (the exact collateral asset in UTxOs at the pool credential that carry `canonical(md)`) and the supplies `S_Y` and `S_N`. A step is time passing, a payment into the pools, ProposeResolution, Veto, Arbitrate, or one transaction the accountant accepts. A pool input is the market's own, or planted: at the pool address with another datum for the same market.
+
+**Assumptions.**
+- The ledger: a transaction valid at `t` has `lo ≤ t < hi` for the bounds it sets (L1); a supply never goes below zero (L2); spent pool collateral was in the pools (L3); time never goes backwards (L4); only an accountant transaction for the market spends its pools or mints and burns its positions, and anyone may pay into its pools (L5, from K15 and W1–W3).
+- The terms: `unit > 0` and even (C6, CF3), `0 ≤ mint_fee_bps ≤ 200` (CF5), `0 ≤ creator_share_bps ≤ 5000` (CF6), and they never change (I6). No timing term is assumed.
+- The accountant reads the market's current status (I5); distinct markets have distinct position names (§7, market id length); the collateral's issuer does not freeze or take back pool funds (§7, collateral).
+
+**Liability.** `L` is written from §1, not from `payout`: `unit·max(S_Y, S_N)` while the effective resolution at `t` is pending; `unit·S_Y` once final Yes; `unit·S_N` once final No; `(S_Y + S_N)·unit/2` once Void or timed out. So proving I1 also proves that `payout` pays what §1 says.
+
+**Theorems.** z3 must find no counterexample to any of these.
+
+| Id | Statement |
+|---|---|
+| I1.0–I1.6 | I1 holds by induction: a new market is solvent, and each step keeps a solvent market solvent. The accountant step covers every row it accepts: mint, set burn, redemption under Yes, No, Void and a timeout, merge, pure burn and sweep |
+| I6.1–I6.3 | A final effective resolution stays the same as time passes; a transaction valid at `t` sees either Pending or the market's resolution at `t`, whatever lower bound it picks; no status arc can run once the market is final |
+| I7.1–I7.3 | Before the claim deadline, `k` complete sets can always be burnt for `k·unit`, and once final any unpaired tokens redeemed for what they are owed: the accountant accepts it with the mint-only checks failing, and the pools hold enough. Only a mint depends on Settings and K16 |
+| P4, P7, P8, P12 | The kernel properties of Appendix A, for all integers rather than random samples |
+| U1 | Redeemed separately, `k` YES and `k` NO get exactly `k·unit` under every final resolution |
+| U2 | Under Void or a timeout, `y` YES and `n` NO get exactly `(y + n)·unit/2`, with nothing rounded away |
+| U3 | Once final, redeeming in two parts pays exactly what redeeming at once pays |
+| T1 | `classify` gives every observation the row the case table in §5 gives it, read top to bottom |
+| L1 | `unit % 2 == 0` holds exactly when `unit = 2h` for an integer `h`, the form the model uses |
+
+Two witnesses, **N1** (each path the theorems cover can be taken from a solvent market) and **N2** (a whole market, from a mint to redemptions after a dispute lapses to Void), must be satisfiable, so that no theorem holds only because the model contradicts itself.
+
+**Controls.** [`formal/controls.json`](../formal/controls.json) drops or loosens one rule at a time in a copy of the model, and z3 must then find a counterexample to the theorems named:
+
+| Id | Broken rule | Refutes |
+|---|---|---|
+| X1 | The mint fee may be negative (CF5) | I1.6 |
+| X2 | A mint may pay one base unit less than `k·unit` plus the fee (K1) | I1.6 |
+| X3 | Any burn counts as a set burn (K4) | I1.6, T1 |
+| X4 | An unpaired burn is paid while pending (K9) | I1.6 |
+| X5 | Void pays a whole unit per token (K7) | I1.6, U2 |
+| X6 | A proposal inside its challenge window counts as timed out past the resolution timeout (A38) | I1.1, I6.1 |
+| X7 | A veto after `finalize_after` (VT1) | I1.4, I6.3 |
+| X8 | A decision after `decide_by` (AR1) | I1.5, I6.3 |
+| X9 | A proposal after the resolution timeout (PR2) | I1.3, I6.3 |
+| X10 | A merge keeps one base unit (K10) | I1.6 |
+| X11 | A sweep mixes a planted pool with the market's own, by the planted pool's deadline (K13, A28) | I1.6 |
+| X12 | A pure burn spends pool inputs (K17) | I1.6 |
+| X13 | An odd unit (C6) | U2, U3 |
+| X14 | The mint fee rounds down (P7) | P7 |
+| X15 | No cap on the creator share (CF6) | P8 |
+| X16 | A set burn needs the mint-only checks (I7) | I7.1, I7.3 |
+| X17 | A set burn pays strictly less than `k·unit` (K4) | I7.1 |
+| X18 | A mint accepted one instant after the cutoff (K1) | T1 |
+| X19 | Time goes backwards (L4) | I1.1 |
+
+`just prove` fails if any theorem gets a counterexample, any witness is missing, or any control survives.
+
+**Vectors.** The model is also run against the Aiken it mirrors: z3 evaluates it on 775 inputs around every boundary of the fixtures' market, and the tests in `on-chain/lib/verdict/formal_vectors.ak` run `classify`, `account_ok`, `effective`, `payout`, `fee` and `sweep_split` on the same inputs and expect the model's answers. A model that drifts from the code fails `aiken check`.
+
+**Result.** Every theorem holds and every control is refuted. The model found no counterexample in the validators as shipped.
 
 ## Appendix A. Attack catalogue
 
