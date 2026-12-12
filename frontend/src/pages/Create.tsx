@@ -8,6 +8,7 @@ import { adaUsdQuestion, adaUsdTimeline } from "verdict-off-chain";
 
 import { Quote } from "../components/ActionPanel";
 import { useNotices } from "../components/Notices";
+import { CLAIM_MS } from "../data/chain/ChainClient";
 import { useClient } from "../data/ClientContext";
 import { type CreatedMarket, VerdictError } from "../data/client";
 import { NETWORK } from "../env";
@@ -68,7 +69,7 @@ export function CreatePage() {
   const minuteNow = Math.floor(now / 5_000) * 5_000;
   const preview = useMemo(() => {
     if (!cfg) return null;
-    const t = adaUsdTimeline(cfg, minuteNow, { tradingMs, resolutionMs });
+    const t = adaUsdTimeline(cfg, minuteNow, { tradingMs, resolutionMs, claimMs: CLAIM_MS });
     return { t, question: adaUsdQuestion(valid ? typed : "<threshold>", t.cutoff) };
   }, [cfg, minuteNow, tradingMs, resolutionMs, typed, valid]);
 

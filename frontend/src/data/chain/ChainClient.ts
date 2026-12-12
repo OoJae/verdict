@@ -318,6 +318,13 @@ const refKey = (u: { input: { txHash: string; outputIndex: number } }) => `${u.i
 /** A threshold in USD per ADA: up to six digits on each side of the point (it must fit one CIP-20 line). */
 const THRESHOLD = /^[0-9]{1,6}(\.[0-9]{1,6})?$/;
 
+/**
+ * How long winners have to claim on a market opened here, after its result is
+ * final. After that the unclaimed collateral can be swept, so it must be long
+ * enough for people who check rarely: 30 days, not the config's minimum.
+ */
+export const CLAIM_MS = 30 * 24 * 3_600_000;
+
 /** Collateral per complete set of a market opened here: 2 tUSD (even, so Void pays exactly half). */
 const MARKET_UNIT = 2_000_000n;
 
@@ -947,7 +954,7 @@ export class ChainClient implements VerdictClient {
       });
       if (!settings) throw new VerdictError("The market settings (S_M) UTxO was not found on chain.");
       if (settings.datum.current.paused) throw new VerdictError("Governance has paused new markets.");
-      const timeline = adaUsdTimeline(settings.datum.current, now, { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs });
+      const timeline = adaUsdTimeline(settings.datum.current, now, { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs, claimMs: CLAIM_MS });
       const question = adaUsdQuestion(threshold, timeline.cutoff);
       const questionHash = await sha256Hex(questionText(question));
       const seed = await seedOf(wallet);
