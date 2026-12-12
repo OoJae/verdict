@@ -404,6 +404,331 @@
       ]
     },
     {
+      "group": "Curves",
+      "name": "Open a curve (100 sets, YES at 0.6)",
+      "size": 535,
+      "fee": 178921,
+      "mem": 0,
+      "steps": 0,
+      "redeemers": []
+    },
+    {
+      "group": "Curves",
+      "name": "Buy 10 YES: mint sets and sell the NO to the curve",
+      "size": 4288,
+      "fee": 535420,
+      "mem": 1205411,
+      "steps": 432307282,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "curve:35d3d0d12b66e95f1e45183f720db6834fd3f0c0ef70c343ef9e79dfdcaf3122#0",
+          "mem": 386744,
+          "steps": 129655329
+        },
+        {
+          "tag": "SPEND",
+          "label": "poolIn",
+          "mem": 41823,
+          "steps": 16571659
+        },
+        {
+          "tag": "MINT",
+          "label": "positions",
+          "mem": 20065,
+          "steps": 6818954
+        },
+        {
+          "tag": "REWARD",
+          "label": "accountant",
+          "mem": 756779,
+          "steps": 279261340
+        }
+      ]
+    },
+    {
+      "group": "Curves",
+      "name": "Sell 10 YES: give the curve part for NO and burn the sets",
+      "size": 4252,
+      "fee": 514465,
+      "mem": 983053,
+      "steps": 341590031,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "poolIn",
+          "mem": 37629,
+          "steps": 13946182
+        },
+        {
+          "tag": "SPEND",
+          "label": "curve:4219aac96eff8ab64bd864c8a65c36cf53b3d5fefa0483c83c94b99863c6ecc9#1",
+          "mem": 390938,
+          "steps": 132280806
+        },
+        {
+          "tag": "MINT",
+          "label": "positions",
+          "mem": 20065,
+          "steps": 6818954
+        },
+        {
+          "tag": "REWARD",
+          "label": "accountant",
+          "mem": 534421,
+          "steps": 188544089
+        }
+      ]
+    },
+    {
+      "group": "Curves",
+      "name": "Close a curve (owner)",
+      "size": 3337,
+      "fee": 304622,
+      "mem": 29879,
+      "steps": 9548302,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "curve:bb61b99a6f8837c1eac2fc04a8e680276a8bed2b3e07fabc430da9a6cf394b65#1",
+          "mem": 29879,
+          "steps": 9548302
+        }
+      ]
+    },
+    {
+      "group": "Wrapped ADA",
+      "name": "Wrap 20 ADA",
+      "size": 1348,
+      "fee": 221740,
+      "mem": 82739,
+      "steps": 31512115,
+      "redeemers": [
+        {
+          "tag": "MINT",
+          "label": "wada",
+          "mem": 82739,
+          "steps": 31512115
+        }
+      ]
+    },
+    {
+      "group": "Wrapped ADA",
+      "name": "Unwrap 5 ADA (one vault UTxO, remainder kept)",
+      "size": 1400,
+      "fee": 229055,
+      "mem": 142304,
+      "steps": 53565626,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "vaultIn:90e8f20cf5d5c1a9b1a23e61ebbc1e2203b0d5a92cfc7864977e8acb2e8e0d25#0",
+          "mem": 36069,
+          "steps": 13655278
+        },
+        {
+          "tag": "MINT",
+          "label": "wada",
+          "mem": 106235,
+          "steps": 39910348
+        }
+      ]
+    },
+    {
+      "group": "Wrapped ADA",
+      "name": "Mint 5 sets of a wADA market, paying in ADA",
+      "size": 1993,
+      "fee": 398517,
+      "mem": 766887,
+      "steps": 285007892,
+      "redeemers": [
+        {
+          "tag": "MINT",
+          "label": "wada",
+          "mem": 90226,
+          "steps": 35064049
+        },
+        {
+          "tag": "MINT",
+          "label": "positions",
+          "mem": 20065,
+          "steps": 6818954
+        },
+        {
+          "tag": "REWARD",
+          "label": "accountant",
+          "mem": 656596,
+          "steps": 243124889
+        }
+      ]
+    },
+    {
+      "group": "Wrapped ADA",
+      "name": "Redeem 5 YES and 5 NO of a wADA market, paid in ADA",
+      "size": 2005,
+      "fee": 400347,
+      "mem": 787814,
+      "steps": 286320152,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "poolIn",
+          "mem": 37629,
+          "steps": 13946182
+        },
+        {
+          "tag": "SPEND",
+          "label": "vaultIn:3cf8cdcf082651cc3f97fdc325e5e37eb46789e6a3bc0dc00cb22dadc3befcfe#0",
+          "mem": 43857,
+          "steps": 18810232
+        },
+        {
+          "tag": "MINT",
+          "label": "wada",
+          "mem": 121136,
+          "steps": 47102183
+        },
+        {
+          "tag": "MINT",
+          "label": "positions",
+          "mem": 20065,
+          "steps": 6818954
+        },
+        {
+          "tag": "REWARD",
+          "label": "accountant",
+          "mem": 565127,
+          "steps": 199642601
+        }
+      ]
+    },
+    {
+      "group": "Scaling",
+      "name": "Collect 1 collect order and redeem",
+      "size": 1327,
+      "fee": 412937,
+      "mem": 948557,
+      "steps": 340367884,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "order:42a5991a6bb07ea9a7b9e762d25789898fb19cbc6843774c20912d3c1dd48429#0",
+          "mem": 274674,
+          "steps": 98109774
+        },
+        {
+          "tag": "SPEND",
+          "label": "poolIn",
+          "mem": 46017,
+          "steps": 19197136
+        },
+        {
+          "tag": "MINT",
+          "label": "positions",
+          "mem": 20065,
+          "steps": 6818954
+        },
+        {
+          "tag": "REWARD",
+          "label": "accountant",
+          "mem": 607801,
+          "steps": 216242020
+        }
+      ]
+    },
+    {
+      "group": "Scaling",
+      "name": "Collect 2 collect orders and redeem",
+      "size": 1688,
+      "fee": 454332,
+      "mem": 1250708,
+      "steps": 452387741,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "poolIn",
+          "mem": 37629,
+          "steps": 13946182
+        },
+        {
+          "tag": "SPEND",
+          "label": "order:49c42726616c99df07ad27bc782b958edbd28662ede05320898dabc12e69ae50#0",
+          "mem": 281636,
+          "steps": 101611498
+        },
+        {
+          "tag": "SPEND",
+          "label": "order:6b03f004c7897c3b065eae9e6f435ac970aa7dd65d0b2b34da8ea4bd1562b00a#0",
+          "mem": 282462,
+          "steps": 103264728
+        },
+        {
+          "tag": "MINT",
+          "label": "positions",
+          "mem": 20065,
+          "steps": 6818954
+        },
+        {
+          "tag": "REWARD",
+          "label": "accountant",
+          "mem": 628916,
+          "steps": 226746379
+        }
+      ]
+    },
+    {
+      "group": "Scaling",
+      "name": "Collect 4 collect orders and redeem",
+      "size": 2408,
+      "fee": 538550,
+      "mem": 1870654,
+      "steps": 684943681,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "order:213b3193804cd246013c3cd1a073bca8409ed467451e864d20f4132c58bd6a5a#0",
+          "mem": 280810,
+          "steps": 99958268
+        },
+        {
+          "tag": "SPEND",
+          "label": "order:32d6dbbf6a940a25b06a43009efbfed52061205c9de56f6d50da6f896140137b#0",
+          "mem": 287772,
+          "steps": 103459992
+        },
+        {
+          "tag": "SPEND",
+          "label": "order:463fd0f295e879146493a0df37929e873d185dadb3ceb3613538ee6c1aebd005#0",
+          "mem": 282462,
+          "steps": 103264728
+        },
+        {
+          "tag": "SPEND",
+          "label": "order:6732cfd86ee8a1dba5bc8e9c336fab646e806158de87a8f5c20b8546d5e98d99#0",
+          "mem": 289424,
+          "steps": 106766452
+        },
+        {
+          "tag": "SPEND",
+          "label": "poolIn",
+          "mem": 54405,
+          "steps": 24448090
+        },
+        {
+          "tag": "MINT",
+          "label": "positions",
+          "mem": 20065,
+          "steps": 6818954
+        },
+        {
+          "tag": "REWARD",
+          "label": "accountant",
+          "mem": 655716,
+          "steps": 240227197
+        }
+      ]
+    },
+    {
       "group": "Resolution by other markets (derived)",
       "name": "Create a market resolved by 2 others (registers its credential)",
       "size": 4668,

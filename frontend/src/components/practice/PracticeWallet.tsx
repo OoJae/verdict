@@ -2,7 +2,9 @@
 // on: every action signs with the acting practice wallet (useActor), so the
 // header shows that one, never the connected wallet's balances. A
 // counterparty is a second throwaway wallet on the same ledger: trading
-// against one's own orders needs one.
+// against one's own orders needs one. The practice keeper's wallet is listed
+// too, but cannot be chosen: it signs only the keeper's passes (spec §10,
+// PM11).
 
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -24,10 +26,16 @@ export function PracticeWallets({ compact = false }: { compact?: boolean }) {
     () => Promise.all(accounts.map((a) => client.balancesOf(a.ctx))),
     [client, version, accounts.length],
   );
+  const keeperAddress = practice?.keeper.address ?? null;
+  const keeperFunds = useQuery(
+    () => (keeperAddress ? client.balancesOf(keeperAddress) : Promise.resolve(null)),
+    [client, version, keeperAddress],
+  );
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const groupId = useId();
   if (!practice || !practiceAccount) return null;
+  const kb = keeperFunds.data;
 
   const add = async () => {
     setAdding(true);
@@ -74,6 +82,18 @@ export function PracticeWallets({ compact = false }: { compact?: boolean }) {
           );
         })}
       </ul>
+      {keeperAddress && (
+        <div className="practice-keeper-wallet">
+          <span className="practice-account-name">The practice keeper</span>
+          <span className="mono small practice-account-addr" title={keeperAddress}>
+            {shortAddress(keeperAddress)}
+          </span>
+          <span className="mono small practice-account-funds">
+            {kb ? formatAda(kb.lovelace) : keeperFunds.error ? "balance not read" : "…"}
+          </span>
+          {!compact && <span className="small muted practice-keeper-wallet-note">Signs only the keeper's passes; actions cannot use it.</span>}
+        </div>
+      )}
       <button type="button" className="btn small" onClick={() => void add()} disabled={adding}>
         {adding ? "Adding…" : "Add a counterparty"}
       </button>

@@ -14,7 +14,7 @@ describe("attack report", () => {
   const r = parseAttackReport(shipped);
 
   it("reads every shipped suite, every rejection names its script", () => {
-    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "derived", "events", "combo", "practice", "intent", "tape", "protect"]);
+    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "derived", "events", "combo", "practice", "curve", "wrapped_ada", "collect", "intent", "tape", "protect"]);
     expect(r.rejections.length).toBeGreaterThanOrEqual(33);
     for (const x of r.rejections) {
       expect(x.attack).toMatch(/^[A-Z0-9]/);
@@ -44,13 +44,19 @@ describe("attack report", () => {
     const overpaid = r.rejections.filter((x) => x.id === "A70");
     expect(overpaid.length).toBe(4);
     expect(overpaid.every((x) => x.suite === "events" && x.rejectedBy.join() === "event · spend")).toBe(true);
+    const drain = r.rejections.find((x) => x.id === "A95")!;
+    expect(drain).toMatchObject({ suite: "curve", rules: ["CV5"], rejectedBy: ["curve · spend"] });
+    const unbacked = r.rejections.find((x) => x.id === "A101")!;
+    expect(unbacked).toMatchObject({ suite: "wrapped_ada", rules: ["WA2"], rejectedBy: ["wrapped_ada · mint"] });
+    const early = r.rejections.find((x) => x.id === "A107")!;
+    expect(early).toMatchObject({ suite: "collect", rules: ["K9"], rejectedBy: ["pool · withdraw (accountant)"] });
     const sweeps = r.rejections.filter((x) => x.id === "A15");
     expect(sweeps.length).toBe(4);
     expect(new Set(sweeps.map((x) => x.attack)).size).toBe(4);
   });
 
   it("lists every validator's tests from aiken check, all passing", () => {
-    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "combo", "derived", "dispute", "event", "order", "outcome", "pool", "resolve_effect", "settings", "when_verdict"]);
+    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "combo", "curve", "derived", "dispute", "event", "order", "outcome", "pool", "resolve_effect", "settings", "when_verdict", "wrapped_ada"]);
     const total = r.modules.reduce((n, m) => n + m.tests.length, 0);
     expect(total).toBeGreaterThanOrEqual(261);
     for (const m of r.modules) {

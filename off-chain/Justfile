@@ -336,10 +336,42 @@ combo-cancel +refs: _install
 combo-settle *args: _install
     npx tsx src/cli.ts combo-settle {{args}}
 
+# Curves (src/liquidity-cli.ts). Every curve, or one market's: reserves, prices, fee, owner.
+curves *args: _install
+    npx tsx src/cli.ts curves {{args}}
+
+# Open a curve from <sets> complete sets (default --as mm; --price 0.6 --fee 30; --replace <ref> re-prices).
+curve-open id sets *args: _install
+    npx tsx src/cli.ts curve-open {{id}} {{sets}} {{args}}
+
+# The owner takes a curve back.
+curve-close ref *args: _install
+    npx tsx src/cli.ts curve-close {{ref}} {{args}}
+
+# Wrapped ADA: lock <ada> at the vault and mint as much wADA.
+wrap ada *args: _install
+    npx tsx src/cli.ts wrap {{ada}} {{args}}
+
+# Burn <ada> wADA and take as much ADA back.
+unwrap ada *args: _install
+    npx tsx src/cli.ts unwrap {{ada}} {{args}}
+
+# The vault's ADA, which backs every wADA.
+vault *args: _install
+    npx tsx src/cli.ts vault {{args}}
+
+# Leave a collect order: an ask of <side> at 0.99 of the unit until the claim deadline (default --as alice).
+collect-order id side *args: _install
+    npx tsx src/cli.ts collect-order {{id}} {{side}} {{args}}
+
+# The collect keeper: fill collect orders of final markets and redeem. Try --dry-run.
+collect-run *args: _install
+    npx tsx src/cli.ts collect-run {{args}}
+
 # Rerun the end-to-end rejection suites and write ../reports/attacks/*.json
 # (every attack tried and the script that rejected it; the frontend's Attacks page).
 attack-report: _install
-    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts src/verdict/derived.test.ts src/verdict/event.test.ts src/verdict/combo.test.ts src/verdict/practice.test.ts src/verdict/intent.test.ts src/verdict/tape.test.ts src/verdict/protect.test.ts
+    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts src/verdict/derived.test.ts src/verdict/event.test.ts src/verdict/combo.test.ts src/verdict/practice.test.ts src/verdict/curve.test.ts src/verdict/wrap.test.ts src/verdict/collect.test.ts src/verdict/intent.test.ts src/verdict/tape.test.ts src/verdict/protect.test.ts
 
 # Read from public Koios (keyless; no .env is read). `--markets 12` keeps
 # that many markets; `--cache <dir>` reuses answers.

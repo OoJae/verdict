@@ -139,6 +139,21 @@ export type OrderDatum = {
 /** `venue.OrderRedeemer`: Fill (F1-F5, `outIx` is the continuation) or Cancel (F6). */
 export type OrderRedeemer = { kind: "Fill"; outIx: number } | { kind: "Cancel" };
 
+/**
+ * `curve.CurveDatum`: a maker's YES/NO curve on one market. `feeBps` is the
+ * fee on what a trade pays in (0 to 1000).
+ */
+export type CurveDatum = {
+  owner: Credential;
+  marketId: string;
+  feeBps: number;
+  /** The curve input this continuation came from; null when opened. */
+  prevInput: OutRef | null;
+};
+
+/** `curve.CurveRedeemer`: Trade (CV2-CV5, `outIx` is the continuation) or Close (CV1). */
+export type CurveRedeemer = { kind: "Trade"; outIx: number } | { kind: "Close" };
+
 /** A bond locked by whoever disputes a proposed result (`dispute`). */
 export type Bond = {
   marketId: string;

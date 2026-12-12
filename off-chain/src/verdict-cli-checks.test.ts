@@ -154,7 +154,7 @@ describe("help", () => {
     expect(vi.mocked(runtimeFromEnv)).not.toHaveBeenCalled();
     expect(out[0]).toMatch(/^usage: market-mint <marketId> <k> \[--as role\]\n\n {2}Mint k complete sets/);
     expect(out[0]).toContain("Acts as alice unless --as names another role.");
-    expect(out[1]).toMatch(/^usage: collateral-allow usdcx\|<unit>\n/);
+    expect(out[1]).toMatch(/^usage: collateral-allow usdcx\|wada\|<unit>\n/);
     expect(out[1]).toContain("Takes no --as: the committee (c1 + c2) signs and the deployer pays.");
     // The real defaults: mm-quote's mid is half the unit; order-place without --until lasts until the cutoff.
     const flat = (c: string) => commandHelp(c).replace(/\s+/g, " ");

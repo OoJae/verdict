@@ -12,7 +12,9 @@
 //   depends on outcome and a DAO's proposal validator (nothing depends on it),
 //   and bls_attestor, one per attestor group, which depends on outcome,
 //   dispute, one per (arbiter, bond), which depends on outcome, derived,
-//   one per formula, and combo, one per settle window, which both depend on outcome.
+//   one per formula, and combo, one per settle window, which both depend on outcome,
+//   curve, one per deployment, which depends on outcome and pool, and wrapped_ada,
+//   which takes no parameters and depends on nothing.
 //
 // Pure and browser-safe: no I/O. The blueprint is bundled at build time from
 // ../blueprint/plutus.json; without it every function here throws a clear
@@ -455,4 +457,39 @@ export function comboScript(
   if (!Number.isSafeInteger(settleWindow) || settleWindow <= 0) throw new Error(`The settle window must be a positive number of ms, got ${settleWindow}`);
   const s = apply("combo.combo", [outcomePolicy.toLowerCase(), BigInt(settleWindow)]);
   return { ...s, address: scriptAddr(s.script, networkId) };
+}
+
+/**
+ * `curve(outcome_policy, pool_policy)`: makers' YES/NO curves for this
+ * deployment's markets. One instance serves every market; curves sit at
+ * `address` (no stake part when opened by the SDK).
+ */
+export function curveScript(
+  outcomePolicy: string,
+  poolPolicy: string,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { address: string } {
+  const s = apply("curve.curve", [outcomePolicy.toLowerCase(), poolPolicy.toLowerCase()]);
+  return { ...s, address: scriptAddr(s.script, networkId) };
+}
+
+/** wADA asset name, hex of "wADA". */
+export const WADA_NAME = "77414441";
+
+// Computed once per network: the order owner check asks for its hash on every order.
+const wrappedAdaByNetwork = new Map<number, ScriptInfo & { address: string; unit: string }>();
+
+/**
+ * `wrapped_ada`: the wADA policy and the vault behind it. It takes no
+ * parameters, so its hash is the same on every network; the vault address
+ * differs by network id. `unit` is the wADA asset unit.
+ */
+export function wrappedAdaScript(networkId: 0 | 1 = 0): ScriptInfo & { address: string; unit: string } {
+  let w = wrappedAdaByNetwork.get(networkId);
+  if (!w) {
+    const s = plutus(applyCborEncoding(blueprintCode("wrapped_ada.wrapped_ada")));
+    w = { ...s, address: scriptAddr(s.script, networkId), unit: s.hash + WADA_NAME };
+    wrappedAdaByNetwork.set(networkId, w);
+  }
+  return w;
 }

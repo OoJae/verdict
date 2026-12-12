@@ -6,7 +6,7 @@
 // price of 620000 is 0.62 tUSD per token; with a 1 tUSD unit that is the
 // probability.
 
-import { collateralSymbol, formatAda, formatCollateral, formatUnits } from "../lib/format";
+import { collateralSymbol, formatAda, formatBps, formatCollateral, formatUnits, shortAddress } from "../lib/format";
 import type {
   AssetClass,
   BookSide,
@@ -68,6 +68,8 @@ export function routeLabel(route: TradeRoute, action: TradeAction, side: Side, q
       return `Mint ${n}set${qty === 1n ? "" : "s"}, sell ${n}${other}`;
     case "burn":
       return `Buy ${n}${other}, burn ${n}set${qty === 1n ? "" : "s"}`;
+    case "curve":
+      return action === "buy" ? `Curve: mint sets, sell the ${other} to a maker's curve` : `Curve: sell to a maker's curve, burn sets`;
   }
 }
 
@@ -96,8 +98,13 @@ export function humanRouteError(route: TradeRoute, error: string, asset?: AssetC
   m = /^Pools hold (\d+), short of the (\d+) owed$/.exec(e);
   if (m) return `the pools hold ${formatCollateral(BigInt(m[1]!), asset)}, short of the ${formatCollateral(BigInt(m[2]!), asset)} owed`;
   if (/^Window closed/.test(e)) {
+    if (route === "curve") return "curves stop trading at the cutoff";
     return route === "mint" ? "minting closed at the cutoff" : route === "burn" ? "the claim deadline has passed" : "the orders have expired";
   }
+  m = /^the curve cannot (supply any of|take) (\d+) (Yes|No)$/.exec(e);
+  if (m) return `no curve is deep enough to ${m[1] === "take" ? "take" : "supply"} ${m[2]} ${upper(m[3]!)}`;
+  if (/^Refusing curve:/.test(e)) return "a listed curve is not a curve of this market, so it was not used";
+  if (/^no curve$/.test(e)) return "this market has no curve";
   if (/^no S_M settings UTxO given$/.test(e)) return "the market settings (S_M) could not be read";
   if (/^the protocol is paused$/.test(e)) return "new positions are paused by governance";
   if (/^Minting is closed/.test(e)) return "minting is closed: the market is no longer open";
@@ -113,10 +120,10 @@ export function humanRouteError(route: TradeRoute, error: string, asset?: AssetC
 export function optionsFromError(message: string): { route: TradeRoute; error: string }[] | null {
   const m = /^No route (?:buys|sells) \d+ (?:Yes|No)(?: at or (?:below|above) \S+ per token)?: ([\s\S]*)$/.exec(message.trim());
   if (!m) return null;
-  const parts = m[1]!.split(/; (?=(?:book|mint|burn): )/);
+  const parts = m[1]!.split(/; (?=(?:book|mint|burn|curve): )/);
   const out: { route: TradeRoute; error: string }[] = [];
   for (const p of parts) {
-    const r = /^(book|mint|burn): ([\s\S]*)$/.exec(p);
+    const r = /^(book|mint|burn|curve): ([\s\S]*)$/.exec(p);
     if (!r) return null;
     out.push({ route: r[1] as TradeRoute, error: r[2]! });
   }
@@ -177,6 +184,8 @@ export function describeQuote(q: TradeQuote, asset?: AssetClass): QuoteSummary {
   const c = q.chosen;
   const rows: QuoteRow[] = [
     { label: "Route", value: label(c.route) },
+    // The curve a curve route trades with: whose it is and what it charges.
+    ...(c.curve ? [{ label: "Curve", value: `maker ${shortAddress(c.curve.owner)}, ${formatBps(c.curve.feeBps)} fee` }] : []),
     { label: q.action === "buy" ? "You pay" : "You receive", value: formatCollateral(c.collateral, asset), strong: true },
     { label: "Per token", value: `${formatPrice(perToken(c.collateral, q.qty))} ${collateralSymbol(asset)}` },
     ...(c.lovelace > 0n ? [{ label: ADA_ADDED, value: formatAda(c.lovelace) }] : []),

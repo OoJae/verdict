@@ -1,7 +1,7 @@
 // Where to get test funds: ADA from the Cardano testnet faucet, tUSD from the
 // app's own faucet on the Protocol page.
 
-import { USDCX } from "verdict-off-chain";
+import { isWada, USDCX } from "verdict-off-chain";
 
 import type { AssetClass } from "../data/types";
 import { collateralSymbol, isFaucetAsset } from "./format";
@@ -16,13 +16,25 @@ export const TUSD_FAUCET_HREF = href.protocolFaucet;
 /** Circle's list of the networks USDCx is on, Cardano Preprod among them. */
 export const USDCX_INFO_URL = "https://developers.circle.com/xreserve/references/supported-blockchains-and-domains";
 
+/** Whether an asset is wADA, the token of the `wrapped_ada` script, and not merely a token named wADA. */
+export function isWadaAsset(asset: AssetClass | null | undefined): boolean {
+  return !!asset && isWada(asset);
+}
+
+/** What wADA is, wherever a wADA market's collateral is named. */
+export const WADA_TEXT =
+  "wADA is ADA wrapped one for one by the wrapped_ada script, and redeemable for ADA at any time. The app wraps the ADA " +
+  "you pay and unwraps what you receive in the same transaction, so a wallet needs only ADA.";
+
 /**
  * Where a market's collateral comes from, when it is not tUSD: the tUSD
- * faucet cannot help with it. USDCx is named; any other allowed asset is
- * named by its symbol. Null for tUSD.
+ * faucet cannot help with it. USDCx is named, and so is wADA, which any
+ * wallet with ADA has; any other allowed asset is named by its symbol. Null
+ * for tUSD.
  */
 export function collateralSource(asset: AssetClass, network: string): { text: string; link: string | null } | null {
   if (isFaucetAsset(asset)) return null;
+  if (isWadaAsset(asset)) return { text: `This market is priced in wADA. ${WADA_TEXT}`, link: null };
   const sym = collateralSymbol(asset);
   if (USDCX[network] === asset.policy + asset.name) {
     return {

@@ -86,6 +86,8 @@ const SCRIPTS: [RegExp, string][] = [
   [/^derived$/, "derived"],
   [/^(eventVault|eventPositions|eventBeacon)$/, "event"],
   [/^combo:/, "combo"],
+  [/^curve:/, "curve"],
+  [/^(wada$|vaultIn:)/, "wrapped_ada"],
   [/^effect:/, "resolve_effect"],
   [/^dao:proposal$/, "ContractsLibrary DAO proposal"],
 ];

@@ -7,7 +7,9 @@
 // are built by the same SDK, and the ledger checks them with the same compiled
 // validators, by real Plutus evaluation. The clock moves only when asked to:
 // to the moment a market's trading closes, its result may be proposed, it is
-// final, or its claim deadline passes.
+// final, or its claim deadline passes. While the practice keeper is on
+// (./keeper.ts), the hosted keeper's pass runs on the way, so the steps anyone
+// may take get taken as on preprod.
 //
 // Nothing here reaches a network. Loaded lazily (see ./index.ts): Scalus's
 // ledger and the snapshot stay out of the main bundle until practice starts.
@@ -30,8 +32,10 @@ import {
   type PracticeSnapshot,
   PracticeWallet,
   proposeResolutionParts,
+  hostedResolverCredential,
   questionText,
   readConfig,
+  type Resolver,
   scriptsFromRecord,
   snapshotGaps,
   standFrom,
@@ -45,7 +49,9 @@ import { type LoadedDispute, loadDispute } from "../chain/dispute";
 import { questionIndex, sha256Hex } from "../chain/questions";
 import { type ActionContext, type CreatedMarket, type CreateMarketRequest, VerdictError } from "../client";
 import { parseStage, type StageMarket } from "../stage";
+import { type KeeperRun, PracticeKeeper, type PracticeKeeperOptions } from "./keeper";
 import { MOMENT_LABEL, type PracticeMoment } from "./labels";
+import { markPracticeKeeper } from "./marks";
 import type { Hex, PosixMs, TxHash } from "../types";
 
 /** The records a session is built from (deployments/*.json, as committed). */
@@ -55,6 +61,8 @@ export interface PracticeRecords {
   attestor?: unknown;
   questions?: unknown;
   stage?: unknown;
+  /** deployments/<network>.keeper.json: the markets the operator recorded for the hosted keeper. */
+  keeper?: unknown;
 }
 
 export interface PracticeOptions {
@@ -69,7 +77,15 @@ export interface PracticeOptions {
   key?: string;
   /** Called after every transaction the ledger applies. */
   onSettled?: (txHash: TxHash) => void;
+  /**
+   * The practice keeper (./keeper.ts): on or off at the start (default on),
+   * and, for tests, its price sources, its clock of real time and its key.
+   */
+  keeper?: Pick<PracticeKeeperOptions, "enabled" | "observe" | "realNow" | "key" | "ada" | "jobs">;
 }
+
+/** Who proposes the result of a market opened in practice. */
+export type PracticeResolver = "wallet" | "keeper";
 
 /**
  * The moments of a market's life the clock can jump to (ms). A moment still
@@ -113,6 +129,8 @@ export class PracticeSession {
     readonly snapshot: PracticeSnapshot,
     readonly deployment: DeploymentRecord,
     private readonly options: PracticeOptions,
+    /** The practice keeper: its own wallet, its switch, and what its passes did. */
+    readonly keeper: PracticeKeeper,
   ) {
     this.made = [account];
   }
@@ -137,6 +155,15 @@ export class PracticeSession {
     let dispute: LoadedDispute | null | undefined;
     let attestor: LoadedAttestor | null | undefined;
     const r = options.records;
+    const keeper = await PracticeKeeper.create(ledger, {
+      ...options.keeper,
+      deployment,
+      dispute: r.dispute,
+      questions: r.questions,
+      keeperRecord: r.keeper,
+    });
+    const keeperRecord = keeper.record();
+    markPracticeKeeper(keeper.identity.keyHash);
     // The session's wallets, once it exists: markets they resolve are practice markets, not unknown keys.
     let keys: () => readonly string[] = () => [];
     const client = new ChainClient({
@@ -152,11 +179,21 @@ export class PracticeSession {
       attestor: () => (attestor ??= r.attestor ? loadAttestor(r.attestor, network, outcome) : null),
       dispute: () => (dispute ??= r.dispute ? loadDispute(r.dispute, network, outcome) : null),
       practiceKeys: () => keys(),
+      // Markets naming the practice keeper's resolver are keeper-resolved, as the hosted keeper's are on preprod.
+      keeper: () => keeperRecord,
       onSettled: options.onSettled,
       // Only the session's own wallets sign: never a connected wallet.
       acceptsWallet: (w) => w instanceof PracticeWallet,
     });
-    const session = new PracticeSession(ledger, client, await PracticeSession.account(ledger, options.ada ?? DEFAULT_ADA, options.key), snapshot, deployment, options);
+    const session = new PracticeSession(
+      ledger,
+      client,
+      await PracticeSession.account(ledger, options.ada ?? DEFAULT_ADA, options.key),
+      snapshot,
+      deployment,
+      options,
+      keeper,
+    );
     keys = () => session.accounts.map((a) => a.wallet.pkh);
     const tusd = options.tusd ?? DEFAULT_TUSD;
     if (tusd > 0n) await client.faucet(session.account.ctx, { amount: tusd });
@@ -183,9 +220,10 @@ export class PracticeSession {
     return a;
   }
 
-  /** A fresh session from the same snapshot and records: everything done here is gone. */
+  /** A fresh session from the same snapshot and records: everything done here is gone. The keeper's switch stays as it is. */
   reset(): Promise<PracticeSession> {
-    return PracticeSession.start({ ...this.options, snapshot: this.snapshot, key: undefined });
+    const keeper = { ...this.options.keeper, enabled: this.keeper.enabled, key: undefined };
+    return PracticeSession.start({ ...this.options, snapshot: this.snapshot, key: undefined, keeper });
   }
 
   // ------------------------------------------------------------- the clock
@@ -225,7 +263,9 @@ export class PracticeSession {
 
   /**
    * Move the clock forward: to a time (ms), or to a moment of a market. The
-   * clock never goes back; a moment that has passed for good throws.
+   * clock never goes back; a moment that has passed for good throws. While
+   * the keeper is on, its passes run on the way and at the time reached
+   * (PM9); `keeperRuns` lists them.
    */
   async jumpTo(target: PosixMs | PracticeMoment, marketId?: Hex): Promise<PosixMs> {
     let t: number;
@@ -237,28 +277,58 @@ export class PracticeSession {
       t = at;
     }
     if (t < this.now()) throw new VerdictError("The practice clock only moves forward.");
-    this.ledger.jumpTo(t);
+    this.keeperRuns = await this.keeper.walkTo(t);
+    this.keeperCut = this.keeper.lastWalkCut;
     return this.now();
+  }
+
+  /** The keeper's passes during the last move of the clock (none while it is off), or the one last asked for. */
+  keeperRuns: KeeperRun[] = [];
+  /** Whether that move reached the keeper's limit of passes (WALK_MAX_PASSES) before the time asked. */
+  keeperCut = false;
+
+  /** One keeper pass now, on demand ("Run the keeper"), whether or not the switch is on. */
+  async runKeeper(): Promise<KeeperRun> {
+    const run = await this.keeper.run("asked");
+    this.keeperRuns = [run];
+    this.keeperCut = false;
+    return run;
   }
 
   // ------------------------------------------------- steps the app leaves to the CLI
 
+  /** The observation minute of a market opened now with these windows (its cutoff), or null without the settings. */
+  async observationOf(req: Pick<CreateMarketRequest, "tradingMs" | "resolutionMs">): Promise<PosixMs | null> {
+    const settings = await readConfig(this.ledger, scriptsFromRecord(this.deployment));
+    if (!settings) return null;
+    return adaUsdTimeline(settings.datum.current, this.now(), { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs, claimMs: CLAIM_MS }).cutoff;
+  }
+
   /**
-   * Open an ADA/USD market whose resolver is the acting wallet's own key, so
-   * the whole life of a market can be practiced: the wallet proposes the
-   * result itself. The terms are those of `createMarket` on the chain.
+   * Open an ADA/USD market, so the whole life of a market can be practiced.
+   * Its resolver is the acting wallet's own key, so the wallet proposes the
+   * result itself; or, with `resolver: "keeper"`, the practice keeper's
+   * hosted resolver, which only a market whose observation minute the price
+   * sources serve may name (PM10). The terms are those of `createMarket` on
+   * the chain.
    */
-  async createMarket(ctx: ActionContext, req: CreateMarketRequest): Promise<CreatedMarket> {
+  async createMarket(ctx: ActionContext, req: CreateMarketRequest, opts: { resolver?: PracticeResolver } = {}): Promise<CreatedMarket> {
     const threshold = req.threshold.trim();
     if (!/^[0-9]{1,6}(\.[0-9]{1,6})?$/.test(threshold) || Number(threshold) <= 0) {
       throw new VerdictError("Enter the threshold in USD per ADA, like 0.4500.");
     }
     const wallet = this.walletOf(ctx);
+    const byKeeper = opts.resolver === "keeper";
     let marketId = "";
     const txHash = await this.client.runAction(ctx, ["outcome"], async (v, now) => {
       const settings = await readConfig(this.ledger, v.scripts);
       if (!settings) throw new VerdictError("The market settings (S_M) UTxO is not in the practice ledger.");
       const timeline = adaUsdTimeline(settings.datum.current, now, { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs, claimMs: CLAIM_MS });
+      // The keeper answers only from prices the sources serve: never a minute ahead of real time, or one Kraken has dropped.
+      const unanswerable = byKeeper ? this.keeper.cannotAnswer(timeline.cutoff) : null;
+      if (unanswerable !== null) {
+        throw new VerdictError(`The practice keeper cannot resolve a market observed at ${new Date(timeline.cutoff).toISOString().slice(0, 16).replace("T", " ")} UTC: ${unanswerable}.`);
+      }
       // The challenge sentence names the guardian new markets take, as on the chain (the dispute script here).
       const question = adaUsdQuestion(threshold, timeline.cutoff, this.client.questionChallenge(settings.datum.current.guardian));
       const questionHash = await sha256Hex(questionText(question));
@@ -266,6 +336,9 @@ export class PracticeSession {
       const own = await wallet.getUtxos();
       const seed = own.find((u) => u.output.amount.length === 1) ?? own[0];
       if (!seed) throw new VerdictError("The practice wallet has no UTxO to seed the market with.");
+      const resolver: Resolver = byKeeper
+        ? { kind: "single", credential: hostedResolverCredential(this.keeper.identity.resolver) }
+        : { kind: "single", credential: { kind: "key", hash: wallet.pkh } };
       const made = createMarketParts(v, {
         seed,
         settings,
@@ -274,15 +347,19 @@ export class PracticeSession {
           collateral: tusdClass(v.scripts),
           unit: settings.datum.current.minUnit > 2_000_000n ? settings.datum.current.minUnit : 2_000_000n,
           ...timeline,
-          resolver: { kind: "single", credential: { kind: "key", hash: wallet.pkh } },
+          resolver,
           creator: ctx.address,
         },
         now,
+        // The keeper's resolver is the native script its own key derives: known, not an arbitrary script.
+        knownScriptResolvers: byKeeper ? [this.keeper.identity.resolver.hash] : [],
       });
       marketId = made.marketId;
       const lines = creationLines({ marketId, questionHash, terms: { threshold, observeAt: timeline.cutoff } });
       return { ...made, parts: [...made.parts, message({ text: lines })] };
     });
+    // The visitor opened it for the keeper: served ahead of others, as the operator's markets are on preprod.
+    if (byKeeper) this.keeper.open(marketId);
     return { txHash, marketId };
   }
 

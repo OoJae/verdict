@@ -58,6 +58,8 @@ import {
   burnSetParts,
   buyParts,
   cancelOrderParts,
+  closeCurveParts,
+  collectOrderParts,
   compose,
   createMarketParts,
   creationLines,
@@ -67,7 +69,11 @@ import {
   type DeploymentRecord,
   faucetParts,
   getMarket as sdkGetMarket,
+  inAda as sdkInAda,
   isAttestedMarket,
+  isWada,
+  listCurves,
+  listVault,
   isCanonicalPool,
   listMarkets as sdkListMarkets,
   listOrders,
@@ -81,6 +87,8 @@ import {
   mergePoolsParts,
   mintSetParts,
   noName,
+  openCurveParts,
+  openingReserves,
   observe as sdkObserve,
   type OrderUtxo,
   placeOrderParts,
@@ -89,6 +97,7 @@ import {
   positionsOf as sdkPositionsOf,
   quantityOf,
   questionInLines,
+  quoteMint,
   questionText,
   readConfig as sdkReadConfig,
   readDaoSettings,
@@ -101,6 +110,7 @@ import {
   USDCX,
   type VerdictContext,
   writeCoverParts,
+  wadaClass,
   type VerdictScripts,
   yesName,
   bondFate,
@@ -144,6 +154,7 @@ import type {
 } from "../client";
 import { VerdictError } from "../client";
 import { checkWriteCover, coverMatches, coverQtyOf, coverQuoteOf, writeCoverPreviewOf } from "../cover";
+import type { CollectOrderRequest, LiquidityClient, OpenCurveRequest } from "../liquidity";
 import { cip20Lines, evidenceFromLines } from "../resolution";
 import { disputeHistory, resolutionTxs, stageEvidence, type StageMarket } from "../stage";
 import type {
@@ -156,6 +167,7 @@ import type {
   KeeperInfo,
   MarketDispute,
   Balances,
+  CurveView,
   DaoInfo,
   Evidence,
   EvidenceSet,
@@ -166,6 +178,7 @@ import type {
   OrderBook,
   OrderPreview,
   OrderView,
+  OutRef,
   Position,
   ProtocolConfig,
   QuestionDoc,
@@ -186,6 +199,7 @@ import { castVotesOf, credentialOf, marketOf, outRefOf, pollOf, protocolConfigOf
 import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
 import { readMarketTape } from "./tape";
+import { byYesPrice, curveViewOf } from "./liquidity";
 import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
 
 export type ChainProvider = IFetcher &
@@ -519,7 +533,7 @@ interface DaoBase {
   resolvers: DaoResolvers;
 }
 
-export class ChainClient implements VerdictClient {
+export class ChainClient implements VerdictClient, LiquidityClient {
   readonly mode: "chain" | "practice";
   private base: Base | null = null;
   /** The deployment operator's resolver keys (see `isOperatorKey`), once a market list was read. */
@@ -1555,6 +1569,19 @@ export class ChainClient implements VerdictClient {
   }
 
   /**
+   * On a market priced in wADA, `action` with what it pays in wrapped from
+   * ADA and what it pays out unwrapped to ADA, in the same transaction (WR1);
+   * on any other market, `action` itself.
+   */
+  private async inAda(v: VerdictContext, action: Action, collateral: SdkAssetClass, p: { pay?: bigint; receive?: bigint }): Promise<Action> {
+    if (!isWada(collateral)) return action;
+    const vault = await listVault(this.provider, v.scripts.params.networkId).catch((e) => {
+      throw this.readError(e);
+    });
+    return { window: {}, parts: compose(action, ...sdkInAda(v, collateral, { ...p, vault })) };
+  }
+
+  /**
    * Build, sign and submit an action the caller makes from the deployment's
    * context and the tip's time, by the same path as every action here (the
    * account check, collateral, signing, friendly errors). Practice mode uses
@@ -1581,7 +1608,8 @@ export class ChainClient implements VerdictClient {
       }
       // Top up the largest pool, so the deposit lands where payouts are drawn.
       const target = [...pools].sort((a, c) => (a.collateral === c.collateral ? 0 : a.collateral > c.collateral ? -1 : 1));
-      return mintSetParts(v, { market: m, settings: settings.utxo, pools: target, k: req.sets, now });
+      const action = mintSetParts(v, { market: m, settings: settings.utxo, pools: target, k: req.sets, now });
+      return this.inAda(v, action, m.datum.collateral, { pay: quoteMint(m.datum, req.sets).deposit });
     });
   }
 
@@ -1589,7 +1617,7 @@ export class ChainClient implements VerdictClient {
     if (req.sets <= 0n) throw new VerdictError("Enter a positive number of sets.");
     return this.act(ctx, ["pool"], async (v, now) => {
       const { m, pools } = await this.market(req.marketId);
-      return burnSetParts(v, { market: m, pools, k: req.sets, now });
+      return this.inAda(v, burnSetParts(v, { market: m, pools, k: req.sets, now }), m.datum.collateral, { receive: req.sets * m.datum.unit });
     });
   }
 
@@ -1599,7 +1627,8 @@ export class ChainClient implements VerdictClient {
     }
     return this.act(ctx, ["pool"], async (v, now) => {
       const { m, pools } = await this.market(req.marketId);
-      return redeemParts(v, { market: m, pools, yes: req.yes, no: req.no, now });
+      const action = redeemParts(v, { market: m, pools, yes: req.yes, no: req.no, now });
+      return this.inAda(v, action, m.datum.collateral, { receive: action.payout });
     });
   }
 
@@ -1785,14 +1814,18 @@ export class ChainClient implements VerdictClient {
   private async tradeAction(v: VerdictContext, req: TradeRequest, now: number, limit: boolean) {
     const b = this.venue();
     const { m, pools } = await this.tradeMarket(req.marketId);
-    const [orders, settings] = await Promise.all([
+    const [orders, settings, curves] = await Promise.all([
       this.marketOrders(b, m),
       req.action === "buy" ? sdkReadConfig(this.provider, b.scripts).catch(() => null) : Promise.resolve(null),
+      // A curve that cannot be read is left out: the book and the sets still quote.
+      listCurves(this.provider, b.scripts, { marketId: m.datum.marketId }).catch(() => []),
     ]);
-    const common = { market: m, side: req.side, qty: req.qty, orders, pools, now };
-    return req.action === "buy"
-      ? buyParts(v, { ...common, settings: settings?.utxo, maxPrice: limit ? req.limit : undefined })
-      : sellParts(v, { ...common, minPrice: limit ? req.limit : undefined });
+    const common = { market: m, side: req.side, qty: req.qty, orders, pools, curves, now };
+    const q =
+      req.action === "buy"
+        ? buyParts(v, { ...common, settings: settings?.utxo, maxPrice: limit ? req.limit : undefined })
+        : sellParts(v, { ...common, minPrice: limit ? req.limit : undefined });
+    return Object.assign(q, { asset: m.datum.collateral });
   }
 
   async quoteTrade(req: TradeRequest): Promise<TradeQuote> {
@@ -1807,7 +1840,7 @@ export class ChainClient implements VerdictClient {
     const v: VerdictContext = { scripts: b.scripts, clock: this.txBuilder(), refs };
     const now = await chainTime(this.provider);
     try {
-      return quoteOf(await this.tradeAction(v, req, now, false), req);
+      return quoteOf(await this.tradeAction(v, req, now, false), req, b.networkId);
     } catch (e) {
       if (e instanceof VerdictError) throw e;
       return quoteFromError(e, req);
@@ -1819,7 +1852,8 @@ export class ChainClient implements VerdictClient {
     this.venue();
     return this.act(ctx, TRADE_SCRIPTS, async (v, now) => {
       try {
-        return await this.tradeAction(v, req, now, true);
+        const q = await this.tradeAction(v, req, now, true);
+        return await this.inAda(v, q, q.asset, req.action === "buy" ? { pay: q.collateral } : { receive: q.collateral });
       } catch (e) {
         if (e instanceof VerdictError) throw e;
         const routes = optionsFromError(e instanceof Error ? e.message : String(e));
@@ -1869,7 +1903,12 @@ export class ChainClient implements VerdictClient {
   async placeOrder(ctx: ActionContext, req: PlaceOrderRequest): Promise<TxHash> {
     const b = this.venue();
     const owner = ownerOf(ctx.address);
-    return this.act(ctx, [], async (v, now) => this.orderAction(v, (await this.readMarket(b, req.marketId)).datum, req, owner, now));
+    return this.act(ctx, [], async (v, now) => {
+      const md = (await this.readMarket(b, req.marketId)).datum;
+      const action = this.orderAction(v, md, req, owner, now);
+      // A bid on a wADA market locks wADA: wrap it from ADA in the same transaction.
+      return req.kind === "bid" ? this.inAda(v, action, md.collateral, { pay: req.qty * req.price }) : action;
+    });
   }
 
   async cancelOrders(ctx: ActionContext, req: CancelOrdersRequest): Promise<TxHash> {
@@ -1886,7 +1925,78 @@ export class ChainClient implements VerdictClient {
         }
         return o;
       });
-      return cancelOrderParts(v, { orders });
+      const action = cancelOrderParts(v, { orders });
+      // wADA an order hands back (an ask's proceeds or a bid's offer on a
+      // wADA market) is unwrapped to ADA in the same transaction. If the
+      // vault cannot pay it out exactly, the wADA comes back as it is: it
+      // unwraps at any time.
+      const wada = orders.reduce((n, o) => n + quantityOf(o.utxo, assetUnit(wadaClass())), 0n);
+      if (wada === 0n) return action;
+      return this.inAda(v, action, wadaClass(), { receive: wada }).catch(() => action);
+    });
+  }
+
+  // ------------------------------------------------- curves and collect orders (../liquidity.ts)
+
+  async curvesOf(marketId: string, viewer?: string | null): Promise<CurveView[]> {
+    const b = this.resolve();
+    const m = await this.readMarket(b, marketId);
+    let curves;
+    try {
+      curves = await listCurves(this.provider, b.scripts, { marketId: m.datum.marketId });
+    } catch (e) {
+      throw this.readError(e);
+    }
+    let who: SdkCredential | null = null;
+    try {
+      who = viewer ? ownerOf(viewer) : null;
+    } catch {
+      who = null;
+    }
+    return curves.map((c) => curveViewOf(c, m.datum, b.networkId, who)).sort(byYesPrice);
+  }
+
+  /** Open a curve from complete sets the wallet already holds (no minting here: the CLI's curve-open can). */
+  async openCurve(ctx: ActionContext, req: OpenCurveRequest): Promise<TxHash> {
+    if (req.sets <= 0n) throw new VerdictError("Enter a positive number of sets.");
+    const b = this.resolve();
+    const owner = ownerOf(ctx.address);
+    return this.act(ctx, [], async (v, now) => {
+      const m = await this.readMarket(b, req.marketId);
+      const { yes, no } = openingReserves(req.sets, req.priceBps);
+      const held = sdkPositionsOf(await this.holderUtxos(ctx), b.scripts, m.datum.marketId);
+      if (held.yes < yes || held.no < no) {
+        throw new VerdictError(`This curve locks ${yes} YES and ${no} NO; the wallet holds ${held.yes} YES and ${held.no} NO. Mint more sets, then open it.`);
+      }
+      return openCurveParts(v, { owner, market: m.datum, yes, no, feeBps: req.feeBps, now });
+    });
+  }
+
+  /** Close one of the connected wallet's curves (CV1): its YES, NO and ADA come back to the wallet. */
+  async closeCurve(ctx: ActionContext, ref: OutRef): Promise<TxHash> {
+    const b = this.resolve();
+    const owner = ownerOf(ctx.address);
+    return this.act(ctx, [], async (v) => {
+      let curves;
+      try {
+        curves = await listCurves(this.provider, b.scripts, { owner });
+      } catch (e) {
+        throw this.readError(e);
+      }
+      const c = curves.find((x) => x.utxo.input.txHash === ref.txHash && x.utxo.input.outputIndex === ref.outputIndex);
+      if (!c) throw new VerdictError("This curve is no longer open, or the connected wallet does not own it. Refresh.");
+      return closeCurveParts(v, { curves: c });
+    });
+  }
+
+  /** A collect order (CO1): an ask at 0.99 of the unit, valid until the claim deadline. */
+  async placeCollectOrder(ctx: ActionContext, req: CollectOrderRequest): Promise<TxHash> {
+    const b = this.venue();
+    if (req.qty <= 0n) throw new VerdictError("Enter a positive quantity.");
+    const owner = ownerOf(ctx.address);
+    return this.act(ctx, [], async (v, now) => {
+      const md = (await this.readMarket(b, req.marketId)).datum;
+      return collectOrderParts(v, { owner, market: md, side: req.side, qty: req.qty, now });
     });
   }
 

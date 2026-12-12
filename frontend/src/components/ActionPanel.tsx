@@ -5,10 +5,11 @@ import type { AssetClass, Market, Position } from "../data/types";
 import { deployment } from "../deployments";
 import { NETWORK } from "../env";
 import { freshPoolLovelace } from "../lib/deposit";
-import { collateralSource, TUSD_FAUCET_HREF } from "../lib/faucet";
+import { collateralSource, isWadaAsset, TUSD_FAUCET_HREF } from "../lib/faucet";
 import { collateralSymbol, formatAda, formatBps, formatCollateral, formatCount, isFaucetAsset, parseCount } from "../lib/format";
 import { keepTogether } from "../lib/keep";
 import { useActor } from "../wallet/useActor";
+import { CollectOrderSection } from "./liquidity/CollectOrders";
 import { Tabs } from "./Tabs";
 import { UnitInput } from "./UnitInput";
 import { useRunner } from "./useRunner";
@@ -41,7 +42,7 @@ export function LowBalance({ asset }: { asset: AssetClass }) {
   const source = collateralSource(asset, NETWORK);
   return (
     <p className="warn small">
-      Your {collateralSymbol(asset)} balance is lower than this.
+      Your {isWadaAsset(asset) ? "ADA" : collateralSymbol(asset)} balance is lower than this.
       {isFaucetAsset(asset) ? (
         <>
           {" "}
@@ -302,7 +303,9 @@ function PositionActions({ market, info, position, collateralBalance }: PanelPro
         </p>
       )}
       {collateralBalance !== null && (
-        <p className="muted small">Wallet: {formatCollateral(collateralBalance, d.collateral)}</p>
+        <p className="muted small">
+          Wallet: {isWadaAsset(d.collateral) ? `${formatAda(collateralBalance)}, wrapped to wADA as you pay` : formatCollateral(collateralBalance, d.collateral)}
+        </p>
       )}
       {allowed.mint && <CollateralNote asset={d.collateral} />}
 
@@ -321,6 +324,7 @@ function PositionActions({ market, info, position, collateralBalance }: PanelPro
         {blocked && <p className="muted small">{blocked}</p>}
         {!blocked && actor.note && <p className="muted small">{actor.note}</p>}
       </Tabs>
+      <CollectOrderSection market={market} info={info} position={position} />
     </div>
   );
 }

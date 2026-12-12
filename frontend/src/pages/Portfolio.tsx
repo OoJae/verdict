@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Countdown } from "../components/Countdown";
 import { TryDemoLink } from "../components/DemoMode";
 import { MyOrders } from "../components/MyOrders";
+import { CollectOrdersCard } from "../components/liquidity/CollectOrders";
 import { PhaseBadge } from "../components/PhaseBadge";
 import { useNotices } from "../components/Notices";
 import { WalletButton } from "../components/WalletButton";
@@ -203,6 +204,7 @@ export function PortfolioPage() {
 
       <div className="section-gap">
         <MyOrders ctx={actor.ctx} markets={markets} />
+        <CollectOrdersCard ctx={actor.ctx} markets={markets} />
       </div>
       {actor.note && <p className="muted small">{actor.note}</p>}
     </section>

@@ -13,6 +13,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { combinePartials, dealSharing, partialSign } from "./attest.js";
 import { attestationFor, attestedProposeParts, attestorScripts, createAttestedMarketParts, registerAttestorParts } from "./attestor.js";
+import { collectables, collectFillParts, collectOrderParts } from "./collect.js";
+import { listCurves, openingReserves } from "./curve.js";
 import { comboFormula, createDerivedMarketParts, derivedProposeParts, derivedQuestion, derivedScripts, derivedTimeline, formulaMarketIds } from "./derived.js";
 import {
   cancelComboParts,
@@ -41,25 +43,30 @@ import {
   publishEventRefParts,
 } from "./event.js";
 import {
+  applyConfigParts,
   arbitrateParts,
   burnSetParts,
   buyParts,
   cancelOrderParts,
+  closeCurveParts,
   creatorAuth,
   faucetParts,
   marketTimeline,
   mergePoolsParts,
   mintSetParts,
+  openCurveParts,
   placeOrderParts,
+  proposeConfigParts,
   proposeResolutionParts,
   redeemParts,
   retireParts,
+  sellParts,
   sweepParts,
   vetoParts,
 } from "./parts.js";
 import { quoteCover, writeCoverParts } from "./protect.js";
 import { questionText } from "./question.js";
-import { listOrders } from "./readers.js";
+import { listOrders, quoteMint } from "./readers.js";
 import {
   createMarket,
   faucet,
@@ -75,6 +82,7 @@ import {
   UNIT,
   walletUtxos,
 } from "./scenario.testkit.js";
+import { inAda, listVault, unwrapParts, wadaClass, wrapParts } from "./wrap.js";
 
 type Limits = { size: number; mem: number; steps: number };
 type Row = {
@@ -286,6 +294,91 @@ describe("transaction budgets on the TxEmulator", () => {
     const row = record(g, "Propose with the group's signature (3 of 5)", last());
     const pairing = row.redeemers.find((r) => r.tag === "REWARD")!;
     expect(pairing.steps).toBeLessThan(limits.steps / 8);
+  });
+
+  it("curves: open, buy and sell through the router, close", async () => {
+    const w = await base.fork();
+    const last = tap(w);
+    const [mm, alice] = w.traders as [World["traders"][0], World["traders"][0]];
+    for (const k of [mm, alice]) await faucet(w, k, 200_000_000n);
+    const { marketId } = await createMarket(w, { unit: 1_000_000n });
+    await mintSets(w, mm, marketId, 100n);
+    await mintSets(w, alice, marketId, 10n);
+    const g = "Curves";
+    const { yes, no } = openingReserves(100n, 6000);
+    await w.send(mm, openCurveParts(w.ctx, { owner: keyCred(mm), market: (await market(w, marketId)).datum, yes, no, feeBps: 30, now: w.now() }));
+    record(g, "Open a curve (100 sets, YES at 0.6)", last());
+    const settings = await w.config();
+    const curves = () => listCurves(w.em, w.scripts, { marketId });
+    const b = buyParts(w.ctx, { market: await market(w, marketId), side: "Yes", qty: 10n, orders: [], settings: settings.utxo, pools: await pools(w, marketId), curves: await curves(), now: w.now(), ttlMs: TTL });
+    expect(b.route).toBe("curve");
+    await w.send(alice, b);
+    record(g, "Buy 10 YES: mint sets and sell the NO to the curve", last());
+    const s = sellParts(w.ctx, { market: await market(w, marketId), side: "Yes", qty: 10n, orders: [], pools: await pools(w, marketId), curves: await curves(), now: w.now(), ttlMs: TTL });
+    expect(s.route).toBe("curve");
+    await w.send(alice, s);
+    record(g, "Sell 10 YES: give the curve part for NO and burn the sets", last());
+    await w.send(mm, closeCurveParts(w.ctx, { curves: await curves() }));
+    record(g, "Close a curve (owner)", last());
+  });
+
+  it("wrapped ADA: wrap, unwrap, and a wADA market's mint and redeem in ADA", async () => {
+    const w = await base.fork();
+    const last = tap(w);
+    const t = w.traders[0]!;
+    const g = "Wrapped ADA";
+    await w.send(t, wrapParts(w.ctx, { amount: 20_000_000n }));
+    record(g, "Wrap 20 ADA", last());
+    await w.send(t, unwrapParts(w.ctx, { amount: 5_000_000n, vault: await listVault(w.em, 0) }));
+    record(g, "Unwrap 5 ADA (one vault UTxO, remainder kept)", last());
+    const signers = w.committee.slice(0, 2).map((k) => k.pkh);
+    let cfg = await w.config();
+    await w.send(w.deployer, proposeConfigParts(w.ctx, { settings: cfg, next: { ...cfg.datum.current, allowedCollateral: [...cfg.datum.current.allowedCollateral, wadaClass()] }, scUtxo: await w.sc(), signers, now: w.now() }));
+    cfg = await w.config();
+    w.advanceTo(cfg.datum.nextApply! + 1000);
+    await w.send(w.deployer, applyConfigParts(w.ctx, { settings: cfg, scUtxo: await w.sc(), signers, now: w.now() }));
+    const { marketId } = await createMarket(w, { terms: { collateral: wadaClass() } });
+    let m = await market(w, marketId);
+    const settings = await w.config();
+    await w.send(t, [
+      mintSetParts(w.ctx, { market: m, settings: settings.utxo, pools: await pools(w, marketId), k: 5n, now: w.now(), ttlMs: TTL }),
+      ...inAda(w.ctx, m.datum.collateral, { pay: quoteMint(m.datum, 5n).deposit, vault: await listVault(w.em, 0) }),
+    ]);
+    record(g, "Mint 5 sets of a wADA market, paying in ADA", last());
+    w.advanceTo(m.datum.resolveAfter + 1000);
+    const p = proposeResolutionParts(w.ctx, { market: m, outcome: "Yes", auth: { kind: "key", keyHash: w.resolver.pkh }, now: w.now(), ttlMs: TTL });
+    await w.send(w.resolver, p);
+    w.advanceTo(p.finalizeAfter + 1000);
+    m = await market(w, marketId);
+    const r = redeemParts(w.ctx, { market: m, pools: await pools(w, marketId), yes: 5n, no: 5n, now: w.now(), ttlMs: TTL });
+    await w.send(t, [r, ...inAda(w.ctx, m.datum.collateral, { receive: r.payout, vault: await listVault(w.em, 0) })]);
+    record(g, "Redeem 5 YES and 5 NO of a wADA market, paid in ADA", last());
+  });
+
+  it("scaling: the collect keeper filling and redeeming several collect orders", async () => {
+    for (const n of [1, 2, 4]) {
+      const w = await base.fork();
+      const last = tap(w);
+      const [keeper, ...holders] = w.traders as World["traders"];
+      await faucet(w, keeper!, 10_000_000n);
+      const { marketId } = await createMarket(w);
+      for (let i = 0; i < n; i++) {
+        const h = holders[i % holders.length]!;
+        if (i < holders.length) await faucet(w, h, 100_000_000n);
+        await mintSets(w, h, marketId, 3n);
+        await w.send(h, collectOrderParts(w.ctx, { owner: keyCred(h), market: (await market(w, marketId)).datum, side: "Yes", qty: 3n, now: w.now(), label: `collect${i}` }));
+      }
+      let m = await market(w, marketId);
+      w.advanceTo(m.datum.resolveAfter + 1000);
+      const p = proposeResolutionParts(w.ctx, { market: m, outcome: "Yes", auth: { kind: "key", keyHash: w.resolver.pkh }, now: w.now(), ttlMs: TTL });
+      await w.send(w.resolver, p);
+      w.advanceTo(p.finalizeAfter + 1000);
+      m = await market(w, marketId);
+      const picks = collectables(w.ctx, m.datum, await orders(w, marketId), w.now());
+      expect(picks).toHaveLength(n);
+      await w.send(keeper!, collectFillParts(w.ctx, { market: m, pools: await pools(w, marketId), picks, now: w.now(), ttlMs: TTL }));
+      record("Scaling", `Collect ${n} collect order${n === 1 ? "" : "s"} and redeem`, last());
+    }
   });
 
   it("a derived market: created with its credential, proposed from its legs", async () => {
