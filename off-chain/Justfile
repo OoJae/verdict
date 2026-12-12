@@ -250,10 +250,40 @@ grant-claim id *args: _install
 grant-recover id *args: _install
     npx tsx src/cli.ts grant-recover {{id}} {{args}}
 
+# Range events (src/event-cli.ts): one question split into ranges or options, settled from linked markets.
+# Publish the event script as a reference script (optional; without it each transaction carries it).
+event-deploy *args: _install
+    npx tsx src/cli.ts event-deploy {{args}}
+
+# Every live event: outcomes, linked markets and result.
+events *args: _install
+    npx tsx src/cli.ts events {{args}}
+
+# `just event-create --ada-usd 0.12,0.125,0.13 --attestor`: the threshold markets, then a range event
+# over them. Or link markets that exist: `--ranges <id>,<id>` / `--options <id>,<id> "<question>"`.
+event-create *args: _install
+    npx tsx src/cli.ts event-create {{args}}
+
+# Mint k sets of an event: one token of each outcome per unit.
+event-mint id k *args: _install
+    npx tsx src/cli.ts event-mint {{id}} {{k}} {{args}}
+
+# Burn k complete sets of an event for k units.
+event-burn id k *args: _install
+    npx tsx src/cli.ts event-burn {{id}} {{k}} {{args}}
+
+# Redeem every position held of an event (only complete sets until the result is in).
+event-redeem id *args: _install
+    npx tsx src/cli.ts event-redeem {{id}} {{args}}
+
+# After the claim deadline: split what is left of an event and return the vault's deposit to its creator.
+event-sweep id *args: _install
+    npx tsx src/cli.ts event-sweep {{id}} {{args}}
+
 # Rerun the end-to-end rejection suites and write ../reports/attacks/*.json
 # (every attack tried and the script that rejected it; the frontend's Attacks page).
 attack-report: _install
-    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts
+    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts src/verdict/event.test.ts
 
 clean:
     @rm -rf node_modules dist

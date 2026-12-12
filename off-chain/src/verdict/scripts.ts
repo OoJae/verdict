@@ -407,6 +407,20 @@ export function whenVerdictScript(
   return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
 }
 
+/**
+ * `event`: the policy of every range event's beacon and positions, and the
+ * address of their vaults. One instance per deployment: it reads markets
+ * under `outcomePolicy` and the config under `smPolicy`.
+ */
+export function eventScript(
+  outcomePolicy: string,
+  smPolicy: string,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { address: string } {
+  const s = apply("event.event", [outcomePolicy.toLowerCase(), smPolicy.toLowerCase(), SETTINGS_TOKEN_NAME]);
+  return { ...s, address: scriptAddr(s.script, networkId) };
+}
+
 /** The resolver of a market the attestor group `attestorHash` resolves. */
 export function attestorResolver(attestorHash: string): Resolver {
   return { kind: "single", credential: { kind: "script", hash: attestorHash.toLowerCase() } };

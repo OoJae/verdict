@@ -136,6 +136,22 @@ Record: `deployments/<network>.when-verdict.json`. A ContractsLibrary linear ves
 | `just grant-claim <id> [--as role]` | The holder claims once the market is final on the grant's side | alice | Anyone (the grant's holder) |
 | `just grant-recover <id> [--as role]` | After the recovery time, the locker takes back a grant nobody could claim | deployer | Anyone (the grant's locker) |
 
+### Range events
+
+Record: `deployments/<network>.events.json`. A range event splits one question into 2 to 8 outcomes, ranges of a price or a list of options. One unit mints one token of each outcome, a complete set burns back for the unit, the winning outcome pays the unit, and a Void event pays the unit divided by the number of outcomes, rounded down. Its result is read from ordinary markets linked to it, one per threshold or option, each resolved as usual. See `event` in [spec/verdict.md](../spec/verdict.md) §5. An event id or market id may be given as a unique prefix.
+
+| Command | What it does | Who |
+|---|---|---|
+| `just event-deploy` | Publish the event script as a reference script in `reference_vault`, where its deposit stays for good. Optional: without it each event transaction carries the script | Anyone, with your own funds |
+| `just events` | Every live event: its outcomes, the linked markets' status, the locked collateral and the result; needs no mnemonic | Anyone |
+| `just event-create --ada-usd 0.12,0.125,0.13 [--resolver role \| --dao \| --attestor] [--trading 1h] [--resolution 10m] [--claim 30m] [--unit N] [--collateral usdcx\|<unit>]` | One ADA/USD threshold market per threshold, all observed at the same minute (each with its CIP-20 terms, as `market-create --ada-usd`), then a range event over them. `--trading` defaults to an hour, since the markets are created one after another before the event | Anyone (a `--resolver` key co-signs each market; `--attestor` and `--dao` need none) |
+| `just event-create --ranges <id>,<id>,… [<question> \| --doc file.json] [--labels a,b,…]` | A range event over markets that exist, by ascending threshold. Over ADA/USD threshold markets whose questions are published, the thresholds are checked to ascend and the question and labels are written from them | Anyone |
+| `just event-create --options <id>,<id>,… (<question> \| --doc file.json) [--labels a,b,…]` | An options event: outcome k wins when market k alone resolves Yes | Anyone |
+| `just event-mint <id> <k> [--as role]` | Mint k sets: one token of each outcome per unit, plus the mint fee, until the cutoff | Anyone |
+| `just event-burn <id> <k> [--as role]` | Burn k complete sets for k units, at any time until the claim deadline | Anyone |
+| `just event-redeem <id> [--as role]` | Redeem every position held: by the result once every linked market is final, else only the complete sets | Anyone |
+| `just event-sweep <id> [--as role]` | After the claim deadline, split what is left between the protocol and the creator, and return the vault's deposit to the creator | Anyone |
+
 ## Example commands on preprod
 
 The guardian (`guardian-watch --veto`), committee (`collateral-allow`), `dao-stake` and `attest-sign` lines need the operator's mnemonic, and `dao-poll` and `dao-vote` need a VGOV stake position (see [DAO-resolved markets](#dao-resolved-markets-l2)).
@@ -171,6 +187,12 @@ just attestor-run --dry-run                     # each attestor's own answer; t 
 
 just collateral-allow usdcx                     # the committee allows a stablecoin: propose, then rerun to apply
 just market-create --ada-usd 0.13 --attestor --collateral usdcx   # a market that settles in it
+
+just event-deploy                               # the event script as a reference script (optional)
+just event-create --ada-usd 0.12,0.125,0.13 --attestor   # three threshold markets, then four ranges over them
+just events                                     # outcomes, linked markets and result
+just event-mint <event-id> 5 --as alice
+just event-redeem <event-id> --as alice         # complete sets now; the rest once every linked market is final
 ```
 
 ## Repository tasks

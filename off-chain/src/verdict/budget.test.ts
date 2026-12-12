@@ -15,6 +15,19 @@ import { combinePartials, dealSharing, partialSign } from "./attest.js";
 import { attestationFor, attestedProposeParts, attestorScripts, createAttestedMarketParts, registerAttestorParts } from "./attestor.js";
 import { setupWorld, type World } from "./emulator.testkit.js";
 import {
+  createEventParts,
+  eventBurnParts,
+  type EventKind,
+  eventMintParts,
+  eventRedeemParts,
+  eventScripts,
+  type EventScripts,
+  eventSweepParts,
+  getEvent,
+  linkedMarkets,
+  publishEventRefParts,
+} from "./event.js";
+import {
   arbitrateParts,
   burnSetParts,
   buyParts,
@@ -239,6 +252,75 @@ describe("transaction budgets on the TxEmulator", () => {
     const row = record(g, "Propose with the group's signature (3 of 5)", last());
     const pairing = row.redeemers.find((r) => r.tag === "REWARD")!;
     expect(pairing.steps).toBeLessThan(limits.steps / 8);
+  });
+
+  /** The event script as a reference script, an event of `kind` over `n` fresh markets, and a helper that resolves them. */
+  async function eventWorld(kind: EventKind, n: number) {
+    const w = await base.fork();
+    const last = tap(w);
+    await faucet(w, w.traders[0]!, 1_000_000_000n);
+    const published = await w.send(w.deployer, publishEventRefParts(eventScripts(w.ctx), w.scripts.referenceVault.address));
+    const [ref] = await w.em.fetchUTxOs(published.txHash, published.outputs.findIndex((o) => o.label === "ref:event"));
+    const ev: EventScripts = eventScripts(w.ctx, ref!);
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) ids.push((await createMarket(w)).marketId);
+    const made = createEventParts(w.ctx, ev, {
+      seed: walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!,
+      settings: await w.config(),
+      terms: { kind, markets: await Promise.all(ids.map((id) => market(w, id))), questionHash: questionHash(`event-${n}`), collateral: w.tusd, unit: UNIT, creator: w.creator.address },
+      now: w.now(),
+      ttlMs: TTL,
+    });
+    await w.send(w.creator, made);
+    const vault = async () => (await getEvent(w.em, ev, made.eventId))!;
+    const resolveAll = async (answers: ("Yes" | "No")[]) => {
+      w.advanceTo((await market(w, ids[0]!)).datum.resolveAfter + 1000);
+      let fin = 0;
+      for (const [i, outcome] of answers.entries()) {
+        const p = proposeResolutionParts(w.ctx, { market: await market(w, ids[i]!), outcome, auth: { kind: "key", keyHash: w.resolver.pkh }, now: w.now(), ttlMs: TTL });
+        await w.send(w.resolver, p);
+        fin = Math.max(fin, p.finalizeAfter);
+      }
+      w.advanceTo(fin + 1000);
+    };
+    return { w, last, ev, ids, vault, resolveAll };
+  }
+
+  it("range events: each step fits one transaction with room to spare", async () => {
+    const { w, last, ev, ids, vault, resolveAll } = await eventWorld("Ranges", 3);
+    const t = w.traders[0]!;
+    const g = "Range events (4 ranges over 3 linked markets)";
+    record(g, "Create an event over 3 linked markets", last());
+    await w.send(t, eventMintParts(w.ctx, ev, { event: await vault(), settings: (await w.config()).utxo, k: 5n, now: w.now(), ttlMs: TTL }));
+    record(g, "Mint 5 sets (one token of each range per unit)", last());
+    await w.send(t, eventBurnParts(w.ctx, ev, { event: await vault(), k: 2n, now: w.now(), ttlMs: TTL }));
+    record(g, "Burn 2 complete sets (no market read)", last());
+    await resolveAll(["Yes", "Yes", "No"]);
+    let e = await vault();
+    const markets = await linkedMarkets(w.em, w.scripts, e.datum);
+    await w.send(t, eventRedeemParts(w.ctx, ev, { event: e, markets, burn: [0n, 0n, 3n, 0n], now: w.now(), ttlMs: TTL }));
+    record(g, "Redeem the winning range (3 markets read)", last());
+    e = await vault();
+    await w.send(t, eventRedeemParts(w.ctx, ev, { event: e, markets, burn: [3n, 3n, 0n, 3n], now: w.now(), ttlMs: TTL }));
+    record(g, "Burn the losing ranges (3 markets read)", last());
+    e = await vault();
+    w.advanceTo(e.datum.claimDeadline + 2000);
+    await w.send(t, eventSweepParts(w.ctx, ev, { event: e, now: w.now() }));
+    record(g, "Sweep the event after the claim deadline", last());
+    expect(ids).toHaveLength(3);
+  });
+
+  it("scaling: a range event reading every linked market", async () => {
+    for (const n of [2, 4, 7]) {
+      const { w, last, ev, vault, resolveAll } = await eventWorld("Ranges", n);
+      const t = w.traders[0]!;
+      await w.send(t, eventMintParts(w.ctx, ev, { event: await vault(), settings: (await w.config()).utxo, k: 2n, now: w.now(), ttlMs: TTL }));
+      await resolveAll(Array.from({ length: n }, (_, i) => (i < n - 1 ? "Yes" : "No")));
+      const e = await vault();
+      const burn = Array.from({ length: n + 1 }, (_, k) => (k === n - 1 ? 2n : 0n));
+      await w.send(t, eventRedeemParts(w.ctx, ev, { event: e, markets: await linkedMarkets(w.em, w.scripts, e.datum), burn, now: w.now(), ttlMs: TTL }));
+      record("Scaling", `Redeem an event of ${n + 1} ranges (${n} markets read)`, last());
+    }
   });
 
   it("scaling: merging pools", async () => {

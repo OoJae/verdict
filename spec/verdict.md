@@ -1,6 +1,6 @@
 # Verdict protocol specification
 
-Verdict is a settlement layer for binary event markets built as **conditional tokens** on Cardano, composed from [ContractsLibrary](https://github.com/input-output-hk/contracts-library) primitives. It implements the conditional-token design that ContractsLibrary explores in issues #7 and #26.
+Verdict is a settlement layer for binary event markets built as **conditional tokens** on Cardano, composed from [ContractsLibrary](https://github.com/input-output-hk/contracts-library) primitives. It implements the conditional-token design that ContractsLibrary explores in issues #7 and #26. Range events split one question into several outcomes and settle from linked binary markets (§5, `event`).
 
 > **Status:** not audited. ContractsLibrary is a 0.x preview and is also not audited. Preprod and devnet only.
 
@@ -15,6 +15,17 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 
 `unit` is always even, so the half payout is exact. Price discovery is external: YES and NO are ordinary native tokens that any venue or DEX can trade.
 
+**Range events.** An event splits one question into N outcomes (2 to 8): ranges of a price split by thresholds, or a list of options. It works like a market with N sides:
+
+| Action | Effect |
+|---|---|
+| Mint a set | Lock `unit` of collateral (plus a mint fee). Receive one token of each outcome |
+| Burn a set | Burn one token of each outcome, at any time before the claim deadline. Receive `unit` |
+| Redeem after resolution | A winning token pays `unit` and the others pay 0. If the event is Void, every token pays a floor of `unit / N` |
+| Pure burn | Anyone may destroy their own tokens at any time. No value moves |
+
+An event has no resolver of its own. Its result is read from ordinary binary markets linked to it, one per threshold or per option.
+
 ## 2. Actors
 
 | Actor | Powers | Bound |
@@ -24,6 +35,7 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | Guardian | Native-script M-of-N, or the `dispute` script with an arbiter (anyone may then veto with a bond); snapshotted per market. Can Veto a live proposal, which makes the market Disputed, then Arbitrate before `decide_by` | Acts only on a proposal and only inside its windows. Inaction after a veto leads to Void |
 | Committee | M-of-N credential (`committee`) that governs the market config (S_M) | CF1–CF11 bounds, the Settings `apply_delay`, and the fact that live markets use snapshots |
 | Holders | Mint, burn, redeem, merge | Can always exit without admin, resolver or Settings cooperation (I7) |
+| Event creator | Opens a range event over markets that already exist, choosing the outcomes, unit and windows within the governed config. Receives the creator share of the event's residual | Terms are immutable after creation. Cannot resolve the event: its linked markets' resolvers do (ER1–ER5) |
 
 ## 3. Scripts
 
@@ -40,8 +52,9 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | `bls_attestor` (L3) | withdraw, publish | outcome policy, group public key (96-byte compressed G2), network tag |
 | `dispute` (open disputes) | withdraw (guardian), mint (bond token), spend (bonds), publish | outcome policy, arbiter `Credential`, bond (lovelace) |
 | `when_verdict` | withdraw, publish | outcome policy, market id, side (`Outcome`), `then` (`Credential`) |
+| `event` (range events) | mint (beacon, positions), spend (vault) | outcome policy, S_M policy, S_M token name |
 
-The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script. `dispute` and `when_verdict` also depend on `outcome` alone. A market names its guardian as a plain credential snapshotted from S_M, so `dispute` becomes the guardian of new markets through a committee config change, with no other script rebuilt.
+The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script. `dispute` and `when_verdict` also depend on `outcome` alone. `event` depends on `outcome` and S_M, and nothing depends on it; it has no withdraw or publish purpose, so it needs no registration, and adding it changed no other script. A market names its guardian as a plain credential snapshotted from S_M, so `dispute` becomes the guardian of new markets through a committee config change, with no other script rebuilt.
 
 ## 4. State
 
@@ -54,6 +67,11 @@ The hash order has no cycles: native scripts, then S_C (the library's Settings),
 **Position tokens.** They are issued under the `pool` policy:
 - `yes_name(m) = 0x01 ‖ m[0..31]`
 - `no_name(m) = 0x00 ‖ m[0..31]`
+
+**Event vault.** One UTxO per event at the `event` address, with no stake credential. It holds lovelace, the event's beacon and the exact collateral, and its inline datum is the `EventDatum`: the event's immutable terms, including the ordered list of linked market ids. The beacon is named `event_id(seed)` (§5, `event`).
+
+**Event positions.** They are issued under the `event` policy, one name per outcome `k < N`:
+- `outcome_name(e, k) = k ‖ e[0..30]`, 31 bytes, so a position is never a 32-byte beacon name.
 
 **Status machine:**
 
@@ -271,23 +289,96 @@ A credential that authorizes only after a market has resolved a chosen side, so 
 
 It holds nothing and changes nothing. A result can be proven while the market UTxO exists, which is until its creator retires it after the claim deadline; a market that times out `Open` has no result here.
 
+### event (range events)
+
+A range event splits one question into N outcomes and prices them as one market: below 0.12, 0.12 to 0.125, 0.125 to 0.13, and at or above 0.13, say. One unit of collateral mints one token of each outcome, a complete set burns back for the unit until the claim deadline, the winning outcome pays the unit, and a Void event pays a floor of 1/N of the unit per token.
+
+**Design.** An event has no resolver of its own. Its result is read from **linked markets**: ordinary Verdict markets, one per threshold (Ranges) or one per option (Options), read as reference inputs the way `when_verdict` reads one market. Three designs were weighed:
+- *Its own resolver and challenge window.* An N-way status machine would need its own resolvers, and none of Verdict's could serve it: `resolve_effect`, `bls_attestor` and `dispute` each act only on a market at the `outcome` address spent with `ProposeResolution`, `Veto` or `Arbitrate`. Events would be limited to keys and native scripts, with a second copy of the resolution rules to keep in step with `outcome`.
+- *Grouped binary markets with conversion*, as Polymarket does for multi-outcome questions (its NegRisk adapter): one binary market per outcome, and a contract that converts a NO of one outcome into a YES of every other. Conversion mints YES without its NO, which the accountant refuses (K2), and moves several markets in one transaction, which it also refuses (W1). It would need its own collateral and a second copy of the pool rules, and it trusts the oracle to answer Yes on exactly one market.
+- *Linked markets* (chosen). Each linked market keeps its own resolver, challenge window, guardian and timeout, so any resolver Verdict has (a key, the committee, a DAO poll, an attestor group) and the open-dispute guardian decide events too, unchanged. The event adds one vault, one case table and a pure result rule. What it gives up: linked answers can contradict each other, and then the event is Void (ER4, ER5), where a single N-way resolver could not contradict itself.
+
+**Script.** `event(outcome_policy, settings_policy, settings_token_name)` is the policy of each event's beacon and positions (mint) and the address of its vault (spend). It has no withdraw or publish purpose, so it needs no registration. Each event has exactly one vault UTxO.
+
+**CreateEvent{seed, out_ix}** (mint):
+- **EC1** The seed UTxO is spent.
+- **EC2** Exactly one token is minted under the policy: the beacon `event_id(seed)`.
+- **EC3** Output `out_ix` is the vault: at the event address with no stake credential, no reference script, only lovelace plus the beacon, and an inline `EventDatum`.
+- **EC4** The datum names this event, `question_hash` is 32 bytes, `2 ≤ N ≤ 8`, and no market is linked twice.
+- **EC5** The S_M config is read and must not be paused.
+- **EC6** The collateral is allowed, `unit ≥ min_unit` and `unit ≥ N`.
+- **EC7** The mint fee, creator share and fee address equal the config (snapshots).
+- **EC8** `cutoff ≥ hi + min_trading_window`, with a finite upper bound `hi`.
+- **EC9** Every linked market is read as in ER1, is Open, and fits the event's timeline: `cutoff ≤ resolve_after`, so minting ends before any linked market can take a proposal; `claim_deadline ≤` the market's claim deadline, so the market cannot be retired while the event can still pay; and `claim_deadline ≥ resolution_timeout + 2·challenge_window + min_claim_window`, so holders keep the claim window after the latest a linked market can become final (C8's rule, for each market).
+- **EC10** The creator is well-formed and is not the event script.
+- **EC11** When the config's creation fee is non-zero, the outputs at exactly `fee_address` whose inline datum is `CreationFee{e}` hold at least that many lovelace in total.
+
+**Positions{event_id}** (mint):
+- **EM1** A mint of burns only is always accepted, so anyone may destroy their own positions at any time (K17's twin).
+- **EM2** Anything else needs this event's vault, the input at the event address holding the beacon `event_id`, spent in the same transaction. Its spend handler accounts for the mint.
+
+**The vault** (spend). In both modes:
+- **EV1** The spent UTxO holds its beacon. A UTxO at the event address without one can never be spent.
+- **EV2** It is the only input at the event address in the transaction.
+
+**EventAccount{out_ix}:**
+- **EV3** Only this event's positions, `outcome_name(e, k)` for `k < N`, are minted or burnt under the policy.
+- **EV4** Output `out_ix` continues the vault: the same address, no reference script, the same inline datum, only lovelace plus the beacon plus the exact collateral, and no less lovelace than before.
+- **EV5** With `Δ` = collateral out − collateral in, and `q_k` the signed quantity of outcome `k` minted, the event case table holds.
+
+**The result.** The vault reads its linked markets only for an unpaired burn (EK7, EK8):
+- **ER1** Each linked market is a reference input at the outcome address holding exactly one beacon `market_id`, with an inline `MarketDatum` naming that market (WV1's read). A market missing, under another policy, at another address or naming another market fails the transaction.
+- **ER2** The result is Pending while any linked market's effective resolution at the transaction's lower bound is Pending (§4).
+- **ER3** Otherwise it is Void if any linked market is `Final(Void)` or `TimedOut`.
+- **ER4** Ranges, over markets ordered by ascending threshold: if markets `1..k` answer Yes and the rest No, outcome `k` won (`0 ≤ k ≤ N − 1`). Any other pattern is Void.
+- **ER5** Options: if exactly one market answers Yes, its outcome won. None or several is Void.
+
+**Event case table** (EventAccount):
+
+| Label | Shape | Requirement |
+|---|---|---|
+| EK1 after_deadline | `hi` missing or `> claim_deadline` | reject |
+| EK2 mixed | one outcome minted, another burnt | reject |
+| EK3 mint_unequal | some outcome minted, but not every outcome by the same `k` | reject |
+| EK4 mint | every outcome minted by `k > 0`, `hi ≤ cutoff` | S_M not paused, and `Δ ≥ k·unit + ⌈k·unit·bps/10⁴⌉` |
+| EK5 mint_late | every outcome minted by `k > 0`, `hi > cutoff` | reject |
+| EK6 burn_set | every outcome burnt by `k > 0` | `Δ ≥ −k·unit` |
+| EK7 redeem | unpaired burn, result final | `Δ ≥ −payout` |
+| EK8 unpaired_pending | unpaired burn, result pending | reject |
+| EK9 touch | no mint and no burn | reject |
+
+The redeem row pays by the result, for `b_k` of outcome `k` burnt: a winner `w` pays `b_w·unit`, so the other outcomes pay nothing; Void pays `⌊(Σ b_k)·unit / N⌋`. Void rounds down in the vault's favour, so a holder who redeems one token at a time leaves at most `N − 1` base units per transaction in the vault, swept after the claim deadline. Minting needs no linked market: EC9 makes the cutoff no later than any linked market's `resolve_after`.
+
+**EventSweep:**
+- **ES1** `lo > claim_deadline`.
+- **ES2** The beacon is burnt, nothing else is minted under the policy except burns of this event's positions, and no output goes to the event address.
+- **ES3** With the residual `R` split as in SWEEP (`cc = ⌊R·creator_share_bps/10000⌋`, `pc = R − cc`), outputs at exactly `fee_address` tagged `SweepTag{e, Protocol}` hold at least `pc`, and outputs at exactly `creator` tagged `SweepTag{e, Creator}` hold at least `cc` and at least the vault's lovelace, the deposit the creator paid at creation.
+
+The snapshot is the vault's own datum, which EC7 checked, so a sweep cannot be pointed at a planted split (contrast the pool's SWEEP, §7). Anyone may sweep.
+
+**Event id and tags.** `event_id(seed) = blake2b_256("verdict/event" ‖ token_name_from_ref(seed))`. A market made from the same seed is named `token_name_from_ref(seed)`, so an event and a market never share an id, and one `CreationFee` or `SweepTag` output can never pay both.
+
 ## 6. Invariants
 
 - **I1 Solvency.** Until the claim deadline, `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
 - **I4 Authentic positions.** Tokens are minted only through K1, on an authentic, open market, before the cutoff.
 - **I5 Unique markets.** There is one beacon per `market_id`, ever.
 - **I6 Immutable terms.** Only `status` changes, and only along the three arcs above. A final effective resolution never changes.
-- **I7 Honest exit.** Before the claim deadline any holder can exit through K4, and through K5–K8 once the market is final. Neither path reads Settings.
-- **I8 Settings reads.** S_M is read only by CreateMarket and K1.
+- **I7 Honest exit.** Before the claim deadline any holder can exit through K4, and through K5–K8 once the market is final. Neither path reads Settings. An event holder exits through EK6 at any time and through EK7 once the event's result is final; neither reads Settings.
+- **I8 Settings reads.** S_M is read only by CreateMarket, K1, CreateEvent and EK4.
 - **I10 Clean pools.** Collateral is counted only by its exact asset class.
 - **I11 No double satisfaction:**
   - one equation per market per transaction;
   - tagged fee and sweep outputs;
-  - one beacon per market continuation.
-- **I12 Time partition.** `lo` and `hi` are the finite bounds of a transaction's validity range; the ledger treats `hi` as exclusive. Minting needs `hi ≤ cutoff`; proposing needs `lo ≥ resolve_after` and `hi ≤ resolution_timeout`; a veto needs `hi < f` and a decision `hi < d`; exits need `hi ≤ claim_deadline`, and sweeping and retiring `lo > claim_deadline`. Where `resolve_after = cutoff`, the last mint ends before any proposal can start, because `hi` is exclusive.
+  - one beacon per market continuation;
+  - one event vault per transaction (I21), and event ids that never equal a market id.
+- **I12 Time partition.** `lo` and `hi` are the finite bounds of a transaction's validity range; the ledger treats `hi` as exclusive. Minting needs `hi ≤ cutoff`; proposing needs `lo ≥ resolve_after` and `hi ≤ resolution_timeout`; a veto needs `hi < f` and a decision `hi < d`; exits need `hi ≤ claim_deadline`, and sweeping and retiring `lo > claim_deadline`. Where `resolve_after = cutoff`, the last mint ends before any proposal can start, because `hi` is exclusive. Events follow the same partition with their own cutoff and claim deadline, and EC9 puts an event's cutoff no later than any linked market's `resolve_after`.
 - **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
 - **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
+- **I19 Event solvency.** Until an event's claim deadline its vault holds at least `unit·max_k S_k` of collateral, where `S_k` is the supply of outcome `k`; once the result is final, at least what the remaining tokens can redeem.
+- **I20 Authentic event positions.** Event positions are minted only through EK4: with the event's vault spent, at its terms, before its cutoff, one of each outcome per unit.
+- **I21 One event per transaction.** At most one event vault is spent in a transaction (EV2), so one burn is never counted by two events.
 
 ## 7. Known limitations and inherited trust
 
@@ -327,6 +418,14 @@ It holds nothing and changes nothing. A result can be proven while the market UT
 - **Unspendable roles.** K16 keeps the pool credential out of every role and the outcome credential out of the creator and fee address, but not other scripts that can never authorize (the order script, `reference_vault`, `test_usd`). A market whose creator is one of them sends its creator share to an address nobody can spend and can never be retired. Only that creator's share and deposit are lost.
 - **Griefing.** Touching pools and planting dust pools cost the attacker fees and affect liveness only. Off-chain readers filter non-canonical pools.
 - **Collateral.** `tUSD` is a test asset. The committee can allow others (USDCx on preprod since 2026-12-12); removing one stops new markets and changes nothing for existing ones, which carry their own. A real stablecoin issuer can freeze assets held by pools. Off-chain, an order belongs to a market's book only if it is priced in that market's collateral.
+- **Range events.**
+  - An event trusts its linked markets: each one's resolver, guardian and timeout, with every limit above. Its creator chooses which markets to link, and the chain checks only that they are genuine, Open and inside the event's windows (EC9). It does not check that their questions are the thresholds or options the event's question names, or that the thresholds ascend. The SDK checks that thresholds it is given ascend. When the linked markets are published ADA/USD questions observed at one minute, the command line takes the thresholds from those markets' own question documents and refuses them if they do not ascend; for any other markets the caller must give the event's question. A reader can compare the linked markets' question documents with the event's.
+  - Linked answers can contradict each other: Yes above a threshold and No below it, or two options both Yes. The event is then Void, so a resolver error on one linked market voids the whole event even when the others are right.
+  - One vault per event: transactions on the same event contend for one UTxO, and two of them in one block conflict. Each event's vault is separate.
+  - Exits wait for every linked market. An unpaired token redeems only when all linked markets are final, so the latest of them sets the time; complete sets burn at any time.
+  - Void rounds down. A Void event pays `⌊(Σ b_k)·unit / N⌋` per transaction, so a holder who redeems in small pieces leaves up to `N − 1` base units behind each time; they go to the sweep.
+  - The order book (`order`) does not list event positions; they trade as plain native tokens.
+  - A UTxO sent to the event address without its beacon can never be spent (EV1).
 - **Regulation.** Any mainnet deployment is the deployer's regulatory responsibility.
 
 ## 8. Resolution as a service (off-chain procedure)
@@ -416,10 +515,22 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A44 | Pay two pool outputs in one accountant transaction | AC3 |
 | A45 | *Control:* a pure burn after the claim deadline is accepted | K17 |
 | A46 | *Control:* rewards credited to the pool's reward account do not block minting, since the accountant runs whatever the withdrawal amount | W1, I7 |
+| A47 | Redeem more than the result pays: a losing outcome at the winner's unit, more than a floor of 1/N per token on a Void event, or one base unit over either | EK7, I19 |
+| A48 | Burn unpaired positions while a linked market is pending: inside its challenge window, before its timeout, or with no lower bound | EK8, ER2 |
+| A49 | Redeem against a forged boundary market: a look-alike beacon under another policy, the real beacon at another address, a datum naming another market, or no market at all | ER1 |
+| A50 | Spend two event vaults in one transaction so one burn is paid twice, or burn another event's positions against this event's vault | EV2, EV3, I21 |
+| A51 | Create an event in a collateral the config does not allow (ADA, a sibling or a look-alike of an allowed asset), or pay a sibling or a look-alike of the collateral into the vault | EC6, EV4 |
+| A52 | Sweep an event at its claim deadline or with no lower bound, keep its beacon, mint while sweeping, or pay a cut short, untagged, tagged for another event, to another address, or without the vault's lovelace | ES1, ES2, ES3 |
+| A53 | Dust and min-ADA tricks on the vault: strip its lovelace, add a junk token, a stake credential or a reference script to its continuation, or change its terms | EV4 |
+| A54 | Mint unequal counts, mint one outcome while burning another, mint after the cutoff, or mint without paying the unit plus the fee | EK2, EK3, EK4, EK5 |
+| A55 | Create an event without spending its seed, mint a second token at creation, or name the beacon freely | EC1, EC2, EC4 |
+| A56 | Create an event over a market that is not Open, linked twice, missing, or whose windows do not fit the event's | EC4, EC9 |
+| A57 | Mint event positions without the vault, or through a UTxO planted at the event address without the beacon | EM2, EV1, I20 |
+| A58 | *Control:* complete sets still burn while S_M is paused and while the linked markets are pending, and a pure burn needs no vault | EK6, EM1, I7, I8 |
 
-A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A46.
+A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A58. A47–A58 are range-event attacks (`off-chain/src/verdict/event.test.ts`).
 
-**Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` named `p<n>_…` check properties of the pure accountant and phase functions, most with random inputs:
+**Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` and `on-chain/lib/verdict/event_props.ak` named `p<n>_…` check properties of the pure accountant, phase and event functions, most with random inputs:
 
 | Id | Property | Rule |
 |---|---|---|
@@ -434,6 +545,12 @@ A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A46.
 | P12 | Complete sets always pay `unit` each, whatever the resolution | K4, I7 |
 | P13 | Every accountant observation falls into exactly one row of the case table | K1–K12 |
 | P15 | Credentials are exactly 28 bytes, and only well-formed addresses pass | C10, CF10, CF11 |
+| P16 | A redeem never pays more than the vault backs for what it burns, and a Void event pays the floor of 1/N per token | EK7, I19 |
+| P17 | An event is Pending while any linked market is, Void on any Void or timeout, and otherwise as the answers' pattern says | ER2, ER3, ER4, ER5 |
+| P18 | Every event observation falls into exactly one row of the event case table, only the mint, burn and redeem rows are ever accepted, and Settings is read only to mint | EK1–EK9, I8 |
+| P19 | Event position names are 31 bytes, differ per outcome, and differ across events | EV3, I20 |
+| P20 | Complete sets pay `unit` each whatever the result, and unpaired burns wait for it | EK6, EK8, I7 |
+| P21 | An event mint is accepted exactly when it pays `k·unit` plus the fee | EK4 |
 
 P1, P3, P6 and P14 are unused.
 
