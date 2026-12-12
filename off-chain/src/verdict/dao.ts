@@ -15,6 +15,7 @@
 import {
   type IFetcher,
   mint,
+  minCoin,
   type NativeScript,
   type PartEntry,
   type PlutusScript,
@@ -25,6 +26,7 @@ import {
   pubKeyAddress,
   scriptAddress,
   serializePlutusScript,
+  type TxPart,
   type UTxO,
 } from "@meshsdk/core";
 import {
@@ -66,6 +68,7 @@ import {
 import {
   type Action,
   createMarketParts,
+  DEFAULT_COINS_PER_UTXO_SIZE,
   DEFAULT_TTL_MS,
   FROM_SLACK_MS,
   lowerBound,
@@ -223,18 +226,27 @@ export function atStakeVariant(u: UTxO, script: { hash: string; address: string 
 
 /**
  * The UTxOs `script` locks that hold one of its own tokens: its own address,
- * read as always, and every address with its payment credential (see
- * ./credential.ts), each UTxO once.
+ * read as always, then every address with its payment credential (see
+ * ./credential.ts). Each poll, ballot or position is listed once, by the
+ * token it holds. One that moved between the two reads is in both, at its
+ * old UTxO and its new one, and the credential read, made second, has the
+ * new one. A UTxO only the address read lists is kept, in case the
+ * credential read missed it.
  */
 async function lockedUtxos(fetcher: IFetcher, script: { hash: string; address: string }): Promise<UTxO[]> {
-  const [own, all] = await Promise.all([fetcher.fetchAddressUTxOs(script.address), scriptTokenUtxos(fetcher, script.hash)]);
+  const own = await fetcher.fetchAddressUTxOs(script.address);
+  const all = await scriptTokenUtxos(fetcher, script.hash);
+  const key = (u: UTxO) => nftUnder(u, script.hash) ?? `${u.input.txHash}#${u.input.outputIndex}`;
+  const newer = new Map(all.map((u) => [key(u), u]));
   const seen = new Set<string>();
-  return [...own, ...all].filter((u) => {
-    const ref = `${u.input.txHash}#${u.input.outputIndex}`;
-    if (seen.has(ref)) return false;
-    seen.add(ref);
-    return true;
-  });
+  const out: UTxO[] = [];
+  for (const u of [...own, ...all]) {
+    const k = key(u);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(newer.get(k) ?? u);
+  }
+  return out;
 }
 
 export function asPoll(u: UTxO, dao: DaoScripts): PollUtxo | null {
@@ -254,9 +266,14 @@ export async function listPolls(fetcher: IFetcher, dao: DaoScripts): Promise<Pol
   return utxos.map((u) => asPoll(u, dao)).filter((p): p is PollUtxo => p !== null);
 }
 
+/**
+ * The DAO's stake positions (of `owner`, a key hash, when given), wherever
+ * the stake script locks them: a position at its address with a stake key
+ * attached votes and is counted like any other (as for `listPolls`).
+ */
 export async function listPositions(fetcher: IFetcher, dao: DaoScripts, owner?: string): Promise<PositionUtxo[]> {
   const unit = dao.params.stakeToken.policy + dao.params.stakeToken.name;
-  const utxos = await fetcher.fetchAddressUTxOs(dao.stake.address);
+  const utxos = await lockedUtxos(fetcher, dao.stake);
   const out: PositionUtxo[] = [];
   for (const u of utxos) {
     const id = nftUnder(u, dao.stake.hash);
@@ -526,25 +543,29 @@ export function pollCreationParts(
   const from = slotStart(ctx.clock, p.now - FROM_SLACK_MS);
   const until = slotStart(ctx.clock, p.now + (p.startInMs ?? POLL_START_MS));
   if (until <= p.now) throw new Error("The poll must start after now");
-  const parts = createProposalParts({
-    proposalScript: dao.proposal.script,
-    stakeScript: dao.stake.script,
-    stakeUtxo: p.position.utxo,
-    // The new draft lock goes at the head (the validator pushes it); its unlock
-    // time is filled in from `validUntil`.
-    stakeDatum: { ...p.position.datum, locks: [{ proposalId: pollId, unlockTime: 0, stake: p.position.stake }, ...p.position.datum.locks] },
-    settingsUtxo: p.settings.utxo,
-    proposalDatum: {
-      thresholds: s.thresholds,
-      timingConfig: s.timings,
-      startTime: until,
-      status: { kind: "Draft", cosigningStake: p.position.stake },
-      results: p.results,
-    },
-    validFrom: from,
-    validUntil: until,
-    networkId: dao.params.networkId,
-  });
+  const { parts } = withPositionMinCoin(
+    ctx,
+    createProposalParts({
+      proposalScript: dao.proposal.script,
+      stakeScript: dao.stake.script,
+      stakeUtxo: p.position.utxo,
+      // The new draft lock goes at the head (the validator pushes it); its unlock
+      // time is filled in from `validUntil`.
+      stakeDatum: { ...p.position.datum, locks: [{ proposalId: pollId, unlockTime: 0, stake: p.position.stake }, ...p.position.datum.locks] },
+      settingsUtxo: p.settings.utxo,
+      proposalDatum: {
+        thresholds: s.thresholds,
+        timingConfig: s.timings,
+        startTime: until,
+        status: { kind: "Draft", cosigningStake: p.position.stake },
+        results: p.results,
+      },
+      validFrom: from,
+      validUntil: until,
+      networkId: dao.params.networkId,
+    }),
+    p.position,
+  );
   return { pollId, window: { from, until, fixedUntil: true }, parts };
 }
 
@@ -570,15 +591,44 @@ export function acceptPollParts(ctx: VerdictContext, dao: DaoScripts, p: { poll:
 const optionIndex = (o: Outcome) => POLL_OPTIONS.indexOf(o);
 
 /**
+ * `parts` with the position's continuation holding at least the lovelace its
+ * datum needs, and how much it adds. Every lock makes the datum larger, and a
+ * position opened with the library's 2 ADA has room for two locks. The stake
+ * validator lets CreateProposal and VoteProposal give the position more
+ * lovelace (its tokens must stay as they are), so the payer adds the
+ * shortfall and the position keeps it until it is withdrawn or closed.
+ */
+function withPositionMinCoin(ctx: VerdictContext, parts: PartEntry[], position: PositionUtxo): { parts: PartEntry[]; topUp: bigint } {
+  const own = quantityOf(position.utxo, "lovelace");
+  let topUp = 0n;
+  let found = 0;
+  const walk = (e: PartEntry): PartEntry => {
+    if (Array.isArray(e)) return e.map(walk);
+    const p = e as TxPart | false | null | undefined;
+    if (!p || p.kind !== "output" || p.output.address !== position.utxo.output.address) return e;
+    found++;
+    const min = minCoin(p, { coinsPerUtxoSize: ctx.coinsPerUtxoSize ?? DEFAULT_COINS_PER_UTXO_SIZE });
+    if (min <= own) return p;
+    topUp = min - own;
+    return { ...p, output: { ...p.output, amount: { ...p.output.amount, coin: min.toString() } } };
+  };
+  const out = parts.map(walk);
+  if (found !== 1) throw new Error(`Expected one output to the stake position's address, found ${found}`);
+  return { parts: out, topUp };
+}
+
+/**
  * Vote `option` with the whole of `position` on a poll in its voting
  * window. Expired locks are pruned at the transaction's (slot-exact) lower
- * bound, exactly as the stake validator does.
+ * bound, exactly as the stake validator does. `topUp`: the lovelace the
+ * payer adds to the position so its datum, one lock longer, still fits
+ * (`withPositionMinCoin`).
  */
 export function votePollParts(
   ctx: VerdictContext,
   dao: DaoScripts,
   p: { poll: PollUtxo; position: PositionUtxo; option: Outcome; settings: DaoSettingsUtxo; now: number },
-): Action {
+): Action & { topUp: bigint } {
   const d = p.poll.datum;
   if (d.status.kind !== "Voting") throw new Error("The poll is not in its voting stage");
   const { votingEnd } = pollTimes(d);
@@ -605,9 +655,9 @@ export function votePollParts(
     ...p.position.datum.locks.filter((l) => l.unlockTime > from),
     { proposalId: p.poll.id, unlockTime: votingEnd, stake: p.position.stake },
   ];
-  return {
-    window: { from, until },
-    parts: voteParts({
+  const { parts, topUp } = withPositionMinCoin(
+    ctx,
+    voteParts({
       voteScript: dao.vote.script,
       stakeScript: dao.stake.script,
       stakeUtxo: p.position.utxo,
@@ -624,7 +674,9 @@ export function votePollParts(
       validFrom: from,
       networkId: dao.params.networkId,
     }),
-  };
+    p.position,
+  );
+  return { window: { from, until }, parts, topUp };
 }
 
 /**

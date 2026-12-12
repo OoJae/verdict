@@ -26,8 +26,11 @@ const VARIANT = serializeAddressObj(scriptAddress(HASH, STAKE), 0);
 const KEYED = serializeAddressObj(pubKeyAddress(KEY), 0);
 const NFT = `${HASH}0a`;
 
-type Reply = { data: unknown; status: number } | { error: number };
-const httpError = (status: number) => Object.assign(new Error(`Request failed with status code ${status}`), { response: { status } });
+type Reply = { data: unknown; status: number } | { error: number; data?: unknown };
+const httpError = (status: number, data?: unknown) =>
+  Object.assign(new Error(`Request failed with status code ${status}`), { response: { status, data } });
+/** What Blockfrost answers for an address it cannot read: Demeter's endpoints may answer so for a credential. */
+const INVALID_ADDRESS = { status_code: 400, error: "Bad Request", message: "Invalid address for this network or malformed address format." };
 
 /** Point a provider at an HTTP client that answers by URL; every request is recorded. */
 function scripted<P extends object>(p: P, answer: (url: string, body?: unknown) => Reply | undefined) {
@@ -36,7 +39,7 @@ function scripted<P extends object>(p: P, answer: (url: string, body?: unknown) 
     calls.push({ url, body });
     const r = answer(url, body);
     if (!r) throw new Error(`unexpected request ${url}`);
-    if ("error" in r) throw httpError(r.error);
+    if ("error" in r) throw httpError(r.error, r.data);
     return r;
   };
   (p as unknown as { _axiosInstance: unknown })._axiosInstance = { get: call, post: call };
@@ -106,10 +109,10 @@ describe("credential reads", () => {
     await expect(credentialReads(down, "blockfrost").fetchScriptUTxOs(HASH)).rejects.toThrow(/503/);
   });
 
-  it("Blockfrost: an endpoint that refuses a credential (400) is read by the script's tokens, from then on", async () => {
+  it("Blockfrost: an endpoint that refuses a credential as an invalid address (400) is read by the script's tokens, from then on", async () => {
     const held = `addresses/${VARIANT}/utxos/${NFT}`;
     const { p, calls } = scripted(new BlockfrostProvider("http://localhost/api/v0"), (u) => {
-      if (u.startsWith("addresses/script1")) return { error: 400 };
+      if (u.startsWith("addresses/script1")) return { error: 400, data: INVALID_ADDRESS };
       if (u === `assets/policy/${HASH}?page=1`) return ok([{ asset: NFT, quantity: "1" }, { asset: `${HASH}0b`, quantity: "0" }]);
       if (u === `assets/${NFT}/addresses?page=1`) return ok([{ address: VARIANT, quantity: "1" }, { address: KEYED, quantity: "1" }]);
       if (u === `${held}?page=1`) return ok([bfRow(3, VARIANT)]);
@@ -123,6 +126,25 @@ describe("credential reads", () => {
     const before = calls.length;
     await p.fetchScriptUTxOs(HASH);
     expect(calls.slice(before).some((c) => c.url.startsWith("addresses/script1"))).toBe(false);
+  });
+
+  it("Blockfrost: any other 400 is thrown, and the next read asks for the credential again", async () => {
+    const url = `addresses/${bech32Of("script", HASH)}/utxos`;
+    let refuse = true;
+    const { p, calls } = scripted(new BlockfrostProvider("http://localhost/api/v0"), (u) => {
+      if (u === `${url}?page=1` && refuse) return { error: 400, data: { status_code: 400, error: "Bad Request", message: "Backend timed out" } };
+      if (u === `${url}?page=1`) return ok([bfRow(0, OWN)]);
+      if (u === `${url}?page=2`) return ok([]);
+      return undefined;
+    });
+    credentialReads(p, "blockfrost");
+    await expect(p.fetchScriptUTxOs(HASH)).rejects.toThrow(/400/);
+    // A 400 with no body at all is not a refusal either.
+    const bare = scripted(new BlockfrostProvider("http://localhost/api/v0"), () => ({ error: 400 })).p;
+    await expect(credentialReads(bare, "blockfrost").fetchScriptUTxOs(HASH)).rejects.toThrow(/400/);
+    refuse = false;
+    expect((await p.fetchScriptUTxOs(HASH)).map((u) => u.output.address)).toEqual([OWN]);
+    expect(calls.some((c) => c.url.startsWith("assets/"))).toBe(false);
   });
 
   it("Koios: posts credential_utxos and skips spent rows", async () => {

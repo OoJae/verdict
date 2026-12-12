@@ -4,7 +4,8 @@
 // resolve_effect. The full path is: stake, open a poll on the market, vote,
 // end voting, tally, then end the poll and propose its winner in one
 // transaction. The must-reject cases show that only the poll's winner, on
-// its own market, can be proposed.
+// its own market, can be proposed. The readers list each poll and position
+// once, also when the address read lags the read by payment credential.
 
 import { writeAttackReport } from "./attacks.testkit.js";
 import {
@@ -16,6 +17,7 @@ import {
   serializeAddressObj,
   serializePlutusScript,
   type TxPart,
+  type UTxO,
   withdrawal,
 } from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -539,6 +541,56 @@ describe("polls and ballots at a stake-variant address", () => {
     await expect(listVotes(bare, base.dao, "00".repeat(32))).rejects.toThrow(/payment credential/);
   });
 });
+
+describe("an address read and a credential read that disagree", () => {
+  it("a poll or a position that moved between the two reads is listed once, at its new UTxO", async () => {
+    const w = await fork();
+    const { marketId } = await daoMarket(w);
+    const m = await market(w, marketId);
+    w.advanceTo(m.datum.resolveAfter);
+    const settings = (await readDaoSettings(w.em, w.dao))!;
+    const create = createPollParts(w.ctx, w.dao, {
+      marketId,
+      resolveAfter: m.datum.resolveAfter,
+      position: await position(w, w.proposer),
+      settings,
+      now: w.now(),
+      startInMs: 30_000,
+    });
+    await w.send(w.proposer, create);
+    // What the poll and stake addresses hold before the poll is accepted and a voter votes, both of which move a UTxO.
+    const stale = new Map<string, UTxO[]>();
+    for (const a of [w.dao.proposal.address, w.dao.stake.address]) stale.set(a, await w.em.fetchAddressUTxOs(a));
+    await w.send(w.deployer, acceptPollParts(w.ctx, w.dao, { poll: await poll(w, marketId), now: w.now() }));
+    const p = await poll(w, marketId);
+    const voter = w.voters[0]!;
+    await w.send(voter, votePollParts(w.ctx, w.dao, { poll: p, position: await position(w, voter), option: "Yes", settings, now: w.now() }));
+
+    // A fetcher whose address read is a moment behind its credential read: a cache, a replica, a block between the two.
+    const behind = through(w, { fetchAddressUTxOs: (t) => async (a: string, x?: string) => stale.get(a) ?? t.fetchAddressUTxOs(a, x) });
+    const polls = await listPolls(behind, w.dao);
+    expect(polls.map((x) => [x.id, x.datum.status.kind, x.utxo.input.txHash])).toEqual([[p.id, "Voting", p.utxo.input.txHash]]);
+    const mine = await listPositions(behind, w.dao, voter.pkh);
+    expect(mine.map((x) => x.datum.locks.map((l) => l.proposalId))).toEqual([[p.id]]);
+    expect(await listPositions(behind, w.dao)).toHaveLength(4);
+
+    // A credential read that misses the poll: the address read still lists it.
+    const missing = through(w, { utxos: (t) => () => t.utxos().filter((u) => u.input.txHash !== p.utxo.input.txHash) });
+    expect((await listPolls(missing, w.dao)).map((x) => x.id)).toEqual([p.id]);
+  });
+});
+
+/** `w`'s emulator as a fetcher, with some of its reads replaced. */
+function through(w: DaoWorld, replaced: Partial<Record<"fetchAddressUTxOs" | "utxos", (t: DaoWorld["em"]) => unknown>>): IFetcher {
+  return new Proxy(w.em, {
+    get(t, k) {
+      const r = replaced[k as keyof typeof replaced];
+      if (r) return r(t);
+      const v: unknown = Reflect.get(t, k, t);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  }) as unknown as IFetcher;
+}
 
 describe("a poll's opener", () => {
   it("votes in its own poll once its draft lock is pruned", async () => {

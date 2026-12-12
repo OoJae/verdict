@@ -38,6 +38,7 @@ import { loadRecord } from "../deploy-node.js";
 import { scriptsFromRecord } from "./deploy.js";
 import { dealSharing, networkTagHex } from "./attest.js";
 import { type Action, compose, placeOrderParts, refusedOrderOwners, sweepParts, type VerdictContext } from "./parts.js";
+import { type DaoScripts, pollCannotPropose, type PollUtxo } from "./dao.js";
 import {
   asOrder,
   bestBidAsk,
@@ -46,6 +47,7 @@ import {
   fee,
   isCanonicalPool,
   payoutOf,
+  type MarketUtxo,
   phaseOf,
   type PoolUtxo,
   retiredPoolGroups,
@@ -667,5 +669,33 @@ describe("venue (pure)", () => {
     expect(b.no.bid?.price).toEqual({ num: 390_000n, den: 1n });
     expect(b.no.bids.map((l) => l.size)).toEqual([2n, 4n]);
     expect(b.no.ask).toBeNull();
+  });
+});
+
+describe("which polls can propose a DAO-resolved market (RE4)", () => {
+  // pollCannotPropose reads only these hashes: the effects are built from them.
+  const ctx = { scripts: { outcome: { hash: h28("8") } } } as unknown as VerdictContext;
+  const dao = { proposal: { hash: h28("e") } } as unknown as DaoScripts;
+  const event = MD.resolveAfter;
+  const marketOf = (version: "current" | "v1") =>
+    ({ datum: { ...MD, status: { kind: "Open" }, resolver: daoResolver(h28("e"), h28("8"), MD.marketId, version) } }) as unknown as MarketUtxo;
+  const timingConfig = { draftLength: 120_000, votingLength: 360_000, tallyLength: 360_000 };
+  const pollWithDraftEnd = (draftEnd: number) =>
+    ({ id: h32("1"), datum: { startTime: draftEnd - timingConfig.draftLength, timingConfig, status: { kind: "Voting" } } }) as unknown as PollUtxo;
+
+  it("a poll whose draft ends at resolve_after can propose, and one whose draft ends a millisecond sooner cannot", () => {
+    const m = marketOf("current");
+    expect(pollCannotPropose(ctx, dao, m, pollWithDraftEnd(event))).toBeNull();
+    expect(pollCannotPropose(ctx, dao, m, pollWithDraftEnd(event + 1))).toBeNull();
+    expect(pollCannotPropose(ctx, dao, m, pollWithDraftEnd(event - 1))).toBe(
+      `its draft ends at ${new Date(event - 1).toISOString()}, before the market's resolve_after (${new Date(event).toISOString()}), ` +
+        "so the market's effects refuse it (RE4)",
+    );
+  });
+
+  it("a market of the original build keeps every poll, even one held before the event", () => {
+    const early = pollWithDraftEnd(event - 3_600_000);
+    expect(pollCannotPropose(ctx, dao, marketOf("current"), early)).toMatch(/\(RE4\)$/);
+    expect(pollCannotPropose(ctx, dao, marketOf("v1"), early)).toBeNull();
   });
 });

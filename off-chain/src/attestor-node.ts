@@ -144,6 +144,11 @@ async function sharesFor(rt: VerdictRuntime, attestor: RecordedAttestor) {
  * Deal the group and register its withdraw-0 credential (one 2 ADA stake
  * deposit). The record is written before submitting. A rerun after the
  * registration is a no-op.
+ *
+ * A rerun before the registration is recorded resumes the record: it deals
+ * the same group again, with the record's seed version (1 when it names
+ * none), t and n. Its registration may have landed unrecorded, and a fresh
+ * deal would register a second credential and strand the first one's deposit.
  */
 export async function deployAttestor(
   rt: VerdictRuntime,
@@ -155,6 +160,21 @@ export async function deployAttestor(
   if (existing?.txs.register) {
     attestorFromRecord(rt, existing);
     log(`The attestor group is already registered on ${rt.network}.`);
+    return existing;
+  }
+  if (existing) {
+    let a: RecordedAttestor;
+    try {
+      a = attestorFromRecord(rt, existing);
+    } catch (e) {
+      throw new Error(`${(e as Error).message}, and it records no registration: remove ${attestorPath(rt.network, dir)} to deal a new group`);
+    }
+    await sharesFor(rt, a);
+    log(`Resuming the recorded attestor group (seed version ${a.dealer.version}, ${existing.threshold} of ${existing.size}).`);
+    const built = await rt.send("deployer", registerAttestorParts(a));
+    existing.txs.register = built.txHash;
+    saveAttestorRecord(existing, dir);
+    log(`Registered the attestor group's credential: ${built.txHash}`);
     return existing;
   }
   // A new deal names its network, t and n in the seed (version 2).

@@ -7,12 +7,15 @@
 // at stake-variant addresses, and a poll's opener voting in it. Then the
 // follow-ups: a decoy whose draft ends before the event, a position that
 // already voted, a provider that lags behind a confirmed transaction, a poll
-// at a pointer address, and a cosigner voting.
+// at a pointer address, and a cosigner voting. Then more: a vote in three
+// polls, the third of which needs more ada on the position; a vote that
+// fails after another landed; a position at a stake-variant address; and
+// dao-poll on a market of the original effects build.
 // `runtimeFromEnv` is an emulator runtime, and the DAO record goes to a
 // temporary directory, so nothing is written under deployments/.
 
 import { ready } from "@cardano-sdk/crypto";
-import { cosignProposalParts } from "@contracts-library/meshjs";
+import { cosignProposalParts, nftNameFromRef } from "@contracts-library/meshjs";
 import { MeshWallet, serializePlutusScript, TxBuilder, type TxPart, type UTxO } from "@meshsdk/core";
 import { TxEmulator } from "@meshsdk/tx-emulator";
 import { describe, expect, it, vi } from "vitest";
@@ -35,19 +38,28 @@ import { runVerdictCommand, stakeVariantNote } from "./verdict-cli.js";
 import {
   type Action,
   bech32Of,
+  createMarketParts,
   createPollParts,
+  DAO_MARKET_LOVELACE,
+  daoEffects,
+  daoResolver,
   type DaoScripts,
   type DaoSettingsUtxo,
   getMarket,
+  govTokenScript,
   listMarkets,
   listPolls,
   listPositions,
   listVotes,
+  marketTimeline,
+  openPositionParts,
   pollsForMarket,
   pollTimes,
   type PollUtxo,
   type PositionUtxo,
+  readConfig,
   readDaoSettings,
+  TUSD_NAME,
   votePollParts,
 } from "./verdict/index.js";
 import { flat } from "./verdict/mutate.testkit.js";
@@ -82,7 +94,9 @@ async function setup() {
     await runVerdictCommand(cmd, argv);
     return out.join("\n");
   };
-  return { em, rt, run };
+  // What the last command printed, also when it threw.
+  const printed = () => out.join("\n");
+  return { em, rt, run, printed };
 }
 
 describe("DAO commands (emulator)", () => {
@@ -208,7 +222,7 @@ describe("DAO commands (emulator)", () => {
     const markets = await listMarkets(em, rt.scripts);
     em.advanceTo({ time: Math.max(...markets.map((m) => m.datum.resolveAfter)) + 1000 });
     // Polls 1 and 3 open in 30 s, poll 2 in 3 minutes; two stakers vote yes in each. No position takes part in more than
-    // two polls: each adds a lock to its datum, and the 2 ADA it holds covers two.
+    // two polls: each adds a lock to its datum, and the 2 ADA it holds covers two without more from the wallet.
     const poll = async (id: string, start: string, opener: string, voters: string[]) => {
       const p = /Opened poll ([0-9a-f]+) on/.exec(await run("dao-poll", id, "--start", start, "--as", opener))![1]!;
       for (const who of voters) await run("dao-vote", id, "yes", "--as", who);
@@ -433,12 +447,16 @@ describe("the venue review's DAO findings (emulator)", () => {
 
 /**
  * `rt` behind a provider that lags: the next read of `address` after each
- * transaction lists it as it was before that transaction, as an indexer that
- * has not caught up may. `stale()`: how many reads it served so.
+ * transaction, and the next read by payment credential (the TxEmulator's
+ * whole ledger), list what they did before that transaction, as an indexer
+ * that has not caught up may. `stale()`: how many reads of `address` it
+ * served so.
  */
 function lagging(rt: VerdictRuntime, address: string): { rt: VerdictRuntime; stale: () => number } {
   let before: UTxO[] | null = null;
+  let ledger: UTxO[] | null = null;
   let served = 0;
+  const utxosOf = (p: object) => (p as { utxos(): UTxO[] }).utxos();
   const provider = new Proxy(rt.provider, {
     get: (target, key) => {
       if (key === "fetchAddressUTxOs") {
@@ -450,14 +468,24 @@ function lagging(rt: VerdictRuntime, address: string): { rt: VerdictRuntime; sta
           return old;
         };
       }
+      if (key === "utxos") {
+        return () => {
+          if (!ledger) return utxosOf(target);
+          const old = ledger;
+          ledger = null;
+          return old;
+        };
+      }
       const v: unknown = Reflect.get(target, key, target);
       return typeof v === "function" ? v.bind(target) : v;
     },
   });
   const send: VerdictRuntime["send"] = async (payer, actions, signers) => {
     const snapshot = await rt.provider.fetchAddressUTxOs(address);
+    const whole = [...utxosOf(rt.provider)];
     const built = await rt.send(payer, actions, signers);
     before = snapshot;
+    ledger = whole;
     return built;
   };
   return { rt: { ...rt, provider, send }, stale: () => served };
@@ -636,5 +664,129 @@ describe("follow-ups of the DAO review (emulator)", () => {
       [1, 100n],
       [1, 100n],
     ]);
+  }, 120_000);
+});
+
+/** A DAO-resolved market of the original effects build (`daoVersionOf` "v1"), as markets created before RE4 are. */
+async function originalBuildMarket(rt: VerdictRuntime, em: TxEmulator, dao: DaoScripts): Promise<string> {
+  const settings = (await readConfig(em, rt.scripts))!;
+  const seed = (await rt.wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+  const marketId = nftNameFromRef(seed.input);
+  const resolver = daoResolver(dao.proposal.hash, rt.scripts.outcome.hash, marketId, "v1");
+  const fx = daoEffects(dao.proposal.hash, rt.scripts.outcome.hash, marketId, 0, "v1");
+  const create = createMarketParts(rt.ctx, {
+    seed,
+    settings,
+    terms: {
+      questionHash: "ab".repeat(32),
+      collateral: { policy: rt.scripts.testUsd.hash, name: TUSD_NAME },
+      unit: 1_000_000n,
+      ...marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 2 * 60_000, resolutionMs: 30 * 60_000 }),
+      resolver,
+      creator: rt.wallets.creator.address,
+    },
+    now: em.time,
+    ttlMs: 60_000,
+    knownScriptResolvers: [fx.Yes.hash, fx.No.hash, fx.Void.hash],
+    marketLovelace: DAO_MARKET_LOVELACE,
+  });
+  await rt.send("creator", create);
+  return create.marketId;
+}
+
+describe("more follow-ups of the DAO review (emulator)", () => {
+  it("--poll all in three polls: the wallet adds the ada the third lock needs; the other polls list marks those voted in", async () => {
+    const { em, rt, run, m, id, dao, settings, positionOf } = await daoMarketAt(["creator", "alice", "bob", "resolver", "mm"]);
+    for (const who of ["mm", "resolver"] as const) {
+      await rt.send(who, createPollParts(rt.ctx, dao, { marketId: id, resolveAfter: m.datum.resolveAfter, position: await positionOf(who), settings, now: em.time, startInMs: 30_000 }));
+    }
+    expect(await run("dao-advance")).toMatch(/accept poll/);
+    em.advanceTo({ time: em.time + 20_000 });
+    await run("dao-poll", id, "--start", "30s");
+    const polls = pollsForMarket(rt.ctx, dao, id, await listPolls(em, dao));
+    expect(polls).toHaveLength(3);
+    // bob's position holds the 2 ADA dao-stake gives it, room for two locks; it votes in all three.
+    expect((await positionOf("bob")).utxo.output.amount.find((a) => a.unit === "lovelace")!.quantity).toBe("2000000");
+    const all = await run("dao-vote", id, "yes", "--as", "bob", "--poll", "all");
+    expect(all.match(/bob voted yes on/g)).toHaveLength(3);
+    const added = /bob's wallet added (\d+) lovelace to its position: each lock makes the position's datum larger/g;
+    const topUps = [...all.matchAll(added)].map((x) => BigInt(x[1]!));
+    expect(topUps).toHaveLength(1);
+    const bob = await positionOf("bob");
+    expect(bob.datum.locks.map((l) => l.proposalId).sort()).toEqual(polls.map((p) => p.id).sort());
+    expect(BigInt(bob.utxo.output.amount.find((a) => a.unit === "lovelace")!.quantity)).toBe(2_000_000n + topUps[0]!);
+    for (const p of polls) {
+      expect((await listVotes(em, dao, p.id)).filter((v) => v.datum.stakeOwner.hash === rt.wallets.bob.pkh)).toHaveLength(1);
+    }
+
+    // alice votes by default, then names another poll: the list of the rest marks the one she voted in.
+    const first = /in poll ([0-9a-f]{64})/.exec(await run("dao-vote", id, "no", "--as", "alice"))![1]!;
+    const [named, left] = polls.map((p) => p.id).filter((p) => p !== first) as [string, string];
+    const out = await run("dao-vote", id, "no", "--as", "alice", "--poll", named.slice(0, 12));
+    expect(out).toContain(`alice voted no on ${id} in poll ${named}`);
+    expect(out).toContain("dao-vote --poll <id> votes in one, --poll all in each that can propose and alice has not voted in:");
+    expect(out).toMatch(new RegExp(`\\n  ${first}  Voting, voting until [^;\\n]+; alice voted in it(\\n|$)`));
+    expect(out).toMatch(new RegExp(`\\n  ${left}  Voting, voting until [^;\\n]+(\\n|$)`));
+    const rest = await run("dao-vote", id, "no", "--as", "alice", "--poll", "all");
+    expect(rest.match(/alice voted no on/g)).toHaveLength(1);
+    expect(rest).toContain(`in poll ${left}`);
+  }, 180_000);
+
+  it("when a later vote fails, the votes that landed are printed, then the error says how many", async () => {
+    const { em, rt, run, printed, m, id, dao, settings, positionOf } = await daoMarketAt(["creator", "alice", "mm"]);
+    await rt.send("mm", createPollParts(rt.ctx, dao, { marketId: id, resolveAfter: m.datum.resolveAfter, position: await positionOf("mm"), settings, now: em.time, startInMs: 30_000 }));
+    await run("dao-advance");
+    em.advanceTo({ time: em.time + 20_000 });
+    await run("dao-poll", id, "--start", "30s");
+    const [early, late] = pollsForMarket(rt.ctx, dao, id, await listPolls(em, dao)).sort((a, b) => pollTimes(a.datum).votingEnd - pollTimes(b.datum).votingEnd);
+    // The second vote's transaction is refused.
+    const send = rt.send;
+    let sent = 0;
+    rt.send = async (...a) => {
+      if (++sent === 2) throw new Error("Transaction refused: the node is out of sync");
+      return send(...a);
+    };
+    try {
+      await expect(run("dao-vote", id, "yes", "--as", "alice", "--poll", "all")).rejects.toThrow(
+        `1 of 2 votes landed (each its own transaction); the vote in poll ${short(late!.id)} failed: Transaction refused: the node is out of sync`,
+      );
+    } finally {
+      rt.send = send;
+    }
+    expect(printed()).toMatch(new RegExp(`^alice voted yes on ${id} in poll ${early!.id} \\(voting until [^)]+\\)\\.\\n  tx: [0-9a-f]{64}$`));
+    expect((await listVotes(em, dao, early!.id)).map((v) => v.datum.stakeOwner.hash)).toEqual([rt.wallets.alice.pkh]);
+    // A rerun votes in the one left.
+    expect(await run("dao-vote", id, "yes", "--as", "alice", "--poll", "all")).toContain(`alice voted yes on ${id} in poll ${late!.id}`);
+  }, 180_000);
+
+  it("a position at a stake-variant address: dao-stake sees it, dao-vote votes with it, and it counts in the stake", async () => {
+    const { em, rt, run, id, dao } = await daoMarketAt(["creator", "alice"]);
+    // The resolver opens a position at the stake script with its own stake key attached; the deployer's key mints the VGOV.
+    const variant = serializePlutusScript(dao.stake.script, rt.wallets.resolver.pkh, 0).address;
+    const seed = (await rt.wallets.resolver.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const open = openPositionParts(dao, { seed, owner: rt.wallets.resolver.pkh, amount: 100n, mintWith: govTokenScript(rt.wallets.deployer.pkh).script });
+    await rt.send("resolver", movedTo(open, dao.stake.address, variant), ["deployer"]);
+    await expect(run("dao-stake", "5", "--as", "resolver")).rejects.toThrow(/resolver already has a stake position \(100 VGOV\)/);
+    const staked = await listPositions(em, dao);
+    expect([staked.length, staked.reduce((t, p) => t + p.stake, 0n)]).toEqual([3, 300n]);
+
+    const poll = /Opened poll ([0-9a-f]{64})/.exec(await run("dao-poll", id, "--start", "30s"))![1]!;
+    expect(await run("dao-vote", id, "yes", "--as", "resolver")).toContain(`resolver voted yes on ${id} in poll ${poll}`);
+    const [after] = await listPositions(em, dao, rt.wallets.resolver.pkh);
+    expect(after!.utxo.output.address).toBe(variant);
+    expect((await listVotes(em, dao, poll)).map((v) => [v.datum.stakeOwner.hash, v.datum.stake])).toEqual([[rt.wallets.resolver.pkh, 100n]]);
+  }, 120_000);
+
+  it("dao-poll refuses a market of the original effects build, and a market the DAO does not resolve", async () => {
+    const { em, rt, run, dao } = await daoMarketAt(["creator"], false);
+    const original = await originalBuildMarket(rt, em, dao);
+    const keyed = /Created market ([0-9a-f]{64})/.exec(await run("market-create", "Will a key say yes?", "--trading", "2m", "--resolution", "30m"))![1]!;
+    const event = Math.max(...(await listMarkets(em, rt.scripts)).map((x) => x.datum.resolveAfter));
+    em.advanceTo({ time: event + 1000 });
+    await expect(run("dao-poll", original, "--start", "30s")).rejects.toThrow(
+      `Market ${original} names the original build of the effect scripts. dao-poll opens polls with the current build's effects`,
+    );
+    await expect(run("dao-poll", keyed, "--start", "30s")).rejects.toThrow(`Market ${keyed} is not resolved by this DAO`);
+    expect(await listPolls(em, dao)).toEqual([]);
   }, 120_000);
 });
