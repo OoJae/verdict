@@ -5,7 +5,7 @@
 
 import { POLL_START_MS } from "verdict-off-chain";
 
-import { noWinnerReason, POLL_OPTIONS, POLL_PHASE_LABEL, pollDeadline, pollPhaseAt, voteTotal, votesFor } from "../data/dao";
+import { noWinnerReason, POLL_OPTIONS, POLL_PHASE_LABEL, pollDeadline, pollPhaseAt, splitPolls, voteTotal, votesFor } from "../data/dao";
 import type { DaoInfo, Market, PollPhase, PollView, VoteTotals } from "../data/types";
 import { formatCount, formatDateTime, formatPercent, formatWindow, shortAddress, shortHex } from "../lib/format";
 import { Copy } from "./Copy";
@@ -95,7 +95,10 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
   const phase = pollPhaseAt(p, now);
   const deadline = pollDeadline(p, phase);
   const d = m.datum;
-  /** The current effects check when a poll was voted on (RE4); v1 effects do not. */
+  /**
+   * The current effects check when a poll was voted on (RE4), and a poll that
+   * fails the check is shown apart (EarlyPoll); v1 effects take any poll.
+   */
   const checked = m.dao?.version === "current";
   return (
     <div className="stack tight poll">
@@ -156,12 +159,6 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
           ending it cannot propose.
         </p>
       )}
-      {checked && p.times.draftEnd < d.resolveAfter && (
-        <p className="warn small">
-          This poll's voting opened before the market's event time ({formatDateTime(d.resolveAfter)}). The market's effect
-          scripts accept only a poll voted on after it, so ending this one cannot propose.
-        </p>
-      )}
       {!checked && p.times.tallyEnd < d.resolveAfter && (
         <p className="muted small">Proposals open at {formatDateTime(d.resolveAfter)}; the poll can propose from then.</p>
       )}
@@ -182,6 +179,43 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
         <div>
           <dt>Tally</dt>
           <dd>until {formatDateTime(p.times.tallyEnd)}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+/**
+ * A poll that lists a current-build market's effects but whose draft ends
+ * before the market's event (`opensBeforeEvent`). The effects refuse it
+ * (RE4), so it is not the market's poll whatever its votes, and only what it
+ * is and when it ran are shown.
+ */
+function EarlyPoll({ p, m, now }: { p: PollView; m: Market; now: number }) {
+  const phase = pollPhaseAt(p, now);
+  return (
+    <div className="stack tight poll">
+      <div className="row gap wrap">
+        <span className="badge phase-expired">Cannot propose: opened before the event</span>
+        <span className={`badge ${PHASE_CLASS[phase]}`}>{POLL_PHASE_LABEL[phase]}</span>
+      </div>
+      <p className="small muted">
+        This poll lists this market's three options, but its draft runs until {formatDateTime(p.times.draftEnd)}, before
+        the market's event time ({formatDateTime(m.datum.resolveAfter)}). The market's effect scripts accept only a poll
+        whose voting opens at or after the event, so ending this one proposes nothing, whatever its votes.
+      </p>
+      <dl className="kv small">
+        <div>
+          <dt>Poll</dt>
+          <dd>
+            <Copy value={p.id} display={shortHex(p.id)} />
+          </dd>
+        </div>
+        <div>
+          <dt>Voting</dt>
+          <dd>
+            {formatDateTime(p.times.draftEnd)} to {formatDateTime(p.times.votingEnd)}
+          </dd>
         </div>
       </dl>
     </div>
@@ -212,6 +246,7 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
   const closed = closedText(m, now);
   const timedOut = m.datum.status.type === "Open" && now > m.datum.resolutionTimeout;
   const polls = md.polls ?? [];
+  const { own, early } = splitPolls(md.version, polls, m.datum.resolveAfter);
   return (
     <div className="card">
       <h2>DAO poll</h2>
@@ -237,9 +272,9 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
 
       {md.polls === null && <p className="err small">The DAO's polls could not be read. They are read again on the next refresh.</p>}
 
-      {md.polls !== null && polls.length === 0 && !closed && (
+      {md.polls !== null && own.length === 0 && !closed && (
         <div className="stack tight">
-          <p>No poll is open on this market yet.</p>
+          <p>{early.length > 0 ? "No poll that can propose is open on this market yet." : "No poll is open on this market yet."}</p>
           {dao && (
             <p className="muted small">
               A staker with at least {formatCount(dao.thresholds.create)} {token} opens one. It then runs a draft (
@@ -266,8 +301,11 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
           {polls.length === 1 ? "it" : "them"} proposes nothing.
         </p>
       )}
-      {polls.map((p) => (
+      {own.map((p) => (
         <Poll key={p.id} p={p} m={m} now={now} token={token} />
+      ))}
+      {early.map((p) => (
+        <EarlyPoll key={p.id} p={p} m={m} now={now} />
       ))}
     </div>
   );

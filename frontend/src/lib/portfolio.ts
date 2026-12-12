@@ -41,13 +41,31 @@ export function claimableText(rows: Holding[]): string {
   return [...totals].map(([c, v]) => `${formatUnits(v)} ${c}`).join(" + ") || formatCollateral(0n);
 }
 
+/** Which of the summary's reads failed with nothing read before. */
+export interface FailedReads {
+  positions: boolean;
+  markets: boolean;
+}
+
 /**
- * The summary's figures. When the reads they need failed with nothing read
+ * The summary's figures. When a read they need failed with nothing read
  * before, they are unknown, not zero: a wallet whose positions could not be
- * read may hold plenty. A dash while the reads are still under way.
+ * read may hold plenty. `why` names the read that failed. A dash while the
+ * reads are still under way.
  */
-export function summaryOf(rows: Holding[] | null, failed: boolean): { claimable: string; held: string; known: boolean } {
-  if (rows) return { claimable: claimableText(rows), held: String(rows.length), known: true };
-  const v = failed ? "unknown" : "—";
-  return { claimable: v, held: v, known: false };
+export function summaryOf(
+  rows: Holding[] | null,
+  failed: FailedReads,
+): { claimable: string; held: string; known: boolean; why: string | null } {
+  if (rows) return { claimable: claimableText(rows), held: String(rows.length), known: true, why: null };
+  const why =
+    failed.positions && failed.markets
+      ? "Neither the positions nor the market list could be read"
+      : failed.positions
+        ? "The positions could not be read"
+        : failed.markets
+          ? "The market list could not be read"
+          : null;
+  const v = why ? "unknown" : "—";
+  return { claimable: v, held: v, known: false, why };
 }

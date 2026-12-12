@@ -2,7 +2,7 @@
 // the SDK's `pollPhase` (off-chain/src/verdict/dao.ts) on a `PollView`, so a
 // page can move a poll along its windows without reading the chain again.
 
-import type { Outcome, PollPhase, PollView, PosixMs, VoteTotals } from "./types";
+import type { MarketDao, Outcome, PollPhase, PollView, PosixMs, VoteTotals } from "./types";
 
 /** Poll options, in the order a DAO-resolved market's polls list them. */
 export const POLL_OPTIONS: readonly Outcome[] = ["Yes", "No", "Void"];
@@ -43,6 +43,28 @@ export function pollDeadline(p: Pick<PollView, "times">, phase: PollPhase): { la
     case "Ended":
       return null;
   }
+}
+
+/**
+ * Whether a poll opened too early to ever propose on its market. The current
+ * effects take only a poll whose draft ends at or after the market's
+ * resolve_after (RE4: start_time + draft_length >= resolve_after), so voting
+ * follows the event. The original build ("v1") takes any poll.
+ */
+export function opensBeforeEvent(version: MarketDao["version"], p: Pick<PollView, "times">, resolveAfter: PosixMs): boolean {
+  return version === "current" && p.times.draftEnd < resolveAfter;
+}
+
+/** A market's polls: the ones that can propose on it, and the ones that opened before its event (`opensBeforeEvent`). */
+export function splitPolls<P extends Pick<PollView, "times">>(
+  version: MarketDao["version"],
+  polls: readonly P[],
+  resolveAfter: PosixMs,
+): { own: P[]; early: P[] } {
+  const own: P[] = [];
+  const early: P[] = [];
+  for (const p of polls) (opensBeforeEvent(version, p, resolveAfter) ? early : own).push(p);
+  return { own, early };
 }
 
 export function voteTotal(t: VoteTotals): bigint {

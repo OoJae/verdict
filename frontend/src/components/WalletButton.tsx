@@ -130,9 +130,10 @@ export function WalletButton() {
 }
 
 /**
- * The connected address, cut short. On a phone the head is hidden from
- * sight (screen readers still read it): every address on the network starts
- * the same way ("addr_test1q…"), so the tail is the part worth the room.
+ * The connected address, cut short. On a phone under 500 px wide the head is
+ * hidden from sight (screen readers still read it): every address on the
+ * network starts the same way ("addr_test1q…"), so the tail is the part worth
+ * the room.
  */
 function AddressLabel({ address }: { address: string }) {
   const { head, tail } = addressParts(address);

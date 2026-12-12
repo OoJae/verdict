@@ -68,6 +68,14 @@ describe("shared reads", () => {
     expect(calls.map((c) => c.url)).toEqual(["tip", "tip", "ogmios", "ogmios", "submittx", "tip", "address_info", "address_info"]);
   });
 
+  it("sends a POST read it does not share (the batched asset_info) through with its body", async () => {
+    const { p, calls } = counting();
+    const ax = shareReads(p)._axiosInstance;
+    const body = { _asset_list: [["ab".repeat(28), "01"], ["ab".repeat(28), "02"]] };
+    await ax.post("asset_info", body);
+    expect(calls).toEqual([{ method: "POST", url: "asset_info", body }]);
+  });
+
   it("forgetReads drops reads but keeps genesis; a provider without an HTTP client is unchanged", async () => {
     const { p, calls } = counting();
     const ax = shareReads(p)._axiosInstance;

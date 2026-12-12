@@ -1376,6 +1376,90 @@ describe("questions from a market's creation, and from a provider still indexing
     });
   }
 
+  for (const koios of [false, true]) {
+    it(`takes a 404 on an old market's beacon as no creation at once, by the age of its last transaction (${koios ? "Koios" : "Blockfrost"})`, async () => {
+      const { hash, id } = await fixture();
+      const last = tx("d");
+      // The market was last written an hour ago by a transaction without a
+      // message, and the provider does not know its beacon.
+      const old = await world({
+        markets: [{ id, last, hash }],
+        messages: {},
+        unindexed: new Set([OUTCOME + id]),
+        blockTimes: { [last]: (T0 - 3_600_000) / 1000 },
+        koios,
+      });
+      const m = (await old.client.listMarkets())[0]!;
+      expect(m.questionError).toBeNull();
+      expect(m.warnings?.map((w) => w.code)).toContain("question-unknown");
+      // Last written a minute ago: the market may be new, so the 404 may be the indexer.
+      const recent = await world({
+        markets: [{ id, last, hash }],
+        messages: {},
+        unindexed: new Set([OUTCOME + id]),
+        blockTimes: { [last]: (T0 - 60_000) / 1000 },
+        koios,
+      });
+      expect((await recent.client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);
+    });
+  }
+
+  it("counts a new run of 404s from its own start when the provider served the transaction in between", async () => {
+    const { hash, id } = await fixture();
+    const last = tx("d");
+    const unindexed = new Set([last, OUTCOME + id]);
+    const { client } = await world({ markets: [{ id, last, hash }], messages: {}, unindexed });
+    expect((await client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);
+    // Served a minute later, without a message; the beacon is still unknown.
+    clock.now += 60_000;
+    unindexed.delete(last);
+    expect((await client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);
+    // Then denied again, more than INDEX_LAG_MS after the first 404 and after the beacon's.
+    clock.now += INDEX_LAG_MS + 1_000;
+    unindexed.add(last);
+    expect((await client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);
+  });
+
+  for (const koios of [false, true]) {
+    it(`reads the beacons of several markets in one Koios request, and each beacon once (${koios ? "Koios" : "Blockfrost"})`, async () => {
+      const { hash, id: y, created, creation } = await fixture();
+      const [x, z] = [h32("3"), h32("5")];
+      // None of the last transactions carries a message. Y's creation names its
+      // question; X's creation is not indexed yet; Z's beacon is not either.
+      const { client, reads } = await world({
+        markets: [
+          { id: z, last: tx("f"), hash: h32("6") },
+          { id: x, last: tx("d"), hash: h32("7") },
+          { id: y, last: tx("e"), hash },
+        ],
+        messages: creation,
+        mints: { [x]: tx("a"), [y]: created },
+        unindexed: new Set([tx("a"), OUTCOME + z]),
+        koios,
+      });
+      const assetReads = () =>
+        reads
+          .filter((r) => r.startsWith("asset_info ") || r.startsWith("assets/"))
+          .map((r) => (r.startsWith("assets/") ? [r.slice(7 + 56)] : (JSON.parse(r.slice(11))._asset_list as string[][]).map((u) => u[1]!)));
+      const byId = new Map((await client.listMarkets()).map((m) => [m.datum.marketId, m]));
+      expect(byId.get(y)!.question?.title).toBe(TITLE);
+      expect(byId.get(x)!.questionError).toBe(NOT_INDEXED);
+      expect(byId.get(z)!.questionError).toBe(NOT_INDEXED);
+      const first = assetReads();
+      if (koios) {
+        expect(first.length).toBe(1);
+        expect([...first[0]!].sort()).toEqual([x, y, z].sort());
+      } else {
+        expect(first.map((r) => r[0]).sort()).toEqual([x, y, z].sort());
+      }
+      // X and Z are looked up again; X's beacon is known, so only Z's is read.
+      reads.length = 0;
+      clock.now += 30_000;
+      await client.listMarkets();
+      expect(assetReads()).toEqual([[z]]);
+    });
+  }
+
   it("keeps each market's read error to itself when two markets ask the same question", async () => {
     const { hash } = await fixture();
     const [x, y] = [h32("3"), h32("4")];

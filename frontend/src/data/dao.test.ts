@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assetLabel, pollDeadline, totalsOf, voteTotal, votesFor } from "./dao";
+import { assetLabel, opensBeforeEvent, pollDeadline, splitPolls, totalsOf, voteTotal, votesFor } from "./dao";
 
 describe("DAO poll helpers", () => {
   const times = { start: 0, draftEnd: 10, votingEnd: 20, tallyEnd: 30 };
@@ -11,6 +11,17 @@ describe("DAO poll helpers", () => {
     expect(pollDeadline({ times }, "Tally")).toEqual({ label: "Tally closes", at: 30 });
     expect(pollDeadline({ times }, "Ended")).toBeNull();
     expect(pollDeadline({ times }, "Rejectable")).toBeNull();
+  });
+
+  it("sets apart a current-build market's poll whose draft ends before the event (RE4), and no v1 market's poll", () => {
+    // RE4: start_time + draft_length >= resolve_after. draftEnd is start + draftLength.
+    expect(opensBeforeEvent("current", { times }, 11)).toBe(true);
+    expect(opensBeforeEvent("current", { times }, 10)).toBe(false); // ends exactly at the event
+    expect(opensBeforeEvent("current", { times }, 9)).toBe(false);
+    expect(opensBeforeEvent("v1", { times }, 11)).toBe(false);
+    const late = { times: { ...times, draftEnd: 12 } };
+    expect(splitPolls("current", [{ times }, late], 11)).toEqual({ own: [late], early: [{ times }] });
+    expect(splitPolls("v1", [{ times }, late], 11)).toEqual({ own: [{ times }, late], early: [] });
   });
 
   it("reads totals in Yes, No, Void order", () => {

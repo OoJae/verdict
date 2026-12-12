@@ -39,8 +39,9 @@ export function PortfolioPage() {
   const rows = holdingsOf(pq.data, mq.data, now);
   // Both reads usually fail together, with the same words.
   const readErrors = [...new Set([pq.error, mq.error].filter((e): e is string => !!e))];
-  const summary = summaryOf(rows, readErrors.length > 0);
-  const unknownTitle = summary.claimable === "unknown" ? "The positions could not be read" : undefined;
+  // A read that failed after an earlier one answered still has its data.
+  const summary = summaryOf(rows, { positions: !pq.data && !!pq.error, markets: !mq.data && !!mq.error });
+  const unknownTitle = summary.why ?? undefined;
 
   const act = async (r: NonNullable<typeof rows>[number]) => {
     const ctx = actor.ctx!;

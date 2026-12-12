@@ -402,8 +402,20 @@ interface SettledMessages {
 interface Lookup {
   question?: QuestionDoc;
   error?: unknown;
-  /** What answered 404: a transaction (`tx`) or the beacon (an asset unit), by key. */
-  unindexed: { key: string; tx?: string }[];
+  /**
+   * What answered 404: a transaction or the beacon (an asset unit), by key.
+   * `tx` is no newer than it, so its block time is a floor for its age: the
+   * transaction itself, or for the beacon the market's last transaction (the
+   * beacon was minted at or before it).
+   */
+  unindexed: { key: string; tx: string }[];
+}
+
+/** The minting transactions of some assets (see `beaconMintTxs`). */
+interface SettledMints {
+  /** By asset unit. */
+  minted: Map<string, string>;
+  failed: Map<string, unknown>;
 }
 
 /** A market's lookup is settled per market and per transaction that last wrote it. */
@@ -436,7 +448,11 @@ export class ChainClient implements VerdictClient {
   private readonly questionReadErrors = new Map<string, string>();
   /** Beacon minting transactions read so far, by asset unit (a beacon is minted once). */
   private readonly beaconMints = new Map<string, string>();
-  /** When the 404s began for a transaction or a beacon this client has not been served since, by key. */
+  /**
+   * When the 404s began for a transaction or a beacon this client has not
+   * been served since, by key. An answer clears the entry, so a later 404 for
+   * the same key starts a new run instead of counting from the old one.
+   */
   private readonly unindexedSince = new Map<string, number>();
   private daoLoaded: LoadedDao | null | undefined = undefined;
   private daoBase: DaoBase | null = null;
@@ -727,18 +743,15 @@ export class ChainClient implements VerdictClient {
     // market still without a question and without a failed read.
     const rest = missing.filter((m) => !at(m).question && at(m).error === undefined);
     const created = new Map<string, string>();
-    await Promise.all(
-      rest.map(async (m) => {
-        const unit = b.scripts.outcome.hash + m.datum.marketId;
-        try {
-          const tx = await this.beaconMintTx(unit);
-          if (tx === null) at(m).unindexed.push({ key: unit });
-          else if (tx !== m.utxo.input.txHash) created.set(m.datum.marketId, tx);
-        } catch (e) {
-          at(m).error = e;
-        }
-      }),
-    );
+    const beacon = (m: MarketUtxo) => b.scripts.outcome.hash + m.datum.marketId;
+    const mints = await this.beaconMintTxs([...new Set(rest.map(beacon))]);
+    for (const m of rest) {
+      const unit = beacon(m);
+      const tx = mints.minted.get(unit);
+      if (mints.failed.has(unit)) at(m).error = mints.failed.get(unit);
+      else if (tx === undefined) at(m).unindexed.push({ key: unit, tx: m.utxo.input.txHash });
+      else if (tx !== m.utxo.input.txHash) created.set(m.datum.marketId, tx);
+    }
     const creations = await this.txMessagesSettled([...new Set(created.values())]);
     for (const m of rest) {
       const tx = created.get(m.datum.marketId);
@@ -789,6 +802,7 @@ export class ChainClient implements VerdictClient {
       l.unindexed.push({ key: tx, tx });
       return;
     }
+    this.unindexedSince.delete(tx);
     const lines = r.messages.get(tx) ?? null;
     const q = lines ? questionInLines(lines) : null;
     if (q && q.marketId === m.datum.marketId && (await sha256Hex(questionText(q.question))) === m.datum.questionHash) {
@@ -797,44 +811,71 @@ export class ChainClient implements VerdictClient {
   }
 
   /**
-   * The transaction that minted `unit` (for a market's beacon, its
-   * creation), or null when the provider does not know the asset yet.
-   * Blockfrost serves it as `initial_mint_tx_hash` of assets/{unit}, Koios as
-   * `minting_tx_hash` of asset_info. Other failures throw.
+   * The transactions that minted `units` (for a market's beacon, its
+   * creation), by unit. A unit the provider does not know yet is in neither
+   * map; one whose read failed is in `failed`. Koios takes the units still
+   * unread in one asset_info request (`minting_tx_hash` per row), Blockfrost
+   * one assets/{unit} each (`initial_mint_tx_hash`). Answers are kept: a
+   * beacon is minted once.
    */
-  private async beaconMintTx(unit: string): Promise<string | null> {
-    const known = this.beaconMints.get(unit);
-    if (known) return known;
-    const p = this.provider;
-    let tx: unknown;
-    if (p instanceof KoiosProvider && p.post) {
-      const rows = (await p.post("asset_info", { _asset_list: [[unit.slice(0, 56), unit.slice(56)]] })) as Array<{
-        minting_tx_hash?: unknown;
-      }>;
-      tx = Array.isArray(rows) ? rows[0]?.minting_tx_hash : undefined;
-    } else {
-      try {
-        tx = ((await p.get(`assets/${unit}`)) as { initial_mint_tx_hash?: unknown } | null)?.initial_mint_tx_hash;
-      } catch (e) {
-        if (isNotFound(e)) return null;
-        throw e;
-      }
+  private async beaconMintTxs(units: string[]): Promise<SettledMints> {
+    const minted = new Map<string, string>();
+    const failed = new Map<string, unknown>();
+    const found = (unit: string, tx: unknown) => {
+      if (!isTxHash(tx)) return;
+      this.beaconMints.set(unit, tx);
+      this.unindexedSince.delete(unit);
+      minted.set(unit, tx);
+    };
+    const todo: string[] = [];
+    for (const u of units) {
+      const known = this.beaconMints.get(u);
+      if (known) minted.set(u, known);
+      else todo.push(u);
     }
-    if (!isTxHash(tx)) return null;
-    this.beaconMints.set(unit, tx);
-    return tx;
+    if (todo.length === 0) return { minted, failed };
+    const p = this.provider;
+    if (p instanceof KoiosProvider && p.post) {
+      try {
+        const rows = (await p.post("asset_info", { _asset_list: todo.map((u) => [u.slice(0, 56), u.slice(56)]) })) as Array<{
+          policy_id?: unknown;
+          asset_name?: unknown;
+          minting_tx_hash?: unknown;
+        }>;
+        const wanted = new Set(todo);
+        for (const r of Array.isArray(rows) ? rows : []) {
+          const unit = `${String(r.policy_id ?? "")}${String(r.asset_name ?? "")}`;
+          if (wanted.has(unit)) found(unit, r.minting_tx_hash);
+        }
+      } catch (e) {
+        for (const u of todo) failed.set(u, e);
+      }
+      return { minted, failed };
+    }
+    await Promise.all(
+      todo.map(async (u) => {
+        try {
+          found(u, ((await p.get(`assets/${u}`)) as { initial_mint_tx_hash?: unknown } | null)?.initial_mint_tx_hash);
+        } catch (e) {
+          if (!isNotFound(e)) failed.set(u, e);
+        }
+      }),
+    );
+    return { minted, failed };
   }
 
   /**
    * Whether a 404 for `key` (a market's transaction, or its beacon) may still
-   * be the indexer catching up: the transaction reached a block less than
-   * INDEX_LAG_MS ago, or the provider does not know it and its 404s began
-   * less than INDEX_LAG_MS ago. After that a 404 means nothing is there.
+   * be the indexer catching up. Its age is at least that of `tx` (see
+   * `Lookup`), and at least how long its 404s have lasted. Under INDEX_LAG_MS
+   * by both, it may; after that a 404 means nothing is there.
    */
-  private async stillIndexing(key: string, tx?: string): Promise<boolean> {
+  private async stillIndexing(key: string, tx: string): Promise<boolean> {
     const now = Date.now();
-    const t = tx ? await this.blockTime(tx) : null;
-    if (t !== null) return now - t < INDEX_LAG_MS;
+    const t = await this.blockTime(tx);
+    if (t !== null && now - t >= INDEX_LAG_MS) return false;
+    // A transaction's own block time is its age; a beacon's floor is only a floor, so its 404s are timed too.
+    if (t !== null && key === tx) return true;
     const since = this.unindexedSince.get(key) ?? now;
     this.unindexedSince.set(key, since);
     return now - since < INDEX_LAG_MS;
