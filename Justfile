@@ -35,26 +35,31 @@ test-integration:
 
 # --- Frontend (Vite + React) ---
 # It reads the blueprint, so it builds after the on-chain component.
+# Build the site (landing page, brand sheet and app) into frontend/dist.
 build-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · building · Vite{{NORMAL}}'
     @just -f frontend/Justfile build
 
+# Run the frontend's unit tests.
 test-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · testing · Vitest{{NORMAL}}'
     @just -f frontend/Justfile test
 
-# Long-running dev servers; not part of the aggregated build/test. `frontend`
-# serves the app, `landing` the landing page and the brand sheet.
+# Long-running dev servers; not part of the aggregated build/test.
+# Start the app's dev server.
 frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · dev server · Vite{{NORMAL}}'
     @just -f frontend/Justfile dev
 
+# Start the landing page's dev server (the landing page and the brand sheet).
 landing:
     @echo '{{BOLD + CYAN}}▶ frontend · landing dev server · Vite{{NORMAL}}'
     @just -f frontend/Justfile landing
 
-# Is the preprod deployment alive and as recorded? Reads the chain (needs
-# off-chain/.env.local); add --tx to mint and burn a set as well.
+# Reads the chain (needs off-chain/.env.local) and the hosted site; run it after
+# a redeploy, since its site check expects the current build (the landing page
+# at /, the app and its script under /app/). Add --tx to mint and burn a set.
+# Check that the preprod deployment and the hosted site are alive and as recorded.
 smoke-preprod *args:
     @echo '{{BOLD + CYAN}}▶ preprod · smoke test{{NORMAL}}'
     @node scripts/gen-readme.mjs --check

@@ -8,15 +8,19 @@
 // Rendering happens only when something changed: the hero's sway while the
 // hero is on screen, a scroll, a drag, a resize. Off screen it draws nothing.
 // The chapter text beside the pinned stage is lit by the same scroll position:
-// the chapter on the reading line is full strength, the others recede.
+// the chapter on the reading line is full strength, the others recede (by
+// role, so every line keeps at least 5:1 against the ink).
+// If frames run long (a software renderer, a weak GPU), the scene hands back
+// to the still poster.
 
-import { clampPrice, pairCents, P_MAX, P_MIN, readout } from "../price";
-import { chordFor, yesFraction } from "./chord";
+import { clampPrice, pairCents } from "../price";
 import { heroState, mixState, settleState, smooth, type SealState } from "./choreography";
-import { Stage, type Box } from "./stage";
+import { Stage, type AnchorKey, type Box } from "./stage";
 
 export interface SceneDom {
   heroStage: HTMLElement;
+  /** How far right of its stage's centre the hero seal sits, in CSS px (main.ts measures it against the headline). */
+  heroShift: () => number;
   settleStage: HTMLElement | null;
   chapters: HTMLElement | null;
   labelLayer: HTMLElement;
@@ -50,28 +54,30 @@ interface Label {
   x: number;
   y: number;
   o: number;
+  lead: number;
 }
 
 const WIDE = "(min-width: 900px)";
 /**
- * Wide screens: the hero's seal sits this fraction of its stage right of centre, so the
- * headline (which the stage overlaps, the page's one grid break) meets the rim rather than the
- * face. It is drawn into the stage's box widened to the right, which keeps its size and light.
- * landing.css moves the poster, its light pool and the readout by the same 12%.
+ * Wide screens: the hero's seal sits right of its stage's centre by the measured shift, so the
+ * headline (which the stage overlaps, the page's one grid break) ends just short of the rim at
+ * every width. It is drawn into the stage's box moved by that much, which keeps its size and
+ * light; landing.css moves the poster, its light pool and the readout by the same amount.
  */
-const HERO_SHIFT = 0.12;
-const widen = (b: Box, s: number): Box => ({ x: b.x, y: b.y, w: b.w * (1 + 2 * s), h: b.h });
+const shifted = (b: Box, dx: number): Box => ({ x: b.x + dx, y: b.y, w: b.w, h: b.h });
 const NARROW_FRAME = 1.14;
-const C_MIN = chordFor(P_MIN);
-const C_MAX = chordFor(P_MAX);
+/** A drag across the face moves the price by this much per seal radius. */
+const DRAG_GAIN = 0.8;
+/** The frame-time watchdog: this many long frames (over LONG_FRAME ms) among the first drawn ones, and the scene gives way to the poster. */
+const LONG_FRAME = 50;
+const WATCH_FRAMES = 90;
+const WATCH_LIMIT = 30;
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const step = (a: number, b: number, x: number) => {
   const t = clamp01((x - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
-/** Opacity of a chapter away from the reading line: vellum body text stays at 4.5:1 on ink. */
-const DIM = 0.5;
 const visible = (b: Box, vw: number, vh: number) => b.w > 0 && b.h > 0 && b.x < vw && b.x + b.w > 0 && b.y < vh && b.y + b.h > 0;
 const toBox = (r: DOMRect): Box => ({ x: r.left, y: r.top, w: r.width, h: r.height });
 const lerpBox = (a: Box, b: Box, t: number): Box => ({
@@ -87,29 +93,40 @@ function makeLabels(layer: HTMLElement, set: "hero" | "settle", keys: LabelKey[]
     const el = layer.querySelector<HTMLElement>(`[data-label="${set}-${key}"]`);
     if (!el) continue;
     const text = el.querySelector<HTMLElement>(".seal-label-text") ?? el;
-    out[key] = { el, text, shown: text.textContent ?? "", x: Number.NaN, y: Number.NaN, o: -1 };
+    out[key] = { el, text, shown: text.textContent ?? "", x: Number.NaN, y: Number.NaN, o: -1, lead: -1 };
   }
   return out;
 }
 
-function place(l: Label | undefined, at: { x: number; y: number } | undefined, opacity: number, text?: string) {
+type Pt = { x: number; y: number };
+
+/**
+ * Put a caption at `out` (where its text starts) with a hairline leader back to `at` (the piece's
+ * edge), so the caption can stand outside the ring while its leader still touches the piece.
+ */
+function place(l: Label | undefined, at: Pt | undefined, out: Pt | undefined, opacity: number, text?: string) {
   if (!l) return;
-  const o = at ? Math.round(clamp01(opacity) * 100) / 100 : 0;
+  const o = at && out ? Math.round(clamp01(opacity) * 100) / 100 : 0;
   if (o !== l.o) {
     l.el.style.opacity = String(o);
     l.o = o;
   }
-  if (o === 0 || !at) return;
+  if (o === 0 || !at || !out) return;
   if (text !== undefined && text !== l.shown) {
     l.text.textContent = text;
     l.shown = text;
   }
-  const x = Math.round(at.x * 2) / 2;
-  const y = Math.round(at.y * 2) / 2;
+  const x = Math.round(out.x * 2) / 2;
+  const y = Math.round(out.y * 2) / 2;
   if (x !== l.x || y !== l.y) {
     l.el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     l.x = x;
     l.y = y;
+  }
+  const lead = Math.max(6, Math.round(Math.hypot(out.x - at.x, out.y - at.y)));
+  if (lead !== l.lead) {
+    l.el.style.setProperty("--lead", `${lead}px`);
+    l.lead = lead;
   }
 }
 
@@ -124,7 +141,8 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
   let lost = false;
   const stage = new Stage({
     canvas,
-    mapSize: small ? 1024 : 2048,
+    // At one device pixel per CSS pixel a 1024 map is still finer than the seal on screen.
+    mapSize: small || maxRatio <= 1 ? 1024 : 2048,
     pixelRatio: maxRatio,
     onLost: () => {
       lost = true;
@@ -134,7 +152,6 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
   stage.setSize(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight);
   await stage.build();
 
-  const heroLabels = makeLabels(dom.labelLayer, "hero", ["yes", "no"]);
   const settleLabels = makeLabels(dom.labelLayer, "settle", ["yes", "no", "unit", "bond"]);
   const bondText = settleLabels.bond?.shown ?? "Bond";
   const wide = window.matchMedia(WIDE);
@@ -158,9 +175,11 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
   let swayAmp = 0;
   let stickyTop = 0;
   let cleared = false;
-  // Frame pacing, for dropping the pixel ratio when frames run long.
+  // Frame pacing, for dropping the pixel ratio when frames run long, and the watchdog.
   let slow = 0;
   let lastDraw = 0;
+  let watched = 0;
+  let longFrames = 0;
 
   const measure = () => {
     stage.setSize(canvas.clientWidth, canvas.clientHeight);
@@ -173,8 +192,8 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
   if (dom.settleStage) ro.observe(dom.settleStage);
   wide.addEventListener("change", measure);
 
-  // Drag the seam: the piece boundary follows the pointer's travel across the face.
-  let drag: { id: number; c0: number; x0: number } | null = null;
+  // Drag the seam: moving away from the V's axis widens the wedge (YES), towards it narrows it.
+  let drag: { id: number; p0: number; x0: number; side: number } | null = null;
   let heroBox: Box | null = null;
   let heroPose: SealState | null = null;
   const pointerX = (e: PointerEvent) => (heroBox && heroPose ? stage.faceX(heroBox, heroPose, e.clientX, e.clientY) : null);
@@ -184,7 +203,7 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
     if (x === null) return;
     // No text selection or native drag may start under the pointer and cancel this one.
     e.preventDefault();
-    drag = { id: e.pointerId, c0: chordFor(clampPrice(price.get())), x0: x };
+    drag = { id: e.pointerId, p0: clampPrice(price.get()), x0: x, side: x < 0 ? -1 : 1 };
     dom.heroStage.setPointerCapture(e.pointerId);
     dom.heroStage.classList.add("is-dragging");
   };
@@ -192,8 +211,8 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
     if (!drag || e.pointerId !== drag.id) return;
     const x = pointerX(e);
     if (x === null) return;
-    const c = Math.min(C_MAX, Math.max(C_MIN, drag.c0 + (x - drag.x0)));
-    price.set(clampPrice(Math.round(yesFraction(c) * 100) / 100));
+    const p = drag.p0 + drag.side * (x - drag.x0) * DRAG_GAIN;
+    price.set(clampPrice(Math.round(p * 100) / 100));
     dirty = true;
   };
   const onUp = (e: PointerEvent) => {
@@ -212,13 +231,16 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
   const readingLine = (settle: Box, vh: number, isWide: boolean) =>
     isWide ? settle.y + settle.h / 2 : settle.y + settle.h + (vh - settle.y - settle.h) / 2;
 
+  // A chapter's strength away from the reading line, --lit (0 to 1). landing.css applies it by
+  // role: the vellum title and body fade to 0.58 (5.7:1 on ink), the ash numeral label and fact
+  // line only to 0.86 (5.1:1).
   const lightChapters = (line: number, rects: DOMRect[]) => {
     rects.forEach((r, i) => {
       const d = r.height > 0 ? Math.abs(r.top + r.height / 2 - line) / r.height : 1;
-      const o = Math.round((DIM + (1 - DIM) * (1 - step(0.3, 0.75, d))) * 100) / 100;
-      if (o !== chapterShown[i]) {
-        chapterText[i].style.opacity = String(o);
-        chapterShown[i] = o;
+      const lit = Math.round((1 - step(0.3, 0.75, d)) * 100) / 100;
+      if (lit !== chapterShown[i]) {
+        chapterText[i].style.setProperty("--lit", String(lit));
+        chapterShown[i] = lit;
       }
     });
   };
@@ -238,7 +260,7 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
     } else shownP = target;
 
     const stageBox = toBox(dom.heroStage.getBoundingClientRect());
-    const hero = isWide ? widen(stageBox, HERO_SHIFT) : stageBox;
+    const hero = isWide ? shifted(stageBox, dom.heroShift()) : stageBox;
     const settle = dom.settleStage ? toBox(dom.settleStage.getBoundingClientRect()) : null;
     if (settle && chapterItems.length > 0 && settle.h > 0) {
       const rects = chapterItems.map((li) => li.getBoundingClientRect());
@@ -289,7 +311,7 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
       if (!cleared) {
         stage.clear();
         cleared = true;
-        for (const l of [...Object.values(heroLabels), ...Object.values(settleLabels)]) place(l, undefined, 0);
+        for (const l of Object.values(settleLabels)) place(l, undefined, undefined, 0);
       }
       lastDraw = 0;
       return;
@@ -297,30 +319,26 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
     cleared = false;
     stage.clear();
 
-    const r = readout(target);
     let heroDrawn = false;
     let settleDrawn = false;
     for (const d of draws) {
       stage.draw(d.box, d.pose);
-      const at = stage.anchors(d.box, d.pose);
-      if (d.hero > 0) {
-        heroDrawn = true;
-        place(heroLabels.yes, at.yes, d.pose.labels * d.hero, `YES ${r.yes}`);
-        place(heroLabels.no, at.no, d.pose.labels * d.hero * d.pose.noOpacity, `NO ${r.no}`);
-      }
+      if (d.hero > 0) heroDrawn = true;
       if (d.settle > 0) {
         settleDrawn = true;
+        // Labels follow the pose drawn (on wide screens, the glide's blend), and read the scene's state.
+        const at: Record<AnchorKey, Pt> = stage.anchors(d.box, d.pose);
         const s = settlePose;
         const cents = pairCents(s.pNo);
-        place(settleLabels.yes, at.yes, s.labels * d.settle, s.settled > 0.5 ? "YES → 1.00 tUSD" : `YES ${cents.yes}`);
-        place(settleLabels.no, at.no, s.labels * s.noOpacity * d.settle, `NO ${cents.no}`);
-        place(settleLabels.unit, at.unit, s.unit * d.settle, s.struck ? "1 YES + 1 NO" : "1 unit · 1.00 tUSD");
-        place(settleLabels.bond, at.bond, s.bondOpacity * d.settle, bondText);
+        place(settleLabels.yes, at.yes, at.yesOut, s.labels * d.settle, s.settled > 0.5 ? "YES → 1.00 tUSD" : `YES ${cents.yes}`);
+        // The NO caption leaves as its piece starts to sink, before the Void note takes the stage's foot.
+        place(settleLabels.no, at.no, at.noOut, s.labels * s.noOpacity * (1 - step(0.12, 0.3, s.noSink)) * d.settle, `NO ${cents.no}`);
+        place(settleLabels.unit, at.unit, at.unitOut, s.unit * d.settle, s.struck ? "1 YES + 1 NO" : "1 unit · 1.00 tUSD");
+        place(settleLabels.bond, at.bond, at.bondOut, s.bondOpacity * d.settle, bondText);
       }
       if (dom.voidNote && d.settle > 0) dom.voidNote.style.opacity = String(Math.round(settlePose.voidNote * d.settle * 100) / 100);
     }
-    if (!heroDrawn) for (const l of Object.values(heroLabels)) place(l, undefined, 0);
-    if (!settleDrawn) for (const l of Object.values(settleLabels)) place(l, undefined, 0);
+    if (!settleDrawn) for (const l of Object.values(settleLabels)) place(l, undefined, undefined, 0);
 
     if (!live && heroDrawn) {
       live = true;
@@ -328,12 +346,25 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
     }
 
     // Long frames while drawing continuously: drop the pixel ratio from 2 to 1.5, once.
-    if (lastDraw && now - lastDraw < 100 && stage.pixelRatio > 1.5) {
-      const long = now - lastDraw > 24;
-      slow = long ? slow + 1 : Math.max(0, slow - 2);
-      if (slow > 45) {
-        stage.setPixelRatio(1.5);
-        slow = 0;
+    if (lastDraw && now - lastDraw < 250) {
+      const gap = now - lastDraw;
+      if (stage.pixelRatio > 1.5) {
+        slow = gap > 24 ? slow + 1 : Math.max(0, slow - 2);
+        if (slow > 45) {
+          stage.setPixelRatio(1.5);
+          slow = 0;
+        }
+      }
+      // The watchdog: among the first drawn frames, too many slower than 20 fps means a renderer
+      // that cannot carry the scene (software WebGL, say). Hand back to the still poster.
+      if (watched < WATCH_FRAMES) {
+        watched++;
+        if (gap > LONG_FRAME) longFrames++;
+        if (longFrames >= WATCH_LIMIT) {
+          lost = true;
+          onLost();
+          return;
+        }
       }
     }
     lastDraw = now;
@@ -359,7 +390,7 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
     dispose() {
       ro.disconnect();
       wide.removeEventListener("change", measure);
-      for (const el of chapterText) el.style.opacity = "";
+      for (const el of chapterText) el.style.removeProperty("--lit");
       for (const el of dom.heroReadout) el.style.opacity = "";
       dom.heroStage.removeEventListener("pointerdown", onDown);
       dom.heroStage.removeEventListener("pointermove", onMove);
@@ -371,17 +402,24 @@ export async function startScene(dom: SceneDom, price: PriceSource, onLost: () =
   };
 }
 
-/** Render the hero's still into a square canvas and return it as WebP and PNG data URLs (scripts/render-poster.mjs). */
-export async function renderPoster(size: number, quality = 0.8): Promise<{ webp: string; png: string }> {
+/**
+ * Render the hero's still into a square canvas at each price and return them as WebP and PNG data
+ * URLs (scripts/render-poster.mjs): the poster, and the stills the fallback swaps in as the
+ * visitor moves the price.
+ */
+export async function renderPosters(size: number, prices: number[], quality = 0.8): Promise<{ p: number; webp: string; png: string }[]> {
   const canvas = document.createElement("canvas");
   canvas.style.cssText = `position:fixed;left:0;top:0;width:${size}px;height:${size}px;`;
   document.body.append(canvas);
   const stage = new Stage({ canvas, mapSize: 2048, pixelRatio: 1, preserve: true });
   stage.setSize(size, size);
   await stage.build();
-  stage.clear();
-  stage.draw({ x: 0, y: 0, w: size, h: size }, heroState(clampPrice(0.35), 0, 0));
-  const out = { webp: canvas.toDataURL("image/webp", quality), png: canvas.toDataURL("image/png") };
+  const out = [];
+  for (const p of prices) {
+    stage.clear();
+    stage.draw({ x: 0, y: 0, w: size, h: size }, heroState(clampPrice(p), 0, 0));
+    out.push({ p, webp: canvas.toDataURL("image/webp", quality), png: canvas.toDataURL("image/png") });
+  }
   stage.dispose();
   canvas.remove();
   return out;

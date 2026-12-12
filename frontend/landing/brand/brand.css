@@ -9,10 +9,9 @@
   navigation: auto;
 }
 
-/* Bodoni Moda's cap height as a share of its size (brand.ts measures it again
-   once the font has loaded); the lockup sets its capitals from it. */
+/* --cap (Bodoni Moda's cap height as a share of its size) comes from tokens.css;
+   brand.ts measures it again once the font has loaded. */
 :root {
-  --cap: 0.75;
   --header-h: 72px;
 }
 
@@ -259,6 +258,11 @@ section[id] {
 }
 .btn:active:not(:disabled) {
   transform: scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
 }
 .btn--primary {
   background: var(--verdigris);
@@ -1042,7 +1046,7 @@ section[id] {
 }
 .palette__name {
   font-family: var(--font-display);
-  font-variation-settings: "opsz" 72;
+  font-optical-sizing: auto;
   font-weight: 460;
   font-size: var(--step-3);
   line-height: 1.05;
@@ -1215,10 +1219,11 @@ section[id] {
   line-height: 0.8;
   letter-spacing: -0.02em;
 }
+/* Optical size 96 only at display sizes; the specimen's question (--step-3) lets the font pick. */
 .face--display .face__name,
 .face--display .face__specimen {
   font-family: var(--font-display);
-  font-variation-settings: "opsz" 72;
+  font-optical-sizing: auto;
   font-weight: 460;
 }
 .face--display .face__glyphs,
@@ -1342,17 +1347,20 @@ section[id] {
 [data-step="3"] .scale__sample {
   font-size: var(--step-3);
   line-height: 1.05;
-  font-variation-settings: "opsz" 72;
+  font-optical-sizing: auto;
+  font-variation-settings: normal;
 }
 [data-step="2"] .scale__sample {
   font-size: var(--step-2);
   line-height: 1.15;
-  font-variation-settings: "opsz" 72;
+  font-optical-sizing: auto;
+  font-variation-settings: normal;
 }
 [data-step="1"] .scale__sample {
   font-size: var(--step-1);
   line-height: 1.15;
-  font-variation-settings: "opsz" 28;
+  font-optical-sizing: auto;
+  font-variation-settings: normal;
 }
 [data-step="0"] .scale__sample {
   font-size: var(--step-0);
@@ -1511,7 +1519,7 @@ section[id] {
   place-items: start;
   align-content: center;
   font-family: var(--font-display);
-  font-variation-settings: "opsz" 72;
+  font-optical-sizing: auto;
   font-weight: 460;
   font-size: var(--step-2);
   line-height: 1.02;

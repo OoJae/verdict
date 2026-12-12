@@ -540,14 +540,15 @@ function wireReveals() {
 function wireScroll() {
   if (still()) return;
   const lenis = new Lenis({ lerp: 0.1, autoRaf: true });
-  const headerHeight = () => $("[data-header]")?.getBoundingClientRect().height ?? 0;
   document.addEventListener("click", (e) => {
     const a = (e.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="#"]');
     const id = a?.getAttribute("href")?.slice(1);
     const target = id ? document.getElementById(id) : null;
     if (!a || !target || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey) return;
     e.preventDefault();
-    lenis.scrollTo(target, { offset: id === "main" ? 0 : -headerHeight() - 16 });
+    // Sections keep the header's height clear with scroll-margin-top (brand.css), which Lenis
+    // honours, so no offset is added here.
+    lenis.scrollTo(target);
     if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
     history.pushState(null, "", `#${id}`);

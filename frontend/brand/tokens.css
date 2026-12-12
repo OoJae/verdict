@@ -50,6 +50,9 @@
   --font-display: "Bodoni Moda Variable", "Bodoni Fallback", Didot, Georgia, serif;
   --font-body: "Public Sans Variable", "Public Sans Fallback", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Bodoni Moda's cap height as a share of its size (measured: 0.750 em). Every lockup sets the
+     wordmark at mark height x 0.62 / --cap, so its capitals stand 0.62 x the mark. */
+  --cap: 0.75;
 
   /* fluid scale (320 px to 1600 px) */
   --step--2: clamp(0.69rem, 0.66rem + 0.12vw, 0.75rem);

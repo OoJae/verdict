@@ -47,7 +47,10 @@ export const IMMUTABLE = "public, max-age=31536000, immutable";
  *
  * The Vercel routes (Build Output API v3). Every response gets the security
  * headers; /chain goes to the proxy function; /app is redirected to the app's
- * address, /app/; then a file, if there is one. A
+ * address, /app/ (the Node server keeps the query; whether Vercel's route does
+ * is checked only on a deployment: request /app?demo=1 on a preview. Old
+ * /?demo=1 links never take this path: hash-redirect.js sends them to
+ * /app/?demo=1 directly); then a file, if there is one. A
  * missing file under /assets/ or /app/assets/ is a 404, not a page, and only
  * files that exist are cached for a year ("hit" runs after a file is found).
  * Any other path under /app/ is the app (its routes are hash routes, so this

@@ -169,32 +169,41 @@ export function utc(ms: number): string {
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]!);
 
-/** "Will ADA/USD be at or above 0.1300 USD at 2026-12-31 00:00 UTC?" with the price kept on one line. */
-function questionHtml(q: string): string {
-  return escapeHtml(q).replace(/(\d+(?:\.\d+)?) USD/g, '<span class="nowrap">$1&nbsp;USD</span>');
+/**
+ * "Will ADA/USD be at or above 0.1300 USD at 2026-12-31 00:00 UTC?" with the
+ * pair, the price and the time each kept on one line, so no slash, point or
+ * hyphen of the display face ends a line.
+ */
+export function questionHtml(q: string): string {
+  return escapeHtml(q)
+    .replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/g, (t) => `<span class="nowrap">${t.replace(/ /g, "&nbsp;")}</span>`)
+    .replace(/(\d+(?:\.\d+)?) USD\b/g, '<span class="nowrap">$1&nbsp;USD</span>')
+    .replace(/\b([A-Z]{2,5}\/[A-Z]{2,5})\b/g, '<span class="nowrap">$1</span>');
 }
 
-/** The "Live on preprod" list items. */
+/** The "Live on preprod" docket, one row per market, laid out as the app's market list lays out its rows. */
 export function featuredHtml(list: FeaturedMarket[], now: number): string {
   return list
     .map((m) => {
       const s = stampAt(m, now);
       const dates = [`Trading until ${utc(m.cutoff)}`];
-      if (m.observeAt !== null) dates.push(`Observed ${utc(m.observeAt)}`);
+      if (m.observeAt !== null) dates.push(`Observation ${utc(m.observeAt)}`);
       const attrs = [
         `data-cutoff="${m.cutoff}"`,
         m.claimDeadline !== null ? `data-claim="${m.claimDeadline}"` : "",
         m.result ? `data-result="${m.result}"` : "",
       ].filter(Boolean).join(" ");
+      const title = `market-q-${m.id.slice(0, 12)}`;
       return [
         `<li class="market" data-reveal>`,
-        `<a class="market-link" href="/app/#/market/${m.id}">`,
-        `<span class="market-meta"><span class="stamp stamp--${s.tone}" data-stamp ${attrs}>${escapeHtml(s.text)}</span>`,
-        `<span class="market-id">${m.id.slice(0, 10)}…</span></span>`,
-        `<span class="market-q">${questionHtml(m.question)}</span>`,
-        `<span class="market-dates">${dates.map((d) => `<span>${escapeHtml(d)}</span>`).join("")}</span>`,
+        `<a class="market-row" href="/app/#/market/${m.id}" aria-labelledby="${title}" aria-describedby="${title}-stamp ${title}-meta">`,
+        `<span class="mr-ref"><span class="stamp stamp--${s.tone}" id="${title}-stamp" data-stamp ${attrs}>${escapeHtml(s.text)}</span>`,
+        `<span class="mr-id" aria-hidden="true">${m.id.slice(0, 8)}</span></span>`,
+        `<span class="mr-main"><h3 class="market-q" id="${title}">${questionHtml(m.question)}</h3>`,
+        `<span class="mr-meta" id="${title}-meta">${dates.map((d) => `<span class="market-date">${escapeHtml(d)}</span>`).join("")}`,
         m.how ? `<span class="market-how">${escapeHtml(m.how)}.</span>` : "",
-        `<span class="market-go">Live price and phase<span class="arrow" aria-hidden="true">→</span></span>`,
+        `</span></span>`,
+        `<span class="market-go" aria-hidden="true">Live price and phase<span class="arrow">→</span></span>`,
         `</a></li>`,
       ].join("");
     })

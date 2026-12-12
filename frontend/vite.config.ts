@@ -106,6 +106,13 @@ export default defineConfig(({ command }) => ({
     },
   },
   preview: { proxy: koiosProxy },
+  // The app and the landing page load the same fonts (brand/fonts.ts), and both builds give a font
+  // the same content-hashed name. The app's font URLs point at the landing's copies under /assets/,
+  // so going from the landing page to the app downloads no font twice; scripts/dedupe-fonts.mjs
+  // then drops the app's copies (moving any the landing lacks).
+  experimental: {
+    renderBuiltUrl: (file: string) => (/\.woff2?$/.test(file) ? `/assets/${file.slice(file.lastIndexOf("/") + 1)}` : undefined),
+  },
   plugins: [
     react(),
     nodePolyfills({
