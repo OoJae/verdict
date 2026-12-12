@@ -214,6 +214,16 @@ Every reference script sits at `reference_vault`, a script that always fails, so
 | Redemption while S_M is paused | [990087849d…](https://preprod.cardanoscan.io/transaction/990087849deee7effcd24646cfb6bef2893a219d5cbeb999611c44c5da9f58b6) |
 <!-- staged:end -->
 
+### Markets to trade now
+
+Three markets stay open for trading past 15 December, one for each kind of resolver. Each has a market maker's YES and NO bids and asks, up to 10 tokens each, good until its cutoff unless filled.
+
+| Market | Resolver | Question | Trading until (UTC) | Transactions |
+|---|---|---|---|---|
+| `9962d97c59…` (M-OPEN) | a resolver key | Will ADA/USD be at or above 0.1300 USD at 2026-12-31 00:00 UTC? | 2026-12-30 00:00 | [create](https://preprod.cardanoscan.io/transaction/a4dd0485a116609c3aef21f33a6c092a0578964d388c0289c1b67319ba4a6ca6) · [quote](https://preprod.cardanoscan.io/transaction/9bc178705937858aa77e49fc3ab5d495e92eb5a745d7a4e420495cb2e36c623b) |
+| `3893060c04…` | the 3-of-5 attestor group | Will ADA/USD be at or above 0.1250 USD at 2026-12-17 00:54 UTC? | 2026-12-17 00:54 | [create](https://preprod.cardanoscan.io/transaction/0372c1be5d8580e17c4f626c43eb61a0930a3c0aef160c823af3ebf42dc94614) · [quote](https://preprod.cardanoscan.io/transaction/fda97db286c9edb77e8d50d8265b6f74175660f627a3502987d627485b9800ef) |
+| `cb93b7463a…` | a DAO poll | Will ADA/USD be at or above 0.1300 USD at 2026-12-17 00:56 UTC? | 2026-12-17 00:56 | [create](https://preprod.cardanoscan.io/transaction/9504c7d1c72567cea0e5576cf5b215710b11925859fede9d072ecdd6e607bf6b) · [quote](https://preprod.cardanoscan.io/transaction/67400b443551d7f8c81dcc6a8ec4478944d8009f2a05f9a825bf88b6186308d0) |
+
 ### The venue and the keepers, live
 
 These ran on preprod with the commands shown, after staging. M-OPEN keeps its book open until its cutoff, so anyone can trade against it in the app.
