@@ -20,7 +20,7 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | Actor | Powers | Bound |
 |---|---|---|
 | Creator | Opens a market and chooses its terms within the governed config. Receives the creator share of the residual. Retires the beacon after the claim deadline | Terms are immutable after creation |
-| Resolver | Any `Credential`: a key, a native multisig, the `committee` script, or a DAO effect. Proposes the outcome inside `[resolve_after, resolution_timeout]` | Public challenge window. The guardian can veto. If no proposal arrives, the market times out |
+| Resolver | Any `Credential`: a key, a native multisig, the `committee` script, a DAO effect, or a `derived` instance, which only other markets' final results satisfy. Proposes the outcome inside `[resolve_after, resolution_timeout]` | Public challenge window. The guardian can veto. If no proposal arrives, the market times out |
 | Guardian | Native-script M-of-N, or the `dispute` script with an arbiter (any holder may then veto with a bond); snapshotted per market. Can Veto a live proposal, which makes the market Disputed, then Arbitrate before `decide_by` | Acts only on a proposal and only inside its windows. Inaction after a veto leads to Void |
 | Committee | M-of-N credential (`committee`) that governs the market config (S_M) | CF1–CF11 bounds, the Settings `apply_delay`, and the fact that live markets use snapshots |
 | Holders | Mint, burn, redeem, merge | Can always exit without admin, resolver or Settings cooperation (I7) |
@@ -40,8 +40,9 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | `bls_attestor` (L3) | withdraw, publish | outcome policy, group public key (96-byte compressed G2), network tag |
 | `dispute` (open disputes) | withdraw (guardian), mint (bond token), spend (bonds), publish | outcome policy, arbiter `Credential`, bond (lovelace) |
 | `when_verdict` | withdraw, publish | outcome policy, market id, side (`Outcome`), `then` (`Credential`) |
+| `derived` (markets resolved by other markets) | withdraw, publish | outcome policy, `Formula` (the legs and the rule) |
 
-The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script. `dispute` and `when_verdict` also depend on `outcome` alone. A market names its guardian as a plain credential snapshotted from S_M, so `dispute` becomes the guardian of new markets through a committee config change, with no other script rebuilt.
+The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script. `dispute`, `when_verdict` and `derived` also depend on `outcome` alone. A market names its guardian as a plain credential snapshotted from S_M, so `dispute` becomes the guardian of new markets through a committee config change, with no other script rebuilt.
 
 ## 4. State
 
@@ -271,6 +272,39 @@ A credential that authorizes only after a market has resolved a chosen side, so 
 
 It holds nothing and changes nothing. A result can be proven while the market UTxO exists, which is until its creator retires it after the claim deadline; a market that times out `Open` has no result here.
 
+### derived (markets resolved by other markets)
+
+A resolver credential whose only input is other markets' final results. A derived market names `Single(Script(derived(outcome_policy, formula)))` as its resolver. Once the markets the formula names (its **legs**) decide it, anyone may propose the outcome it gives; no key, vote or oracle takes part. Each instance is bound by its parameters to one formula over markets of this deployment, so its hash commits to the legs and the rule. The SDK registers it in the transaction that creates the market, unless an earlier market with the same formula already registered it. The proposal then has the challenge window, the guardian and open disputes like any other.
+
+`Formula`:
+- `AllOf { legs }`, a **combo**. Each `Leg { market_id, side }` asks one market to end on `side`, Yes or No. A **range** is a combo of two threshold markets on the same observation: "ADA/USD at or above 0.11 and below 0.13" is `AllOf [Leg(above 0.11, Yes), Leg(above 0.13, No)]`.
+- `Given { condition, market }`, a **conditional**: if `condition` ends on its side, the outcome is `market`'s; otherwise Void.
+
+A leg's **result** at the transaction's lower bound `lo` is its effective resolution (§4): `Final(o)` gives `o`; `TimedOut` gives Void, because a timed-out market's tokens pay as Void's do (K7, K8); `Pending` gives none. A leg the transaction does not read has none either.
+
+| Formula | Legs' results at `lo` | Outcome |
+|---|---|---|
+| AllOf | some leg's result is the other side from its `side` | No |
+| AllOf | every leg's result is its `side` | Yes |
+| AllOf | every leg has a result, none is the other side, at least one is Void | Void |
+| AllOf | otherwise | none: nothing can be proposed |
+| Given | `condition`'s result is its side | `market`'s result (none while it has none) |
+| Given | `condition`'s result is the other side, or Void | Void |
+| Given | `condition` has no result | none |
+
+This is three-valued logic with "none" as unknown, and it is monotone: learning a leg's result never changes an outcome the table has already given. A proposer therefore cannot pick an outcome by leaving legs out or by choosing `lo`, and two proposals with different outcomes can never both be valid (`prop_dv3_decided_outcomes_never_change`). A combo can be proposed No as soon as one leg ends on the other side, and a conditional Void as soon as its condition fails, before the other legs end.
+
+**withdraw** (anyone may submit; the redeemer is unused):
+- **DV1** The transaction proposes exactly one market: exactly one input at the outcome address is spent with `ProposeResolution`, and that input holds the beacon of the market its datum names.
+- **DV2** Each leg is read as `when_verdict` reads a market (WV1): a reference input at the outcome address holding exactly one beacon `market_id`, with an inline `MarketDatum` naming that market. The right datum without the beacon, a beacon at another address or under another policy, and a market of another deployment (another outcome policy) are not legs, so they give no result. A leg's result is taken at `lo` as above.
+- **DV3** The proposed outcome is the one the table gives.
+- **DV4** The formula is well formed: a combo has 1 to 8 legs, every side is Yes or No, every market id is 32 bytes, and no market is named twice. A malformed instance never authorizes; an empty combo, which would otherwise be Yes at once, is one.
+- The handler accepts DV1–DV4.
+
+**publish:** **DV5** registration only.
+
+A derived market's CreateMarket carries its formula in a CIP-20 message (label 674; `formulaLines`), so anyone can rebuild the formula and check it against the hash the market names as its resolver. Its question document (`derivedQuestion`) states the legs by market id and title, the rule and the void rule. The SDK (`createDerivedMarketParts`, `derivedTimeline`) refuses a leg it cannot read in this deployment, a formula DV4 refuses, a market named as its own leg, and legs that already decide the formula, since there would be nothing to trade. It closes trading with the earliest leg's cutoff unless told otherwise. It sets the resolution timeout no earlier than every leg's `resolution_timeout + 2·challenge_window` (by then every leg has a result) plus a resolution window. It also refuses a timeline whose resolution timeout falls after a leg's claim deadline, since a leg retired before the derived market is proposed can no longer be read. `derivedProposeParts` reads only the legs that decide the outcome, with a lower bound no earlier than the moment the last of them has its result, and the keeper's proposal carries a CIP-20 message naming the outcome and the legs it read (`derivedProposalLines`).
+
 ## 6. Invariants
 
 - **I1 Solvency.** Until the claim deadline, `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
@@ -288,6 +322,7 @@ It holds nothing and changes nothing. A result can be proven while the market UT
 - **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
 - **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
+- **I19 Derived results.** A market whose resolver is a `derived` instance is proposed only with the outcome its formula gives from its legs' final results (DV2, DV3), and no two outcomes can both be given.
 
 ## 7. Known limitations and inherited trust
 
@@ -303,12 +338,13 @@ It holds nothing and changes nothing. A result can be proven while the market UT
   - Whoever submits an attestation or a winning poll chooses the transaction's upper bound `h`, and with it `finalize_after = h + challenge_window`. A front-runner can delay finality by up to `resolution_timeout + challenge_window`; the guardian always keeps at least a full challenge window.
 - **Open disputes.** On a market whose guardian is `dispute`, the arbiter decides every dispute and can veto any proposal itself (DG1), so the arbiter is trusted as a guardian is. What changes is who can start a dispute: any holder with the bond. A challenger the arbiter ignores gets the bond back only if the proposal is let stand (DG3) or the market expires (DB5); if nobody lets it stand, the market lapses to Void and the bond is donated (DB4). Bond size is fixed per instance, and a large holder may find it cheap.
 - **Results as credentials.** `when_verdict` can only prove a result while the market UTxO exists. A contract that waits on it should allow for the market being retired after its claim deadline (the vesting example does: the locker recovers after the recovery time). A market that times out has no result, so neither side's credential ever authorizes.
-- **Consent.** CreateMarket requires the signatures of resolver keys only (C11). A script resolver (committee, `bls_attestor`, `resolve_effect`) is named without its consent, and the creator need not sign. This affects attribution and the right to Retire, not funds.
+- **Derived markets.** A derived market inherits its legs' trust: a leg resolved wrongly resolves the derived market wrongly too. Its own guardian can still veto a derived proposal, although the chain has already checked it against the legs, so a veto there needs a reason outside the formula, such as a leg the guardian believes is wrong. A leg retired before anyone proposes the derived market can no longer be read, and the derived market may then time out to Void; the SDK keeps the resolution timeout before every leg's claim deadline, and the keeper proposes as soon as the legs decide. A leg that times out counts as Void. As with `bls_attestor`, a market of another deployment may name this deployment's `derived` instance as its resolver; a transaction that proposes the derived market here can then also propose that foreign market with any outcome. Only creators who name a foreign instance are exposed; the SDK derives the instance from its own deployment.
+- **Consent.** CreateMarket requires the signatures of resolver keys only (C11). A script resolver (committee, `bls_attestor`, `resolve_effect`, `derived`) is named without its consent, and the creator need not sign. This affects attribution and the right to Retire, not funds.
 - **Term ceilings.** Market windows have floors (C8) but no ceilings. A creator can set a resolution timeout or claim deadline centuries away. Complete sets still burn at any time, but unpaired positions wait for that timeout, and the protocol's share of that market's mint fees cannot be swept before its claim deadline.
   - A poll whose winner is the effect of a market that has since been retired can no longer end, because RE2 needs that market as an input or a reference input. Its proposal deposit stays at the proposal address. Retiring comes after the claim deadline, long after the market's resolution window.
 - **Single operator on preprod.** The preprod guardian, committee and S_C admin keys, and the five attestor shares, are held by one operator. The M-of-N and t-of-n structures are real; the independence is not.
 - **Attestor dealer.** The CLI deals a group from the deployer key's CIP-8 signature over a label (`dealerLabel` in `off-chain/src/attestor-node.ts`), so no secret is stored. Anyone who gets that key to sign the same payload, for example through a wallet's signData request, learns the dealer seed and so every share. The live preprod group was dealt with version 1, one fixed label. Its group secret depends on neither `t` nor `n`, so dealing again at another threshold or size, or on preview, which shares network id 0, gives the same group key. New deals use version 2, whose label names the network, `t` and `n`, and the record states it (`dealerVersion`). A record without it keeps version 1, so the preprod group's shares do not change.
-- **Unrecoverable deposits.** Pool, committee, `bls_attestor` and `resolve_effect` stake deposits are never refunded (three registrations per DAO-resolved market). Reference scripts in `reference_vault` are locked permanently.
+- **Unrecoverable deposits.** Pool, committee, `bls_attestor`, `resolve_effect` and `derived` stake deposits are never refunded (three registrations per DAO-resolved market, one per derived market). Reference scripts in `reference_vault` are locked permanently.
 - **Transaction scope.**
   - One market per accountant transaction.
   - The accountant cannot share a transaction with a status change of the same market, because the market UTxO must be a reference input.
@@ -320,7 +356,8 @@ It holds nothing and changes nothing. A result can be proven while the market UT
   - the pool credential (I17);
   - an attestor group's `bls_attestor`, by whoever submits a proposal the group has signed, for any of its markets, including a copy of one taken from a pending transaction;
   - a market's `resolve_effect` instances, by whoever ends a poll that the instance won (RE1);
-  - a `dispute` guardian, by anyone who locks a bond (DG2).
+  - a `dispute` guardian, by anyone who locks a bond (DG2);
+  - a `derived` instance, by whoever proposes a market that names it once its legs decide it (DV1–DV3).
 
   A `when_verdict` credential is as open as its `then` once its market resolves its side, and never authorizes otherwise, so such an order may never be cancelled. The SDK refuses such an owner where it can name it, and scripts that can never authorize a withdrawal: the deployment's own scripts, the scripts that resolve or guard the order's market (other than the committee and the native multisigs), and any hashes the caller lists (`refusedOrderOwners`). It places an order for any other script only with `allowScriptOwner`. A hand-built order with an open owner is exposed.
 - **Unspendable roles.** K16 keeps the pool credential out of every role and the outcome credential out of the creator and fee address, but not other scripts that can never authorize (the order script, `reference_vault`, `test_usd`). A market whose creator is one of them sends its creator share to an address nobody can spend and can never be retired. Only that creator's share and deposit are lost.
@@ -358,6 +395,11 @@ If a source still answers with no such candle 10 minutes after the observation t
 2. If its answer differs from the proposal, vetoes inside the challenge window. The veto carries the guardian's evidence. A source that does not answer leaves the proposal unchecked, reported as an alert, and never vetoed. Past Kraken's 12 hours of 1-minute candles it applies the rules to the Kraken close the proposal's evidence states and the Coinbase close it fetches; a proposal without such evidence it cannot check, and reports so.
 3. If asked to arbitrate, decides a `Disputed` market with its own answer. Otherwise the market lapses to Void at `decide_by`. Past Kraken's 12 hours it takes Kraken's close from its own veto's evidence or, without one, the proposal's, reading back through at most four of the market's transactions. A dispute's message is not read: anyone can open a dispute.
 4. Raises an alert only where it is expected to check: an ADA/USD question, or a question it could not look up because the provider did not answer. A market whose question is of another kind, or whose transactions name no question, is reported without one.
+
+**Derived markets** (`off-chain/src/keepers/derived.ts`, `derivedRound`), run by `resolver-run` after the resolver's own round:
+1. Finds every `Open` market whose resolver is a `derived` instance with a known formula: recorded in `deployments/<network>.derived.json` when the market was created, or rebuilt from its CreateMarket's CIP-20 message and kept only if it hashes to the market's resolver.
+2. Once `resolve_after` has passed, reads the legs from the chain and applies the table under `derived` in §5.
+3. Proposes the outcome as soon as the table gives one, reading only the legs it needs. It fetches nothing off chain and holds no key the protocol trusts: any wallet can run it.
 
 **Checks anyone can run.** Both sources answer cross-origin requests, so a browser can recompute any ADA/USD market's answer from its published document and compare it with the proposal on chain. Kraken serves 1-minute candles for only about the last 12 hours, so a later check can re-fetch only the Coinbase close and compare it with the evidence the proposal carries.
 
@@ -415,8 +457,13 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A44 | Pay two pool outputs in one accountant transaction | AC3 |
 | A45 | *Control:* a pure burn after the claim deadline is accepted | K17 |
 | A46 | *Control:* rewards credited to the pool's reward account do not block minting, since the accountant runs whatever the withdrawal amount | W1, I7 |
+| A47 | Propose a derived market with a forged leg: the leg's datum without its beacon, or the beacon at another address | DV2 |
+| A48 | Propose a derived market while a leg is pending: proposed but still in its challenge window, or still open | DV2, I19 |
+| A49 | Propose a derived market with an outcome its formula does not give from its legs | DV3, I19 |
+| A50 | Propose a derived market with a leg read from another deployment | DV2 |
+| A51 | Propose two derived markets with one run of the credential | DV1 |
 
-A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A46.
+A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A51.
 
 **Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` named `p<n>_…` check properties of the pure accountant and phase functions, most with random inputs:
 
