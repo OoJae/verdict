@@ -21,6 +21,19 @@ jobs:
         run: |
           ! git ls-files | grep -E '\.(mnemonic|skey|key)$|(^|/)keys/'
 
+  prove:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: extractions/setup-just@v2
+      - name: Install z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Solvency model holds, its broken controls fail, its vectors are current (just prove)
+        run: just prove
+
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
