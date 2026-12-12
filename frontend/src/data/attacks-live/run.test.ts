@@ -112,7 +112,9 @@ describe("live attack checks", () => {
   let s: PracticeSession;
 
   beforeAll(async () => {
-    s = await startPractice({ tusd: 0n });
+    // The practice keeper off: it would sweep on the way, and each attack must
+    // meet the markets as the chain held them.
+    s = await startPractice({ tusd: 0n, keeper: { enabled: false } });
     // The chain's time when the committed live report was written, so each
     // attack meets the markets as the chain did.
     const at = live ? Date.parse(live.at) : 0;
@@ -165,7 +167,7 @@ describe("live attack checks", () => {
   it("evaluates the proof's transactions in practice as the chain did, byte for byte", async () => {
     expect(proof, "reports/live-attacks/preprod.proof.json").not.toBeNull();
     const p = proof!;
-    const fresh = await startPractice({ tusd: 0n });
+    const fresh = await startPractice({ tusd: 0n, keeper: { enabled: false } });
     const at = Date.parse(p.at);
     if (at > fresh.now()) await fresh.jumpTo(at);
     expect(p.cases.length).toBeGreaterThan(0);
