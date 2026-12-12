@@ -33,7 +33,7 @@ type AikenFile = {
   modules: { module: string; source: string; tests: { title: string; status: string; expects: Expects; kind?: string }[] }[];
 };
 
-const SUITE_ORDER = ["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict"];
+const SUITE_ORDER = ["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "practice"];
 
 /** "Minting 10 YES…" from "minting 10 YES…"; the note's "RULE: " prefix dropped. */
 function attackText(c: E2eCase, note?: string): string {
@@ -101,4 +101,13 @@ export function parseAttackReport(files: Record<string, unknown>): AttackReport 
       };
     });
   return { rejections, modules, suites: e2e.map((f) => f.suite) };
+}
+
+/**
+ * The report's row for a test of a suite (as the live attack checks name it:
+ * suite, test title, and the note of one of its rejections), or undefined.
+ */
+export function findRejection(report: AttackReport, ref: { suite: string; test: string; note?: string }): Rejection | undefined {
+  const text = attackText({ test: ref.test, rules: [], rejections: [] }, ref.note);
+  return report.rejections.find((r) => r.suite === ref.suite && r.attack === text);
 }

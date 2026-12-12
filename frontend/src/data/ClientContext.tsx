@@ -11,6 +11,7 @@ import { type LoadedDispute, loadDispute } from "./chain/dispute";
 import { questionIndex } from "./chain/questions";
 import type { VerdictClient } from "./client";
 import { MockClient } from "./mock/MockClient";
+import { type PracticeOptions, type PracticeSession, startPractice } from "./practice";
 import { parseStage } from "./stage";
 import { useWallet } from "../wallet/WalletContext";
 
@@ -21,6 +22,16 @@ interface ClientApi {
   invalidate: () => void;
   /** Transactions sent from this page that are in a block. */
   settled: ReadonlySet<string>;
+  /**
+   * Practice mode's session while it is on, else null. While it is on,
+   * `client` is the session's: every read and action goes to the practice
+   * ledger, and actions are signed by `practice.account`'s wallet.
+   */
+  practice: PracticeSession | null;
+  /** Turn practice mode on (its engine loads now), or start it again from the snapshot. */
+  enterPractice: (options?: Partial<PracticeOptions>) => Promise<PracticeSession>;
+  /** Back to the chain (or the demo); everything done in practice is gone. */
+  leavePractice: () => void;
 }
 
 /** When to read the chain again after a transaction is in a block. */
@@ -115,7 +126,31 @@ export function ClientProvider({ children }: { children: ReactNode }) {
   const walletRefreshRef = useRef(wallet.refresh);
   walletRefreshRef.current = wallet.refresh;
 
-  const client = useMemo<VerdictClient>(() => {
+  const [practice, setPractice] = useState<PracticeSession | null>(null);
+  const enterPractice = useCallback(
+    async (options: Partial<PracticeOptions> = {}) => {
+      const session = await startPractice({
+        ...options,
+        onSettled: (txHash) => {
+          invalidate();
+          setSettled((s) => new Set(s).add(txHash));
+          options.onSettled?.(txHash);
+        },
+      });
+      setPractice(session);
+      setSettled(new Set());
+      setVersion((v) => v + 1);
+      return session;
+    },
+    [invalidate],
+  );
+  const leavePractice = useCallback(() => {
+    setPractice(null);
+    setSettled(new Set());
+    setVersion((v) => v + 1);
+  }, []);
+
+  const chainClient = useMemo<VerdictClient>(() => {
     if (DATA_MODE === "chain") {
       return new ChainClient({
         provider,
@@ -140,7 +175,11 @@ export function ClientProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider]);
 
-  const api = useMemo(() => ({ client, version, invalidate, settled }), [client, version, invalidate, settled]);
+  const client = practice?.client ?? chainClient;
+  const api = useMemo(
+    () => ({ client, version, invalidate, settled, practice, enterPractice, leavePractice }),
+    [client, version, invalidate, settled, practice, enterPractice, leavePractice],
+  );
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
 }
 

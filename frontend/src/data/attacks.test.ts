@@ -14,13 +14,21 @@ describe("attack report", () => {
   const r = parseAttackReport(shipped);
 
   it("reads every shipped suite, every rejection names its script", () => {
-    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict"]);
+    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "practice"]);
     expect(r.rejections.length).toBeGreaterThanOrEqual(33);
     for (const x of r.rejections) {
       expect(x.attack).toMatch(/^[A-Z0-9]/);
       expect(x.rejectedBy.length).toBeGreaterThan(0);
-      for (const s of x.rejectedBy) expect(s).toMatch(/ · (spend|mint|withdraw|publish)/);
+      // A script and its purpose, or (practice mode's phase-1 rows) the ledger rule.
+      for (const s of x.rejectedBy) expect(s).toMatch(/ · (spend|mint|withdraw|publish)|^ledger · [A-Za-z]+$/);
     }
+  });
+
+  it("reads practice mode's rows: ledger rules and scripts, on the practice ledger", () => {
+    const practice = r.rejections.filter((x) => x.suite === "practice");
+    expect(practice.map((x) => x.rules[0]).sort()).toEqual(["PM1", "PM2", "PM3", "PM4", "PM4"]);
+    expect(practice.find((x) => x.rules.includes("PM1"))!.rejectedBy).toEqual(["ledger · MissingKeyHashes"]);
+    for (const x of practice.filter((y) => y.rules.includes("PM4"))) expect(x).toMatchObject({ rules: ["PM4", "K2"], rejectedBy: ["pool · withdraw (accountant)"] });
   });
 
   it("keeps each rejection's own rule and case id", () => {

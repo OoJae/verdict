@@ -3,7 +3,8 @@
 // `MockClient` serves in-memory fixtures (VITE_DATA=mock). `ChainClient`
 // reads the chain and builds transactions with the `verdict-off-chain` SDK
 // (see chain/ChainClient.ts); it is the default when a deployment record is
-// bundled.
+// bundled. Practice mode (practice/) runs a ChainClient on a private copy of
+// the chain held in memory, with a throwaway wallet and a movable clock.
 
 import type { BrowserWallet } from "@meshsdk/core";
 import type {
@@ -33,12 +34,18 @@ import type {
   VenueStatus,
 } from "./types";
 
+/**
+ * What an action asks of a wallet: a connected CIP-30 wallet, or practice
+ * mode's throwaway one.
+ */
+export type ActionWallet = Pick<BrowserWallet, "getUtxos" | "getCollateral" | "getNetworkId" | "getChangeAddress" | "signTx" | "submitTx">;
+
 /** Who is acting. Actions are built for `address` and signed by `wallet`. */
 export interface ActionContext {
   /** bech32 change address of the acting account. */
   address: string;
-  /** Connected CIP-30 wallet; null only in demo mode without a wallet. */
-  wallet: BrowserWallet | null;
+  /** Connected CIP-30 wallet (or practice mode's); null only in demo mode without a wallet. */
+  wallet: ActionWallet | null;
 }
 
 /**
@@ -132,7 +139,8 @@ export interface CancelOrdersRequest {
 
 export interface VerdictClient {
   /** Which implementation is serving data. */
-  readonly mode: "mock" | "chain";
+  /** "practice": a ChainClient on practice mode's in-memory ledger (nothing reaches a network). */
+  readonly mode: "mock" | "chain" | "practice";
 
   // Readers
   listMarkets(): Promise<Market[]>;

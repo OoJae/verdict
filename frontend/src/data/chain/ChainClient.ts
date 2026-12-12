@@ -33,6 +33,7 @@ import {
   TxBuilder,
   type UTxO,
   collateral,
+  type IEvaluator,
   type IFetcher,
   type ISubmitter,
   message,
@@ -102,7 +103,6 @@ import {
   standParts,
 } from "verdict-off-chain";
 import { disputeInfoOf, type LoadedDispute } from "./dispute";
-import type { BrowserWallet } from "@meshsdk/core";
 
 import { isNotFoundError } from "../../provider/httpError";
 import { type DescribeOptions, describeProviderError } from "../../provider/mesh";
@@ -111,6 +111,7 @@ import { ACCOUNT_CHANGED, friendlyWalletError, isAccountChange } from "../../wal
 import { marketWarnings, sortMarkets } from "../checks";
 import type {
   ActionContext,
+  ActionWallet,
   Holder,
   BurnRequest,
   CancelOrdersRequest,
@@ -189,6 +190,15 @@ export interface ChainClientOptions {
   ownProxy?: boolean;
   /** Called when an action finds the wallet on another account than the one the page acts for. */
   onAccountChange?: () => void;
+  /**
+   * The time phases, warnings and bond fates are judged at (ms). Default: the
+   * local clock. Practice mode passes its ledger's clock, which moves by hand.
+   */
+  now?: () => number;
+  /** Who checks scripts while a transaction is built. Default: Mesh's local evaluator. */
+  evaluator?: IEvaluator;
+  /** "practice" when `provider` is practice mode's in-memory ledger. Default "chain". */
+  mode?: "chain" | "practice";
 }
 
 export function notDeployedMessage(network: string): string {
@@ -325,7 +335,7 @@ function readError(e: unknown, opts: DescribeOptions = {}): VerdictError {
   return new VerdictError(`Could not read the chain: ${describeProviderError(e, opts)}`);
 }
 
-function requireWallet(ctx: ActionContext): BrowserWallet {
+function requireWallet(ctx: ActionContext): ActionWallet {
   if (!ctx.wallet) throw new VerdictError("Connect a wallet to sign transactions.");
   return ctx.wallet;
 }
@@ -351,7 +361,7 @@ const MARKET_UNIT = 2_000_000n;
  * tokens in the seed come back as change), then the largest, and not the
  * wallet's designated collateral when another will do.
  */
-async function seedOf(wallet: BrowserWallet): Promise<UTxO> {
+async function seedOf(wallet: ActionWallet): Promise<UTxO> {
   const utxos = await wallet.getUtxos();
   let held = new Set<string>();
   try {
@@ -455,7 +465,7 @@ interface DaoBase {
 }
 
 export class ChainClient implements VerdictClient {
-  readonly mode = "chain" as const;
+  readonly mode: "chain" | "practice";
   private base: Base | null = null;
   private builder: TxBuilder | null = null;
   private refs: Promise<ScriptRefs> | null = null;
@@ -540,10 +550,17 @@ export class ChainClient implements VerdictClient {
   /** Resolution transactions read for attestations, by hash (a transaction never changes). */
   private readonly resolutionTxs = new Map<string, ResolutionTx>();
 
-  constructor(readonly options: ChainClientOptions) {}
+  constructor(readonly options: ChainClientOptions) {
+    this.mode = options.mode ?? "chain";
+  }
 
   private get provider(): ChainProvider {
     return this.options.provider;
+  }
+
+  /** The time markets are judged at (see `ChainClientOptions.now`). */
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
   }
 
   /** How provider failures are worded for this provider. */
@@ -726,9 +743,9 @@ export class ChainClient implements VerdictClient {
     // collateral are in its book.
     if (orders) {
       const own = orders.map((u) => asOrder(u, b.scripts, m.datum.collateral)).filter((o): o is OrderUtxo => o !== null);
-      market.impliedYes = impliedYesOf(bookOf(own, m.datum.marketId, Date.now()).yes, m.datum.unit);
+      market.impliedYes = impliedYesOf(bookOf(own, m.datum.marketId, this.now()).yes, m.datum.unit);
     }
-    market.warnings = marketWarnings(market, Date.now());
+    market.warnings = marketWarnings(market, this.now());
     return market;
   }
 
@@ -907,7 +924,7 @@ export class ChainClient implements VerdictClient {
    * a 404 means nothing is there.
    */
   private stillIndexing(key: string, tx: string, t: number | null): boolean {
-    const now = Date.now();
+    const now = this.now();
     if (t !== null && now - t >= INDEX_LAG_MS) return false;
     // A transaction's own block time is its age; a beacon's floor is only a floor, so its 404s are timed too.
     if (t !== null && key === tx) return true;
@@ -952,7 +969,7 @@ export class ChainClient implements VerdictClient {
         this.venueOrders(b),
         this.daoPolls(d),
       ]);
-      const now = Date.now();
+      const now = this.now();
       await this.findQuestions(markets);
       const out = await Promise.all(
         markets.map(async (m) => ({
@@ -982,7 +999,7 @@ export class ChainClient implements VerdictClient {
       ]);
       const market = await this.toMarket(b, m, pools, supply, orders, dao);
       if (this.disputeFor(b) && isDisputable(m.datum, this.disputeFor(b)!.info)) {
-        market.dispute = this.disputeOf(b, m, await this.bondsOf(b, m.datum.marketId), Date.now());
+        market.dispute = this.disputeOf(b, m, await this.bondsOf(b, m.datum.marketId), this.now());
       }
       return market;
     } catch (e) {
@@ -993,7 +1010,7 @@ export class ChainClient implements VerdictClient {
   /** One market's DAO side, with the uncounted ballots of its polls that take votes (one read per such poll). */
   private async marketDao(d: DaoBase | null, m: MarketUtxo): Promise<MarketDao | null> {
     if (!d || !mayBeDaoResolver(m.datum.resolver)) return null;
-    const now = Date.now();
+    const now = this.now();
     const first = this.daoOf(d, m, await this.daoPolls(d), now);
     if (!first?.polls?.length) return first;
     const votes = new Map<string, ReturnType<typeof castVotesOf>>();
@@ -1089,7 +1106,11 @@ export class ChainClient implements VerdictClient {
   // ------------------------------------------------------------- actions
 
   private txBuilder(): TxBuilder {
-    this.builder ??= new TxBuilder({ network: this.options.network, provider: this.provider });
+    this.builder ??= new TxBuilder({
+      network: this.options.network,
+      provider: this.provider,
+      ...(this.options.evaluator && { evaluator: this.options.evaluator }),
+    });
     return this.builder;
   }
 
@@ -1208,7 +1229,7 @@ export class ChainClient implements VerdictClient {
    * come from `ctx.address`, while the builder pays from the wallet as it is
    * now, so the two must agree.
    */
-  private async checkAccount(ctx: ActionContext, wallet: BrowserWallet): Promise<void> {
+  private async checkAccount(ctx: ActionContext, wallet: ActionWallet): Promise<void> {
     const b = this.resolve();
     let networkId: number;
     let address: string;
@@ -1242,6 +1263,17 @@ export class ChainClient implements VerdictClient {
       throw this.friendly(e, "build");
     }
     return this.send(ctx, action);
+  }
+
+  /**
+   * Build, sign and submit an action the caller makes from the deployment's
+   * context and the tip's time, by the same path as every action here (the
+   * account check, collateral, signing, friendly errors). Practice mode uses
+   * it for steps this interface leaves to the CLI: a market with a key
+   * resolver, a proposal, a sweep.
+   */
+  runAction(ctx: ActionContext, needs: (keyof ScriptRefs)[], make: (v: VerdictContext, now: number) => Promise<Action> | Action): Promise<TxHash> {
+    return this.act(ctx, needs, make);
   }
 
   async mint(ctx: ActionContext, req: MintRequest): Promise<TxHash> {
