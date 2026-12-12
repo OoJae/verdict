@@ -58,6 +58,7 @@ import {
   KOIOS_LIST_MAX,
   koiosRuns,
   NOT_INDEXED,
+  OPERATOR_KEY_LABEL,
   policySupply,
 } from "./ChainClient";
 import { checkDaoRecord, type LoadedDao } from "./dao";
@@ -159,7 +160,7 @@ function utxo(address: string, amount: Record<string, bigint>, datum?: string): 
 async function world(
   deployment: DeploymentRecord = RECORD,
   extra: (idA: string) => UTxO[] = () => [],
-  opts: { failSupply?: boolean; stage?: () => StageMarket[] } = {},
+  opts: { failSupply?: boolean; stage?: () => StageMarket[]; fetchUTxOs?: (txHash: string, index?: number) => Promise<UTxO[]> } = {},
 ) {
   const idA = h32("a");
   const idB = h32("b");
@@ -210,6 +211,7 @@ async function world(
     async submitTx(): Promise<string> {
       throw new Error("not in this test");
     },
+    ...(opts.fetchUTxOs && { fetchUTxOs: opts.fetchUTxOs }),
   } as unknown as ChainProvider;
   const client = new ChainClient({
     provider,
@@ -388,22 +390,37 @@ describe("ChainClient readers", () => {
     await expect(client.positionsOf({ address: ME, wallet: failing })).rejects.toThrow(/wallet's UTxOs could not be read/);
   });
 
-  it("warns about a single-key resolver unknown to this app, but not on the markets its stage record names", async () => {
+  it("knows the operator's key from the markets its stage record names, and warns about any other key", async () => {
     const idA = h32("a");
+    const idE = h32("e");
     const stage = (): StageMarket[] => [
       { label: "M-OPEN", target: "open", marketId: idA, threshold: null, questionHash: null, observeAt: null, observation: null, proposed: null, decided: null, txs: {}, bond: null },
     ];
-    const { client, idB } = await world(RECORD, () => [], { stage });
+    // A third market, resolved by a key nobody here knows.
+    const mdE = { ...(await marketDatum(idE)), resolver: { kind: "single" as const, credential: { kind: "key" as const, hash: h28("f") } } };
+    const extra = () => [utxo(ADDR.outcome, { lovelace: 3_000_000n, [OUTCOME + idE]: 1n }, cbor(marketDatumToData(mdE)))];
+    const { client, idB } = await world(RECORD, extra, { stage });
     const ms = await client.listMarkets();
-    const a = ms.find((m) => m.datum.marketId === idA)!;
-    const b = ms.find((m) => m.datum.marketId === idB)!;
-    expect(a.staged).toBe(true);
-    expect(a.labels.resolver).toBe("single key, the operator's (this build's stage record)");
-    expect(a.warnings).toEqual([]);
-    expect(b.staged).toBe(false);
-    expect(b.labels.resolver).toBe("a single key, unknown to this app");
-    // B's question is unknown, its resolver a key, and its timeout years after its cutoff.
-    expect(b.warnings?.map((w) => w.code)).toEqual(["question-unknown", "resolver-key", "timeout-far"]);
+    const of = (id: string) => ms.find((m) => m.datum.marketId === id)!;
+    expect(of(idA).staged).toBe(true);
+    expect(of(idA).labels.resolver).toBe(OPERATOR_KEY_LABEL);
+    expect(of(idA).warnings).toEqual([]);
+    // B is not in the stage record, but the operator's key resolves it too.
+    expect(of(idB).staged).toBe(false);
+    expect(of(idB).operatorResolver).toBe(true);
+    expect(of(idB).labels.resolver).toBe(OPERATOR_KEY_LABEL);
+    // B's question is unknown and its timeout years after its cutoff; its resolver is known.
+    expect(of(idB).warnings?.map((w) => w.code)).toEqual(["question-unknown", "timeout-far"]);
+    expect(of(idE).operatorResolver).toBe(false);
+    expect(of(idE).labels.resolver).toBe("a single key, unknown to this app");
+    expect(of(idE).warnings?.map((w) => w.code)).toContain("resolver-key");
+    // Opened straight from a link, with no list read before.
+    const fresh = (await world(RECORD, extra, { stage })).client;
+    expect((await fresh.getMarket(idB))!.labels.resolver).toBe(OPERATOR_KEY_LABEL);
+    expect((await fresh.getMarket(idE))!.labels.resolver).toBe("a single key, unknown to this app");
+    // Without a stage record no key is the operator's.
+    const bare = (await world(RECORD, extra)).client;
+    expect((await bare.getMarket(idB))!.labels.resolver).toBe("a single key, unknown to this app");
   });
 });
 
@@ -557,6 +574,44 @@ describe("L1 venue", () => {
     expect(theirs).toHaveLength(6); // the expired one, the look-alike and B's order included
     expect(theirs.filter((o) => o.marketId === null)).toHaveLength(1); // the look-alike is in no market
     expect(theirs.filter((o) => o.marketId === h32("b")).map((o) => o.side)).toEqual(["No"]);
+  });
+
+  it("reads the reference scripts a quote needs all at once when this build has no script code", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const fetchUTxOs = async (txHash: string, outputIndex?: number) => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      return [{ input: { txHash, outputIndex: outputIndex ?? 0 }, output: { address: "", amount: [], scriptRef: "82" } }] as UTxO[];
+    };
+    const refs = { pool: { txHash: h32("7"), outputIndex: 0 }, order: { txHash: h32("8"), outputIndex: 0 } };
+    const { client, idA } = await world({ ...VENUE_RECORD, refs }, book, { fetchUTxOs });
+    await client.quoteTrade({ marketId: idA, action: "buy", side: "Yes", qty: 10n });
+    expect(most).toBe(2);
+  });
+
+  it.skipIf(!hasBlueprint)("quotes without waiting for the reference scripts when this build has the scripts' code", async () => {
+    const asked: string[] = [];
+    // A provider that never answers for the reference scripts.
+    const fetchUTxOs = (txHash: string) => {
+      asked.push(txHash);
+      return new Promise<UTxO[]>(() => {});
+    };
+    const refs = { pool: { txHash: h32("7"), outputIndex: 0 } };
+    const { client, idA } = await world({ ...VENUE_RECORD, refs }, book, { fetchUTxOs });
+    // A build whose blueprint compiles to the deployed scripts carries their code.
+    const inner = client as unknown as { resolve(): { source: string; scripts: Record<string, { script: { code: string; version: string } }> } };
+    const b = inner.resolve();
+    b.source = "blueprint";
+    for (const [n, title] of [["pool", "pool.pool"], ["order", "order.order"]] as const) {
+      b.scripts[n] = { ...b.scripts[n]!, script: { code: blueprintCode(title), version: "V3" } };
+    }
+    const q = await client.quoteTrade({ marketId: idA, action: "buy", side: "Yes", qty: 10n });
+    expect(q.options.length).toBeGreaterThan(0);
+    // The reads started, for the trade that may follow.
+    expect(asked).toEqual([h32("7")]);
   });
 
   it("turns the SDK's no-route error into a quote listing why each route is unavailable", () => {
@@ -1091,8 +1146,17 @@ describe("questions from the chain", () => {
     });
     const hash50 = await hashOf("0.1250");
     const hash60 = await hashOf("0.1260");
-    const utxos = [market(ids.good, tx("a"), hash), market(ids.reworded, tx("b"), hash50), market(ids.other, tx("c"), hash60)];
+    // A market opened under the dispute guardian hashed the version of the text that names open disputes.
+    const disputed = h32("4");
+    const hashV2 = await sha256Hex(questionText(adaUsdQuestion("0.1240", at, "dispute")));
+    const utxos = [
+      market(ids.good, tx("a"), hash),
+      market(ids.reworded, tx("b"), hash50),
+      market(ids.other, tx("c"), hash60),
+      market(disputed, tx("e"), hashV2),
+    ];
     const messages: Record<string, string[]> = {
+      [tx("e")]: creationLines({ marketId: disputed, questionHash: hashV2, terms }),
       // The creation message of this market: the question it committed to.
       [tx("a")]: creationLines({ marketId: ids.good, questionHash: hash, terms }),
       // Terms other than the ones this market hashed (it committed to 0.1250).
@@ -1132,7 +1196,7 @@ describe("questions from the chain", () => {
       },
     } as unknown as ChainProvider;
     const client = new ChainClient({ provider, network: "preprod", deployment: RECORD, questions: async () => new Map() });
-    return { client, ids, reads };
+    return { client, ids: { ...ids, disputed }, reads };
   }
 
   it("shows a market's question when its transaction's message rebuilds the text it hashed", async () => {
@@ -1145,6 +1209,10 @@ describe("questions from the chain", () => {
     expect(byId.get(ids.reworded)!.question).toBeNull();
     expect(byId.get(ids.reworded)!.questionVerified).toBe(false);
     expect(byId.get(ids.other)!.question).toBeNull();
+    // The same message finds the market that hashed the second version of the text.
+    const disputed = byId.get(ids.disputed)!;
+    expect(disputed.question).toEqual(adaUsdQuestion("0.1240", at, "dispute"));
+    expect(disputed.questionVerified).toBe(true);
   });
 
   it("reads each transaction's message once", async () => {
@@ -1152,7 +1220,7 @@ describe("questions from the chain", () => {
     await client.listMarkets();
     await client.listMarkets();
     await client.getMarket(ids.reworded);
-    expect(reads.sort()).toEqual([tx("a"), tx("b"), tx("c")]);
+    expect(reads.sort()).toEqual([tx("a"), tx("b"), tx("c"), tx("e")]);
   });
 
   it("says a question could not be read, instead of not reproducible, and reads it again once the provider recovers", async () => {

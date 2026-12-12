@@ -122,6 +122,12 @@ export function hashRows(d: DeploymentRecord | null = deployment): HashRow[] {
   return rows;
 }
 
+/** The deployment's guardian multisig (native script `gNs`), or null without a record. */
+export function guardianMultisig(d: DeploymentRecord | null = deployment): { hash: string; threshold: number; size: number } | null {
+  if (!d?.hashes.gNs) return null;
+  return { hash: d.hashes.gNs, threshold: d.params.guardian.threshold, size: d.params.guardian.keys.length };
+}
+
 /** True once a deployment record is available. */
 export function isDeployed(d: DeploymentRecord | null = deployment): d is DeploymentRecord {
   return d !== null;

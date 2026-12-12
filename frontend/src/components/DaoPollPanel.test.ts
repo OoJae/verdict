@@ -7,7 +7,7 @@ import { bech32Of } from "verdict-off-chain";
 import { describe, expect, it } from "vitest";
 
 import { demoDaoInfo, demoMarketId, demoMarkets } from "../data/mock/fixtures";
-import type { Market, PollView } from "../data/types";
+import type { DisputeInfo, Market, PollView } from "../data/types";
 import { formatDateTime, shortAddress } from "../lib/format";
 import { DaoPollPanel } from "./DaoPollPanel";
 
@@ -104,6 +104,36 @@ describe("the DAO poll panel", () => {
     expect(t).toContain(EARLY);
     expect(t.indexOf(VOTING)).toBeLessThan(t.indexOf(EARLY));
     expect(t).not.toContain("No poll");
+  });
+
+  it("says a proposal can be disputed on a market with open disputes, and vetoed on one with a guardian veto", () => {
+    const proposed: Market = {
+      ...withPolls([voting]),
+      datum: { ...base.datum, status: { type: "Proposed", outcome: "Yes", finalizeAfter: NOW + HOUR } },
+    };
+    const info: DisputeInfo = {
+      bond: 50_000_000n,
+      hash: "ef".repeat(28),
+      address: "addr_test1",
+      arbiter: { type: "Script", hash: "09".repeat(28) },
+      arbiterLabel: "2-of-3 guardian multisig",
+      registerTx: null,
+      source: "test",
+    };
+    const dispute = { info, bond: null, standFrom: null };
+    const open = text({ ...proposed, dispute });
+    expect(open).toContain("It becomes final after the challenge window unless someone disputes it.");
+    expect(open).not.toContain("veto");
+    expect(text(proposed)).toContain("unless the guardian vetoes.");
+    const disputed = text({ ...proposed, dispute, datum: { ...base.datum, status: { type: "Disputed", proposed: "Yes", decideBy: NOW + HOUR } } });
+    expect(disputed).toContain("It was disputed; the arbiter decides.");
+    expect(disputed).not.toContain("veto");
+  });
+
+  it("says a staker can open a poll with Verdict's command-line tool, without naming a command", () => {
+    const t = text(withPolls([]));
+    expect(t).toContain("Verdict's command-line tool starts a poll");
+    expect(t).not.toContain("dao-poll");
   });
 
   it("keeps every poll of an original-build market, which takes a poll voted on before the event", () => {

@@ -122,6 +122,10 @@ describe("attestor commands (emulator)", () => {
     await expect(run("attest-sign", id, "yes", "--signers", "1,3")).rejects.toThrow(/needs 3 distinct attestors/);
     await expect(run("attest-sign", id, "yes", "--signers", "1,3,9")).rejects.toThrow(/no attestor 9/);
 
+    // Before the cutoff, the refusal says when the group can propose.
+    await expect(run("attest-propose", id, "yes", "--signers", "2,4,5")).rejects.toThrow(
+      new RegExp(`^Too early to propose on ${id.slice(0, 16)}…\\. Trading is open until \\S+Z; the resolver can propose from \\S+Z until \\S+Z\\.$`),
+    );
     em.advanceTo({ time: m!.datum.resolveAfter + 1000 });
     expect(await run("attest-propose", id, "yes", "--signers", "2,4,5")).toMatch(/Proposed yes .* with attestors 2,4,5/);
     expect((await getMarket(em, rt.scripts, id))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "Yes" });

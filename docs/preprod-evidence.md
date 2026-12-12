@@ -165,7 +165,7 @@ How it works: [README, Resolution by an attestor group](../README.md#resolution-
 
 ## Open disputes
 
-How it works: [README, Open disputes](../README.md#open-disputes) and `dispute` in [`spec/verdict.md`](../spec/verdict.md#dispute-open-disputes). This table is generated from `deployments/preprod.dispute.json` when that record exists.
+How it works: [README, Open disputes](../README.md#open-disputes) and `dispute` in [`spec/verdict.md`](../spec/verdict.md#dispute-open-disputes). These tables are generated from `deployments/preprod.dispute.json` and `deployments/preprod.dispute-demo.json`. The committee's proposal that made `dispute` the guardian of new markets also raised the market config's minimum claim window from 15 minutes to 7 days.
 
 <!-- dispute:begin -->
 | Item | Value |

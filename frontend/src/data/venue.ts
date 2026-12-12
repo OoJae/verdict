@@ -142,8 +142,12 @@ export interface QuoteSummary {
   limit: Price | null;
 }
 
+// A trade can add ADA to the outputs it leaves at the market (the minimum ADA of
+// a new pool or order). It is named only when there is some.
+const ADA_ADDED = "ADA added to the market's outputs";
+
 function costText(q: RouteQuote, qty: bigint, asset?: AssetClass): string {
-  const lovelace = q.lovelace > 0n ? `, ${formatAda(q.lovelace)} left in outputs` : "";
+  const lovelace = q.lovelace > 0n ? `, plus ${formatAda(q.lovelace)} added to the market's outputs` : "";
   return `${formatCollateral(q.collateral, asset)} (${formatPrice(perToken(q.collateral, qty))} per token${lovelace})`;
 }
 
@@ -175,7 +179,7 @@ export function describeQuote(q: TradeQuote, asset?: AssetClass): QuoteSummary {
     { label: "Route", value: label(c.route) },
     { label: q.action === "buy" ? "You pay" : "You receive", value: formatCollateral(c.collateral, asset), strong: true },
     { label: "Per token", value: `${formatPrice(perToken(c.collateral, q.qty))} ${collateralSymbol(asset)}` },
-    { label: "ADA left in outputs", value: formatAda(c.lovelace) },
+    ...(c.lovelace > 0n ? [{ label: ADA_ADDED, value: formatAda(c.lovelace) }] : []),
     { label: "Orders filled", value: String(c.fills.length) },
   ];
   return { rows, alternatives, error: null, limit: perToken(c.collateral, q.qty) };
@@ -213,6 +217,11 @@ export function spreadOf(side: BookSide): Price | null {
   return { num: a.num * b.den - b.num * a.den, den: a.den * b.den };
 }
 
+/** Tokens the orders at price `p` offer together: several orders can rest at the best price. */
+export function sizeAt(orders: OrderView[], p: Price): bigint {
+  return orders.filter((o) => o.price && o.price.num * p.den === p.num * o.price.den).reduce((s, o) => s + o.size, 0n);
+}
+
 /** Fewest tokens the best bid and the best ask must each offer for the book to imply a probability. */
 export const MIN_IMPLIED_SIZE = 10n;
 
@@ -225,8 +234,6 @@ export function impliedYesOf(yes: BookSide, unit: bigint, minSize: bigint = MIN_
   const bid = yes.bid?.price;
   const ask = yes.ask?.price;
   if (!bid || !ask || unit <= 0n) return null;
-  const sizeAt = (orders: OrderView[], p: Price) =>
-    orders.filter((o) => o.price && o.price.num * p.den === p.num * o.price.den).reduce((s, o) => s + o.size, 0n);
   if (sizeAt(yes.bids, bid) < minSize || sizeAt(yes.asks, ask) < minSize) return null;
   const v = (p: Price) => Number(p.num) / Number(p.den);
   const mid = (v(bid) + v(ask)) / 2;

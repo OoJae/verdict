@@ -109,15 +109,16 @@ export function marketWarnings(m: Market, now: PosixMs): MarketWarning[] {
     }
   }
 
-  // Who resolves it: this build's attestor group or DAO, other markets by a formula it found, or a market its stage record names.
-  if (!m.attestor && !m.dao && !m.derived && !m.staged) {
+  // Who resolves it: this build's attestor group or DAO, other markets by a formula it found, or the deployment
+  // operator's key (the key of the markets its stage record names).
+  if (!m.attestor && !m.dao && !m.derived && !m.staged && !m.operatorResolver) {
     const r = d.resolver;
     if (r.type === "Single" && r.credential.type === "VerificationKey") {
       out.push({
         level: "serious",
         code: "resolver-key",
         tag: "Unknown resolver",
-        text: "A single key, unknown to this app, resolves this market: whoever holds it proposes the result alone. The guardian may veto a wrong proposal within the challenge window, and with no proposal every token pays half a unit.",
+        text: "A single key, unknown to this app, resolves this market: whoever holds it proposes the result alone. The challenge window is the only check on a wrong proposal, and with no proposal every token pays half a unit.",
       });
     } else {
       out.push({

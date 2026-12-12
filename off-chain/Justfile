@@ -32,14 +32,22 @@ dev: _install
 
 # ---------------------------------------------------------------- Verdict
 # Every Verdict recipe takes `--network devnet|preview|preprod` (default:
-# devnet when ../.env has INDEXER_URL, else CARDANO_NETWORK) and `--as <role>`,
-# a role account of MNEMONIC (deployer, refs, a1-a3, g1-g3, c1-c3, resolver,
-# mm, creator, alice, bob). The provider follows INDEXER_URL, DEMETER_URL,
-# KOIOS_TOKEN, BLOCKFROST_PROJECT_ID, then keyless Koios (see .env.example).
+# devnet when ../.env has INDEXER_URL, else CARDANO_NETWORK). Most take
+# `--as <role>`, a role account of MNEMONIC (deployer, refs, a1-a3, g1-g3,
+# c1-c3, resolver, mm, creator, alice, bob); the fixed-role and read-only ones
+# refuse it (`just help <command>` says which). The provider follows
+# INDEXER_URL, DEMETER_URL, KOIOS_TOKEN, BLOCKFROST_PROJECT_ID, then keyless
+# Koios (see .env.example).
+
+# Every command, its arguments and its default role; or one in full:
+# `just help`, `just help market-mint`.
+help *args: _install
+    npx tsx src/cli.ts help {{args}}
 
 # Deploy Verdict (or resume a deploy) and write ../deployments/<network>.json.
 # Refuses a public network while INDEXER_URL is set. `--vault` publishes the
-# reference scripts to reference_vault (permanent) instead of the refs role.
+# reference scripts to reference_vault (permanent) instead of the refs role;
+# on a deployment that exists it publishes all six again, and the old copies stay.
 deploy *args: _install
     npx tsx src/cli.ts deploy {{args}}
 
@@ -47,7 +55,7 @@ deploy *args: _install
 faucet *args: _install
     npx tsx src/cli.ts faucet {{args}}
 
-# List markets and their phase.
+# List markets: each one's phase, question and resolver.
 markets *args: _install
     npx tsx src/cli.ts markets {{args}}
 
@@ -55,9 +63,12 @@ markets *args: _install
 stats *args: _install
     npx tsx src/cli.ts stats {{args}}
 
-# `just market-create "Will ADA close above 1 USD on Dec 31?" --trading 10m`.
-market-create question *args: _install
-    npx tsx src/cli.ts market-create {{quote(question)}} {{args}}
+# Each argument goes through as typed, so an unquoted question is refused rather
+# than cut to its opening word; `--doc q.json` or `--ada-usd 0.13` take its place.
+# Open a market: `just market-create "Will ADA close above 1 USD on Dec 31?" --trading 10m`.
+[positional-arguments]
+market-create *args: _install
+    npx tsx src/cli.ts market-create "$@"
 
 # Mint <k> complete sets (YES + NO) of <id>.
 market-mint id k *args: _install
@@ -150,7 +161,8 @@ buy id side qty *args: _install
 sell id side qty *args: _install
     npx tsx src/cli.ts sell {{id}} {{side}} {{qty}} {{args}}
 
-# Quote both sides of <id> from mm's sets and tUSD: `--mid 0.5 --spread 0.04 --size 10`.
+# --mid defaults to half the unit: 0.5 for a 1 tUSD unit, 1 for the default 2 tUSD.
+# Quote both sides of <id> from mm's sets and tUSD: `--mid 0.6 --spread 0.04 --size 10`.
 mm-quote id *args: _install
     npx tsx src/cli.ts mm-quote {{id}} {{args}}
 

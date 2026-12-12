@@ -157,6 +157,8 @@ export interface Market {
   staged?: boolean;
   /** Resolution by other markets: set when the resolver is the `derived` instance of a formula this app found (../derived.ts), else unset or null. */
   derived?: MarketDerived | null;
+  /** True when a single key resolves the market and it is the deployment operator's (the staged markets' resolver key). */
+  operatorResolver?: boolean;
   /**
    * Why the question could not be looked up, when reading the market's
    * transaction failed (it is tried again on the next read). Unset or null
