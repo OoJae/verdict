@@ -22,7 +22,7 @@
     },
     {
       "group": "combo tickets on the TxEmulator",
-      "test": "taking a quote with a forged leg, or a leg no longer open, is rejected",
+      "test": "taking a quote with a forged leg, or with a leg left out, is rejected",
       "id": "A48",
       "rules": [
         "CB4"
@@ -38,7 +38,35 @@
           ]
         },
         {
-          "note": "CB4: a leg already proposed",
+          "note": "CB4: only one of the two legs is read",
+          "rules": [
+            "CB4"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "taking a quote whose take_until runs past a leg's cutoff is rejected",
+      "id": "A59",
+      "rules": [
+        "CB4"
+      ],
+      "rejections": [
+        {
+          "note": "CB4: take_until after the legs' cutoff",
+          "rules": [
+            "CB4"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        },
+        {
+          "note": "CB4: a take after the legs' cutoff",
           "rules": [
             "CB4"
           ],

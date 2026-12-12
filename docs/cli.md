@@ -144,10 +144,10 @@ Record: `deployments/<network>.combo.json`. A maker quotes "every leg ends on it
 |---|---|---|
 | `just combo-deploy [--window 3d] [--ref]` | Record the combo instance; `--window` is how long a ticket can still be settled by its legs after every leg is final (default 3 days), and `--ref` publishes the script as a reference script at the refs role's address. Rerunning is safe; another window is refused | Deployment operator only |
 | `just combos [id]` | Every quote and ticket (or those with a leg on market `id`), each leg as it reads now, and what can happen next; needs no mnemonic | Anyone |
-| `just combo-quote <leg>[,<leg>…] <maker-stake> <taker-stake> [--on-void refund\|drop] [--until 1h] [--settle-by 2d] [--as role]` | Quote the legs (default `--as mm`): the taker's stake wins the pot if every leg ends on its side. `--until` is how long the quote can be taken (default: until the earliest leg cutoff); `--settle-by`, until when the legs decide it (default: the latest the legs allow) | Anyone, with your own funds |
+| `just combo-quote <leg>[,<leg>…] <maker-stake> <taker-stake> [--on-void refund\|drop] [--until 1h] [--settle-by 2d] [--as role]` | Quote the legs (default `--as mm`): the taker's stake wins the pot if every leg ends on its side. `--until` is how long the quote can be taken: at most until the earliest leg cutoff, which is the default, as the script refuses a take after any leg's cutoff. `--settle-by`, until when the legs decide it (default: the latest the legs allow) | Anyone, with your own funds |
 | `just combo-take <txHash#ix> [--as role]` | Take a whole quote (default `--as alice`), paid at that role's address | Anyone, with your own funds |
-| `just combo-cancel <txHash#ix>… [--as role]` | The maker takes back quotes nobody took (default `--as mm`) | The quote's maker |
-| `just combo-settle [txHash#ix] [--dry-run] [--every 1m] [--as role]` | Settle every ticket its legs decide, and refund every ticket past its `settle_by`; the payer pays the fees and is paid nothing | Anyone |
+| `just combo-cancel <txHash#ix>… [--as role]` | The maker takes back quotes nobody took, up to 20 at once (default `--as mm`) | The quote's maker |
+| `just combo-settle [txHash#ix] [--all] [--max 10] [--dry-run] [--every 1m] [--as role]` | Settle every ticket naming the role (default `mm`) as maker or taker once its legs decide, and refund those past their `settle_by`. The payer pays the fees, is paid nothing and never adds lovelace to a payout. `--all` also settles other parties' tickets, at most `--max` (default 10) transactions a round: anyone can pay a ticket-shaped output to the combo address, and each one settled costs the payer a fee. An out ref settles that one ticket, whoever its parties are | Anyone |
 
 ## Example commands on preprod
 
@@ -185,7 +185,7 @@ just attestor-run --dry-run                     # each attestor's own answer; t 
 just combo-quote <id-1>:yes,<id-2>:no 50 10     # 50 tUSD against 10 that both legs end on their sides
 just combos                                     # quotes, tickets and what each leg reads now
 just combo-take <txHash#ix> --as alice
-just combo-settle --every 1m                    # settle decided tickets, refund those past settle_by
+just combo-settle --every 1m                    # settle mm's decided tickets, refund those past settle_by
 
 just collateral-allow usdcx                     # the committee allows a stablecoin: propose, then rerun to apply
 just market-create --ada-usd 0.13 --attestor --collateral usdcx   # a market that settles in it

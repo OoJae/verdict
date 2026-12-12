@@ -1,7 +1,7 @@
 // Regenerates the generated blocks of README.md and the docs/ pages. Each block
 // is filled in whichever of these files contains its markers:
 //   deployments:begin/end          the preprod deployment, from deployments/preprod.json (README.md only)
-//   extensions:begin/end           the attestor, DAO, dispute and when_verdict scripts, from their records
+//   extensions:begin/end           the attestor, DAO, dispute, when_verdict and combo scripts, from their records
 //   staged:begin/end               the staged demo markets, from deployments/preprod.stage.json
 //   dao:begin/end                  the DAO that resolves DAO markets, from deployments/preprod.dao.json
 //   attestor:begin/end             the attestor group, from deployments/preprod.attestor.json
@@ -10,6 +10,7 @@
 //   dispute-status:begin/end       one line: what of open disputes is on preprod
 //   when-verdict:begin/end         grants gated on a market's result, from deployments/preprod.when-verdict.json
 //   when-verdict-status:begin/end  one line: what of results as credentials is on preprod
+//   combo-status:begin/end         one line: what of combo tickets is on preprod, from deployments/preprod.combo.json
 //   budget:begin/end               transaction sizes and execution units, from reports/budget.json
 // The test counts written in README.md and docs/tests.md (validator tests in
 // all and per validator, test modules, end-to-end rejections) are set from
@@ -28,6 +29,7 @@ const attestorPath = root + "deployments/preprod.attestor.json";
 const disputePath = root + "deployments/preprod.dispute.json";
 const whenVerdictPath = root + "deployments/preprod.when-verdict.json";
 const disputeDemoPath = root + "deployments/preprod.dispute-demo.json";
+const comboPath = root + "deployments/preprod.combo.json";
 const budgetPath = root + "reports/budget.json";
 const attacksDir = root + "reports/attacks/";
 
@@ -200,8 +202,8 @@ function disputeDemo(dd) {
   return rows.join("\n");
 }
 
-/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian and each when_verdict instance. */
-function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv }) {
+/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian, each when_verdict instance and the combo instance. */
+function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, combo: cb }) {
   const rows = [];
   rows.push("| Script | Hash / policy id | Address |", "|---|---|---|");
   if (a) rows.push(`| \`bls_attestor\` (L3: the ${a.threshold}-of-${a.size} attestor group's credential, withdraw-0) | \`${a.hash}\` | ${addr(a.rewardAddress)} |`);
@@ -216,7 +218,21 @@ function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv }) {
     if (!isTx(g.txs?.register)) continue;
     rows.push(`| \`when_verdict\` instance (market \`${g.marketId.slice(0, 10)}…\`, ${g.side}; withdraw-0) | \`${g.hash}\` | ${addr(g.rewardAddress)} |`);
   }
+  if (cb) rows.push(`| \`combo\` (combo tickets: quotes and tickets sit at its address; settle window ${span(cb.settleWindow)}) | \`${cb.hash}\` | ${addr(cb.address)} |`);
   return rows.join("\n");
+}
+
+/** A duration in ms as days, hours or minutes. */
+function span(ms) {
+  const [n, unit] = ms % 86_400_000 === 0 ? [ms / 86_400_000, "day"] : ms % 3_600_000 === 0 ? [ms / 3_600_000, "hour"] : [Math.round(ms / 60_000), "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** One line for the README: what of combo tickets is on preprod, as recorded. */
+function comboStatus(cb) {
+  if (!cb) return "Built and tested on the TxEmulator; not on preprod yet.";
+  const ref = cb.ref ? `, and its script is published as a reference script (${tx(cb.ref.txHash)})` : "";
+  return `Built and tested. On preprod the combo instance \`${cb.hash.slice(0, 10)}…\` is recorded with a settle window of ${span(cb.settleWindow)}; quotes and tickets sit at ${addr(cb.address)}${ref}.`;
 }
 
 /** One line for the README: what of open disputes is on preprod, as recorded. */
@@ -339,6 +355,7 @@ function countRules() {
     set("the end-to-end rejections", /\b\d+( transactions the end-to-end suites expect to fail)/g, rejections),
     set("the dispute tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`dispute\.test\.ts`\])/g, of("dispute")),
     set("the when_verdict tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`when-verdict\.test\.ts`\])/g, of("when_verdict")),
+    set("the combo tests", /\b\d+( Aiken tests and \d+ properties of the settlement rule)/g, of("combo")),
     ...modules.map((m) => set(`the tests of ${m.name}`, new RegExp(`\\b\\d+( for \`${m.name}\`)`, "g"), m.n)),
   ];
 }
@@ -359,13 +376,14 @@ const attestorRecord = existsSync(attestorPath) ? readJson(attestorPath) : null;
 const disputeRecord = existsSync(disputePath) ? readJson(disputePath) : null;
 const whenVerdictRecord = existsSync(whenVerdictPath) ? readJson(whenVerdictPath) : null;
 const disputeDemoRecord = existsSync(disputeDemoPath) ? readJson(disputeDemoPath) : null;
+const comboRecord = existsSync(comboPath) ? readJson(comboPath) : null;
 
 /** Each block's body. A block is filled wherever its markers are; each must appear in at least one file. */
 const blocks = {
   deployments: () => (record ? table(record) : "_Not deployed yet._"),
   extensions: () =>
-    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord
-      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord })
+    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord || comboRecord
+      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord, combo: comboRecord })
       : "_None deployed yet._",
   staged: () => (existsSync(stagePath) ? staged(readJson(stagePath)) : "_Not staged yet._"),
   dao: () => (daoRecord ? dao(daoRecord) : "_No DAO deployed yet._"),
@@ -377,6 +395,7 @@ const blocks = {
   "dispute-status": () => disputeStatus(disputeRecord),
   "when-verdict": () => (whenVerdictRecord?.grants?.length ? whenVerdict(whenVerdictRecord) : "_Not on preprod yet._"),
   "when-verdict-status": () => whenVerdictStatus(whenVerdictRecord),
+  "combo-status": () => comboStatus(comboRecord),
   budget: () => (existsSync(budgetPath) ? budget(readJson(budgetPath)) : "_Run `just budget` to measure._"),
 };
 

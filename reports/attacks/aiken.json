@@ -293,6 +293,36 @@
           "expects": "reject"
         },
         {
+          "title": "cb4_take_until_at_every_leg_cutoff_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb4_take_until_at_the_earliest_leg_cutoff_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a59_take_until_past_one_leg_cutoff_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a59_take_after_every_leg_cutoff_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a59_take_after_a_leg_timed_out_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a59_take_until_after_settle_by_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
           "title": "a49_ticket_naming_another_maker_rejected",
           "status": "pass",
           "expects": "reject"
@@ -379,6 +409,11 @@
         },
         {
           "title": "take_a_ticket_again_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "take_a_ticket_holding_a_quote_value_rejected",
           "status": "pass",
           "expects": "reject"
         },
