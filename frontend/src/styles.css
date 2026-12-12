@@ -1269,6 +1269,19 @@ ul.plain li {
     align-items: flex-start;
   }
 }
+@media (min-width: 500px) and (max-width: 600px) {
+  /* From 500 px the row has room for the address's head as well (about
+     105 px in the fixed-width font), so the whole short address shows. */
+  .wallet-head {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    font-family: var(--mono);
+    font-size: 0.82rem;
+  }
+}
 @media (max-width: 380px) {
   /* Five sections on one row at 320 px. */
   .nav a {
