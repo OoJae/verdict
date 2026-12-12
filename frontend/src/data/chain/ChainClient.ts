@@ -55,7 +55,11 @@ import {
   type DeploymentRecord,
   faucetParts,
   getMarket as sdkGetMarket,
+  inAda as sdkInAda,
   isAttestedMarket,
+  isWada,
+  listCurves,
+  listVault,
   isCanonicalPool,
   listMarkets as sdkListMarkets,
   listOrders,
@@ -77,6 +81,7 @@ import {
   positionsOf as sdkPositionsOf,
   quantityOf,
   questionInLines,
+  quoteMint,
   questionText,
   readConfig as sdkReadConfig,
   readDaoSettings,
@@ -1244,6 +1249,19 @@ export class ChainClient implements VerdictClient {
     return this.send(ctx, action);
   }
 
+  /**
+   * On a market priced in wADA, `action` with what it pays in wrapped from
+   * ADA and what it pays out unwrapped to ADA, in the same transaction (WR1);
+   * on any other market, `action` itself.
+   */
+  private async inAda(v: VerdictContext, action: Action, collateral: SdkAssetClass, p: { pay?: bigint; receive?: bigint }): Promise<Action> {
+    if (!isWada(collateral)) return action;
+    const vault = await listVault(this.provider, v.scripts.params.networkId).catch((e) => {
+      throw this.readError(e);
+    });
+    return { window: {}, parts: compose(action, ...sdkInAda(v, collateral, { ...p, vault })) };
+  }
+
   async mint(ctx: ActionContext, req: MintRequest): Promise<TxHash> {
     if (req.sets <= 0n) throw new VerdictError("Enter a positive number of sets.");
     return this.act(ctx, ["pool"], async (v, now) => {
@@ -1260,7 +1278,8 @@ export class ChainClient implements VerdictClient {
       }
       // Top up the largest pool, so the deposit lands where payouts are drawn.
       const target = [...pools].sort((a, c) => (a.collateral === c.collateral ? 0 : a.collateral > c.collateral ? -1 : 1));
-      return mintSetParts(v, { market: m, settings: settings.utxo, pools: target, k: req.sets, now });
+      const action = mintSetParts(v, { market: m, settings: settings.utxo, pools: target, k: req.sets, now });
+      return this.inAda(v, action, m.datum.collateral, { pay: quoteMint(m.datum, req.sets).deposit });
     });
   }
 
@@ -1268,7 +1287,7 @@ export class ChainClient implements VerdictClient {
     if (req.sets <= 0n) throw new VerdictError("Enter a positive number of sets.");
     return this.act(ctx, ["pool"], async (v, now) => {
       const { m, pools } = await this.market(req.marketId);
-      return burnSetParts(v, { market: m, pools, k: req.sets, now });
+      return this.inAda(v, burnSetParts(v, { market: m, pools, k: req.sets, now }), m.datum.collateral, { receive: req.sets * m.datum.unit });
     });
   }
 
@@ -1278,7 +1297,8 @@ export class ChainClient implements VerdictClient {
     }
     return this.act(ctx, ["pool"], async (v, now) => {
       const { m, pools } = await this.market(req.marketId);
-      return redeemParts(v, { market: m, pools, yes: req.yes, no: req.no, now });
+      const action = redeemParts(v, { market: m, pools, yes: req.yes, no: req.no, now });
+      return this.inAda(v, action, m.datum.collateral, { receive: action.payout });
     });
   }
 
@@ -1463,14 +1483,18 @@ export class ChainClient implements VerdictClient {
   private async tradeAction(v: VerdictContext, req: TradeRequest, now: number, limit: boolean) {
     const b = this.venue();
     const { m, pools } = await this.tradeMarket(req.marketId);
-    const [orders, settings] = await Promise.all([
+    const [orders, settings, curves] = await Promise.all([
       this.marketOrders(b, m),
       req.action === "buy" ? sdkReadConfig(this.provider, b.scripts).catch(() => null) : Promise.resolve(null),
+      // A curve that cannot be read is left out: the book and the sets still quote.
+      listCurves(this.provider, b.scripts, { marketId: m.datum.marketId }).catch(() => []),
     ]);
-    const common = { market: m, side: req.side, qty: req.qty, orders, pools, now };
-    return req.action === "buy"
-      ? buyParts(v, { ...common, settings: settings?.utxo, maxPrice: limit ? req.limit : undefined })
-      : sellParts(v, { ...common, minPrice: limit ? req.limit : undefined });
+    const common = { market: m, side: req.side, qty: req.qty, orders, pools, curves, now };
+    const q =
+      req.action === "buy"
+        ? buyParts(v, { ...common, settings: settings?.utxo, maxPrice: limit ? req.limit : undefined })
+        : sellParts(v, { ...common, minPrice: limit ? req.limit : undefined });
+    return Object.assign(q, { asset: m.datum.collateral });
   }
 
   async quoteTrade(req: TradeRequest): Promise<TradeQuote> {
@@ -1493,7 +1517,8 @@ export class ChainClient implements VerdictClient {
     this.venue();
     return this.act(ctx, ["pool", "order"], async (v, now) => {
       try {
-        return await this.tradeAction(v, req, now, true);
+        const q = await this.tradeAction(v, req, now, true);
+        return await this.inAda(v, q, q.asset, req.action === "buy" ? { pay: q.collateral } : { receive: q.collateral });
       } catch (e) {
         if (e instanceof VerdictError) throw e;
         const routes = optionsFromError(e instanceof Error ? e.message : String(e));
@@ -1543,7 +1568,12 @@ export class ChainClient implements VerdictClient {
   async placeOrder(ctx: ActionContext, req: PlaceOrderRequest): Promise<TxHash> {
     const b = this.venue();
     const owner = ownerOf(ctx.address);
-    return this.act(ctx, [], async (v, now) => this.orderAction(v, (await this.readMarket(b, req.marketId)).datum, req, owner, now));
+    return this.act(ctx, [], async (v, now) => {
+      const md = (await this.readMarket(b, req.marketId)).datum;
+      const action = this.orderAction(v, md, req, owner, now);
+      // A bid on a wADA market locks wADA: wrap it from ADA in the same transaction.
+      return req.kind === "bid" ? this.inAda(v, action, md.collateral, { pay: req.qty * req.price }) : action;
+    });
   }
 
   async cancelOrders(ctx: ActionContext, req: CancelOrdersRequest): Promise<TxHash> {

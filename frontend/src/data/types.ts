@@ -299,8 +299,12 @@ export type VenueStatus = { deployed: true } | { deployed: false; reason: string
 
 export type TradeAction = "buy" | "sell";
 
-/** `book` fills orders; `mint` mints sets and sells the other side; `burn` buys the other side and burns sets. */
-export type TradeRoute = "book" | "mint" | "burn";
+/**
+ * `book` fills orders; `mint` mints sets and sells the other side; `burn` buys
+ * the other side and burns sets; `curve` trades with a maker's curve (minting
+ * sets for a buy, burning them for a sell).
+ */
+export type TradeRoute = "book" | "mint" | "burn" | "curve";
 
 export interface TradeFill {
   ref: OutRef;
