@@ -114,7 +114,10 @@ export async function assess(
   if (!question) return { market, question, terms: null, skipped: "no published question document" };
   const terms = adaUsdTerms(question);
   if (!terms) return { market, question, terms, skipped: "not an ADA/USD threshold question" };
-  if (now < terms.observeAt + MIN) return { market, question, terms, skipped: "the observation time has not passed" };
+  // The sources' candle for the observed minute is read a minute after it, so this holds past the observation time too.
+  if (now < terms.observeAt + MIN) {
+    return { market, question, terms, skipped: `the sources are read from ${new Date(terms.observeAt + MIN).toISOString()}, a minute after the observation time` };
+  }
   const fresh = await (opts.observe ?? observe)(terms.observeAt);
   const failed = failures(fresh);
   if (failed) return { market, question, terms, observation: fresh, skipped: `a source did not answer (${failed})` };
@@ -192,11 +195,18 @@ export async function resolverRound(
     const md = m.datum;
     const serves = md.resolver.kind === "single" && md.resolver.credential.kind === "key" && md.resolver.credential.hash === key;
     if (!serves || md.status.kind !== "Open") continue;
-    if (now < md.resolveAfter || now >= md.resolutionTimeout - 30_000) continue;
+    if (now < md.resolveAfter || now >= md.resolutionTimeout) continue;
+    // A proposal sent this close to the timeout could land after it: say so rather than stay silent.
+    if (now >= md.resolutionTimeout - 30_000) {
+      const note = `its resolution window closes at ${new Date(md.resolutionTimeout).toISOString()}, too soon for a proposal to land`;
+      events.push({ marketId: md.marketId, action: "pass over", note });
+      continue;
+    }
     try {
       const a = await assess(m, questions, now, { observe: opts.observe });
       if (a.answer === undefined) {
-        events.push({ marketId: md.marketId, action: "wait", note: a.skipped });
+        // A question that is not an ADA/USD one is never answered here; the guardian says "skip" for the same.
+        events.push({ marketId: md.marketId, action: a.question !== null && a.terms === null ? "skip" : "wait", note: a.skipped });
         continue;
       }
       if (opts.dryRun) {
