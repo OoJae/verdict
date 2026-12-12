@@ -292,6 +292,8 @@ test take_quote_any_time_up_to_take_until() {
 // --------------------------------------------------------------- CB1: terms
 
 test cb1_ada_as_the_stake_rejected() {
+  // CB2 refuses this too (a value without its lovelace never holds lovelace),
+  // so terms_ok's own check is tested directly in verdict/combo_props.
   let q = ComboDatum { ..quote(), stake: AssetClass { policy: "", name: "" } }
   !take_as(
     q,
@@ -622,6 +624,78 @@ test a51_settle_by_past_one_leg_claim_deadline_rejected() {
   )
 }
 
+// --------------------------------------------------------------- CB4: no take after a leg's cutoff (A59)
+
+/// A take of `q`, valid in [`lo`, `hi`], reading `refs`.
+fn take_of_at(q: ComboDatum, lo: Int, hi: Int, refs: List<Input>) -> Bool {
+  take_as(
+    q,
+    Transaction {
+      ..take_tx(),
+      inputs: [
+        quote_input_of(q, quote_value()),
+        wallet_input(oref(tx_c, 1), taker_key),
+      ],
+      reference_inputs: refs,
+      outputs: [ticket_output_of(ticket_of(q), ticket_value())],
+      validity_range: interval.between(lo, hi),
+    },
+  )
+}
+
+fn take_until_at(take_until: Int, lo: Int, hi: Int, refs: List<Input>) -> Bool {
+  take_of_at(ComboDatum { ..quote(), take_until }, lo, hi, refs)
+}
+
+/// The three legs, with m2's trading closing at `cutoff` (the others at 1_000).
+fn m2_cutoff_at(cutoff: Int) -> List<Input> {
+  let early = MarketDatum { ..leg_market(m2, Open), cutoff }
+  [
+    leg_ref(0, m1, Open),
+    input(
+      oref(tx_b, 1),
+      output(address.from_script(outcome_hash), beacon_value(m2), early),
+    ),
+    leg_ref(2, m3, Open),
+  ]
+}
+
+test cb4_take_until_at_every_leg_cutoff_accepted() {
+  // Every fixture leg's trading closes at 1_000.
+  take_until_at(1_000, 800, 1_000, open_legs())
+}
+
+test cb4_take_until_at_the_earliest_leg_cutoff_accepted() {
+  take_until_at(900, 800, 900, m2_cutoff_at(900))
+}
+
+test a59_take_until_past_one_leg_cutoff_rejected() {
+  // m2's trading closes at 899 and the quote is takeable until 900. Even a
+  // take valid only until 850 is refused: the terms are what is checked.
+  !take_until_at(900, 800, 850, m2_cutoff_at(899))
+}
+
+test a59_take_after_every_leg_cutoff_rejected() {
+  // From 1_000 (= resolve_after) a leg's answer can be known.
+  !take_until_at(1_800, 1_500, 1_800, open_legs())
+}
+
+test a59_take_after_a_leg_timed_out_rejected() {
+  // The legs still say Open, but each has read TimedOut (Void) since 2_000:
+  // under DropLeg the taker would get 5 to 1 on fewer legs, knowing it.
+  !take_of_at(
+    ComboDatum { ..quote(), on_void: DropLeg, take_until: 2_500 },
+    2_100,
+    2_500,
+    open_legs(),
+  )
+}
+
+test a59_take_until_after_settle_by_rejected() {
+  // It would make a ticket refundable at once.
+  !take_until_at(4_500, 4_100, 4_500, open_legs())
+}
+
 // --------------------------------------------------------------- CB5: the ticket (A49, A50)
 
 fn with_ticket(o: Output) -> Bool {
@@ -811,6 +885,33 @@ test take_a_ticket_again_rejected() fail {
             taken: Some(Taken { taker: attacker_addr(), quote: ticket_oref() }),
           },
           value(3 * deposit, maker_stake + 2 * taker_stake),
+        ),
+      ],
+    },
+  )
+}
+
+test take_a_ticket_holding_a_quote_value_rejected() fail {
+  // A ticket-shaped datum holding exactly what a quote holds: every other
+  // check would pass, so only `taken = None` refuses it.
+  let t = ticket()
+  run(
+    t,
+    Take { out_ix: 0, taker: taker_addr() },
+    ticket_oref(),
+    Transaction {
+      ..take_tx(),
+      inputs: [
+        input(ticket_oref(), ticket_output_of(t, quote_value())),
+        wallet_input(oref(tx_c, 1), taker_key),
+      ],
+      outputs: [
+        ticket_output_of(
+          ComboDatum {
+            ..t,
+            taken: Some(Taken { taker: taker_addr(), quote: ticket_oref() }),
+          },
+          ticket_value(),
         ),
       ],
     },

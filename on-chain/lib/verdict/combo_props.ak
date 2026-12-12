@@ -5,13 +5,15 @@
 use aiken/collection/list
 use aiken/fuzz
 use verdict/combo.{
-  Decision, DropLeg, Hit, LegResult, LegVoid, MakerWins, Miss, OnVoid, Refund,
-  RefundAll, TakerWins, Unknown, decide, leg_result, shares,
+  ComboDatum, Decision, DropLeg, Hit, Leg, LegResult, LegVoid, MakerWins, Miss,
+  OnVoid, Refund, RefundAll, TakerWins, Unknown, decide, leg_result, shares,
+  terms_ok,
 }
+use verdict/fixtures.{key_a, key_addr, tusd}
 use verdict/phase.{effective}
 use verdict/types.{
-  Decided, Disputed, Final, No, Open, Pending, Proposed, TimedOut, VoidOutcome,
-  Yes,
+  AssetClass, Decided, Disputed, Final, No, Open, Pending, Proposed, TimedOut,
+  VoidOutcome, Yes,
 }
 
 fn any_result() -> Fuzzer<LegResult> {
@@ -168,5 +170,40 @@ test p18_the_order_of_legs_does_not_matter(
   and {
     decide(list.reverse(results), rule) == decide(results, rule),
     decide(rotated, rule) == decide(results, rule),
+  }
+}
+
+// ------------------------------------------------------------ terms (CB1)
+
+fn terms() -> ComboDatum {
+  ComboDatum {
+    maker: key_addr(key_a),
+    legs: [
+      Leg { market_id: #"01", side: Yes },
+      Leg { market_id: #"02", side: No },
+    ],
+    on_void: RefundAll,
+    stake: tusd(),
+    maker_stake: 50,
+    taker_stake: 10,
+    deposit: 2_000_000,
+    take_until: 900,
+    settle_by: 4_000,
+    taken: None,
+  }
+}
+
+test cb1_terms_ok_on_its_own() {
+  // The validator's CB2 also refuses a lovelace stake, so terms_ok's own
+  // check is only seen here.
+  and {
+    terms_ok(terms()),
+    !terms_ok(
+      ComboDatum { ..terms(), stake: AssetClass { policy: "", name: "" } },
+    ),
+    !terms_ok(ComboDatum { ..terms(), maker_stake: 0 }),
+    !terms_ok(ComboDatum { ..terms(), taker_stake: 0 }),
+    !terms_ok(ComboDatum { ..terms(), deposit: 0 }),
+    !terms_ok(ComboDatum { ..terms(), legs: [] }),
   }
 }

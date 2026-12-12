@@ -14,8 +14,9 @@
 ////   other legs decide;
 //// - nobody settled by `settle_by`: both stakes go back.
 ////
-//// The take checks that every leg is a live market whose result will be
-//// final, and still readable, at least `settle_window` before `settle_by`.
+//// The take checks that every leg is a live market whose trading is still
+//// open when the quote stops being takeable, and whose result will be final,
+//// and still readable, at least `settle_window` before `settle_by`.
 //// It reads no Settings and takes no fee, like the order venue. See `combo`
 //// in spec/verdict.md §5.
 
@@ -68,21 +69,26 @@ fn market_of(
   }
 }
 
-/// CB4: the leg's market is live, and its result will be final, and still
-/// readable, for at least `settle_window` before `settle_by`. Every market is
-/// final by `resolution_timeout + 2·challenge_window` (a proposal by the
-/// timeout, a veto inside its window, a decision before `decide_by`), and it
-/// can be retired only after its claim deadline.
+/// CB4: the leg's market is live, the quote stops being takeable by the
+/// leg's trading cutoff, and its result will be final, and still readable,
+/// for at least `settle_window` before `settle_by`. With CB3 no take is valid
+/// after any leg's cutoff, so nobody takes a quote once a leg's answer can be
+/// known, and no leg can have timed out (or been proposed) by then. Every
+/// market is final by `resolution_timeout + 2·challenge_window` (a proposal
+/// by the timeout, a veto inside its window, a decision before `decide_by`),
+/// and it can be retired only after its claim deadline.
 fn live_leg(
   refs: List<Input>,
   outcome_policy: PolicyId,
   settle_window: Int,
+  take_until: Int,
   settle_by: Int,
   leg: Leg,
 ) -> Bool {
   expect Some(md) = market_of(refs, outcome_policy, leg.market_id)
   and {
     md.status == Open,
+    take_until <= md.cutoff,
     md.resolution_timeout + 2 * md.challenge_window + settle_window <= settle_by,
     settle_by <= md.claim_deadline,
   }
@@ -190,6 +196,7 @@ validator combo(outcome_policy: PolicyId, settle_window: Int) {
                 self.reference_inputs,
                 outcome_policy,
                 settle_window,
+                d.take_until,
                 d.settle_by,
                 leg,
               )
