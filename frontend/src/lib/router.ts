@@ -1,6 +1,7 @@
 // Minimal hash router: #/, #/market/<id>, #/create, #/portfolio, #/protocol
 // (#/protocol/faucet scrolls to the tUSD faucet), #/attacks, #/practice (turns
-// practice mode on). #/markets/trading opens the market list showing one phase.
+// practice mode on), #/cover (price cover; #/cover/<id> starts from a market).
+// #/markets/trading opens the market list showing one phase.
 //
 // A change of page runs inside a view transition where the browser has them
 // and the visitor allows motion: the old main fades out, the new one rises
@@ -20,6 +21,7 @@ export type Route =
   | { page: "protocol"; section?: "faucet" }
   | { page: "attacks" }
   | { page: "practice" }
+  | { page: "cover"; market?: string }
   | { page: "notfound" };
 
 export function parseRoute(hash: string): Route {
@@ -31,6 +33,9 @@ export function parseRoute(hash: string): Route {
   if (path === "/protocol/faucet") return { page: "protocol", section: "faucet" };
   if (path === "/attacks") return { page: "attacks" };
   if (path === "/practice") return { page: "practice" };
+  if (path === "/cover") return { page: "cover" };
+  const cover = /^\/cover\/([0-9a-fA-F]{2,64})$/.exec(path);
+  if (cover) return { page: "cover", market: cover[1].toLowerCase() };
   const list = /^\/markets\/([a-z]+)$/i.exec(path);
   const phase = list && PHASES.find((p) => p.toLowerCase() === list[1].toLowerCase());
   if (phase) return { page: "markets", phase };
@@ -44,6 +49,7 @@ export function routeKey(r: Route): string {
   if (r.page === "market") return `market:${r.id}`;
   if (r.page === "protocol" && r.section) return `protocol:${r.section}`;
   if (r.page === "markets" && r.phase) return `markets:${r.phase}`;
+  if (r.page === "cover" && r.market) return `cover:${r.market}`;
   return r.page;
 }
 
@@ -55,6 +61,7 @@ const PAGE_TITLE: Record<Route["page"], string> = {
   protocol: "Protocol",
   attacks: "Attacks",
   practice: "Practice",
+  cover: "Price cover",
   notfound: "Page not found",
 };
 
@@ -134,4 +141,7 @@ export const href = {
   protocolFaucet: "#/protocol/faucet",
   attacks: "#/attacks",
   practice: "#/practice",
+  cover: "#/cover",
+  /** Price cover, starting from one market's threshold and day. */
+  coverFor: (id: string) => `#/cover/${id}`,
 };

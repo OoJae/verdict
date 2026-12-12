@@ -10,6 +10,8 @@ import { OrderBookCard } from "../components/OrderBook";
 import { QuestionPanel } from "../components/QuestionPanel";
 import { TradePanel } from "../components/TradePanel";
 import { Copy } from "../components/Copy";
+import { CoverLink } from "../components/data/CoverLink";
+import { TradeTape } from "../components/data/TradeTape";
 import { Countdown } from "../components/Countdown";
 import { LoadState } from "../components/LoadState";
 import { PhaseBadge } from "../components/PhaseBadge";
@@ -334,6 +336,9 @@ export function MarketDetailPage({ id }: { id: string }) {
     />
   );
 
+  // The trade tape follows the book: in the lead while it trades, in the rest after.
+  const tape = <TradeTape key={`tape:${d.marketId}`} m={m} now={now} />;
+
   return (
     <section>
       <a href={href.markets} className="back">← Markets</a>
@@ -369,6 +374,7 @@ export function MarketDetailPage({ id }: { id: string }) {
           <div className="stack lead">
             <MarketWarningsCard m={m} />
             {info.phase === "Trading" && book}
+            {info.phase === "Trading" && tape}
           </div>
         )}
 
@@ -376,6 +382,7 @@ export function MarketDetailPage({ id }: { id: string }) {
           {/* While the book trades, Trade leads; once it cannot (no order script,
               or past the cutoff) the position's own actions come first. */}
           {tradeFirst ? [trade, positionPanel] : [positionPanel, trade]}
+          <CoverLink m={m} now={now} />
         </div>
 
         <div className="stack rest">
@@ -384,6 +391,7 @@ export function MarketDetailPage({ id }: { id: string }) {
           <KeeperCard m={m} />
           <DisputePanel key={`dispute:${d.marketId}`} m={m} now={now} />
           {info.phase !== "Trading" && book}
+          {info.phase !== "Trading" && tape}
 
           <div className="card">
             <h2>Resolver, guardian and timeline</h2>

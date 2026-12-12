@@ -114,6 +114,9 @@ export function secretsOf(base: string): string[] {
   return [base, host, ...(label.length >= 16 ? [label] : [])];
 }
 
+/** Answers the host writes itself carry the build handler's CORS header, so a page that called can read why. */
+const PLAIN_HEADERS = { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" };
+
 export type NodeHandlerOptions = {
   /** Count clients by X-Forwarded-For (Vercel: yes; server.mjs: only with TRUST_PROXY). */
   trustForwarded?: boolean;
@@ -129,7 +132,7 @@ export function createNodeHandler(env: Env, opts: NodeHandlerOptions = {}) {
   if (!base || !record) {
     const why = !record ? "This build has no deployment record." : "The build server has no chain provider configured.";
     return async (_req: NodeRequest, res: NodeResponse) => {
-      res.writeHead(503, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(503, { ...PLAIN_HEADERS, "cache-control": "no-store" });
       res.end(JSON.stringify({ error: why }));
     };
   }
@@ -185,7 +188,7 @@ export function createNodeHandler(env: Env, opts: NodeHandlerOptions = {}) {
 
   return async (req: NodeRequest, res: NodeResponse) => {
     let answer: ApiResponse;
-    const plain = (status: number, error: string): ApiResponse => ({ status, headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ error }) });
+    const plain = (status: number, error: string): ApiResponse => ({ status, headers: PLAIN_HEADERS, body: JSON.stringify({ error }) });
     try {
       const body = req.method === "POST" ? await readBody(req, bodyTimeoutMs) : "";
       answer =

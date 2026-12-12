@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
+import { BuildApiSection } from "../components/data/BuildApiSection";
+import { CoverSection } from "../components/data/CoverLink";
 import { LoadState } from "../components/LoadState";
 import { useNotices } from "../components/Notices";
 import { UnitInput } from "../components/UnitInput";
@@ -515,6 +517,8 @@ export function ProtocolPage({ section }: { section?: "faucet" }) {
 
           <DaoSection />
           <AttestorSection />
+          <BuildApiSection />
+          <CoverSection />
         </div>
       </div>
     </section>

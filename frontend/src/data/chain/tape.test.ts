@@ -232,6 +232,31 @@ describe("trade tape on recorded preprod answers", () => {
     expect(direct.events).toEqual(one.events);
   });
 
+  it("asks public Koios for one list at a time, and goes on after one fails", async () => {
+    const p = koios(open);
+    let inFlight = 0;
+    let most = 0;
+    let fail = true;
+    const slow: TapeProvider = {
+      async get(url) {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight -= 1;
+        if (fail) {
+          fail = false;
+          throw new Error("The chain provider did not answer (HTTP 502)");
+        }
+        return p.get(url);
+      },
+      post: (url, body) => p.post!(url, body),
+    };
+    const src = tapeSource(slow, "koios", [open.units.beacon, open.units.yes, open.units.no]);
+    const all = await Promise.allSettled([open.units.beacon, open.units.yes, open.units.no].map((u) => src.list(u, 1, 20)));
+    expect(all.map((r) => r.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
+    expect(most).toBe(1);
+  });
+
   it("reads a second page at once when one holds only wallet transfers, never a third", async () => {
     // The market's newest transactions on preprod move its tokens between wallets: no fill, mint or burn.
     const one = await readMarketTape(koios(open), "koios", scripts, md, { now, pages: 1 });

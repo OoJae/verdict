@@ -7,9 +7,10 @@
 // hosted /chain proxy) a transaction is one request, so an opening view costs at
 // most 15 requests, 30 when it reads two pages; on Koios the transactions go
 // in tx_info batches, about 5 a page. Transaction contents never change and are kept for the
-// session (the last 500); a list is kept for 20 seconds, so a page that
-// refreshes every 20 seconds asks again for 3 lists and only the transactions
-// it has not seen. Older pages are read only when the visitor asks for them.
+// session (the last 500); a list is kept for 20 seconds. The market page
+// reads the first page again every minute (components/data/TradeTape.tsx):
+// 3 lists, and only the transactions it has not seen. Older pages are read
+// only when the visitor asks for them.
 
 import {
   KOIOS_BODY_MAX,
@@ -123,10 +124,22 @@ export function tapeSource(provider: TapeProvider, kind: TapeProviderKind, units
   const times = new Map<string, number>();
 
   if (kind === "koios") {
+    // Public Koios answers asset_txs with history slowly, and several at once
+    // more slowly still (about 18 s each for three, against 6 s for one), past
+    // what the hosted proxy waits for. So the lists are asked one at a time.
+    let queue: Promise<unknown> = Promise.resolve();
+    const serial = (url: string): Promise<unknown> => {
+      const next = queue.then(
+        () => list(url),
+        () => list(url),
+      );
+      queue = next.catch(() => undefined);
+      return next;
+    };
     return {
       async list(unit, page, count) {
         const q = `_asset_policy=${unit.slice(0, 56)}&_asset_name=${unit.slice(56)}&_history=true&order=block_height.desc&limit=${count}&offset=${(page - 1) * count}`;
-        return tapeListFromKoios(await list(`asset_txs?${q}`));
+        return tapeListFromKoios(await serial(`asset_txs?${q}`));
       },
       async txs(hashes) {
         const todo = hashes.filter((h) => !k.txs.has(h));

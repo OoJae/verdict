@@ -2,7 +2,7 @@
 
 A wallet, a bot or an agent that cannot build Verdict transactions itself can ask for one. It sends an *intent* (buy, sell, mint, burn, redeem, order-place or order-cancel), gets back an unsigned transaction, checks it, signs it with its own wallet and submits it itself. The server never holds a key and never sees a signature.
 
-The server is not trusted. A wallet's signature authorizes everything in a transaction, so always run the SDK's `checkIntent` on the answer before signing. It refuses any transaction that does more than the intent: another market, an extra output, an extra mint, a moved stake, a collateral return to someone else, a fee or deposit above its bounds, a transaction that stays valid for more than an hour. The rules are CI1–CI7 in [spec §11](../spec/verdict.md#11-build-for-me-off-chain-service), and every attack they stop is a test in [`intent.test.ts`](../off-chain/src/verdict/intent.test.ts) and a row of the [attack report](../reports/attacks/intent.json).
+The server is not trusted. A wallet's signature authorizes everything in a transaction, so always run the SDK's `checkIntent` on the answer before signing. It refuses any transaction that does more than the intent: another market, an extra output, an extra mint, another route than the one you named, a moved stake, a reference input the scripts should not read, a collateral return to someone else, a transaction marked to fail its scripts (which would only take your collateral), a fee or deposit above its bounds, a transaction that stays valid for more than an hour. The rules are CI1–CI7 in [spec §11](../spec/verdict.md#11-build-for-me-off-chain-service), and every attack they stop is a test in [`intent.test.ts`](../off-chain/src/verdict/intent.test.ts) and a row of the [attack report](../reports/attacks/intent.json).
 
 Not audited. Preprod only.
 
@@ -13,7 +13,7 @@ POST https://verdict-cardano.vercel.app/api/build
 Content-Type: application/json
 ```
 
-The body is one intent, at most 4096 bytes. Any origin may call it (there are no cookies or sessions).
+The body is one intent, at most 4096 bytes, sent within 10 seconds. Any origin may call it (there are no cookies or sessions), and every answer, errors included, carries `Access-Control-Allow-Origin: *`.
 
 | Field | Type | Used by | Meaning |
 |---|---|---|---|
@@ -63,8 +63,8 @@ Errors are `{ "error": "…" }`, one plain sentence:
 | Status | When |
 |---|---|
 | 400 | The body is not JSON, or not a valid intent |
-| 405, 413, 415 | Not a POST, a body over 4096 bytes, not `application/json` |
-| 422 | The chain cannot serve the intent: no such market, no route within the limit, not enough funds at the address |
+| 405, 408, 413, 415 | Not a POST, a body that took over 10 seconds to arrive, a body over 4096 bytes, not `application/json` |
+| 422 | The chain cannot serve the intent: no such market, no route within the limit, not enough funds at the address, an address holding 300 UTxOs or more |
 | 429 | More than 10 builds from your address in a minute. `Retry-After` says when to try again |
 | 502 | The chain provider did not answer |
 | 503 | The server is busy (60 builds a minute per instance, 4 at a time), or has no provider configured |
@@ -101,7 +101,7 @@ console.log(check.summary);
 // Never send the signed transaction back to the server.
 ```
 
-`wallet` here is a Mesh `BrowserWallet` (its `getUtxos()` gives your UTxOs as objects); with a bare CIP-30 wallet, decode them beforehand or let `resolveTxInputs` read every input through your provider.
+`wallet` here is a Mesh `BrowserWallet` (its `getUtxos()` gives your UTxOs as objects); with a bare CIP-30 wallet, decode them beforehand or let `resolveTxInputs` read every input through your provider. `resolveTxInputs` also reads the transaction's reference inputs and collateral: `checkIntent` refuses any input, reference input or collateral input it was not given.
 
 Check against the intent you sent, not the `intent` the server echoes. `checkIntent` takes optional `limits` (`maxFee`, `maxLocked`, `maxCollateral`, `maxTtlMs`) if the defaults (2 ADA, 5 ADA, 5 ADA, one hour) do not suit you.
 
@@ -113,6 +113,8 @@ Check against the intent you sent, not the `intent` the server echoes. `checkInt
 
 ## Limits of the hosted server
 
-Each build reads the chain through the app's own provider, which every visitor of the app shares, so builds are rationed: 10 per client address per minute and 60 per instance, at most 4 at once. Reads of a market, its pools, its book and the market config are kept for 5 seconds; your address is read fresh each time. A build costs the provider about 6 requests when nothing is kept, and 2 when the market was read a moment before.
+Each build reads the chain through the app's own provider, which every visitor of the app shares, so builds are rationed: 10 per client address per minute and 60 per instance, at most 4 at once. A client is the address its connection comes from; on Vercel that is the first `X-Forwarded-For` entry, which Vercel sets, and elsewhere the header is ignored unless the server is told it sits behind a proxy (`TRUST_PROXY=true`). Reads of a market, its pools, its book and the market config are kept for 5 seconds; your address is read fresh each time, at most 3 pages of 100 UTxOs, so an address holding 300 or more is refused (build from it locally with the SDK). A build costs the provider about 6 requests when nothing is kept, and 2 when the market was read a moment before. No answer carries the provider's address.
 
-To run your own server, call `buildIntent` from the SDK with your own provider and a `TxBuilder`, as [`frontend/src/api/vercel.ts`](../frontend/src/api/vercel.ts) does.
+On your own machine, `server.mjs` serves the endpoint beside the app: build the app, run `npm run build:api` in `frontend/` (it writes `frontend/dist-api/`), and start it with `DEMETER_URL` or `BLOCKFROST_URL` naming your provider. Without that bundle `/api/build` answers 503, and so does every build without a provider.
+
+To run your own server another way, call `buildIntent` from the SDK with your own provider and a `TxBuilder`, as [`frontend/src/api/vercel.ts`](../frontend/src/api/vercel.ts) does.

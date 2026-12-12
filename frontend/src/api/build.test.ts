@@ -140,13 +140,15 @@ describe("helpers", () => {
     expect(upstreamBase({ BLOCKFROST_URL: "https://y.example/api/v0/" })).toBe("https://y.example/api/v0");
     expect(upstreamBase({ DEMETER_URL: "ftp://z" })).toBeNull();
     expect(upstreamBase({})).toBeNull();
-    const out: { status?: number; body?: string } = {};
+    const out: { status?: number; headers?: Record<string, string>; body?: string } = {};
     await createNodeHandler({})(
       Object.assign((async function* () {})(), { method: "POST", headers: {} }),
-      { writeHead: (s: number) => (out.status = s), end: (b?: string) => (out.body = b) },
+      { writeHead: (s: number, h: Record<string, string>) => ((out.status = s), (out.headers = h)), end: (b?: string) => (out.body = b) },
     );
     expect(out.status).toBe(503);
     expect(out.body).toMatch(/no chain provider configured|no deployment record/);
+    // A page that called can read why.
+    expect(out.headers?.["access-control-allow-origin"]).toBe("*");
   });
 });
 
@@ -218,5 +220,6 @@ describe("the Node handler on a provider that fails", () => {
     expect([slow.status, JSON.parse(slow.body!).error]).toEqual([408, "The intent took too long to arrive"]);
     const big = await call(h, { body: "x".repeat(MAX_BODY_BYTES + 1), ip: "192.0.2.78" });
     expect(big.status).toBe(413);
+    for (const r of [slow, big]) expect(r.headers?.["access-control-allow-origin"]).toBe("*");
   });
 });

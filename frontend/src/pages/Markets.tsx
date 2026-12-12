@@ -161,6 +161,9 @@ export function MarketsPage({ phase }: { phase?: Phase }) {
           <a className="btn" href={href.create}>
             Create a market
           </a>
+          <a className="btn" href={href.cover}>
+            Price cover
+          </a>
           <TryDemoLink place="page" />
         </div>
       </div>
