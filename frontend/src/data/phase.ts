@@ -191,7 +191,7 @@ export function nextDeadline(
     case "Challenge":
       return s.type === "Proposed" ? { label: "Final", at: s.finalizeAfter } : null;
     case "Dispute":
-      return s.type === "Disputed" ? { label: "Voids unless arbitrated", at: s.decideBy } : null;
+      return s.type === "Disputed" ? { label: "Void unless decided", at: s.decideBy } : null;
     case "Final":
     case "TimedOut":
       return { label: "Claims close", at: market.claimDeadline };

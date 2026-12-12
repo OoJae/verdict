@@ -2,7 +2,7 @@
 
 A wallet, a bot or an agent that cannot build Verdict transactions itself can ask for one. It sends an *intent* (buy, sell, mint, burn, redeem, order-place or order-cancel), gets back an unsigned transaction, checks it, signs it with its own wallet and submits it itself. The server never holds a key and never sees a signature.
 
-The server is not trusted. A wallet's signature authorizes everything in a transaction, so always run the SDK's `checkIntent` on the answer before signing. It refuses any transaction that does more than the intent: another market, an extra output, an extra mint, a moved stake, a collateral return to someone else, a fee or deposit above its bounds, a transaction that stays valid for more than an hour. The rules are CI1–CI7 in [spec §9](../spec/verdict.md#9-build-for-me-off-chain-service), and every attack they stop is a test in [`intent.test.ts`](../off-chain/src/verdict/intent.test.ts) and a row of the [attack report](../reports/attacks/intent.json).
+The server is not trusted. A wallet's signature authorizes everything in a transaction, so always run the SDK's `checkIntent` on the answer before signing. It refuses any transaction that does more than the intent: another market, an extra output, an extra mint, a moved stake, a collateral return to someone else, a fee or deposit above its bounds, a transaction that stays valid for more than an hour. The rules are CI1–CI7 in [spec §11](../spec/verdict.md#11-build-for-me-off-chain-service), and every attack they stop is a test in [`intent.test.ts`](../off-chain/src/verdict/intent.test.ts) and a row of the [attack report](../reports/attacks/intent.json).
 
 Not audited. Preprod only.
 

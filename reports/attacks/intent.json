@@ -5,7 +5,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "drain the wallet with an extra output to the server's address",
-      "id": "A47",
+      "id": "A120",
       "rules": [
         "CI5"
       ],
@@ -24,7 +24,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "drain the caller's tokens into an output of the server's",
-      "id": "A47",
+      "id": "A120",
       "rules": [
         "CI6"
       ],
@@ -43,7 +43,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "swap the market for another one",
-      "id": "A48",
+      "id": "A121",
       "rules": [
         "CI3",
         "CI4",
@@ -73,7 +73,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "add an order owned by the server, funded by the caller",
-      "id": "A49",
+      "id": "A122",
       "rules": [
         "CI5"
       ],
@@ -92,7 +92,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "change the price of the order the caller places",
-      "id": "A50",
+      "id": "A123",
       "rules": [
         "CI5"
       ],
@@ -129,7 +129,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "pay above the buy's limit by overpaying an order the server owns",
-      "id": "A50",
+      "id": "A123",
       "rules": [
         "CI6"
       ],
@@ -157,7 +157,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "a buy by the mint route that leaves extra collateral in the pool, inside the limit",
-      "id": "A55",
+      "id": "A128",
       "rules": [
         "CI6"
       ],
@@ -176,7 +176,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "add a mint, of another token or of extra sets",
-      "id": "A51",
+      "id": "A124",
       "rules": [
         "CI3"
       ],
@@ -204,7 +204,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "move the caller's stake: change under another stake key, or a delegation certificate",
-      "id": "A52",
+      "id": "A125",
       "rules": [
         "CI5",
         "CI2"
@@ -233,7 +233,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "add a withdrawal from the caller's reward account",
-      "id": "A53",
+      "id": "A126",
       "rules": [
         "CI2"
       ],
@@ -252,7 +252,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "send the collateral return to someone else, or put up someone else's collateral",
-      "id": "A54",
+      "id": "A127",
       "rules": [
         "CI7"
       ],
@@ -280,7 +280,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "short-pay an exit, or over-take a deposit, leaving the difference in the pool",
-      "id": "A55",
+      "id": "A128",
       "rules": [
         "CI6"
       ],
@@ -308,7 +308,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "put more of the caller's tokens into the order it places",
-      "id": "A56",
+      "id": "A129",
       "rules": [
         "CI5",
         "CI6"
@@ -328,7 +328,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "inflate the fee, or lock extra lovelace in the caller's order",
-      "id": "A57",
+      "id": "A130",
       "rules": [
         "CI7",
         "CI5"
@@ -357,7 +357,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "spend an input the caller cannot read, or fill an order outside the market's book",
-      "id": "A58",
+      "id": "A131",
       "rules": [
         "CI1",
         "CI4"
@@ -386,7 +386,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "cancel the caller's resting order inside another intent",
-      "id": "A59",
+      "id": "A132",
       "rules": [
         "CI4",
         "CI5"
@@ -406,7 +406,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "add a signer, a message, a reference script, or a datum on the caller's change",
-      "id": "A60",
+      "id": "A133",
       "rules": [
         "CI2",
         "CI5"
@@ -453,7 +453,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "a transaction that stays valid for days, or never expires",
-      "id": "A61",
+      "id": "A134",
       "rules": [
         "CI2"
       ],
@@ -481,7 +481,7 @@
     {
       "group": "build-for-me: what checkIntent refuses from a malicious server",
       "test": "a check against another market or for another address refuses",
-      "id": "A62",
+      "id": "A135",
       "rules": [
         "CI1"
       ],

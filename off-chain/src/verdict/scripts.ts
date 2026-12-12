@@ -10,8 +10,9 @@
 //   which depends on nothing (adding it changed no other hash), and
 //   resolve_effect, one instance per DAO-resolved market and side, which
 //   depends on outcome and a DAO's proposal validator (nothing depends on it),
-//   and bls_attestor, one per attestor group, which depends on outcome, and
-//   dispute, one per (arbiter, bond), which depends on outcome.
+//   and bls_attestor, one per attestor group, which depends on outcome,
+//   dispute, one per (arbiter, bond), which depends on outcome, derived,
+//   one per formula, and combo, one per settle window, which both depend on outcome.
 //
 // Pure and browser-safe: no I/O. The blueprint is bundled at build time from
 // ../blueprint/plutus.json; without it every function here throws a clear
@@ -407,7 +408,51 @@ export function whenVerdictScript(
   return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
 }
 
+/**
+ * `derived(outcome_policy, formula)`: the resolver of markets that follow from
+ * other markets of this deployment (`formula` is `formulaToData` of a
+ * derived.ts `Formula`). Each formula is its own script.
+ */
+export function derivedScript(
+  outcomePolicy: string,
+  formula: Data,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { rewardAddress: string } {
+  const s = applyExact("derived.derived", [outcomePolicy.toLowerCase(), formula]);
+  return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
+}
+
+/**
+ * `event`: the policy of every range event's beacon and positions, and the
+ * address of their vaults. One instance per deployment: it reads markets
+ * under `outcomePolicy` and the config under `smPolicy`.
+ */
+export function eventScript(
+  outcomePolicy: string,
+  smPolicy: string,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { address: string } {
+  const s = apply("event.event", [outcomePolicy.toLowerCase(), smPolicy.toLowerCase(), SETTINGS_TOKEN_NAME]);
+  return { ...s, address: scriptAddr(s.script, networkId) };
+}
+
 /** The resolver of a market the attestor group `attestorHash` resolves. */
 export function attestorResolver(attestorHash: string): Resolver {
   return { kind: "single", credential: { kind: "script", hash: attestorHash.toLowerCase() } };
+}
+
+/**
+ * `combo`: combo tickets that settle on this deployment's market results.
+ * One instance per settle window (the least time, after every leg is final,
+ * that a ticket can still be settled by its legs before `settle_by`); quotes
+ * and tickets sit at `address`. A spend validator only: nothing to register.
+ */
+export function comboScript(
+  outcomePolicy: string,
+  settleWindow: number,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { address: string } {
+  if (!Number.isSafeInteger(settleWindow) || settleWindow <= 0) throw new Error(`The settle window must be a positive number of ms, got ${settleWindow}`);
+  const s = apply("combo.combo", [outcomePolicy.toLowerCase(), BigInt(settleWindow)]);
+  return { ...s, address: scriptAddr(s.script, networkId) };
 }

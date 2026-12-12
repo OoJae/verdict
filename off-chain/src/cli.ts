@@ -2,12 +2,14 @@ import { bundledBlueprint } from "./blueprint.generated.js";
 import { defaultNetwork, deploymentPath, loadRecord } from "./deploy-node.js";
 import { describeProvider, loadEnv, safeErrorText } from "./node.js";
 import { runVerdictCommand, VERDICT_COMMANDS } from "./verdict-cli.js";
+import { commandHelp, helpText } from "./cli-usage.js";
 
 // Runnable entry point for `just dev` / `npm start` and the Verdict commands.
 // The blueprint is bundled from ../blueprint/plutus.json before this runs (the
 // npm "pre" hooks call scripts/bundle-blueprint.mjs).
 //
 //   npm start                                          # status: blueprint, env, deployment
+//   npx tsx src/cli.ts help                            # every command (src/cli-usage.ts)
 //   npx tsx src/cli.ts deploy | faucet | markets | market-…   (see src/verdict-cli.ts)
 
 function printStatus(): void {
@@ -58,8 +60,19 @@ async function main(): Promise<void> {
     case "status":
       printStatus();
       break;
+    case "help":
+    case "--help":
+    case "-h": {
+      // `help <command>` shows that command; `help` alone, every command.
+      const of = args[0];
+      if (of === undefined) console.log(helpText());
+      else if (of === "status") console.log("status: print the bundled blueprint, the environment and the deployment record; submits nothing and needs no mnemonic.");
+      else if ((VERDICT_COMMANDS as readonly string[]).includes(of)) console.log(commandHelp(of));
+      else throw new Error(`Unknown command "${of}". Run help for the list of commands.`);
+      break;
+    }
     default:
-      throw new Error(`Unknown command "${command}". Use: status | ${VERDICT_COMMANDS.join(" | ")}`);
+      throw new Error(`Unknown command "${command}". Run help for the list of commands.`);
   }
 }
 

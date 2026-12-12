@@ -3,7 +3,7 @@
 // the caller's wallet signs it. The server is not trusted: `checkIntent`
 // decodes the transaction on the caller's side and refuses it unless it
 // spends only what the intent allows and pays only the caller and the
-// scripts the intent uses (spec §9, rules CI1-CI7).
+// scripts the intent uses (spec §11, rules CI1-CI7).
 //
 // `intentAction` is the server half: the same builders the app and the CLI
 // use (buyParts, sellParts, mintSetParts, ...), chosen by the intent.
@@ -472,7 +472,7 @@ const MAX_QUANTITY = 2n ** 63n - 1n;
 
 /**
  * Whether the transaction `tx` does what `intent` says for `address`, and
- * nothing else (spec §9, CI1-CI7). Every reason is listed when it is refused.
+ * nothing else (spec §11, CI1-CI7). Every reason is listed when it is refused.
  * Run it before signing anything a build-for-me server returns: the market,
  * the scripts and every input must come from the caller's own reads.
  */

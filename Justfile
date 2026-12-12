@@ -35,21 +35,31 @@ test-integration:
 
 # --- Frontend (Vite + React) ---
 # It reads the blueprint, so it builds after the on-chain component.
+# Build the site (landing page, brand sheet and app) into frontend/dist.
 build-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · building · Vite{{NORMAL}}'
     @just -f frontend/Justfile build
 
+# Run the frontend's unit tests.
 test-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · testing · Vitest{{NORMAL}}'
     @just -f frontend/Justfile test
 
-# Long-running dev server; not part of the aggregated build/test.
+# Long-running dev servers; not part of the aggregated build/test.
+# Start the app's dev server.
 frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · dev server · Vite{{NORMAL}}'
     @just -f frontend/Justfile dev
 
-# Is the preprod deployment alive and as recorded? Reads the chain (needs
-# off-chain/.env.local); add --tx to mint and burn a set as well.
+# Start the landing page's dev server (the landing page and the brand sheet).
+landing:
+    @echo '{{BOLD + CYAN}}▶ frontend · landing dev server · Vite{{NORMAL}}'
+    @just -f frontend/Justfile landing
+
+# Reads the chain (needs off-chain/.env.local) and the hosted site; run it after
+# a redeploy, since its site check expects the current build (the landing page
+# at /, the app and its script under /app/). Add --tx to mint and burn a set.
+# Check that the preprod deployment and the hosted site are alive and as recorded.
 smoke-preprod *args:
     @echo '{{BOLD + CYAN}}▶ preprod · smoke test{{NORMAL}}'
     @node scripts/gen-readme.mjs --check
@@ -73,12 +83,30 @@ attack-report: build-on-chain
     @PATH="$HOME/.aiken/bin:$PATH" node scripts/gen-aiken-report.mjs
     @just -f off-chain/Justfile attack-report
 
+# The app's practice mode opens deployments/practice/preprod.json.
+# Snapshot the live preprod deployment for practice mode (public Koios, keyless)
+practice-snapshot *args:
+    @just -f off-chain/Justfile practice-snapshot {{args}}
+
+# Writes reports/live-attacks/; `--proof` repeats some attacks, byte for
+# byte, on the practice ledger and on the chain. Nothing is submitted.
+# Put the attack report's attacks to live preprod markets and record what refused each
+live-attacks *args:
+    @just -f off-chain/Justfile live-attacks {{args}}
+
 # Rerun the 2026-12-11 review's proof tests against the current validators:
 # the four proofs of findings fixed on-chain must be refused, every other
 # proof must behave as the review recorded (reports/review/2026-12-11.md).
 review-proofs: build-on-chain
     @echo '{{BOLD + CYAN}}▶ reports · review proofs{{NORMAL}}'
     @PATH="$HOME/.aiken/bin:$PATH" node scripts/review-proofs.mjs
+
+# Check the SMT model of the accountant's arithmetic with z3 (formal/): every
+# theorem must hold, every deliberately broken copy of the model must fail,
+# and the vectors the Aiken tests replay must match the model. Needs z3.
+prove:
+    @echo '{{BOLD + CYAN}}▶ formal · solvency model · z3{{NORMAL}}'
+    @node formal/prove.mjs
 
 # Measure each transaction type's size, fee and execution units, then refresh the README table
 budget: build-on-chain

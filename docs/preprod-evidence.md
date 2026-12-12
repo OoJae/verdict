@@ -165,7 +165,7 @@ How it works: [README, Resolution by an attestor group](../README.md#resolution-
 
 ## Open disputes
 
-How it works: [README, Open disputes](../README.md#open-disputes) and `dispute` in [`spec/verdict.md`](../spec/verdict.md#dispute-open-disputes). This table is generated from `deployments/preprod.dispute.json` when that record exists.
+How it works: [README, Open disputes](../README.md#open-disputes) and `dispute` in [`spec/verdict.md`](../spec/verdict.md#dispute-open-disputes). These tables are generated from `deployments/preprod.dispute.json` and `deployments/preprod.dispute-demo.json`. The committee's proposal that made `dispute` the guardian of new markets also raised the market config's minimum claim window from 15 minutes to 7 days.
 
 <!-- dispute:begin -->
 | Item | Value |
@@ -186,6 +186,14 @@ Two staged disputes. The resolver key proposed D1's answer wrong on purpose; D2'
 | D1 overturned `08ab1c5855…` | ADA/USD above 0.12 at 2026-12-12T03:46Z | Yes | No | Yes | bob: returned | [create](https://preprod.cardanoscan.io/transaction/a6ccaae605718e878fc113b17a5b39cc66503408540bb860e47029f67eed7b67) · [propose](https://preprod.cardanoscan.io/transaction/f7d087ffa4a8fd53df29af385c17c16180225ddb4f8826b397964c790e10847e) · [dispute](https://preprod.cardanoscan.io/transaction/032ae21e0277c3cc34f4c6c4a53b84df38499e6b0f29522d3cce26b8917b07eb) · [decide](https://preprod.cardanoscan.io/transaction/f0a887771d7bc6e8e23e9abe465fb161b33cfb21c291144e907567c7bcb9324a) · [settle](https://preprod.cardanoscan.io/transaction/06264dd3d70dadca09f1b8c855bf9644d76db0e551f77b559c3841d66ac88296) |
 | D2 confirmed `be8be5144f…` | ADA/USD above 0.13 at 2026-12-12T03:47Z | No | No | No | alice: forfeited: 48 tADA donated to the Cardano treasury, 2 tADA tip to the settler | [create](https://preprod.cardanoscan.io/transaction/fbbf9d705287526ca121cd24fb3a82d21b6b3a07865fc1d3a429a933c6a835a0) · [propose](https://preprod.cardanoscan.io/transaction/136c8a2dd599b1e8fc4b34808c36033b99d181b284ee39c5feff8b378976fe3c) · [dispute](https://preprod.cardanoscan.io/transaction/c5a123dad7be83df9c581ef2787b37601a3455fffd3bf219dcad27caf4a5236c) · [decide](https://preprod.cardanoscan.io/transaction/8035f7c363a6088f1cfc2e7aa5104f7a33ed5478c453e3280117f41e5ed64cff) · [settle](https://preprod.cardanoscan.io/transaction/c0baca1ab656e480a77d79d7eb63e91b8c0366b39c79b1263cf0e657c271d8e5) |
 <!-- dispute:end -->
+
+## Resolution by other markets
+
+How it works: [README, Resolution by other markets](../README.md#resolution-by-other-markets) and `derived` in [`spec/verdict.md`](../spec/verdict.md#derived-markets-resolved-by-other-markets). Each row is a market resolved by other markets' final results, generated from `deployments/preprod.derived.json`, which `market-create` writes when it creates one.
+
+<!-- derived:begin -->
+_Not on preprod yet._
+<!-- derived:end -->
 
 ## Results as credentials
 

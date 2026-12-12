@@ -15,6 +15,7 @@ import {
   atStakeVariant,
   authParts,
   closePollParts,
+  type Credential,
   createPollParts,
   type DaoParams,
   daoScripts,
@@ -47,6 +48,7 @@ import {
   resolveByPollParts,
   tallyPollParts,
   votePollParts,
+  type VoteUtxo,
 } from "./verdict/index.js";
 
 export type DaoRules = {
@@ -466,12 +468,23 @@ async function marketsByPoll(rt: VerdictRuntime, dao: DaoScripts, polls: PollUtx
  * reported instead (a skip event), once for each poll in `opts.told`, which a
  * keeper keeps across its rounds, and closed once the market can no longer
  * take a proposal.
+ *
+ * `opts.dryRun` reports each step as "would …" and submits nothing.
+ * `opts.refundTo` names the address a vote's ada goes back to when its
+ * staker's key is not one of this runtime's roles (default: the key's
+ * enterprise address); it must be an address of that key, which is all the
+ * vote validator checks.
  */
 export async function daoRound(
   rt: VerdictRuntime,
   dao: DaoScripts,
   payer: Role,
-  opts: { tallyBatch?: number; told?: Set<string> } = {},
+  opts: {
+    tallyBatch?: number;
+    told?: Set<string>;
+    dryRun?: boolean;
+    refundTo?: (owner: Credential, vote: VoteUtxo) => Promise<string | undefined>;
+  } = {},
 ): Promise<DaoEvent[]> {
   const events: DaoEvent[] = [];
   const polls = await listPolls(rt.provider, dao);
@@ -503,7 +516,7 @@ export async function daoRound(
     const market = markets.get(poll.id);
     const unable = market ? pollCannotPropose(rt.ctx, dao, market, poll) : null;
     try {
-      await pollStep(rt, dao, payer, poll, market, settings, opts.tallyBatch ?? TALLY_BATCH, events, unable, opts.told);
+      await pollStep(rt, dao, payer, poll, market, settings, opts.tallyBatch ?? TALLY_BATCH, events, unable, opts.told, opts);
     } catch (e) {
       const why = (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 300);
       events.push({ ...base, action: "failed", level: "alert", note: why });
@@ -524,6 +537,7 @@ async function pollStep(
   events: DaoEvent[],
   unable: string | null,
   told?: Set<string>,
+  opts: { dryRun?: boolean; refundTo?: (owner: Credential, vote: VoteUtxo) => Promise<string | undefined> } = {},
 ): Promise<void> {
   const now = await rt.now();
   const d = poll.datum;
@@ -531,28 +545,51 @@ async function pollStep(
   switch (pollPhase(d, now)) {
     case "Draft": {
       if (d.status.kind === "Draft" && d.status.cosigningStake >= d.thresholds.accept) {
+        if (opts.dryRun) {
+          events.push({ ...base, action: "would accept" });
+          break;
+        }
         const b = await rt.send(payer, acceptPollParts(rt.ctx, dao, { poll, now }));
         events.push({ ...base, action: "accept", txHash: b.txHash });
       }
       break;
     }
     case "VotingClosed": {
+      if (opts.dryRun) {
+        events.push({ ...base, action: "would end-voting" });
+        break;
+      }
       const b = await rt.send(payer, endVotingParts(rt.ctx, dao, { poll, now }));
       events.push({ ...base, action: "end-voting", txHash: b.txHash });
       break;
     }
     case "Tally": {
       if (!settings) break;
-      // A role's own key is refunded to its wallet; any other staker (a script too) to its enterprise address.
+      // A role's own key is refunded to its wallet; any other staker to the
+      // address `refundTo` names, else (a script too) to its enterprise address.
+      const named = new Map<string, string>();
       const addressOf = (c: { kind: string; hash: string }) => {
         const r = c.kind === "key" ? roleOfKey(rt, c.hash) : undefined;
-        return r ? rt.wallets[r].address : undefined;
+        return r ? rt.wallets[r].address : named.get(`${c.kind}:${c.hash}`);
       };
       let current = poll;
       let votes = await listVotes(rt.provider, dao, poll.id);
+      if (opts.dryRun) {
+        if (votes.length > 0) events.push({ ...base, action: "would tally", note: `${votes.length} vote(s)` });
+        break;
+      }
       let size = Math.max(1, tallyBatch);
       while (votes.length > 0) {
         const batch = votes.slice(0, size);
+        if (opts.refundTo) {
+          for (const v of batch) {
+            const owner = v.datum.stakeOwner;
+            const k = `${owner.kind}:${owner.hash}`;
+            if (named.has(k) || (owner.kind === "key" && roleOfKey(rt, owner.hash))) continue;
+            const to = await opts.refundTo(owner, v);
+            if (to) named.set(k, to);
+          }
+        }
         let b;
         try {
           b = await rt.send(payer, tallyPollParts(rt.ctx, dao, { poll: current, votes: batch, settings, now: await rt.now(), addressOf }));
@@ -576,6 +613,10 @@ async function pollStep(
     case "Ended": {
       const w = pollWinner(d);
       if (!w) {
+        if (opts.dryRun) {
+          events.push({ ...base, action: "would close", note: "no winner" });
+          break;
+        }
         const b = await rt.send(payer, closePollParts(rt.ctx, dao, { poll, now }));
         events.push({ ...base, action: "close", note: "no winner", txHash: b.txHash });
         break;
@@ -591,10 +632,18 @@ async function pollStep(
           events.push({ ...base, action: "skip", outcome: w.outcome, note: `cannot propose: ${unable}; it closes once the market can no longer take a proposal` });
         }
       } else if (md.status.kind === "Open" && now <= md.resolutionTimeout) {
+        if (opts.dryRun) {
+          events.push({ ...base, action: "would end+propose", outcome: w.outcome });
+          break;
+        }
         const r = resolveByPollParts(rt.ctx, dao, { market, poll, now });
         const b = await rt.send(payer, r);
         events.push({ ...base, action: "end+propose", outcome: r.outcome, txHash: b.txHash });
       } else {
+        if (opts.dryRun) {
+          events.push({ ...base, action: "would close", outcome: w.outcome, note: "the market can no longer take a proposal" });
+          break;
+        }
         const b = await rt.send(payer, closePollParts(rt.ctx, dao, { poll, market, now }));
         events.push({ ...base, action: "close", outcome: w.outcome, note: "the market can no longer take a proposal", txHash: b.txHash });
       }

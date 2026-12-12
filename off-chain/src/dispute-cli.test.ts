@@ -57,8 +57,11 @@ describe("dispute and grant commands (emulator)", () => {
     await expect(run("bond-settle", "—dry-run")).rejects.toThrow(/Unknown option/);
     await expect(run("bonds")).rejects.toThrow(/run dispute-deploy before this/);
 
-    expect(await run("dispute-deploy")).toMatch(/Registered the dispute guardian/);
-    expect(await run("dispute-deploy", "--min-claim", "1d")).toMatch(/proposed the dispute guardian[\s\S]*Rerun after/);
+    // One run registers the guardian and goes on to the committee's proposal, with --min-claim in it.
+    expect(await run("dispute-deploy", "--min-claim", "1d")).toMatch(/Registered the dispute guardian[\s\S]*proposed the dispute guardian[\s\S]*Rerun after/);
+    // Options a rerun could no longer apply are refused, not dropped.
+    await expect(run("dispute-deploy", "--min-claim", "2d")).rejects.toThrow(/^The committee proposed the dispute guardian already \(tx [0-9a-f]{64}\); --min-claim goes only into that proposal\./);
+    await expect(run("dispute-deploy", "--bond", "10")).rejects.toThrow(/^The dispute guardian on devnet has bonds of 50 ADA \(.*devnet\.dispute\.json\); the bond is part of its script/);
     em.advanceTo({ time: (await readConfig(em, rt.scripts))!.datum.nextApply! + 1000 });
     expect(await run("dispute-deploy")).toMatch(/applied it: new markets are open to disputes/);
     expect(await run("dispute-deploy")).toMatch(/already open to disputes/);
@@ -85,7 +88,10 @@ describe("dispute and grant commands (emulator)", () => {
     em.advanceTo({ time: (await getMarket(em, rt.scripts, id))!.datum.resolveAfter + 1000 });
 
     await run("market-propose", id, "yes", "--as", "resolver");
-    expect(await run("market-dispute", id.slice(0, 12))).toMatch(/bob disputed the proposal with a bond of 50 ADA/);
+    const disputed = await run("market-dispute", id.slice(0, 12));
+    expect(disputed).toMatch(/bob disputed the proposal with a bond of 50 ADA/);
+    // Both times stated as what may happen from then, with the command that does it.
+    expect(disputed).toMatch(/\n {2}the arbiter has until \S+Z to decide; from \S+Z anyone may also let the proposal stand \(bond-settle\)$/);
     expect(await run("bonds")).toMatch(/50 ADA against Yes: pending/);
     // G_ns decides through the dispute script, as the market's arbiter.
     await run("market-arbitrate", id, "no");

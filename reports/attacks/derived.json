@@ -1,0 +1,201 @@
+{
+  "suite": "derived",
+  "source": "off-chain/src/verdict/derived.test.ts",
+  "cases": [
+    {
+      "group": "derived markets on the TxEmulator",
+      "test": "a forged leg, the leg's datum without its beacon at the outcome address or at a key address, gives no result",
+      "id": "A47",
+      "rules": [
+        "DV2"
+      ],
+      "rejections": [
+        {
+          "note": "DV2: leg b's datum decided Yes without its beacon, at the outcome address",
+          "rules": [
+            "DV2"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        },
+        {
+          "note": "DV2: leg b's datum decided Yes without its beacon, at a key address",
+          "rules": [
+            "DV2"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "derived markets on the TxEmulator",
+      "test": "a leg still open, or proposed but in its challenge window, gives no result",
+      "id": "A48",
+      "rules": [
+        "DV2"
+      ],
+      "rejections": [
+        {
+          "note": "DV2: proposing Yes while both legs are still open",
+          "rules": [
+            "DV2"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        },
+        {
+          "note": "DV2: proposing Yes while leg a's proposal can still be vetoed and leg b is open",
+          "rules": [
+            "DV2"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        },
+        {
+          "note": "DV2: proposing Yes while both legs' proposals can still be vetoed",
+          "rules": [
+            "DV2"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        },
+        {
+          "note": "DV2: a lower bound inside leg b's challenge window",
+          "rules": [
+            "DV2"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "derived markets on the TxEmulator",
+      "test": "an outcome the formula does not give from its legs is refused",
+      "id": "A49",
+      "rules": [
+        "DV3"
+      ],
+      "rejections": [
+        {
+          "note": "DV3: proposing No for a combo whose legs both ended Yes",
+          "rules": [
+            "DV3"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        },
+        {
+          "note": "DV3: proposing Void for a combo whose legs both ended Yes",
+          "rules": [
+            "DV3"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        },
+        {
+          "note": "DV3: proposing Yes for a conditional whose market ended No",
+          "rules": [
+            "DV3"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        },
+        {
+          "note": "DV3: proposing Void for a conditional whose market ended No",
+          "rules": [
+            "DV3"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        },
+        {
+          "note": "DV3: proposing Void with leg b left unread",
+          "rules": [
+            "DV3"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "derived markets on the TxEmulator",
+      "test": "a leg read from another deployment, under another policy and address, gives no result",
+      "id": "A50",
+      "rules": [
+        "DV2"
+      ],
+      "rejections": [
+        {
+          "note": "DV2: leg b from another deployment's outcome address and policy",
+          "rules": [
+            "DV2"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        },
+        {
+          "note": "DV2: another policy's beacon for leg b at this outcome address",
+          "rules": [
+            "DV2"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "derived markets on the TxEmulator",
+      "test": "one run of the instance proposes one market, so two markets on the same formula need two transactions",
+      "id": "A51",
+      "rules": [
+        "DV1"
+      ],
+      "rejections": [
+        {
+          "note": "DV1: two derived markets proposed in one transaction",
+          "rules": [
+            "DV1"
+          ],
+          "rejectedBy": [
+            "derived · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "derived markets on the TxEmulator",
+      "test": "an instance the attacker registered, whose own leg decides it, cannot propose a market it does not resolve",
+      "id": "A52",
+      "rules": [
+        "PR3"
+      ],
+      "rejections": [
+        {
+          "note": "PR3: the market proposed Yes through another derived instance, whose own leg ended Yes",
+          "rules": [
+            "PR3"
+          ],
+          "rejectedBy": [
+            "outcome · spend"
+          ]
+        }
+      ]
+    }
+  ]
+}

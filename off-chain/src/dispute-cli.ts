@@ -1,28 +1,15 @@
 // CLI commands for open disputes (src/dispute-node.ts) and results as
 // credentials (src/when-verdict-node.ts). runVerdictCommand hands these
-// commands here with its parsed arguments and runtime.
-//
-// Open disputes. Record: deployments/<network>.dispute.json.
-//   dispute-deploy [--bond 50] [--min-claim 7d]   operator: register the dispute guardian, then the
-//                                          committee (c1 + c2) makes it the guardian of new markets; rerun
-//                                          after the apply delay to apply
-//   bonds [marketId]                       every dispute bond, its market and what will happen to it
-//   market-dispute <id> [--as role]        dispute a proposed result by locking the bond (default --as bob)
-//   bond-settle [--as role] [--dry-run] [--every 1m]   let stand the disputes the arbiter left, and settle
-//                                          every bond whose dispute is over (the payer keeps the tips)
-//
-// Results as credentials. Record: deployments/<network>.when-verdict.json.
-//   grant-on <id> yes|no|void <ada> [--to role] [--as role] [--vest 1m] [--recover 7d]
-//                                          lock a ContractsLibrary vesting grant to `--to` (default alice)
-//                                          that vests only if the market resolves that side
-//   grants                                 every recorded grant
-//   grant-claim <id> [--as role]           the holder claims once the market is final on that side
-//   grant-recover <id> [--as role]         the locker takes back a grant after its recovery time
+// commands here with its parsed arguments and runtime; their usage is in
+// src/cli-usage.ts. Records: deployments/<network>.dispute.json and
+// deployments/<network>.when-verdict.json.
 
 import { type Role, type VerdictRuntime } from "./deploy-node.js";
 import { safeErrorText } from "./node.js";
-import { DEFAULT_BOND, deployDispute, disputeMarket, disputeRound, requireDispute } from "./dispute-node.js";
-import { bondFate, getMarket, listBonds, listMarkets, type Outcome } from "./verdict/index.js";
+import { DEFAULT_BOND, deployDispute, disputeMarket, disputePath, disputeRound, loadDisputeRecord, requireDispute } from "./dispute-node.js";
+import { bondFate, getMarket, listBonds, type Outcome } from "./verdict/index.js";
+import { marketIdOf } from "./cli-checks.js";
+import { usageLine } from "./cli-usage.js";
 import { claimOnVerdict, grantOnVerdict, loadWhenVerdictRecord, recoverGrant } from "./when-verdict-node.js";
 
 export const DISPUTE_COMMANDS = ["dispute-deploy", "bonds", "market-dispute", "bond-settle", "grant-on", "grants", "grant-claim", "grant-recover"] as const;
@@ -47,13 +34,8 @@ export function parseAda(s: string): bigint {
   return v;
 }
 
-/** Resolve a market id or a unique prefix of one. */
-async function fullId(rt: VerdictRuntime, id: string): Promise<string> {
-  if (/^[0-9a-f]{64}$/.test(id)) return id;
-  const hits = (await listMarkets(rt.provider, rt.scripts)).filter((m) => m.datum.marketId.startsWith(id.toLowerCase()));
-  if (hits.length !== 1) throw new Error(hits.length === 0 ? `No market starting ${id}` : `${id} matches ${hits.length} markets`);
-  return hits[0]!.datum.marketId;
-}
+/** A market id or the start of one, as the full id (see marketIdOf). */
+const fullId = (rt: VerdictRuntime, id: string) => marketIdOf(rt, id);
 
 export async function runDisputeCommand(rt: VerdictRuntime, command: string, args: string[], flags: Flags, h: CliHelpers): Promise<void> {
   const as = (fallback: Role) => h.roleOf(flags.as, fallback);
@@ -63,7 +45,24 @@ export async function runDisputeCommand(rt: VerdictRuntime, command: string, arg
     case "dispute-deploy": {
       const bond = typeof flags.bond === "string" ? parseAda(flags.bond) : DEFAULT_BOND;
       const minClaim = typeof flags["min-claim"] === "string" ? h.parseDuration(flags["min-claim"]) : undefined;
-      const r = await deployDispute(rt, { bond, changes: minClaim === undefined ? {} : { minClaimWindow: minClaim }, log });
+      // A rerun takes the next step with what is recorded; refuse options it could no longer apply rather than drop them.
+      const rec = loadDisputeRecord(rt.network);
+      if (rec && typeof flags.bond === "string" && BigInt(rec.bond) !== bond) {
+        throw new Error(
+          `The dispute guardian on ${rt.network} has bonds of ${ada(rec.bond)} (${disputePath(rt.network)}); the bond is part of its script, ` +
+            "so --bond applies only to a new record. Rerun without --bond.",
+        );
+      }
+      if (rec?.txs.propose && minClaim !== undefined) {
+        throw new Error(
+          `The committee proposed the dispute guardian already (tx ${rec.txs.propose}); --min-claim goes only into that proposal. ` +
+            "Rerun without it, and change the claim window with a committee proposal of its own.",
+        );
+      }
+      const changes = minClaim === undefined ? {} : { minClaimWindow: minClaim };
+      let r = await deployDispute(rt, { bond, changes, log });
+      // Registering is one step of two: go on to the committee's proposal in the same run, with --min-claim in it.
+      if (r.step === "registered") r = await deployDispute(rt, { bond, changes, log });
       if (r.step === "waiting" || r.step === "proposed") console.log(`Rerun after ${fmtTime(r.nextApply!)} to apply.`);
       if (r.step === "done") console.log("New markets are already open to disputes.");
       console.log(`  dispute guardian ${r.record.hash}; bonds of ${ada(r.record.bond)} at ${r.record.address}`);
@@ -85,13 +84,13 @@ export async function runDisputeCommand(rt: VerdictRuntime, command: string, arg
     }
 
     case "market-dispute": {
-      if (!args[0]) throw new Error("usage: market-dispute <marketId> [--as role]");
+      if (!args[0]) throw new Error(usageLine(command));
       const d = requireDispute(rt);
       const who = as("bob");
       const r = await disputeMarket(rt, d, await fullId(rt, args[0]), who, typeof flags.ttl === "string" ? h.parseDuration(flags.ttl) : undefined);
       console.log(`${who} disputed the proposal with a bond of ${ada(d.params.bond)}.`);
       console.log(`  tx: ${r.txHash}`);
-      console.log(`  the arbiter decides before ${fmtTime(r.decideBy)}; if it has not by ${fmtTime(r.standFrom)}, anyone may let the proposal stand`);
+      console.log(`  the arbiter has until ${fmtTime(r.decideBy)} to decide; from ${fmtTime(r.standFrom)} anyone may also let the proposal stand (bond-settle)`);
       return;
     }
 
@@ -118,7 +117,7 @@ export async function runDisputeCommand(rt: VerdictRuntime, command: string, arg
     }
 
     case "grant-on": {
-      if (args.length < 3) throw new Error("usage: grant-on <marketId> yes|no|void <ada> [--to role] [--as role] [--vest 1m] [--recover 7d]");
+      if (args.length < 3) throw new Error(usageLine(command));
       const holder = h.roleOf(flags.to, "alice");
       const g = await grantOnVerdict(rt, {
         marketId: await fullId(rt, args[0]!),
@@ -146,13 +145,13 @@ export async function runDisputeCommand(rt: VerdictRuntime, command: string, arg
     }
 
     case "grant-claim": {
-      if (!args[0]) throw new Error("usage: grant-claim <marketId> [--as role]");
+      if (!args[0]) throw new Error(usageLine(command));
       await claimOnVerdict(rt, { marketId: await fullId(rt, args[0]), holder: as("alice"), log });
       return;
     }
 
     case "grant-recover": {
-      if (!args[0]) throw new Error("usage: grant-recover <marketId> [--as role]");
+      if (!args[0]) throw new Error(usageLine(command));
       await recoverGrant(rt, { marketId: await fullId(rt, args[0]), locker: as("deployer"), log });
       return;
     }

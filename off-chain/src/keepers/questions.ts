@@ -7,10 +7,11 @@
 // is usually one of those, so its message names the question. A step without
 // a message (a proposal anyone can build without one) hides the question
 // there, so the transaction that minted the market's beacon, its creation, is
-// read too. `questionInLines` rebuilds the question from the terms, and it is
-// used only when its text hashes to the market's `question_hash`: a message
-// cannot make a keeper answer a question the market did not commit to. For
-// the same reason a question found once is good for every later round.
+// read too. `questionInLines` rebuilds the question from the terms, in each
+// version of the text, and one is used only when it hashes to the market's
+// `question_hash`: a message cannot make a keeper answer a question the
+// market did not commit to. For the same reason a question found once is good
+// for every later round.
 //
 // A read the provider did not answer (undefined) is told apart from one that
 // found no message (null): a question left unknown for want of an answer may
@@ -96,11 +97,12 @@ export async function beaconMintTx(provider: ChainProvider | unknown, unit: stri
   return tx;
 }
 
-/** The question a message names for `m`, when its text hashes to the market's question hash. */
+/** The question a message names for `m`: the version of it whose text hashes to the market's question hash. */
 function questionFor(m: MarketUtxo, lines: string[] | null | undefined): QuestionDoc | null {
   const found = lines ? questionInLines(lines) : null;
   if (!found || found.marketId !== m.datum.marketId) return null;
-  return createHash("sha256").update(questionText(found.question)).digest("hex") === m.datum.questionHash ? found.question : null;
+  const hash = (q: QuestionDoc) => createHash("sha256").update(questionText(q)).digest("hex");
+  return found.questions.find((q) => hash(q) === m.datum.questionHash) ?? null;
 }
 
 /**
@@ -242,4 +244,14 @@ export async function marketStep(provider: ChainProvider | unknown, txHash: stri
   const step = { previous, status, payers };
   steps.set(key, step);
   return step;
+}
+
+/**
+ * The addresses whose outputs a transaction spent (who paid for it), or
+ * undefined when the provider cannot say. The hosted keeper refunds a vote's
+ * ada to the address its staker paid from (`daoRound`'s `refundTo`).
+ */
+export async function txPayers(provider: ChainProvider | unknown, txHash: string): Promise<string[] | undefined> {
+  // No beacon: only the inputs are read (a market step's status and previous stay empty).
+  return (await marketStep(provider, txHash, ""))?.payers;
 }

@@ -7,7 +7,7 @@
 import { guard, mint, type NativeScript, output, resolveNativeScriptHash } from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { plutusAddressToBech32, tagToData } from "./codec.js";
+import { plutusAddressFromBech32, plutusAddressToBech32, poolDatumToData, tagToData } from "./codec.js";
 import { writeAttackReport } from "./attacks.testkit.js";
 import { setupWorld, type Key, type World } from "./emulator.testkit.js";
 import {
@@ -28,7 +28,7 @@ import {
   sweepParts,
 } from "./parts.js";
 import { fillSpendTo, flat, orderNext, poolOut, positionsPart, swap } from "./mutate.testkit.js";
-import { bestBidAsk, collateralUnit, listOrders, type OrderUtxo } from "./readers.js";
+import { bestBidAsk, canonical, collateralUnit, listOrders, listPools, type OrderUtxo } from "./readers.js";
 import { TUSD_NAME } from "./scripts.js";
 import {
   createMarket,
@@ -39,6 +39,7 @@ import {
   orders,
   pools,
   sides,
+  tusdOf,
   TTL,
   UNIT,
 } from "./scenario.testkit.js";
@@ -183,6 +184,39 @@ describe("Must-reject pairs on the TxEmulator", () => {
       ],
     };
     expect(accountant(await w.reject(t, one, "K10x: one pool spent and recreated as it was"))).toBe(true);
+  });
+
+  it("A69 (AC3): merged collateral paid into a pool output with a planted pool datum is rejected; that pool sweeps to the attacker at once", async () => {
+    const w = await base.fork();
+    const t = w.traders[0]!;
+    const attacker = w.traders[1]!;
+    const { marketId } = await createMarket(w);
+    const m = await market(w, marketId);
+    const settings = await w.config();
+    for (let i = 0; i < 2; i++) {
+      await w.send(t, mintSetParts(w.ctx, { market: m, settings: settings.utxo, pools: [], k: 1n, now: w.now(), ttlMs: TTL }));
+    }
+    const ps = await pools(w, marketId);
+    const total = ps.reduce((s, x) => s + x.collateral, 0n);
+    const unit = collateralUnit(m.datum.collateral);
+    // The market's own pool datum with claim deadline 0 and the attacker as both payees.
+    const thief = plutusAddressFromBech32(attacker.address);
+    const planted = { ...canonical(m.datum), claimDeadline: 0, creator: thief, feeAddress: thief };
+    const plantedOut = (q: bigint, label: string) =>
+      output({ label, address: w.scripts.pool.address, value: { [unit]: q }, datum: { type: "inline", data: poolDatumToData(planted) } });
+    const ok = mergePoolsParts(w.ctx, { market: m, pools: ps, now: w.now(), ttlMs: TTL });
+    // Every unit stays at the pool address (delta 0); only the output's datum differs.
+    const bad = swap(ok, "pool", [plantedOut(total, "pool")]);
+    expect(accountant(await pair(w, t, ok, bad, "AC3: the merged collateral paid into a pool output carrying a planted pool datum"))).toBe(true);
+    // What the check prevents: anyone can pay a UTxO with that datum to the
+    // pool address, and SWEEP pays it out by its own datum, at once.
+    await w.send(attacker, [{ parts: [plantedOut(3n * UNIT, "plant")], window: {} }]);
+    const own = (await listPools(w.em, w.scripts, marketId)).filter((x) => x.datum.claimDeadline === 0);
+    expect(own.map((x) => x.collateral)).toEqual([3n * UNIT]);
+    const before = tusdOf(w, attacker);
+    await w.send(attacker, sweepParts(w.ctx, { pools: own, now: w.now() }));
+    expect(tusdOf(w, attacker)).toBe(before + 3n * UNIT);
+    expect((await pools(w, marketId)).reduce((s, x) => s + x.collateral, 0n)).toBe(total);
   });
 
   it("A12 (K9): an unpaired burn during the challenge window is rejected", async () => {

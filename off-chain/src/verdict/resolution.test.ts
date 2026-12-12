@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   adaUsdQuestion,
+  adaUsdQuestions,
   adaUsdTerms,
   answer,
   CIP20_LINE_BYTES,
@@ -19,6 +20,7 @@ import {
 } from "./resolution.js";
 import { questionText } from "./question.js";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -61,6 +63,38 @@ describe("question terms and evidence", () => {
     // `answer` compares in 10^-12 units, so a finer threshold would be truncated.
     expect(adaUsdTerms(adaUsdQuestion("0.124800000001", t))).toEqual({ threshold: "0.124800000001", observeAt: t });
     expect(adaUsdTerms(adaUsdQuestion("0.1248000000001", t))).toBeNull();
+  });
+
+  it("writes a second version that names open disputes, and reads the terms of both", () => {
+    const t = Date.parse("2026-12-11T11:49:00Z");
+    const veto = adaUsdQuestion("0.1248", t);
+    const dispute = adaUsdQuestion("0.1248", t, "dispute");
+    expect(veto.description).toMatch(/a 2-of-3 guardian may veto a wrong proposal/);
+    expect(dispute.description).toMatch(/anyone may dispute a wrong proposal by locking a bond, and the arbiter decides\.$/);
+    expect(dispute.description).not.toMatch(/veto/);
+    // Only the last sentence differs, so the two hash differently.
+    expect({ ...dispute, description: "" }).toEqual({ ...veto, description: "" });
+    expect(sha256(questionText(dispute))).not.toBe(sha256(questionText(veto)));
+    expect(adaUsdQuestions("0.1248", t)).toEqual([veto, dispute]);
+    expect(adaUsdTerms(veto)).toEqual({ threshold: "0.1248", observeAt: t });
+    expect(adaUsdTerms(dispute)).toEqual({ threshold: "0.1248", observeAt: t });
+    // A mix of the two is neither.
+    expect(adaUsdTerms({ ...dispute, description: dispute.description.replace("anyone may", "the guardian may") })).toBeNull();
+  });
+
+  it("still reads every ADA/USD question of the preprod markets, which use the original version", () => {
+    const listed = JSON.parse(readFileSync(new URL("../../../deployments/preprod.questions.json", import.meta.url), "utf-8")) as unknown[];
+    const docs = listed.filter(
+      (e): e is { title: string; description: string; sources: string[]; voidRule: string } =>
+        typeof e === "object" && e !== null && String((e as { title?: unknown }).title).startsWith("Will ADA/USD"),
+    );
+    expect(docs.length).toBeGreaterThan(10);
+    for (const d of docs) {
+      const terms = adaUsdTerms(d);
+      expect(terms, d.title).not.toBeNull();
+      // The default text is still the one these markets hashed.
+      expect(questionText(adaUsdQuestion(terms!.threshold, terms!.observeAt))).toBe(questionText(d));
+    }
   });
 
   it("round-trips a question's terms and a proposal's evidence", () => {
@@ -109,9 +143,14 @@ describe("question terms and evidence", () => {
     const created = creationLines({ marketId, questionHash, terms });
     for (const l of created) expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(CIP20_LINE_BYTES);
     const found = questionInLines(created)!;
-    expect(found).toEqual({ marketId, questionHash, question: q });
-    // The rebuilt text is exactly what the market hashed, trailing zeros included.
-    expect(sha256(questionText(found.question))).toBe(questionHash);
+    expect(found).toEqual({ marketId, questionHash, questions: adaUsdQuestions("0.1240", t) });
+    // One rebuilt text is exactly what the market hashed, trailing zeros included.
+    expect(found.questions.filter((v) => sha256(questionText(v)) === questionHash)).toEqual([q]);
+    // A market that hashed the second version is found the same way.
+    const v2 = adaUsdQuestion("0.1240", t, "dispute");
+    const v2Hash = sha256(questionText(v2));
+    const v2Found = questionInLines(creationLines({ marketId, questionHash: v2Hash, terms }))!;
+    expect(v2Found.questions.filter((v) => sha256(questionText(v)) === v2Hash)).toEqual([v2]);
     // A creation message is not resolution evidence.
     expect(parseEvidence(created)).toBeNull();
     // Proposal evidence names the same terms.
@@ -123,7 +162,7 @@ describe("question terms and evidence", () => {
       observation: { kraken: 0.1231, coinbase: 0.1232 },
       terms,
     });
-    expect(questionInLines(evidence)).toEqual({ marketId, questionHash, question: q });
+    expect(questionInLines(evidence)).toEqual({ marketId, questionHash, questions: adaUsdQuestions("0.1240", t) });
     // Anything else, or a time between minutes, names no question.
     expect(questionInLines(["hello"])).toBeNull();
     expect(questionInLines(created.slice(0, 5))).toBeNull();

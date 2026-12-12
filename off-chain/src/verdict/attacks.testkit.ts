@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
 
+import { scriptOf as liveScriptOf } from "./live-attacks.js";
+
 export type Failure = { tag: string; index: number; label?: string; part: string; logs: string[] };
 
 type Rejection = { test: string; note?: string; failures: Failure[] };
@@ -21,29 +23,21 @@ export function recordRejection(failures: Failure[], note?: string): void {
   rejections.push({ test: expect.getState().currentTestName ?? "", note, failures });
 }
 
-/** The script a failing redeemer belongs to, from the label of its part. */
-const SCRIPTS: [RegExp, string][] = [
-  [/^(beacon|market)$/, "outcome"],
-  [/^(positions|poolIn|pool|accountant)$/, "pool"],
-  [/^order:/, "order"],
-  [/^attestor$/, "bls_attestor"],
-  [/^(dispute|bond|bondToken)$/, "dispute"],
-  [/^when_verdict$/, "when_verdict"],
-  [/^effect:/, "resolve_effect"],
-  [/^dao:proposal$/, "ContractsLibrary DAO proposal"],
+// The script a failing redeemer belongs to, named from the label of its part
+// (shared with the live attack runner). The SDK's own checks (checkIntent,
+// the trade tape, price cover) refuse before signing or on reading, with no
+// script run: they are named here, not in the live runner.
+const SDK_CHECKS: [RegExp, string][] = [
   [/^checkIntent$/, "checkIntent (SDK)"],
   [/^tape$/, "readTape (SDK)"],
   [/^priceCover$/, "price cover (SDK)"],
 ];
-
-const PURPOSES: Record<string, string> = { SPEND: "spend", MINT: "mint", REWARD: "withdraw", CERT: "publish", VOTE: "vote", PROPOSE: "propose", CHECK: "before signing", READ: "on reading" };
+const SDK_PURPOSES: Record<string, string> = { CHECK: "before signing", READ: "on reading" };
 
 export function scriptOf(f: Failure): string {
-  const label = f.label ?? "";
-  const script = SCRIPTS.find(([re]) => re.test(label))?.[1] ?? (label || f.part);
-  const purpose = PURPOSES[f.tag] ?? f.tag.toLowerCase();
-  const detail = label === "accountant" ? " (accountant)" : "";
-  return `${script} · ${purpose}${detail}`;
+  const sdk = SDK_CHECKS.find(([re]) => re.test(f.label ?? ""))?.[1];
+  if (sdk) return `${sdk} · ${SDK_PURPOSES[f.tag] ?? f.tag.toLowerCase()}`;
+  return liveScriptOf(f);
 }
 
 export type AttackCase = {

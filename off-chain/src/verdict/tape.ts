@@ -5,7 +5,7 @@
 // Koios's asset_txs). Reading those transactions gives every order fill, mint,
 // burn and redemption, and every proposal, dispute and decision; finality
 // reached by time (a challenge window that passed, a dispute nobody decided,
-// a timeout) is added from the market's own datum. Spec §10.
+// a timeout) is added from the market's own datum. Spec §12.
 //
 // Requests are budgeted: a page reads at most `maxLists` lists and `pageTxs`
 // transactions, and older pages are read only when asked for (`readTape`

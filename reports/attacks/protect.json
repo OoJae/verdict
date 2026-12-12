@@ -5,7 +5,7 @@
     {
       "group": "finding a market that covers a fall",
       "test": "a market whose question only looks like the ADA/USD question is not offered",
-      "id": "A65",
+      "id": "A138",
       "rules": [
         "PC1"
       ],
@@ -69,7 +69,7 @@
     {
       "group": "finding a market that covers a fall",
       "test": "a market paying in a token that is not a US dollar is not offered",
-      "id": "A66",
+      "id": "A139",
       "rules": [
         "PC2"
       ],
@@ -97,7 +97,7 @@
     {
       "group": "writing and buying cover on the TxEmulator",
       "test": "a cheap ask selling another market's NO is refused, not bought as cover",
-      "id": "A67",
+      "id": "A140",
       "rules": [
         "PC3"
       ],
@@ -116,7 +116,7 @@
     {
       "group": "writing and buying cover on the TxEmulator",
       "test": "a writer cannot ask a premium of a unit or more, or nothing",
-      "id": "A68",
+      "id": "A141",
       "rules": [
         "PC4"
       ],

@@ -3,7 +3,8 @@
 // `MockClient` serves in-memory fixtures (VITE_DATA=mock). `ChainClient`
 // reads the chain and builds transactions with the `verdict-off-chain` SDK
 // (see chain/ChainClient.ts); it is the default when a deployment record is
-// bundled.
+// bundled. Practice mode (practice/) runs a ChainClient on a private copy of
+// the chain held in memory, with a throwaway wallet and a movable clock.
 
 import type { BrowserWallet } from "@meshsdk/core";
 import type {
@@ -38,12 +39,18 @@ import type {
   WriteCoverPreview,
 } from "./types";
 
+/**
+ * What an action asks of a wallet: a connected CIP-30 wallet, or practice
+ * mode's throwaway one.
+ */
+export type ActionWallet = Pick<BrowserWallet, "getUtxos" | "getCollateral" | "getNetworkId" | "getChangeAddress" | "signTx" | "submitTx">;
+
 /** Who is acting. Actions are built for `address` and signed by `wallet`. */
 export interface ActionContext {
   /** bech32 change address of the acting account. */
   address: string;
-  /** Connected CIP-30 wallet; null only in demo mode without a wallet. */
-  wallet: BrowserWallet | null;
+  /** Connected CIP-30 wallet (or practice mode's); null only in demo mode without a wallet. */
+  wallet: ActionWallet | null;
 }
 
 /**
@@ -131,7 +138,7 @@ export interface CreatedMarket {
 }
 
 /**
- * Price cover (spec §11): an ADA holder worried that ADA ends below `worry`
+ * Price cover (spec §13): an ADA holder worried that ADA ends below `worry`
  * on `date`. The cover is NO on a market asking "Will ADA/USD be at or above
  * X at <date>?": each pays one unit of collateral if ADA ends below X.
  */
@@ -169,7 +176,8 @@ export interface CancelOrdersRequest {
 
 export interface VerdictClient {
   /** Which implementation is serving data. */
-  readonly mode: "mock" | "chain";
+  /** "practice": a ChainClient on practice mode's in-memory ledger (nothing reaches a network). */
+  readonly mode: "mock" | "chain" | "practice";
 
   // Readers
   listMarkets(): Promise<Market[]>;
@@ -210,7 +218,7 @@ export interface VerdictClient {
   /**
    * A page of the market's trade tape, newest to oldest: order fills (with their
    * price as a percentage), mints, burns, redemptions, proposals, disputes,
-   * decisions, and finality reached by time (spec §10). Pass the previous
+   * decisions, and finality reached by time (spec §12). Pass the previous
    * page's cursor for older events. A page costs at most 3 list requests and
    * 12 transaction reads, plus the market and the tip; when a page holds no
    * events (wallet transfers of the tokens are listed but are not trades) the
@@ -220,7 +228,7 @@ export interface VerdictClient {
    */
   tape(marketId: Hex, cursor?: TapeCursor | null): Promise<TapePageView>;
 
-  // Price cover (spec §11). Buying cover is an ordinary buy of NO: send the
+  // Price cover (spec §13). Buying cover is an ordinary buy of NO: send the
   // quote's `buy` with `trade()`.
   /** Markets that cover the request, best at the top; empty when none does. Only verified ADA/USD questions in a US dollar collateral, still trading, with no serious warning. */
   findCover(req: CoverRequest): Promise<CoverMatch[]>;

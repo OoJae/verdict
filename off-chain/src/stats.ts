@@ -1,6 +1,7 @@
 // `just stats`: what a deployment holds right now, read from the chain alone.
 // Markets by phase and by kind of resolver, collateral locked in canonical
-// pools, and the venue's live orders. `statsOf` is pure, so it is tested on
+// pools, the venue's live orders, and the expired ones that still hold funds
+// (a retired market's among them), which only their owners can cancel. `statsOf` is pure, so it is tested on
 // fixed data; the CLI reads the chain and prints it.
 
 import {
@@ -34,6 +35,8 @@ export type Stats = {
   pools: number;
   /** Orders still offering something, by side of a market book; null without the venue. */
   orders: { live: number; asks: number; bids: number } | null;
+  /** Orders on a market book past their expiry that still offer something: their owners get it back with order-cancel. */
+  expiredOrders: number;
 };
 
 /**
@@ -94,15 +97,18 @@ export function statsOf(p: {
     pools++;
   }
   let orders: Stats["orders"] = null;
+  let expiredOrders = 0;
   if (p.orders) {
-    const live = p.orders.filter((o) => o.offered > 0n && o.book !== null && (o.datum.validUntil === null || o.datum.validUntil >= p.now));
+    const held = p.orders.filter((o) => o.offered > 0n && o.book !== null);
+    const live = held.filter((o) => o.datum.validUntil === null || o.datum.validUntil >= p.now);
     const asks = live.filter((o) => o.book!.kind === "ask").length;
     orders = { live: live.length, asks, bids: live.length - asks };
+    expiredOrders = held.length - live.length;
   }
   const locked = lockedBy.get("tUSD") ?? 0n;
   lockedBy.delete("tUSD");
   const lockedOther = lockedBy.size > 0 ? { lockedOther: Object.fromEntries([...lockedBy].map(([c, v]) => [c, v.toString()])) } : {};
-  return { markets: p.markets.length, ...lockedOther, byPhase, byResolver, proposed, vetoed, decidedByGuardian, locked, pools, orders };
+  return { markets: p.markets.length, ...lockedOther, byPhase, byResolver, proposed, vetoed, decidedByGuardian, locked, pools, orders, expiredOrders };
 }
 
 const RESOLVER_LABEL: Record<ResolverKind, string> = {
@@ -127,6 +133,7 @@ export function formatStats(s: Stats, network: string): string[] {
   out.push(`    proposals landed: ${s.proposed}; vetoed: ${s.vetoed}; decided by the guardian: ${s.decidedByGuardian}`);
   const amounts = [`${whole(s.locked)} tUSD`, ...Object.entries(s.lockedOther ?? {}).map(([c, v]) => `${whole(BigInt(v))} ${c}`)];
   out.push(`  collateral locked: ${amounts.join(" + ")} in ${s.pools} canonical pool(s)`);
-  out.push(s.orders ? `  venue: ${s.orders.live} live order(s), ${s.orders.asks} ask(s) and ${s.orders.bids} bid(s)` : "  venue: not deployed");
+  const expired = s.expiredOrders > 0 ? `; ${s.expiredOrders} expired order(s) still hold funds (their owners take them back with order-cancel)` : "";
+  out.push(s.orders ? `  venue: ${s.orders.live} live order(s), ${s.orders.asks} ask(s) and ${s.orders.bids} bid(s)${expired}` : "  venue: not deployed");
   return out;
 }

@@ -1,4 +1,4 @@
-// Build-for-me (spec §9): every intent built by the SDK's own builders passes
+// Build-for-me (spec §11): every intent built by the SDK's own builders passes
 // checkIntent and lands on the TxEmulator; every way a malicious server could
 // bend the transaction is refused before the caller signs (CI1-CI7). Each
 // refusal is recorded for the attack report, as a script rejection would be.
@@ -280,7 +280,7 @@ describe("build-for-me: the build server (buildIntent)", () => {
 });
 
 describe("build-for-me: what checkIntent refuses from a malicious server", () => {
-  it("A47 (CI5): drain the wallet with an extra output to the server's address", async () => {
+  it("A120 (CI5): drain the wallet with an extra output to the server's address", async () => {
     const { w, caller, mallory } = await world();
     const i = buyIntent(caller);
     const honest = await serverAction(w, i, caller);
@@ -289,7 +289,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built.tx, i, caller), "CI5: an extra output pays 40 ADA of the caller's to another address", /CI5: output \d+ pays addr_test1/);
   });
 
-  it("A47 (CI6): drain the caller's tokens into an output of the server's", async () => {
+  it("A120 (CI6): drain the caller's tokens into an output of the server's", async () => {
     const { w, caller, mallory } = await world();
     const i = buyIntent(caller);
     const honest = await serverAction(w, i, caller);
@@ -298,7 +298,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built.tx, i, caller), "CI6: the caller's 5 NO paid to another address inside a buy of YES", /CI6: a buy spends none of the caller's other side/);
   });
 
-  it("A48 (CI3, CI4, CI6): swap the market for another one", async () => {
+  it("A121 (CI3, CI4, CI6): swap the market for another one", async () => {
     const { w, caller } = await world();
     const i = buyIntent(caller);
     // The book route on the other market: it fills that market's ask and pays out its YES.
@@ -309,7 +309,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, mint.tx, { ...i, route: "mint", price: 700_000n }, caller), "CI3: a buy of this market that mints another market's sets", /CI3: it mints or burns .*not this market's YES or NO/);
   });
 
-  it("A49 (CI5): add an order owned by the server, funded by the caller", async () => {
+  it("A122 (CI5): add an order owned by the server, funded by the caller", async () => {
     const { w, caller, mallory } = await world();
     const i = buyIntent(caller);
     const md = (await market(w, marketId)).datum;
@@ -319,7 +319,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built.tx, i, caller), "CI5: a new order owned by the server rides along with a buy", /CI5: output \d+ places a new order, which a buy does not/);
   });
 
-  it("A50 (CI5): change the price of the order the caller places", async () => {
+  it("A123 (CI5): change the price of the order the caller places", async () => {
     const { w, caller } = await world();
     const i: Intent = { action: "order-place", marketId, side: "No", kind: "ask", quantity: 2n, price: 480_000n, address: caller.address };
     const cheaper = await w.build(caller, await serverAction(w, { ...i, price: 300_000n }, caller));
@@ -339,7 +339,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, stolen.tx, i, caller), "CI5: the caller's ask placed with the server as its owner", /owned by someone other than the caller/);
   });
 
-  it("A50 (CI6): pay above the buy's limit by overpaying an order the server owns", async () => {
+  it("A123 (CI6): pay above the buy's limit by overpaying an order the server owns", async () => {
     const { w, caller } = await world();
     const i = buyIntent(caller); // 3 YES at most 0.65 each
     const ask = (await orders(w, marketId)).find((o) => o.book?.side === "Yes" && o.book.kind === "ask")!;
@@ -352,7 +352,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built.tx, loose, caller), "CI6: 3 YES bought at 0.95 from an ask of 0.62, inside a limit of 1.00", /CI6: output \d+ pays the order 2850000 for 3, above its own price \(it asks 1860000\)/);
   });
 
-  it("A55 (CI6): a buy by the mint route that leaves extra collateral in the pool, inside the limit", async () => {
+  it("A128 (CI6): a buy by the mint route that leaves extra collateral in the pool, inside the limit", async () => {
     const { w, caller } = await world();
     const md = (await market(w, marketId)).datum;
     const i = buyIntent(caller, { quantity: 2n, route: "mint", price: 900_000n });
@@ -363,7 +363,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built.tx, i, caller), "CI6: a buy of 2 by the mint route that puts 0.30 more than the deposit into the pool", /CI6: the pools take 2310000 where the accountant's rule is 2010000/);
   });
 
-  it("A51 (CI3): add a mint, of another token or of extra sets", async () => {
+  it("A124 (CI3): add a mint, of another token or of extra sets", async () => {
     const { w, caller, mallory } = await world();
     const i = buyIntent(caller);
     const honest = await serverAction(w, i, caller);
@@ -379,7 +379,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built.tx, mi, caller), "CI3: a buy of 2 by the mint route that mints 3 sets", /CI3: a buy of 2 mints nothing or exactly 2 sets/);
   });
 
-  it("A52 (CI5, CI2): move the caller's stake: change under another stake key, or a delegation certificate", async () => {
+  it("A125 (CI5, CI2): move the caller's stake: change under another stake key, or a delegation certificate", async () => {
     const { w, caller, mallory } = await world();
     const i = buyIntent(caller);
     const honest = compose(await serverAction(w, i, caller));
@@ -390,7 +390,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, deleg.tx, i, caller), "CI2: a buy that also delegates the caller's vote", /CI2: the transaction carries a certificate/);
   });
 
-  it("A53 (CI2): add a withdrawal from the caller's reward account", async () => {
+  it("A126 (CI2): add a withdrawal from the caller's reward account", async () => {
     const { w, caller } = await world();
     const i = buyIntent(caller);
     const honest = compose(await serverAction(w, i, caller));
@@ -398,7 +398,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built.tx, i, caller), "CI2: a buy that also withdraws from the caller's reward account", /CI2: it withdraws from stake_test/);
   });
 
-  it("A54 (CI7): send the collateral return to someone else, or put up someone else's collateral", async () => {
+  it("A127 (CI7): send the collateral return to someone else, or put up someone else's collateral", async () => {
     const { w, caller, mallory } = await world();
     const i: Intent = { action: "mint", marketId, quantity: 1n, address: caller.address };
     const honest = compose(await serverAction(w, i, caller));
@@ -409,7 +409,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, coll.tx, i, caller), "CI7: a mint whose collateral input is not the caller's", /CI7: collateral input .* is not the caller's/);
   });
 
-  it("A55 (CI6): short-pay an exit, or over-take a deposit, leaving the difference in the pool", async () => {
+  it("A128 (CI6): short-pay an exit, or over-take a deposit, leaving the difference in the pool", async () => {
     const { w, caller } = await world();
     const md = (await market(w, marketId)).datum;
     const burn: Intent = { action: "burn", marketId, quantity: 2n, address: caller.address };
@@ -426,7 +426,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built2.tx, mint, caller), "CI6: a mint of 2 sets that deposits a unit more than it and its fee", /CI6: a mint of 2 sets deposits exactly 2000000 plus the fee/);
   });
 
-  it("A56 (CI5, CI6): put more of the caller's tokens into the order it places", async () => {
+  it("A129 (CI5, CI6): put more of the caller's tokens into the order it places", async () => {
     const { w, caller } = await world();
     const i: Intent = { action: "order-place", marketId, side: "No", kind: "ask", quantity: 2n, price: 480_000n, address: caller.address };
     const md = (await market(w, marketId)).datum;
@@ -439,7 +439,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built.tx, i, caller), "CI5: the caller's ask also holds 3 of its YES", /CI5: output \d+ puts .* in the order/);
   });
 
-  it("A57 (CI7, CI5): inflate the fee, or lock extra lovelace in the caller's order", async () => {
+  it("A130 (CI7, CI5): inflate the fee, or lock extra lovelace in the caller's order", async () => {
     const { w, caller } = await world();
     const i = buyIntent(caller);
     const honest = compose(await serverAction(w, i, caller));
@@ -452,7 +452,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built2.tx, place, caller), "CI5: an ask that locks 30 ADA, more than the order needs", /locks 30000000 lovelace in the order/);
   });
 
-  it("A58 (CI1, CI4): spend an input the caller cannot read, or fill an order outside the market's book", async () => {
+  it("A131 (CI1, CI4): spend an input the caller cannot read, or fill an order outside the market's book", async () => {
     const { w, caller } = await world();
     const i = buyIntent(caller);
     const built = await w.build(caller, await serverAction(w, i, caller));
@@ -464,7 +464,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, wrong.tx, sell, caller), "CI4: a sell of this market's YES that fills another market's bid", /CI4: it fills order .* not in this market's book/);
   });
 
-  it("A59 (CI4, CI5): cancel the caller's resting order inside another intent", async () => {
+  it("A132 (CI4, CI5): cancel the caller's resting order inside another intent", async () => {
     const { w, caller } = await world();
     const place: Intent = { action: "order-place", marketId, side: "Yes", kind: "ask", quantity: 2n, price: 900_000n, address: caller.address };
     await w.send(caller, await serverAction(w, place, caller));
@@ -481,7 +481,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     expect(() => intentAction(w.ctx, ci, { market: m, pools: [], orders: [], ownOrders: mine }, w.now())).toThrow(/not an open order of this address/);
   });
 
-  it("A60 (CI2, CI5): add a signer, a message, a reference script, or a datum on the caller's change", async () => {
+  it("A133 (CI2, CI5): add a signer, a message, a reference script, or a datum on the caller's change", async () => {
     const { w, caller, mallory } = await world();
     const i = buyIntent(caller);
     const honest = compose(await serverAction(w, i, caller));
@@ -495,7 +495,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, dat.tx, i, caller), "CI5: an output to the caller with a datum attached", /CI5: output \d+ pays the caller with a datum attached/);
   });
 
-  it("A61 (CI2): a transaction that stays valid for days, or never expires", async () => {
+  it("A134 (CI2): a transaction that stays valid for days, or never expires", async () => {
     const { w, caller } = await world();
     // A cancel has no deadline of its own on chain (F6), so only the caller's check bounds it.
     const ask: Intent = { action: "order-place", marketId, side: "Yes", kind: "ask", quantity: 1n, price: 900_000n, address: caller.address };
@@ -511,7 +511,7 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     refused(await check(w, built.tx, place, caller), "CI2: an order placement that never expires", /CI2: the transaction never expires/);
   });
 
-  it("A62 (CI1): a check against another market or for another address refuses", async () => {
+  it("A135 (CI1): a check against another market or for another address refuses", async () => {
     const { w, caller } = await world();
     const i = buyIntent(caller);
     const built = await w.build(caller, await serverAction(w, i, caller));

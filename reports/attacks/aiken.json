@@ -139,6 +139,824 @@
       ]
     },
     {
+      "module": "tests/combo_test",
+      "source": "on-chain/validators/tests/combo_test.ak",
+      "tests": [
+        {
+          "title": "take_quote",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "take_quote_any_time_up_to_take_until",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb1_ada_as_the_stake_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb1_zero_taker_stake_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb1_negative_maker_stake_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb1_zero_deposit_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb1_a_leg_on_void_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb1_a_market_twice_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb1_no_legs_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb1_one_leg_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb1_eight_legs_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb1_nine_legs_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb1_malformed_maker_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb2_quote_short_of_its_stake_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb2_quote_with_more_lovelace_than_its_deposit_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb2_quote_with_a_junk_token_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a82_take_after_take_until_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a82_take_without_an_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a83_leg_without_its_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a83_leg_beacon_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a83_leg_beacon_under_a_lookalike_policy_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a83_leg_datum_naming_another_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a83_leg_missing_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a83_leg_spent_not_referenced_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb4_leg_already_proposed_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb4_leg_already_decided_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb4_settle_by_at_both_ends_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a86_settle_by_inside_the_settle_window_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a86_settle_by_past_a_leg_claim_deadline_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a86_settle_by_past_one_leg_claim_deadline_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb4_take_until_at_every_leg_cutoff_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb4_take_until_at_the_earliest_leg_cutoff_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a94_take_until_past_one_leg_cutoff_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a94_take_after_every_leg_cutoff_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a94_take_after_a_leg_timed_out_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a94_take_until_after_settle_by_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_naming_another_maker_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_with_other_stakes_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_with_another_settle_by_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_dropping_a_leg_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_naming_another_taker_than_the_redeemer_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb5_malformed_taker_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_short_of_the_taker_stake_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_short_of_the_taker_deposit_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb5_ticket_with_extra_lovelace_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb5_ticket_with_extra_stake_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_with_a_junk_token_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_moved_to_a_stake_variant_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a84_ticket_to_the_taker_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb5_ticket_with_a_reference_script_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb5_ticket_without_an_inline_datum_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb5_no_ticket_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a85_two_quotes_one_ticket",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "take_a_ticket_again_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "take_a_ticket_holding_a_quote_value_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cancel_quote",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb6_cancel_without_the_maker_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb6_script_maker_cancels_through_its_withdrawal",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "a87_cancel_after_take_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "settle_every_leg_hit_pays_the_taker",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "settle_proposals_final_by_time_pay_the_taker",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "settle_a_miss_pays_the_maker_at_once",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "settle_a_miss_while_other_legs_are_pending",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "settle_a_miss_beats_a_void_leg",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb9_void_leg_refunds_both",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb9_timed_out_leg_reads_as_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb9_disputed_leg_past_decide_by_reads_as_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb9_drop_leg_lets_the_others_decide",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb9_drop_leg_every_leg_void_refunds",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "cb9_drop_leg_still_loses_on_a_miss",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a88_settle_with_a_leg_in_its_challenge_window_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a88_settle_with_a_leg_open_before_its_timeout_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a88_settle_with_a_disputed_leg_before_decide_by_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a88_settle_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a88_settle_leaving_out_a_leg_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "settle_a_quote_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a89_all_hit_paid_to_the_maker_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a89_a_miss_paid_to_the_taker_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a89_a_refund_when_the_legs_decide_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a89_a_void_leg_paid_to_the_taker_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a90_settle_on_a_lookalike_hit_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a90_settle_on_a_beacon_under_a_lookalike_policy_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a90_settle_on_a_miss_read_from_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a91_two_tickets_one_pair_of_payments",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "a91_one_output_for_both_parties_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a91_payment_tagged_for_another_ticket_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a91_untagged_payment_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a91_payment_tagged_for_the_other_party_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a92_winnings_paid_to_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a92_winnings_paid_without_the_taker_stake_credential_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a92_deposit_paid_to_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb10_winnings_short_by_one_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb10_loser_deposit_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb10_payment_indices_out_of_range_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cb10_settler_may_add_to_a_payment",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cb7_settle_at_settle_by_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a93_settle_after_settle_by_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a93_settle_without_an_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "expire_after_settle_by_refunds_both",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "expire_needs_no_market",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a93_expire_at_settle_by_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a93_expire_before_settle_by_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a93_expire_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a93_expire_paying_the_pot_to_one_side_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a93_expire_paying_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "expire_a_quote_rejected",
+          "status": "pass",
+          "expects": "reject"
+        }
+      ]
+    },
+    {
+      "module": "tests/derived_test",
+      "source": "on-chain/validators/tests/derived_test.ak",
+      "tests": [
+        {
+          "title": "dv_combo_both_yes_proposes_yes",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_combo_one_no_proposes_no_before_the_other_leg_is_known",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_combo_a_void_leg_proposes_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_combo_no_outranks_void",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "dv_combo_of_eight_legs",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_range_inside_proposes_yes",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_range_above_the_top_proposes_no",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_range_below_the_bottom_proposes_no",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_range_inside_proposed_no_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv_given_condition_met_takes_the_market_outcome",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_given_condition_not_met_is_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv3_given_condition_not_met_market_outcome_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv3_given_condition_not_known_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv3_given_market_not_known_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv_timed_out_leg_counts_as_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_dispute_nobody_decided_counts_as_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv3_wrong_outcome_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv3_combo_yes_with_a_leg_unknown_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv3_combo_void_with_a_leg_unknown_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_in_its_challenge_window_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_final_at_exactly_its_finalize_after",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv2_leg_proposed_no_in_its_challenge_window_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_open_leg_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_disputed_leg_before_decide_by_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_forged_leg_without_its_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_forged_leg_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_lookalike_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_from_another_deployment_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_holding_a_beacon_its_datum_does_not_name_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_spent_not_referenced_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_no_proposal_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_market_only_read_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_two_proposals_fail",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_proposal_without_its_beacon_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_a_veto_alongside_is_not_a_second_proposal",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv1_market_off_the_outcome_address_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_empty_combo_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_void_side_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_void_condition_side_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_market_named_twice_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_condition_is_the_market_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_short_market_id_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_void_side_with_a_void_leg_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_short_market_id_with_its_leg_present_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_one_leg_combo_accepts",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv4_nine_legs_fail",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv5_register",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv5_deregister_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv5_delegate_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "composed_derived_proposal_resolves_the_market",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "composed_market_rejects_a_proposal_without_the_credential",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "pr3_another_derived_instance_does_not_authorize",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "composed_market_rejects_a_second_proposal",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "prop_dv3_decided_outcomes_never_change",
+          "status": "pass",
+          "expects": "accept",
+          "kind": "property"
+        }
+      ]
+    },
+    {
       "module": "tests/dispute_test",
       "source": "on-chain/validators/tests/dispute_test.ak",
       "tests": [
@@ -484,6 +1302,567 @@
         },
         {
           "title": "composed_arbiter_alone_no_longer_moves_the_market",
+          "status": "pass",
+          "expects": "reject"
+        }
+      ]
+    },
+    {
+      "module": "tests/event_test",
+      "source": "on-chain/validators/tests/event_test.ak",
+      "tests": [
+        {
+          "title": "create_ranges_event",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "create_options_event",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec1_seed_not_spent_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec2_second_token_minted_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec2_beacon_named_as_the_seeds_market_id_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec2_beacon_minted_under_another_name_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec3_vault_with_a_stake_credential_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec3_vault_with_a_junk_token_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec3_vault_with_a_reference_script_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec3_vault_with_a_datum_hash_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_datum_naming_another_event_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_short_question_hash_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_a_single_outcome_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_nine_outcomes_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_eight_options_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec4_a_market_linked_twice_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec5_paused_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec5_lookalike_settings_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec6_collateral_not_allowed_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec6_unit_equal_to_min_unit_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec6_unit_below_min_unit_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec6_unit_equal_to_outcome_count_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec6_unit_below_outcome_count_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec7_mint_fee_other_than_the_config_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec7_creator_share_other_than_the_config_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec7_fee_address_other_than_the_config_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec8_cutoff_exactly_the_min_trading_window_away_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec8_cutoff_too_soon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec8_no_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_cutoff_after_the_markets_cutoff_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_cutoff_after_a_markets_cutoff_but_before_its_resolve_after_rejected",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ec9_claim_deadline_equal_to_a_markets_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec9_claim_deadline_outliving_a_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_claim_window_too_short_rejected",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ec9_a_market_already_proposed_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_market_under_a_lookalike_policy_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_market_beacon_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_market_datum_naming_another_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_a_market_not_read_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec10_creator_is_the_event_script_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec10_malformed_creator_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec11_creation_fee_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec11_creation_fee_tagged_for_the_seeds_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec11_untagged_creation_fee_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek4_mint_sets",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek4_mint_up_to_the_cutoff",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek4_mint_short_of_the_fee_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek4_mint_while_paused_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek5_mint_after_the_cutoff_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek1_mint_without_an_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek3_mint_missing_an_outcome_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek3_mint_one_outcome_more_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek2_mint_and_burn_together_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek4_sibling_collateral_paid_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "em1_pure_burn_without_the_vault",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "em2_mint_without_the_vault_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "em2_mint_against_a_planted_vault_without_the_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev1_planted_vault_without_the_beacon_cannot_be_spent",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek6_burn_sets_without_reading_settings",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek6_burn_sets_taking_more_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek6_burn_sets_up_to_the_claim_deadline",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek1_burn_after_the_claim_deadline_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek9_touch_without_minting_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek7_ranges_winner_pays_the_unit",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek7_ranges_top_and_bottom_ranges",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek7_winner_overpaid_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek7_loser_paid_rejected",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_mixed_burn_pays_only_the_winner",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_void_market_pays_a_quarter_each",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_timed_out_market_makes_the_event_void",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_ranges_out_of_order_answers_are_void",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_options_winner_pays_the_unit",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek7_options_two_yes_are_void",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_options_no_yes_is_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek7_void_rounds_down",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek7_winner_final_by_time",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek8_redeem_while_a_market_can_still_be_vetoed_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek8_redeem_while_a_market_is_open_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek8_redeem_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek6_complete_sets_pay_whatever_the_result",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "er1_forged_market_at_redeem_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "er1_market_datum_naming_another_market_at_redeem_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "er1_a_market_missing_at_redeem_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek7_redeem_reads_no_settings",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ev3_burning_another_events_positions_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev3_minting_an_outcome_beyond_n_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev2_two_events_vaults_in_one_transaction_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev2_one_burn_paid_by_two_vaults_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_stripping_lovelace_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_adding_lovelace",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ev4_continuation_with_dust_token_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_with_a_stake_credential_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_changing_a_term_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_with_a_reference_script_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_without_the_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_at_another_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es_sweep_after_the_claim_deadline",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "es_sweep_burning_positions_too",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "es1_sweep_at_the_claim_deadline_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es1_sweep_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es2_sweep_keeping_the_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es2_sweep_minting_positions_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es2_sweep_burning_another_events_positions_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es2_sweep_paying_back_to_the_event_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_protocol_cut_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_protocol_cut_untagged_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_protocol_cut_tagged_for_another_event_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_creator_cut_to_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_creator_cut_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_vault_lovelace_kept_by_the_sweeper_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_both_cuts_in_one_output_rejected",
           "status": "pass",
           "expects": "reject"
         }
@@ -1545,6 +2924,26 @@
           "title": "a11_deposit_into_new_pool_rejected",
           "status": "pass",
           "expects": "reject"
+        },
+        {
+          "title": "a69_merge_into_planted_pool_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a69_mint_into_planted_pool_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a69_burn_leaving_rest_in_early_deadline_pool_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a69_planted_pool_sweeps_to_attacker_at_once",
+          "status": "pass",
+          "expects": "accept"
         },
         {
           "title": "k13_sweep_with_tagged_outputs",

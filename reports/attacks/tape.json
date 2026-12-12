@@ -5,7 +5,7 @@
     {
       "group": "what the tape leaves out",
       "test": "a fill of an order priced in counterfeit collateral moves real NO at a made-up price",
-      "id": "A63",
+      "id": "A136",
       "rules": [
         "TP1"
       ],
@@ -24,7 +24,7 @@
     {
       "group": "what the tape leaves out",
       "test": "a forged result, a UTxO paid to the outcome address saying the market is decided",
-      "id": "A64",
+      "id": "A137",
       "rules": [
         "TP2"
       ],

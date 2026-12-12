@@ -1,0 +1,658 @@
+/*
+ * Practice mode, the live attack checks and keeper markets: the screens in
+ * components/practice/ and the Attacks page's Live tab. Tokens only
+ * (brand/tokens.css); the shared classes (.card, .btn, .table, .tag, .label)
+ * come from styles.css. Ochre marks practice mode as a state that needs
+ * attention: nothing done here reaches the chain. Contrast of every pair
+ * added here, computed with the WCAG formula in both themes: ochre,
+ * cinnabar and verdigris text (and borders) on --chamber and --chamber-2 at
+ * least 5.0:1; vellum and ash on the verdigris wash of a shown row at least
+ * 5.1:1.
+ */
+
+/* ------------------------------------------------------------------ the banner */
+
+.practice-bar {
+  --inset: max(var(--gutter), calc((100% - var(--content)) / 2 + var(--gutter)));
+  padding: var(--space-3) var(--inset);
+  background: var(--chamber);
+  border-bottom: 1px solid var(--ochre);
+  font-size: var(--step--1);
+  line-height: 1.5;
+  color: var(--vellum);
+}
+.practice-bar-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-5);
+}
+.practice-note {
+  flex: 1 1 22rem;
+  margin: 0;
+  align-self: center;
+  max-width: var(--measure);
+}
+.practice-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+}
+.practice-times dd {
+  margin: 0;
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.practice-jump {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.practice-jump label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.practice-jump input {
+  min-height: 36px;
+  padding: 0.35rem 0.6rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color-scheme: inherit;
+}
+.practice-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+.practice-bar .btn.small {
+  min-height: 36px;
+}
+.practice-bar-error {
+  margin: var(--space-2) 0 0;
+}
+
+/* ------------------------------------------------------------------ the header */
+
+/* The nav item: a small ochre dot while practice is on, an ash one while it opens. */
+.practice-link-state {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 0.45rem;
+  border-radius: 50%;
+  background: var(--ochre);
+}
+.practice-link-state.opening {
+  background: var(--ash);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .practice-link-state.opening {
+    animation: practice-breathe 1.2s ease-in-out infinite alternate;
+  }
+}
+@keyframes practice-breathe {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.3;
+  }
+}
+
+/* The wallet button while practice is on: a stamp, then the acting wallet's tail. */
+.practice-wallet-mark {
+  font-family: var(--font-mono);
+  font-size: var(--step--2);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ochre);
+  border: 1px solid var(--ochre);
+  border-radius: 2px;
+  padding: 0.1em 0.4em;
+  line-height: 1.3;
+}
+.practice-wallet .menu {
+  width: min(380px, calc(100vw - 2 * var(--gutter)));
+}
+
+/* With the Practice item the six sections need tighter links between 1100
+   and 1279px, where the header still holds them in one row. */
+@media (min-width: 1100px) and (max-width: 1279px) {
+  .header .nav a {
+    padding: 0 0.5rem;
+  }
+  .header .nav a.active::after {
+    left: 0.5rem;
+    right: 0.5rem;
+  }
+}
+
+/* Where the sections share the row (1100 to 1279px) or the row is a phone's,
+   the header has room for the stamp only; the menu shows the address. */
+@media (max-width: 640px), (min-width: 1100px) and (max-width: 1279px) {
+  .practice-wallet .wallet-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* ------------------------------------------------------------------ wallets */
+
+.practice-wallets {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.practice-wallets > p {
+  margin: 0;
+}
+.practice-accounts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  border-top: var(--hairline);
+}
+.practice-accounts li {
+  border-bottom: var(--hairline);
+}
+.practice-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.15rem var(--space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  font: inherit;
+  font-size: var(--step--1);
+  text-align: left;
+  color: var(--vellum);
+  background: none;
+  border: none;
+  border-left: 2px solid transparent;
+  cursor: pointer;
+  transition: border-color var(--dur-hover) var(--ease-out);
+}
+.practice-account:hover {
+  border-left-color: var(--edge);
+}
+.practice-account.active {
+  border-left-color: var(--verdigris);
+  cursor: default;
+}
+.practice-account-name {
+  font-weight: 600;
+}
+.practice-account-addr {
+  color: var(--ash);
+  text-align: right;
+}
+.practice-account-funds {
+  grid-column: 1 / -1;
+  color: var(--ash);
+  font-variant-numeric: tabular-nums;
+}
+.practice-wallets .btn {
+  min-height: 40px;
+}
+
+/* ------------------------------------------------------------------ the practice page */
+
+.practice-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+  gap: var(--space-6);
+  align-items: start;
+  margin-bottom: var(--space-7);
+}
+.practice-create .btn.primary {
+  margin-top: var(--space-2);
+  min-height: 44px;
+}
+.practice-create-windows {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 var(--space-4);
+}
+.practice-problems {
+  margin: 0 0 var(--space-3);
+  padding-left: 1.1rem;
+}
+.practice-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  padding-top: var(--space-5);
+  border-top: var(--hairline);
+}
+.practice-section-head h2 {
+  font-size: var(--step-1);
+}
+.practice-opening {
+  position: relative;
+  overflow: hidden;
+}
+.practice-opening p {
+  margin: 0;
+}
+/* A thin band crosses the card's top edge while the ledger opens (transform only). */
+.practice-opening-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 30%;
+  height: 2px;
+  background: var(--ochre);
+  transform: translateX(-100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .practice-opening-bar {
+    animation: practice-sweep 1.4s var(--ease-inout) infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .practice-opening-bar {
+    transform: none;
+    width: 100%;
+    opacity: 0.6;
+  }
+}
+@keyframes practice-sweep {
+  to {
+    transform: translateX(340%);
+  }
+}
+
+.practice-txs {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  max-height: 22rem;
+  overflow-y: auto;
+}
+.practice-txs li {
+  padding: var(--space-2) 0;
+  border-top: var(--hairline);
+}
+.practice-txs li:first-child {
+  border-top: none;
+}
+.practice-tx-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.practice-tx-lines {
+  margin: 0.15rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------ a market's practice controls */
+
+.practice-tools {
+  margin-bottom: var(--space-5);
+  border-top: 1px solid var(--ochre);
+}
+.practice-tools-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+.practice-tools-head h2 {
+  margin: 0;
+}
+.practice-moments {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+.practice-moment.btn {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  min-height: 56px;
+  padding: 0.5em 0.8em;
+  white-space: normal;
+  text-align: left;
+}
+.practice-moment .mono {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.practice-step {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: var(--hairline);
+}
+.practice-step h3 {
+  font-size: var(--step-0);
+  font-weight: 600;
+  margin: 0 0 var(--space-1);
+}
+.practice-step .btn {
+  min-height: 44px;
+}
+
+/* ------------------------------------------------------------------ keeper markets */
+
+.keeper-links a + a {
+  margin-left: var(--space-2);
+}
+
+/* ------------------------------------------------------------------ the Attacks page */
+
+.attacks-view > .tabs {
+  max-width: 18rem;
+}
+.attacks-view > .tab-body {
+  padding-top: var(--space-5);
+}
+.table.rejections-table .shown-row td {
+  background: var(--verdigris-wash);
+}
+.table.rejections-table .shown-row:focus-visible {
+  outline-offset: -2px;
+}
+.rj-by-label {
+  display: none;
+}
+
+.live-promise {
+  margin: 0 0 var(--space-3);
+}
+.live-meta {
+  margin: var(--space-4) 0;
+}
+.live-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-4) 0 var(--space-2);
+}
+.live-run > .btn:not(.ghost) {
+  min-height: 44px;
+}
+/* Eleven columns: tighter cells than the shared table, so they fit from 1280px. */
+.table.live-table th,
+.table.live-table td {
+  padding-inline: 0.45rem;
+}
+.table.live-table th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+.table.live-table td {
+  vertical-align: top;
+}
+.table.live-table .live-attack {
+  min-width: 11rem;
+}
+.table.live-table .live-reason {
+  min-width: 8rem;
+  color: var(--ash);
+}
+.live-nowrap {
+  white-space: nowrap;
+}
+.table.live-table .link-btn {
+  font: inherit;
+  text-align: left;
+  padding-inline: 0;
+}
+.live-agree {
+  font-family: var(--font-mono);
+  font-size: var(--step--2);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 0.15em 0.45em;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.live-agree-agrees {
+  color: var(--verdigris);
+}
+.live-agree-differs {
+  color: var(--cinnabar);
+}
+.live-agree-open {
+  color: var(--ash);
+}
+.proof-cases {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.proof-case {
+  padding: var(--space-4) 0;
+  border-top: var(--hairline);
+}
+.proof-case:first-child {
+  border-top: none;
+}
+.proof-case h4 {
+  font-size: var(--step-0);
+  font-weight: 600;
+  margin: 0 0 var(--space-1);
+}
+.proof-table th[scope="row"] {
+  font-family: var(--font-body);
+  font-size: var(--step--1);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--vellum);
+  border-bottom: var(--hairline);
+}
+
+/* ------------------------------------------------------------------ narrow screens */
+
+@media (max-width: 1099px) {
+  .practice-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .practice-moments {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The live results become records: one block per attack, each value under its label. */
+@media (max-width: 1279px) {
+  .table.live-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .table.live-table,
+  .table.live-table tbody,
+  .table.live-table tr,
+  .table.live-table td {
+    display: block;
+  }
+  .table.live-table tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr));
+    column-gap: var(--space-5);
+    padding: var(--space-3) 0;
+    border-top: var(--hairline);
+  }
+  .table.live-table tr:first-child {
+    border-top: none;
+  }
+  .table.live-table td,
+  .table.live-table td:first-child,
+  .table.live-table td:last-child {
+    display: grid;
+    grid-template-columns: 8rem minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: 0.2rem 0;
+    border-bottom: none;
+    min-width: 0;
+  }
+  .table.live-table td::before {
+    content: attr(data-label);
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ash);
+    padding-top: 0.15em;
+  }
+  .table.live-table td > * {
+    justify-self: start;
+  }
+  .table.live-table td.live-attack {
+    display: block;
+    grid-column: 1 / -1;
+    font-weight: 600;
+    padding-bottom: var(--space-2);
+  }
+  .table.live-table td.live-attack::before {
+    content: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .practice-bar-inner {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  /* In a column the note's basis would be a height: let it take its text's. */
+  .practice-note {
+    flex: none;
+  }
+  .practice-jump {
+    flex-wrap: wrap;
+  }
+  .practice-jump label {
+    flex: 1 1 12rem;
+  }
+  .practice-jump input,
+  .practice-bar .btn.small {
+    min-height: 44px;
+  }
+  .practice-actions .btn {
+    flex: 1;
+  }
+  .practice-create-windows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Each proof transaction becomes a record: its name, then each value under its label. */
+  .table.proof-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .table.proof-table,
+  .table.proof-table tbody,
+  .table.proof-table tr {
+    display: block;
+  }
+  .table.proof-table tr {
+    padding: var(--space-3) 0;
+    border-bottom: var(--hairline);
+  }
+  .table.proof-table tr:last-child {
+    border-bottom: none;
+  }
+  .table.proof-table th[scope="row"] {
+    display: block;
+    padding: 0 0 var(--space-1);
+    border: none;
+  }
+  .table.proof-table td,
+  .table.proof-table td:first-child,
+  .table.proof-table td:last-child {
+    display: grid;
+    grid-template-columns: 8rem minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: 0.2rem 0;
+    border: none;
+    overflow-wrap: anywhere;
+  }
+  .table.proof-table td::before {
+    content: attr(data-label);
+    font-family: var(--font-mono);
+    font-size: var(--step--2);
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ash);
+    padding-top: 0.15em;
+  }
+
+  /* The rejections become records: case and rule on one mono line, the attack, then who rejected it. */
+  .table.rejections-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .table.rejections-table,
+  .table.rejections-table tbody {
+    display: block;
+  }
+  .table.rejections-table tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "case rule"
+      "attack attack"
+      "by by";
+    gap: 0.2rem var(--space-3);
+    padding: var(--space-3) 0;
+    border-bottom: var(--hairline);
+  }
+  .table.rejections-table tr:last-child {
+    border-bottom: none;
+  }
+  .table.rejections-table td,
+  .table.rejections-table td:first-child,
+  .table.rejections-table td:last-child {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+  .rj-case {
+    grid-area: case;
+  }
+  .rj-rule {
+    grid-area: rule;
+    color: var(--ash);
+  }
+  .rj-attack {
+    grid-area: attack;
+  }
+  .rj-by {
+    grid-area: by;
+    overflow-wrap: anywhere;
+  }
+  .rj-by-label {
+    display: inline;
+    font-family: var(--font-body);
+    color: var(--ash);
+  }
+}

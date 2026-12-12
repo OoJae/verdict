@@ -1,4 +1,4 @@
-// Price cover in the data layer (spec §11): which markets cover a holder's
+// Price cover in the data layer (spec §13): which markets cover a holder's
 // worry, what the cover costs from a trade quote, and the payoff tables. The
 // rules are the SDK's (verdict-off-chain protect.ts); this maps the UI's
 // types onto them. Shared by ChainClient and MockClient.

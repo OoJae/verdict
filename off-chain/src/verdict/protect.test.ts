@@ -1,4 +1,4 @@
-// Price cover (spec §11): finding the market that covers a fall in ADA,
+// Price cover (spec §13): finding the market that covers a fall in ADA,
 // quoting the cover from the live book, the payoff tables, and the writer's
 // one transaction, on the TxEmulator from the writer's ask to the buyer's
 // redemption. Markets that only look like cover are never offered (PC1, PC2)
@@ -76,7 +76,7 @@ describe("finding a market that covers a fall", () => {
     expect(findCover([cand("c1", "0.30", T0, { tradable: false })], req, opts)).toEqual([]);
   });
 
-  it("A65 (PC1): a market whose question only looks like the ADA/USD question is not offered", () => {
+  it("A138 (PC1): a market whose question only looks like the ADA/USD question is not offered", () => {
     const real = adaUsdQuestion("0.30", T0);
     const lookAlikes: [string, CoverCandidate][] = [
       ["a void rule that pays YES when a source is missing", cand("d1", "0.30", T0, { question: { ...real, voidRule: "Resolves Yes if either source has no such candle." } })],
@@ -93,7 +93,7 @@ describe("finding a market that covers a fall", () => {
     expect(findCover([cand("d0", "0.30", T0)], req, opts)).toHaveLength(1);
   });
 
-  it("A66 (PC2): a market paying in a token that is not a US dollar is not offered", () => {
+  it("A139 (PC2): a market paying in a token that is not a US dollar is not offered", () => {
     const fake = { policy: "cc".repeat(28), name: TUSD.name };
     expect(findCover([cand("e1", "0.30", T0, { collateral: fake })], req, opts)).toEqual([]);
     recordRejection([CHECK], "PC2: a token named tUSD under another policy");
@@ -200,7 +200,7 @@ describe("writing and buying cover on the TxEmulator", () => {
     expect(() => quoteCover(w.ctx, { ...book, payout: 0n })).toThrow(/above zero/);
   });
 
-  it("A67 (PC3): a cheap ask selling another market's NO is refused, not bought as cover", async () => {
+  it("A140 (PC3): a cheap ask selling another market's NO is refused, not bought as cover", async () => {
     const w = await base.fork();
     const [writer, buyer] = w.traders as [Key, Key];
     const settings = (await w.config()).utxo;
@@ -221,7 +221,7 @@ describe("writing and buying cover on the TxEmulator", () => {
     expect(positions(w, buyer, other).no).toBe(0n);
   });
 
-  it("A68 (PC4): a writer cannot ask a premium of a unit or more, or nothing", async () => {
+  it("A141 (PC4): a writer cannot ask a premium of a unit or more, or nothing", async () => {
     const w = await base.fork();
     const [writer] = w.traders as [Key];
     const settings = (await w.config()).utxo;

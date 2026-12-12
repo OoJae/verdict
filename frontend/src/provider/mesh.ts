@@ -37,20 +37,38 @@ export function createMeshProvider(c: ProviderChoice, opts: ProviderOptions = {}
   return shareReads(credentialReads(baseProvider(c, opts), c.kind === "koios" ? "koios" : "blockfrost"));
 }
 
+/**
+ * How long one request may wait for an answer. Mesh's providers set no
+ * timeout, so a read on a stalled connection left a page on "Loading…" for
+ * minutes. A failed read says so, and the page reads again. The same limit
+ * as the CLI's (off-chain/src/node.ts). Every read of the provider goes
+ * through this one HTTP client, `credentialReads` and the strict address
+ * reads included.
+ */
+export const REQUEST_TIMEOUT_MS = 30_000;
+
+type AxiosDefaults = { _axiosInstance?: { defaults: { baseURL?: string; timeout?: number } } };
+
+function withTimeout<P extends MeshProvider>(p: P): P {
+  const ax = (p as unknown as AxiosDefaults)._axiosInstance;
+  if (ax) ax.defaults.timeout = REQUEST_TIMEOUT_MS;
+  return p;
+}
+
 function baseProvider(c: ProviderChoice, opts: ProviderOptions): MeshProvider {
   switch (c.kind) {
     case "blockfrost-url":
       // Blockfrost-compatible endpoint with any key embedded in the URL
       // (Demeter). Mesh treats an http(s) URL given to its constructor as the base URL.
-      return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(c.url)), "blockfrost");
+      return strictAddressUtxos(retryRateLimited(withTimeout(new BlockfrostProvider(c.url))), "blockfrost");
     case "blockfrost":
-      return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(c.projectId)), "blockfrost");
+      return strictAddressUtxos(retryRateLimited(withTimeout(new BlockfrostProvider(c.projectId))), "blockfrost");
     case "koios": {
       const net = koiosNetwork(c);
-      const p = c.token ? new KoiosProvider(net, c.token) : new KoiosCtor(net);
+      const p = withTimeout(c.token ? new KoiosProvider(net, c.token) : new KoiosCtor(net));
       if (opts.koiosProxyBase) {
         // Same requests, same headers; only the base URL changes.
-        const ax = (p as unknown as { _axiosInstance?: { defaults: { baseURL?: string } } })._axiosInstance;
+        const ax = (p as unknown as AxiosDefaults)._axiosInstance;
         if (ax) ax.defaults.baseURL = `${opts.koiosProxyBase}/${net}/api/v1`;
       }
       return strictAddressUtxos(retryRateLimited(p), "koios");
@@ -114,6 +132,11 @@ export interface DescribeOptions {
   ownProxy?: boolean;
 }
 
+/** A request that got no answer within REQUEST_TIMEOUT_MS: axios's message, or its code once the SDK redacted it. */
+const TIMED_OUT = /timeout of \d+ms exceeded|\bECONNABORTED\b|\bETIMEDOUT\b/;
+
+export const TIMEOUT_MESSAGE = `The chain provider did not answer within ${REQUEST_TIMEOUT_MS / 1000} s. It may be busy; try again.`;
+
 /** A provider failure in a sentence: its message and status, never its headers. */
 export function describeProviderError(e: unknown, opts: DescribeOptions = {}): string {
   const info = httpErrorInfo(e);
@@ -133,6 +156,7 @@ export function describeProviderError(e: unknown, opts: DescribeOptions = {}): s
     return "The provider refused the key. Check it in Settings.";
   }
   if (info.status === 429) return "The provider is rate-limiting requests. Wait a minute, or add a key in Settings.";
+  if (info.status === null && TIMED_OUT.test(text)) return TIMEOUT_MESSAGE;
   if (info.status === null && /network error|failed to fetch|ERR_NETWORK|ENOTFOUND/i.test(text)) {
     return "Could not reach the provider. Check the URL and your connection.";
   }

@@ -221,6 +221,18 @@ describe("checkResolution", () => {
     const c = checkResolution({ threshold: "0.1258", observeAt: OBS, now: OBS + 2 * HOUR, fresh: closes, status: disputed, evidence: null });
     expect(c.notes[0]).toMatch(/did not decide before decide_by, so the market resolved Void/);
   });
+
+  it("says disputed and the arbiter, not vetoed and the guardian, on a market with open disputes", () => {
+    const disputed: Status = { type: "Disputed", proposed: "Yes", decideBy: OBS + HOUR };
+    const base = { threshold: "0.1258", observeAt: OBS, fresh: closes, evidence: null, disputes: true };
+    const waiting = checkResolution({ ...base, now: recent, status: disputed });
+    expect(waiting.notes[0]).toBe("The proposal was disputed; the arbiter may still decide the outcome before its deadline.");
+    const late = checkResolution({ ...base, now: OBS + 2 * HOUR, status: disputed });
+    expect(late.notes[0]).toBe("The proposal was disputed and the arbiter did not decide in time, so the market resolved Void: every token pays half a unit.");
+    const decided = checkResolution({ ...base, now: recent, status: { type: "Decided", outcome: "No" } as Status });
+    expect(decided.headline).toBe("Matches: the sources give No, and the arbiter decided No.");
+    for (const c of [waiting, late, decided]) expect(`${c.headline} ${c.notes.join(" ")}`).not.toMatch(/guardian|veto/);
+  });
 });
 
 describe("stage record", () => {
@@ -282,5 +294,12 @@ describe("stage record", () => {
     const [plain] = parseStage({ markets: [{ marketId: MARKET, txs: { propose: tx("2") } }] });
     expect(disputeHistory(plain!)).toEqual([]);
     expect(plain!.bond).toBeNull();
+  });
+
+  it("says ADA, as the rest of the app does, where the record says tADA", () => {
+    const [d2] = parseStage({
+      markets: [{ marketId: MARKET, bond: "forfeited: 48 tADA donated to the Cardano treasury, 2 tADA tip to the settler", txs: {} }],
+    });
+    expect(d2!.bond).toBe("forfeited: 48 ADA donated to the Cardano treasury, 2 ADA tip to the settler");
   });
 });

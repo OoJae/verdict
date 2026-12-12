@@ -157,15 +157,22 @@ export function scriptsFromRecord(rec: DeploymentRecord): VerdictScripts {
   });
 }
 
-/** The reference-script UTxOs a record names, read back from the chain. */
+/**
+ * The reference-script UTxOs a record names, read back from the chain. The
+ * reads run together: each takes a few requests, and one after another they
+ * held up the browser's opening transaction for many seconds.
+ */
 export async function refsFromRecord(fetcher: IFetcher, rec: DeploymentRecord): Promise<ScriptRefs> {
+  const found = await Promise.all(
+    REF_NAMES.map(async (name) => {
+      const r = rec.refs[name];
+      if (!r) return null;
+      const [u] = await fetcher.fetchUTxOs(r.txHash, r.outputIndex);
+      return u?.output.scriptRef ? ([name, u] as const) : null;
+    }),
+  );
   const refs: ScriptRefs = {};
-  for (const name of REF_NAMES) {
-    const r = rec.refs[name];
-    if (!r) continue;
-    const [u] = await fetcher.fetchUTxOs(r.txHash, r.outputIndex);
-    if (u?.output.scriptRef) refs[name] = u;
-  }
+  for (const f of found) if (f) refs[f[0]] = f[1];
   return refs;
 }
 
@@ -226,7 +233,13 @@ function recordOf(cfg: DeployConfig, s: VerdictScripts, prev?: DeploymentRecord)
   };
 }
 
-async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
+/**
+ * Whether a stake credential's reward address is registered: "unknown" when
+ * the provider did not answer the question (a rate limit, a server error, a
+ * timeout, no connection), so a caller can wait instead of reading silence
+ * as "not registered".
+ */
+export async function registration(fetcher: IFetcher, rewardAddress: string): Promise<"registered" | "unregistered" | "unknown"> {
   // A Blockfrost-compatible account says whether it is registered with
   // `active` (or `active_epoch`). Yaci Store answers 200 for any credential
   // with neither field, which Mesh's YaciProvider reads as active, so the raw
@@ -235,18 +248,46 @@ async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boo
   try {
     const raw = (await fetcher.get(`accounts/${rewardAddress}`)) as Record<string, unknown> | null;
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      if (typeof raw.active === "boolean") return raw.active;
-      if ("active_epoch" in raw) return raw.active_epoch !== null && raw.active_epoch !== undefined;
-      if ("stake_address" in raw) return false;
+      if (typeof raw.active === "boolean") return raw.active ? "registered" : "unregistered";
+      if ("active_epoch" in raw) return raw.active_epoch !== null && raw.active_epoch !== undefined ? "registered" : "unregistered";
+      if ("stake_address" in raw) return "unregistered";
     }
   } catch {
-    // not a Blockfrost-compatible account endpoint; ask the fetcher below
+    // not a Blockfrost-compatible account endpoint, or no answer; ask the fetcher below
   }
   try {
-    return (await fetcher.fetchAccountInfo(rewardAddress)).active === true;
-  } catch {
-    return false;
+    return (await fetcher.fetchAccountInfo(rewardAddress)).active === true ? "registered" : "unregistered";
+  } catch (e) {
+    // A credential the chain has never seen is a 404 (Blockfrost) or an empty
+    // answer Mesh cannot read (Koios): not registered. Anything else is silence.
+    return unanswered(e) ? "unknown" : "unregistered";
   }
+}
+
+/** Whether a failed read says the provider did not answer: an HTTP status other than 404, or a network error code. */
+export function unanswered(e: unknown): boolean {
+  let x: unknown = e;
+  if (typeof e === "string") {
+    try {
+      x = JSON.parse(e);
+    } catch {
+      return false;
+    }
+  }
+  const o = (x ?? {}) as { status?: unknown; code?: unknown; response?: { status?: unknown } };
+  const status = typeof o.status === "number" ? o.status : typeof o.response?.status === "number" ? o.response.status : undefined;
+  if (status !== undefined) return status !== 404;
+  return typeof o.code === "string" && o.code !== "";
+}
+
+/** Whether a stake credential's reward address is registered, as far as the provider can tell (silence reads as no). */
+export async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
+  return (await registration(fetcher, rewardAddress)) === "registered";
+}
+
+/** Whether the stake credential of `rewardAddress` is registered (false when the provider cannot say). */
+export async function isRegistered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
+  return registered(fetcher, rewardAddress);
 }
 
 async function onChain(fetcher: IFetcher, txHash: string): Promise<boolean> {

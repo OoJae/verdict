@@ -1,7 +1,7 @@
-import { adaUsdQuestion } from "verdict-off-chain";
+import { adaUsdQuestion, comboFormula, derivedQuestion, givenFormula } from "verdict-off-chain";
 import { describe, expect, it } from "vitest";
 import { isUnverified, marketWarnings, sortMarkets, YEAR_MS } from "./checks";
-import type { AttestorInfo, Market, MarketDatum, Resolver, Status } from "./types";
+import type { AttestorInfo, DerivedLeg, KeeperInfo, Market, MarketDatum, MarketDerived, Resolver, Status } from "./types";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -26,10 +26,10 @@ const KEY: Resolver = { type: "Single", credential: { type: "VerificationKey", h
 /** An attestor-resolved ADA/USD market opened the way this app opens them, with overrides. */
 function market(
   o: Partial<MarketDatum> & { observeAt?: number; question?: Market["question"]; attestor?: AttestorInfo | null } & Partial<
-      Pick<Market, "staged" | "questionError" | "dao">
+      Pick<Market, "staged" | "questionError" | "dao" | "derived">
     > = {},
 ): Market {
-  const { observeAt, question, attestor, staged, questionError, dao, ...over } = o;
+  const { observeAt, question, attestor, staged, questionError, dao, derived, ...over } = o;
   const cutoff = over.cutoff ?? NOW + 2 * H;
   const datum: MarketDatum = {
     marketId: "ab".repeat(32),
@@ -64,6 +64,7 @@ function market(
     attestor: attestor === undefined ? GROUP : attestor,
     staged,
     questionError,
+    derived,
   };
 }
 
@@ -122,6 +123,66 @@ describe("market checks", () => {
     const dao = { effects: { yes: "01".repeat(28), no: "02".repeat(28), void: "03".repeat(28) }, version: "current" as const, polls: [] };
     expect(codes(market({ attestor: null, resolver: per, dao }))).toEqual([]);
     expect(codes(market({ attestor: null, resolver: KEY, staged: true }))).toEqual([]);
+  });
+
+  it("accept the hosted keeper on an ADA/USD question it reads, and flag one it cannot read", () => {
+    const keeper: KeeperInfo = {
+      keyHash: "06".repeat(28),
+      hash: "f4".repeat(28),
+      rewardAddress: "stake_test1keeper",
+      runs: "https://github.com/OoJae/verdict/actions/workflows/keeper.yml",
+      recorded: true,
+      source: "deployments/preprod.keeper.json",
+    };
+    const resolver: Resolver = { type: "Single", credential: { type: "Script", hash: keeper.hash } };
+    const keeperMarket = (o: Partial<Market> = {}) => ({ ...market({ attestor: null, resolver }), keeper, ...o });
+    // Opened by `market-create --resolver keeper`: observed at the cutoff.
+    expect(marketWarnings(keeperMarket(), NOW)).toEqual([]);
+    // A question that is not an ADA/USD threshold: the keeper never proposes, so the market is a trap.
+    const other = keeperMarket({ question: { title: "Will it rain in Lisbon on Friday?", description: "", sources: [], voidRule: "" } });
+    const w = marketWarnings(other, NOW);
+    expect(w.map((x) => x.code)).toEqual(["keeper-terms"]);
+    expect(w[0]!.tag).toBe("Keeper cannot read");
+    expect(isUnverified({ warnings: w })).toBe(true);
+    // The keeper's other refusals are the checks every market gets: observed before trading closes.
+    expect(marketWarnings({ ...market({ attestor: null, resolver, observeAt: NOW + H }), keeper }, NOW).map((x) => x.code)).toEqual(["observe-before-cutoff"]);
+    // A market that only claims the keeper (the client found no recorded credential): unknown resolver.
+    expect(codes(market({ attestor: null, resolver }))).toEqual(["resolver-unknown"]);
+  });
+
+  it("accept, in practice mode, a market one of the session's wallets resolves", () => {
+    expect(codes({ ...market({ attestor: null, resolver: KEY }), practiceResolver: true })).toEqual([]);
+  });
+
+  it("know a market resolved by other markets, and flag one that trades after a leg closes or names a leg not found", () => {
+    const [A, B] = ["a1".repeat(32), "b2".repeat(32)];
+    const hash = "dd".repeat(28);
+    const resolver: Resolver = { type: "Single", credential: { type: "Script", hash } };
+    const cutoff = NOW + 2 * H;
+    const leg = (marketId: string, legCutoff: number): DerivedLeg => ({ marketId, cutoff: legCutoff, resolutionTimeout: legCutoff + H, status: { type: "Open" }, title: null });
+    const f = comboFormula([{ marketId: A, side: "Yes" }, { marketId: B, side: "Yes" }]);
+    const derived = (legs: DerivedLeg[] | null): MarketDerived => ({ formula: f, hash, legs });
+    const at = (legs: DerivedLeg[] | null, over: Partial<MarketDatum> = {}) =>
+      market({ attestor: null, resolver, cutoff, question: derivedQuestion(f, [], hash), derived: derived(legs), ...over });
+    // Its formula's instance is its resolver: no "Unknown resolver". Closing with the earliest leg is the rule.
+    expect(codes(at([leg(A, cutoff), leg(B, cutoff + H)]))).toEqual([]);
+    expect(codes(at([leg(A, cutoff + H), leg(B, cutoff + 2 * H)]))).toEqual([]);
+    // The legs could not be read: the resolver is still known.
+    expect(codes(at(null))).toEqual([]);
+    // Trading after a leg closes: its answer can be known while this market trades.
+    const late = marketWarnings(at([leg(A, cutoff - MIN), leg(B, cutoff + H)]), NOW);
+    expect(late.map((w) => [w.code, w.level])).toEqual([["derived-leg-closes-first", "serious"]]);
+    expect(late[0]!.text).toMatch(new RegExp(`after market ${A.slice(0, 10)}…, one of the markets it is resolved by, closes at 2026-12-12 13:59 UTC`));
+    // A leg not among this deployment's markets, while the market is open.
+    const missing = marketWarnings(at([leg(A, cutoff)]), NOW);
+    expect(missing.map((w) => [w.code, w.level])).toEqual([["derived-leg-missing", "serious"]]);
+    expect(missing[0]!.text).toMatch(new RegExp(`One of the markets it is resolved by \\(${B.slice(0, 10)}…\\) is not among`));
+    expect(marketWarnings(at([]), NOW).find((w) => w.code === "derived-leg-missing")!.text).toMatch(/2 of the markets .* are not among .* or were retired/);
+    // Once proposed, a missing leg no longer matters.
+    expect(codes(at([leg(A, cutoff)], { status: { type: "Proposed", outcome: "No", finalizeAfter: cutoff + H } }))).toEqual([]);
+    // A conditional is known the same way.
+    const g = givenFormula(A, B);
+    expect(codes(market({ attestor: null, resolver, cutoff, question: derivedQuestion(g, [], hash), derived: { formula: g, hash, legs: [leg(A, cutoff), leg(B, cutoff)] } }))).toEqual([]);
   });
 
   it("flag a resolution timeout implausibly far away", () => {

@@ -1,4 +1,4 @@
-// The trade tape's data layer on recorded preprod answers (spec §10).
+// The trade tape's data layer on recorded preprod answers (spec §12).
 // fixtures/tape-*-koios.json were recorded from public Koios with
 // scripts/record-tape.mjs (trimmed to what the tape reads); the Blockfrost
 // answers are rebuilt from the same transactions in Blockfrost's shape. The

@@ -1,4 +1,4 @@
-// Price cover for ADA holders (spec §11): a holder worried that ADA falls
+// Price cover for ADA holders (spec §13): a holder worried that ADA falls
 // below a price by a date buys NO on a market that asks "Will ADA/USD be at
 // or above X at <date>?". Each NO pays one unit of collateral if ADA ends
 // below X, nothing otherwise; the price paid for it now is the premium. This

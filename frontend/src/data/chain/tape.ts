@@ -1,4 +1,4 @@
-// The trade tape for the market page (spec §10): the SDK's readTape over the
+// The trade tape for the market page (spec §12): the SDK's readTape over the
 // app's provider, with no indexer.
 //
 // Budget, per page of the tape: at most 3 list requests and 12 transactions;

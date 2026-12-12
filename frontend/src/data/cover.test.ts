@@ -1,4 +1,4 @@
-// Price cover in the data layer (spec §11), on the demo client: finding the
+// Price cover in the data layer (spec §13), on the demo client: finding the
 // market, quoting from its book, buying through trade(), and writing cover
 // in one step. The SDK's suite runs the same steps on the TxEmulator.
 

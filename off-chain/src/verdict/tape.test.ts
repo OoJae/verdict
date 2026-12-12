@@ -1,4 +1,4 @@
-// The trade tape (spec §10) on the TxEmulator: a market's whole life is
+// The trade tape (spec §12) on the TxEmulator: a market's whole life is
 // recorded as it lands, served back in Blockfrost's and Koios's answer
 // shapes, and read with readTape under its request budget. Counterfeit fills
 // and forged results never reach the tape (TP1, TP2). The data layer reads
@@ -250,7 +250,7 @@ describe("the trade tape on the TxEmulator", () => {
 const READ: Failure = { tag: "READ", index: 0, label: "tape", part: "tape", logs: [] };
 
 describe("what the tape leaves out", () => {
-  it("A63 (TP1): a fill of an order priced in counterfeit collateral moves real NO at a made-up price", async () => {
+  it("A136 (TP1): a fill of an order priced in counterfeit collateral moves real NO at a made-up price", async () => {
     const w = await base.fork();
     const fork = recordLanded(w);
     const [, , bob] = w.traders as [Key, Key, Key];
@@ -285,7 +285,7 @@ describe("what the tape leaves out", () => {
     recordRejection([READ], "TP1: real NO sold at 0.95 into a bid priced in counterfeit tUSD, left off the tape");
   });
 
-  it("A64 (TP2): a forged result, a UTxO paid to the outcome address saying the market is decided", async () => {
+  it("A137 (TP2): a forged result, a UTxO paid to the outcome address saying the market is decided", async () => {
     const w = await base.fork();
     const fork = recordLanded(w);
     const [, alice] = w.traders as [Key, Key, Key];

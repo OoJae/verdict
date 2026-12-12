@@ -4,12 +4,16 @@ import { AttestorPanel } from "../components/AttestorPanel";
 import { DaoPollPanel } from "../components/DaoPollPanel";
 import { DisputePanel } from "../components/DisputePanel";
 import { MarketWarningsCard } from "../components/MarketWarnings";
+import { KeeperCard } from "../components/practice/Keeper";
+import { PracticeMarketTools } from "../components/practice/PracticeMarketTools";
 import { OrderBookCard } from "../components/OrderBook";
 import { QuestionPanel } from "../components/QuestionPanel";
 import { TradePanel } from "../components/TradePanel";
 import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
+import { LoadState } from "../components/LoadState";
 import { PhaseBadge } from "../components/PhaseBadge";
+import { PriceSeal } from "../components/PriceSeal";
 import { Timeline } from "../components/Timeline";
 import { groupLabel } from "../data/attestor";
 import { useClient } from "../data/ClientContext";
@@ -30,16 +34,67 @@ import {
   txUrl,
 } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
+import { keepTogether } from "../lib/keep";
 import { noPoolsNote } from "../lib/market";
 import { useDocumentTitle, useStickyTop } from "../lib/page";
+import { explorerTx } from "../lib/explorer";
 import { forgetPending, pendingMarket } from "../lib/pending";
-import { href, pageTitle } from "../lib/router";
+import { href, pageTitle, QUESTION_TRANSITION, rememberedTitle } from "../lib/router";
 import { useActor } from "../wallet/useActor";
 
-function Cred({ c }: { c: Credential }) {
+/** The market id, and a link to the transaction that holds the market's UTxO now. */
+export function MarketIdLine({ m }: { m: Market }) {
+  const tx = explorerTx(m.beaconRef?.txHash);
+  return (
+    <>
+      <span className="label">Market</span> <Copy value={m.datum.marketId} display={shortHex(m.datum.marketId, 10, 8)} label="market id" />
+      {tx && (
+        <>
+          {" · "}
+          <a href={tx} target="_blank" rel="noreferrer">
+            market UTxO on the explorer
+          </a>
+        </>
+      )}
+    </>
+  );
+}
+
+/** The pool's UTxOs, each linked to the transaction that made it. */
+export function PoolTable({ m }: { m: Market }) {
+  return (
+    <table className="table">
+      <thead>
+        <tr><th>UTxO</th><th className="num">Collateral</th></tr>
+      </thead>
+      <tbody>
+        {m.pools.map((p) => {
+          const ref = `${shortHex(p.ref.txHash)}#${p.ref.outputIndex}`;
+          const tx = explorerTx(p.ref.txHash);
+          return (
+            <tr key={`${p.ref.txHash}#${p.ref.outputIndex}`}>
+              <td className="mono">
+                {tx ? (
+                  <a href={tx} target="_blank" rel="noreferrer">
+                    {ref}
+                  </a>
+                ) : (
+                  ref
+                )}
+              </td>
+              <td className="num mono">{formatCollateral(p.collateral, m.datum.collateral)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function Cred({ c, label }: { c: Credential; label?: string }) {
   return (
     <span>
-      <span className="tag">{credentialKind(c)}</span> <Copy value={c.hash} display={shortHex(c.hash)} />
+      <span className="tag">{credentialKind(c)}</span> <Copy value={c.hash} display={shortHex(c.hash)} label={label} />
     </span>
   );
 }
@@ -47,9 +102,9 @@ function Cred({ c }: { c: Credential }) {
 function PerOutcome({ r, tight }: { r: Extract<Resolver, { type: "PerOutcome" }>; tight?: boolean }) {
   return (
     <div className={tight ? "stack tight" : "stack"}>
-      <div>Yes: <Cred c={r.yes} /></div>
-      <div>No: <Cred c={r.no} /></div>
-      <div>Void: <Cred c={r.void} /></div>
+      <div>Yes: <Cred c={r.yes} label="Yes resolver hash" /></div>
+      <div>No: <Cred c={r.no} label="No resolver hash" /></div>
+      <div>Void: <Cred c={r.void} label="Void resolver hash" /></div>
     </div>
   );
 }
@@ -62,12 +117,12 @@ function ResolverView({ m, dao }: { m: Market; dao: DaoInfo | null }) {
         <div>Attestor group: any {groupLabel(m.attestor)} attestors sign</div>
         <details className="hashes">
           <summary className="muted small">Group credential</summary>
-          <Cred c={r.type === "Single" ? r.credential : { type: "Script", hash: m.attestor.hash }} />
+          <Cred c={r.type === "Single" ? r.credential : { type: "Script", hash: m.attestor.hash }} label="resolver hash" />
         </details>
       </div>
     );
   }
-  if (r.type === "Single") return <Cred c={r.credential} />;
+  if (r.type === "Single") return <Cred c={r.credential} label="resolver hash" />;
   if (!m.dao) return <PerOutcome r={r} />;
   return (
     <div className="stack tight">
@@ -86,7 +141,7 @@ function Terms({ m }: { m: Market }) {
   const d = m.datum;
   const rows: [string, React.ReactNode][] = [
     ["Unit", formatCollateral(d.unit, d.collateral)],
-    ["Collateral asset", <Copy key="c" value={d.collateral.policy + d.collateral.name} display={`${shortHex(d.collateral.policy)}.${collateralSymbol(d.collateral)}`} />],
+    ["Collateral asset", <Copy key="c" value={d.collateral.policy + d.collateral.name} display={`${shortHex(d.collateral.policy)}.${collateralSymbol(d.collateral)}`} label="collateral asset id" />],
     ["Mint fee", formatBps(d.mintFeeBps)],
     ["Creator share of residual", formatBps(d.creatorShareBps)],
     ["Cutoff", formatDateTime(d.cutoff)],
@@ -94,11 +149,11 @@ function Terms({ m }: { m: Market }) {
     ["Resolution timeout", formatDateTime(d.resolutionTimeout)],
     ["Challenge window", formatWindow(d.challengeWindow)],
     ["Claim deadline", formatDateTime(d.claimDeadline)],
-    ["Creator", <Copy key="cr" value={d.creator} display={shortAddress(d.creator)} />],
-    ["Fee address", <Copy key="fa" value={d.feeAddress} display={shortAddress(d.feeAddress)} />],
+    ["Creator", <Copy key="cr" value={d.creator} display={shortAddress(d.creator)} label="creator address" />],
+    ["Fee address", <Copy key="fa" value={d.feeAddress} display={shortAddress(d.feeAddress)} label="fee address" />],
   ];
   return (
-    <dl className="kv">
+    <dl className="kv ledger">
       {rows.map(([k, v]) => (
         <div key={k}>
           <dt>{k}</dt>
@@ -109,8 +164,20 @@ function Terms({ m }: { m: Market }) {
   );
 }
 
-/** Where the sticky side column sits below the header when it fits in the viewport. */
-const SIDE_TOP_PX = 76;
+/** Where the sticky side column sits below the header (64 px) when it fits in the viewport. */
+const SIDE_TOP_PX = 88;
+
+/**
+ * The market's question as its page title: the shared element of the page
+ * change from its row. Its dates, pair and amounts never break across lines.
+ */
+function CaseTitle({ children }: { children: string }) {
+  return (
+    <h1 className="case-title" style={{ viewTransitionName: QUESTION_TRANSITION }}>
+      {keepTogether(children)}
+    </h1>
+  );
+}
 /** How often a market just created from this browser is looked for while its transaction is not in a block. */
 const PENDING_POLL_MS = 5_000;
 
@@ -150,14 +217,38 @@ export function MarketDetailPage({ id }: { id: string }) {
   const daoQ = useQuery(() => (isDao ? client.daoInfo() : Promise.resolve(null)), [client, version, isDao]);
 
   if (mq.data === undefined) {
-    return mq.error ? <div className="card err">{mq.error}</div> : <div className="card muted">Loading market…</div>;
+    // Opened from the list: its question shows at once, while the rest of the market is read.
+    const known = mq.error ? null : rememberedTitle(id);
+    return (
+      <section>
+        <a href={href.markets} className="back">← Markets</a>
+        {known ? (
+          <div className="case-head">
+            <div className="case-main">
+              <div className="case-meta">
+                <span className="muted small">Reading the market…</span>
+              </div>
+              <CaseTitle>{known}</CaseTitle>
+            </div>
+          </div>
+        ) : (
+          <h1>{mq.error ? "The market could not be read" : "Loading market…"}</h1>
+        )}
+        <LoadState q={mq} label="Reading the market from the chain…" />
+      </section>
+    );
   }
   const m = mq.data;
   if (!m && pending) {
     return (
       <section>
         <a href={href.markets} className="back">← Markets</a>
-        <h1>Waiting for the market to appear on chain…</h1>
+        <div className="page-head">
+          <div>
+            <span className="eyebrow">Market <span className="keep">{shortHex(id, 8, 6)}</span></span>
+            <h1>Waiting for the market to appear on chain…</h1>
+          </div>
+        </div>
         <div className="card">
           <p>
             You created this market {formatRelative(pending.at, now)} in transaction{" "}
@@ -175,12 +266,25 @@ export function MarketDetailPage({ id }: { id: string }) {
       </section>
     );
   }
-  if (!m && mq.error) return <div className="card err">{mq.error}</div>;
+  if (!m && mq.error) {
+    return (
+      <section>
+        <a href={href.markets} className="back">← Markets</a>
+        <h1>The market could not be read</h1>
+        <LoadState q={mq} label="" />
+      </section>
+    );
+  }
   if (!m) {
     return (
       <section>
         <a href={href.markets} className="back">← Markets</a>
-        <h1>Market not found</h1>
+        <div className="page-head">
+          <div>
+            <span className="eyebrow">Market <span className="keep">{shortHex(id, 8, 6)}</span></span>
+            <h1>Market not found</h1>
+          </div>
+        </div>
         <div className="card">
           <p>
             No market with this id was found. <a href={href.markets}>Back to markets</a>
@@ -202,6 +306,21 @@ export function MarketDetailPage({ id }: { id: string }) {
   ) : m.attestor ? (
     <AttestorPanel key={`attestor:${d.marketId}`} m={m} now={now} />
   ) : null;
+  const tradeFirst = info.phase === "Trading" && venue.deployed;
+  const positionPanel = (
+    <ActionPanel key={d.marketId} market={m} info={info} position={position} collateralBalance={bq.data?.collateral ?? null} />
+  );
+  const trade = (
+    <TradePanel
+      key={`trade:${d.marketId}`}
+      market={m}
+      info={info}
+      position={position}
+      collateralBalance={bq.data?.collateral ?? null}
+      book={bookQ.data}
+      venue={venue}
+    />
+  );
   const book = (
     <OrderBookCard
       symbol={collateralSymbol(m.datum.collateral)}
@@ -218,22 +337,33 @@ export function MarketDetailPage({ id }: { id: string }) {
   return (
     <section>
       <a href={href.markets} className="back">← Markets</a>
-      <div className="page-head">
-        <div>
-          <div className="row gap wrap">
+      <div className="case-head">
+        <div className="case-main">
+          <div className="case-meta">
             <PhaseBadge phase={info.phase} effective={info.effective} />
             {nd && <Countdown at={nd.at} now={now} label={nd.label} />}
+            <span className="copy">
+              <MarketIdLine m={m} />
+            </span>
           </div>
-          <h1>{m.question?.title ?? "Untitled market"}</h1>
-          <div className="muted small">
-            Market <Copy value={d.marketId} display={shortHex(d.marketId, 10, 8)} />
-          </div>
-          {mq.error && <p className="warn small">Could not refresh this market ({mq.error}); showing the last read.</p>}
+          <CaseTitle>{m.question?.title ?? "Untitled market"}</CaseTitle>
+          {mq.error && <p className="warn small case-note">Could not refresh this market ({mq.error}); showing the last read.</p>}
         </div>
+        {(info.phase === "Trading" || info.phase === "Closed") && (
+          <div className="case-price">
+            <span className="label">Implied price</span>
+            <PriceSeal yes={m.impliedYes} unit={d.unit} collateral={d.collateral} />
+          </div>
+        )}
       </div>
 
-      {/* On a narrow screen the columns stack in this order: while trading the
-          book leads, then the position and trade panels, then the rest. */}
+      <PracticeMarketTools m={m} />
+
+      {/* Wide screens: the warnings and (while trading) the book lead the left
+          column, the rest follows, and the side column holds the panels. The
+          left column reads as one document; the side column's cards are the
+          page's only raised surfaces. Narrow screens stack them (styles.css,
+          900 px): the warnings, the side column, then the book and the rest. */}
       <div className="detail-grid ordered">
         {(info.phase === "Trading" || (m.warnings?.length ?? 0) > 0) && (
           <div className="stack lead">
@@ -243,27 +373,15 @@ export function MarketDetailPage({ id }: { id: string }) {
         )}
 
         <div ref={setSide} className="stack side-col sticky" style={{ top: sideTop }}>
-          <ActionPanel
-            key={d.marketId}
-            market={m}
-            info={info}
-            position={position}
-            collateralBalance={bq.data?.collateral ?? null}
-          />
-          <TradePanel
-            key={`trade:${d.marketId}`}
-            market={m}
-            info={info}
-            position={position}
-            collateralBalance={bq.data?.collateral ?? null}
-            book={bookQ.data}
-            venue={venue}
-          />
+          {/* While the book trades, Trade leads; once it cannot (no order script,
+              or past the cutoff) the position's own actions come first. */}
+          {tradeFirst ? [trade, positionPanel] : [positionPanel, trade]}
         </div>
 
         <div className="stack rest">
           {question}
           {poll}
+          <KeeperCard m={m} />
           <DisputePanel key={`dispute:${d.marketId}`} m={m} now={now} />
           {info.phase !== "Trading" && book}
 
@@ -276,7 +394,7 @@ export function MarketDetailPage({ id }: { id: string }) {
               </div>
               <div>
                 <dt>Guardian{m.labels.guardian ? ` · ${m.labels.guardian}` : ""}</dt>
-                <dd><Cred c={d.guardian} /></dd>
+                <dd><Cred c={d.guardian} label="guardian hash" /></dd>
               </div>
             </dl>
             <p className="muted small">
@@ -290,7 +408,7 @@ export function MarketDetailPage({ id }: { id: string }) {
                 : "The proposal becomes final after the challenge window unless the guardian vetoes; a vetoed market is Disputed until the guardian arbitrates, or Void if it does not decide in time."}{" "}
               With no proposal by the timeout, every token pays half a unit.
             </p>
-            <Timeline m={d} now={now} createdAt={m.createdAt} />
+            <Timeline m={d} now={now} createdAt={m.createdAt} disputes={!!m.dispute} />
           </div>
 
           <div className="card">
@@ -300,26 +418,14 @@ export function MarketDetailPage({ id }: { id: string }) {
 
           <div className="card">
             <h2>Pools</h2>
-            <div className="row gap wrap stats">
-              <div><div className="muted small">Collateral</div><div className="mono">{formatCollateral(total, m.datum.collateral)}</div></div>
-              <div><div className="muted small">YES supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.yes)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
-              <div><div className="muted small">NO supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.no)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
-              <div><div className="muted small">Pool UTxOs</div><div className="mono">{m.pools.length}</div></div>
+            <div className="figures compact">
+              <div className="figure"><div className="label">Collateral</div><div className="mono">{formatCollateral(total, m.datum.collateral)}</div></div>
+              <div className="figure"><div className="label">YES supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.yes)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
+              <div className="figure"><div className="label">NO supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.no)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
+              <div className="figure"><div className="label">Pool UTxOs</div><div className="mono">{m.pools.length}</div></div>
             </div>
             {m.pools.length > 0 ? (
-              <table className="table">
-                <thead>
-                  <tr><th>UTxO</th><th className="num">Collateral</th></tr>
-                </thead>
-                <tbody>
-                  {m.pools.map((p) => (
-                    <tr key={`${p.ref.txHash}#${p.ref.outputIndex}`}>
-                      <td className="mono">{shortHex(p.ref.txHash)}#{p.ref.outputIndex}</td>
-                      <td className="num mono">{formatCollateral(p.collateral, m.datum.collateral)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <PoolTable m={m} />
             ) : (
               <p className="muted small">{noPoolsNote(info.phase, m.supply)}</p>
             )}
