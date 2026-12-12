@@ -4,7 +4,7 @@ The off-chain package has a command line for the Verdict transactions and for th
 
 ## Setup
 
-Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](../off-chain/.env.example). Use a throwaway test wallet. Every command that submits a transaction needs the mnemonic; the commands that only read (`markets`, `stats`, `orders`, `dao-polls`, and `smoke` without `--tx`) run without it. With no provider set, the commands use keyless Koios, which is rate limited.
+Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](../off-chain/.env.example). Use a throwaway test wallet. Every command that submits a transaction needs the mnemonic; the commands that only read (`markets`, `stats`, `orders`, `dao-polls`, `bonds`, `grants`, and `smoke` without `--tx`) run without it. With no provider set, the commands use keyless Koios, which is rate limited.
 
 `npm start` in `off-chain/` needs no mnemonic: it prints the bundled blueprint, the environment and the deployment record, and submits nothing.
 
@@ -45,6 +45,8 @@ Then run the commands from `off-chain/`. Each takes:
 | `just market-merge <id>` | Merge the market's pools into one | Anyone |
 | `just market-sweep <id>` | After the claim deadline, split the residual between the protocol's fee address and the creator | Anyone |
 | `just market-retire <id>` | After the claim deadline, the creator burns the beacon. Works only on a market whose creator is an account of your mnemonic | Anyone |
+
+`market-create` takes each window as a lower bound: the market config sets a minimum for each. On preprod the minimum claim window is 7 days, so a shorter `--claim` is raised to it.
 
 `market-veto`, `market-arbitrate` and `guardian-watch --veto` sign with the `G_ns` keys. On a market whose guardian is `G_ns` they act as the guardian; on a market whose guardian is the `dispute` script (on preprod, every market created after the committee made it the guardian of new markets) they act as its arbiter, through the dispute script.
 
@@ -109,7 +111,7 @@ Anyone who gets the deployer key to sign that label, for example through a walle
 
 ### Open disputes
 
-Record: `deployments/<network>.dispute.json`. On a market whose guardian is the `dispute` script, any holder can dispute a proposed result by locking the bond; the arbiter (`G_ns` on preprod) decides. See `dispute` in [spec/verdict.md](../spec/verdict.md) §5.
+Record: `deployments/<network>.dispute.json`. On a market whose guardian is the `dispute` script, anyone can dispute a proposed result by locking the bond; the arbiter (`G_ns` on preprod) decides. See `dispute` in [spec/verdict.md](../spec/verdict.md) §5.
 
 | Command | What it does | Who |
 |---|---|---|
@@ -138,7 +140,7 @@ just markets                                    # list markets and their phase
 just stats                                      # markets by phase and resolver, collateral locked, live orders (--json)
 just smoke --tx                                 # compare the deployment with its records, then mint and burn a set
 just faucet 100000000 --to alice                # tUSD (6 decimals)
-just market-create "Will ADA/USD close above 1.00 on 2026-12-31?" --trading 1h --resolution 1h --claim 2h
+just market-create "Will ADA/USD close above 1.00 on 2026-12-31?" --trading 1h --resolution 1h --claim 7d
 just market-mint <market-id> 5 --as alice
 just market-propose <market-id> yes --as resolver
 just market-redeem <market-id> --as alice
