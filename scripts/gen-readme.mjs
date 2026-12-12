@@ -11,13 +11,16 @@
 //   when-verdict:begin/end         grants gated on a market's result, from deployments/preprod.when-verdict.json
 //   when-verdict-status:begin/end  one line: what of results as credentials is on preprod
 //   budget:begin/end               transaction sizes and execution units, from reports/budget.json
+// The test counts written in README.md and docs/tests.md (validator tests in
+// all and per validator, test modules, end-to-end rejections) are set from
+// reports/attacks/ the same way, so they cannot drift from the report CI checks.
 // `node scripts/gen-readme.mjs --check` fails if any of these files is out of date.
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 
 const root = new URL("..", import.meta.url).pathname;
 const readmePath = "README.md";
 /** Every file that may hold generated blocks, relative to the repository root. */
-const targets = [readmePath, "docs/preprod-evidence.md", "docs/budgets.md"];
+const targets = [readmePath, "docs/preprod-evidence.md", "docs/budgets.md", "docs/tests.md"];
 const recordPath = root + "deployments/preprod.json";
 const stagePath = root + "deployments/preprod.stage.json";
 const daoPath = root + "deployments/preprod.dao.json";
@@ -26,6 +29,7 @@ const disputePath = root + "deployments/preprod.dispute.json";
 const whenVerdictPath = root + "deployments/preprod.when-verdict.json";
 const disputeDemoPath = root + "deployments/preprod.dispute-demo.json";
 const budgetPath = root + "reports/budget.json";
+const attacksDir = root + "reports/attacks/";
 
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 
@@ -298,6 +302,47 @@ function budget(b) {
   return rows.join("\n");
 }
 
+const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+
+/** The validator each Aiken test module is named after in docs/tests.md, where the two differ. */
+const MODULE_NAMES = { settings: "verdict_settings" };
+
+/**
+ * The counts the prose states, from the attack report: each rule rewrites the
+ * number in front of its phrase. Every rule must match somewhere, so a phrase
+ * reworded without its rule is an error, as missing markers are.
+ */
+function countRules() {
+  const aiken = readJson(attacksDir + "aiken.json");
+  const modules = aiken.modules.map((m) => {
+    const base = m.module.replace(/^tests\//, "").replace(/_test$/, "");
+    return { name: MODULE_NAMES[base] ?? base, n: m.tests.length };
+  });
+  const total = modules.reduce((a, m) => a + m.n, 0);
+  const rejections = readdirSync(attacksDir)
+    .filter((f) => f.endsWith(".json") && f !== "aiken.json")
+    .reduce((a, f) => a + readJson(attacksDir + f).cases.reduce((k, c) => k + c.rejections.length, 0), 0);
+  const of = (name) => {
+    const m = modules.find((x) => x.name === name);
+    if (!m) throw new Error(`reports/attacks/aiken.json has no test module for ${name}`);
+    return m.n;
+  };
+  const set = (what, re, n) => ({ what, re, to: (_, rest) => `${n}${rest}` });
+  return [
+    {
+      what: "the validator tests and their modules",
+      re: /\b\d+( paired Aiken validator tests in )\w+( modules)/g,
+      to: (_, a, b) => `${total}${a}${WORDS[modules.length] ?? modules.length}${b}`,
+    },
+    set("the validator tests", /\b\d+( paired tests, listed in )/g, total),
+    set("the validator tests from aiken check", /\b\d+( validator tests from `aiken check`)/g, total),
+    set("the end-to-end rejections", /\b\d+( transactions the end-to-end suites expect to fail)/g, rejections),
+    set("the dispute tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`dispute\.test\.ts`\])/g, of("dispute")),
+    set("the when_verdict tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`when-verdict\.test\.ts`\])/g, of("when_verdict")),
+    ...modules.map((m) => set(`the tests of ${m.name}`, new RegExp(`\\b\\d+( for \`${m.name}\`)`, "g"), m.n)),
+  ];
+}
+
 /** Replace the block between `<!-- name:begin -->` and `<!-- name:end -->`, if present. */
 function fill(text, name, body) {
   const begin = `<!-- ${name}:begin -->`;
@@ -337,6 +382,8 @@ const blocks = {
 
 const files = targets.filter((f) => existsSync(root + f));
 const seen = new Set();
+const rules = countRules();
+const counted = new Set();
 const results = files.map((file) => {
   const before = readFileSync(root + file, "utf8");
   let text = before;
@@ -346,10 +393,17 @@ const results = files.map((file) => {
     if (r.found) seen.add(name);
     else if (name === "deployments" && file === readmePath) throw new Error("README.md is missing the deployments markers");
   }
+  for (const r of rules) {
+    if (r.re.test(text)) counted.add(r.what);
+    r.re.lastIndex = 0;
+    text = text.replace(r.re, r.to);
+  }
   return { file, before, text };
 });
 const missing = Object.keys(blocks).filter((name) => !seen.has(name));
 if (missing.length > 0) throw new Error(`No file has the markers of: ${missing.join(", ")} (looked in ${files.join(", ")})`);
+const uncounted = rules.filter((r) => !counted.has(r.what)).map((r) => r.what);
+if (uncounted.length > 0) throw new Error(`No file states the count of: ${uncounted.join("; ")} (looked in ${files.join(", ")})`);
 
 if (process.argv.includes("--check")) {
   const stale = results.filter((r) => r.text !== r.before).map((r) => r.file);

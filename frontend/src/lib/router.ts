@@ -1,10 +1,12 @@
 // Minimal hash router: #/, #/market/<id>, #/create, #/portfolio, #/protocol
-// (#/protocol/faucet scrolls to the tUSD faucet), #/attacks.
+// (#/protocol/faucet scrolls to the tUSD faucet), #/attacks. #/markets/trading
+// opens the market list showing one phase.
 
 import { useEffect, useState } from "react";
+import { PHASES, type Phase } from "../data/types";
 
 export type Route =
-  | { page: "markets" }
+  | { page: "markets"; phase?: Phase }
   | { page: "market"; id: string }
   | { page: "create" }
   | { page: "portfolio" }
@@ -20,6 +22,9 @@ export function parseRoute(hash: string): Route {
   if (path === "/protocol") return { page: "protocol" };
   if (path === "/protocol/faucet") return { page: "protocol", section: "faucet" };
   if (path === "/attacks") return { page: "attacks" };
+  const list = /^\/markets\/([a-z]+)$/i.exec(path);
+  const phase = list && PHASES.find((p) => p.toLowerCase() === list[1].toLowerCase());
+  if (phase) return { page: "markets", phase };
   const m = /^\/market\/([0-9a-fA-F]{2,64})$/.exec(path);
   if (m) return { page: "market", id: m[1].toLowerCase() };
   return { page: "notfound" };
@@ -27,7 +32,10 @@ export function parseRoute(hash: string): Route {
 
 /** A string that changes when the page shown changes. */
 export function routeKey(r: Route): string {
-  return r.page === "market" ? `market:${r.id}` : r.page === "protocol" && r.section ? `protocol:${r.section}` : r.page;
+  if (r.page === "market") return `market:${r.id}`;
+  if (r.page === "protocol" && r.section) return `protocol:${r.section}`;
+  if (r.page === "markets" && r.phase) return `markets:${r.phase}`;
+  return r.page;
 }
 
 const PAGE_TITLE: Record<Route["page"], string> = {
@@ -61,6 +69,8 @@ export function useRoute(): Route {
 
 export const href = {
   markets: "#/",
+  /** The market list showing one phase. */
+  marketsIn: (phase: Phase) => `#/markets/${phase.toLowerCase()}`,
   market: (id: string) => `#/market/${id}`,
   create: "#/create",
   portfolio: "#/portfolio",
