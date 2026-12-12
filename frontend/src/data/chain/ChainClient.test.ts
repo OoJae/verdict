@@ -371,7 +371,7 @@ describe("ChainClient readers", () => {
   it("warns about a single-key resolver unknown to this app, but not on the markets its stage record names", async () => {
     const idA = h32("a");
     const stage = (): StageMarket[] => [
-      { label: "M-OPEN", target: "open", marketId: idA, threshold: null, questionHash: null, observeAt: null, observation: null, proposed: null, decided: null, txs: {} },
+      { label: "M-OPEN", target: "open", marketId: idA, threshold: null, questionHash: null, observeAt: null, observation: null, proposed: null, decided: null, txs: {}, bond: null },
     ];
     const { client, idB } = await world(RECORD, () => [], { stage });
     const ms = await client.listMarkets();

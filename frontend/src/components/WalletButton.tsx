@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { NETWORK } from "../env";
+import { DATA_MODE, NETWORK } from "../env";
 import { ADA_FAUCET_URL } from "../lib/faucet";
 import { formatAda, shortAddress } from "../lib/format";
 import { useWallet } from "../wallet/WalletContext";
@@ -40,7 +40,7 @@ export function WalletButton() {
     setOpen((o) => !o);
   };
 
-  const noAda = w.status === "connected" && !w.wrongNetwork && w.lovelace === 0n && NETWORK !== "mainnet";
+  const noAda = w.status === "connected" && !w.wrongNetwork && w.lovelace === 0n && NETWORK !== "mainnet" && DATA_MODE === "chain";
 
   return (
     <div className="wallet" ref={ref}>
@@ -57,7 +57,7 @@ export function WalletButton() {
         {w.status === "connected" && (
           <>
             {w.walletIcon && <img src={w.walletIcon} alt="" className="wallet-icon" />}
-            {w.wrongNetwork ? "Wrong network" : shortAddress(w.address ?? "")}
+            <span className="wallet-label">{w.wrongNetwork ? "Wrong network" : shortAddress(w.address ?? "")}</span>
           </>
         )}
       </button>

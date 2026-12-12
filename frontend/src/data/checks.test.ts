@@ -98,6 +98,8 @@ describe("market checks", () => {
     expect(w.map((x) => x.code)).toEqual(["observe-not-at-cutoff"]);
     expect(w[0]!.level).toBe("caution");
     expect(isUnverified({ warnings: w })).toBe(false);
+    // A market the stage record names was observed late on purpose: no caution.
+    expect(codes(market({ cutoff, observeAt: cutoff + 30 * MIN, resolutionTimeout: cutoff + 7 * DAY, staged: true }))).toEqual([]);
   });
 
   it("flag a resolver this build does not know: a single key, or a script", () => {
@@ -138,7 +140,10 @@ describe("market checks", () => {
     expect(unknown.map((x) => [x.code, x.level])).toEqual([["question-unknown", "serious"]]);
     const unread = marketWarnings(market({ question: null, questionError: "upstream trouble (HTTP 500)" }), NOW);
     expect(unread.map((x) => [x.code, x.level])).toEqual([["question-unread", "caution"]]);
-    expect(unread[0]!.text).toMatch(/could not be read just now \(upstream trouble \(HTTP 500\)\)/);
+    expect(unread[0]!.text).toMatch(/could not be read just now: upstream trouble \(HTTP 500\)\. The checks/);
+    // A message that ends in a full stop is not doubled.
+    const dot = marketWarnings(market({ question: null, questionError: "Check your connection." }), NOW);
+    expect(dot[0]!.text).toMatch(/Check your connection\. The checks/);
   });
 
   it("put serious warnings ahead of cautions", () => {

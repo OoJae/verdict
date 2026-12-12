@@ -283,7 +283,7 @@ export class MockClient implements VerdictClient {
     const m = this.market(req.marketId);
     const { phase } = phaseOf(m.datum, this.now());
     if (!allowedActions(phase).burnSet) {
-      throw new VerdictError("The claim deadline has passed; the pools have been swept.");
+      throw new VerdictError("The claim deadline has passed: claims are closed and what is left can be swept.");
     }
     const a = this.account(ctx.address);
     const p = this.position(a, m.datum.marketId);
@@ -308,7 +308,7 @@ export class MockClient implements VerdictClient {
     const m = this.market(req.marketId);
     const info = phaseOf(m.datum, this.now());
     if (info.phase === "Expired") {
-      throw new VerdictError("The claim deadline has passed; the pools have been swept.");
+      throw new VerdictError("The claim deadline has passed: claims are closed and what is left can be swept.");
     }
     const a = this.account(ctx.address);
     const p = this.position(a, m.datum.marketId);

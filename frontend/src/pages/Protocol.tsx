@@ -373,7 +373,7 @@ export function ProtocolPage({ section }: { section?: "faucet" }) {
             {q.error && <p className="err">{q.error}</p>}
             {!cfg && !q.error && <p className="muted">Loading…</p>}
             {cfg && (
-              <div className="table-wrap">
+              <div className="table-wrap" tabIndex={0} role="region" aria-label="Protocol configuration">
                 <table className="table">
                   <thead>
                     <tr>

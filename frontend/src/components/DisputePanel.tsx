@@ -5,7 +5,8 @@
 
 import { useClient } from "../data/ClientContext";
 import type { Market } from "../data/types";
-import { formatAda, formatDateTime, shortHex } from "../lib/format";
+import { NETWORK } from "../env";
+import { formatAda, formatDateTime, shortHex, txUrl } from "../lib/format";
 import { useActor } from "../wallet/useActor";
 import { Countdown } from "./Countdown";
 import { useRunner } from "./useRunner";
@@ -38,8 +39,8 @@ export function DisputePanel({ m, now }: { m: Market; now: number }) {
     body = (
       <>
         <p>
-          {st.outcome} was proposed. If you think it is wrong, check it first with <strong>Check the resolution</strong>{" "}
-          above, then dispute it.
+          {st.outcome} was proposed. If you think it is wrong, check it with <strong>Check the resolution</strong> above
+          before you dispute it.
         </p>
         <dl className="quote">
           <div>
@@ -99,8 +100,10 @@ export function DisputePanel({ m, now }: { m: Market; now: number }) {
         the market resolves Void.
       </p>
     );
+  } else if (st.type === "Proposed") {
+    body = <p className="muted">The challenge window closed with no dispute, so {st.outcome} is final.</p>;
   } else {
-    body = <p className="muted">The dispute is over.</p>;
+    body = <p className="muted">Disputes are closed: {st.type === "Decided" ? `${st.outcome} is final.` : "the result is final."}</p>;
   }
 
   const settle =
@@ -122,10 +125,29 @@ export function DisputePanel({ m, now }: { m: Market; now: number }) {
       </div>
     ) : null;
 
+  const history = d.history ? (
+    <div className="stack tight">
+      <h3 className="small">How this dispute went</h3>
+      <ol className="small">
+        {d.history.steps.map((s) => (
+          <li key={s.tx}>
+            {s.step} ·{" "}
+            <a href={txUrl(NETWORK, s.tx)} target="_blank" rel="noreferrer" className="mono">
+              {shortHex(s.tx)}
+            </a>
+          </li>
+        ))}
+        {d.history.bond && <li>Bond {d.history.bond}</li>}
+      </ol>
+      <p className="muted small">The operator staged this dispute to show the path on {NETWORK}; the transactions are on chain.</p>
+    </div>
+  ) : null;
+
   return (
     <div className="card">
       <h2>Open disputes</h2>
       {body}
+      {history}
       {settle}
     </div>
   );

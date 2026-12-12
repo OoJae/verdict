@@ -73,7 +73,7 @@ function walletBanner(w: ReturnType<typeof useWallet>) {
       </div>
     );
   }
-  if (w.lovelace === 0n && NETWORK !== "mainnet") {
+  if (w.lovelace === 0n && NETWORK !== "mainnet" && DATA_MODE === "chain") {
     return (
       <div key="wallet" className="banner warn">
         This wallet has no ADA, which every transaction needs for its network fee.{" "}
@@ -117,7 +117,9 @@ function Page({ route }: { route: Route }) {
         <section>
           <h1>Page not found</h1>
           <div className="card">
-            There is no page at this address. <a href={href.markets}>Go to markets</a>
+            <p>
+              There is no page at this address. <a href={href.markets}>Go to markets</a>
+            </p>
           </div>
         </section>
       );

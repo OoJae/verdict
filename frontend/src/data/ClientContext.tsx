@@ -7,6 +7,7 @@ import { forgetReads } from "../provider/reads";
 import { type LoadedAttestor, loadAttestor } from "./chain/attestor";
 import { ChainClient } from "./chain/ChainClient";
 import { type LoadedDao, loadDao } from "./chain/dao";
+import { type LoadedDispute, loadDispute } from "./chain/dispute";
 import { questionIndex } from "./chain/questions";
 import type { VerdictClient } from "./client";
 import { MockClient } from "./mock/MockClient";
@@ -40,7 +41,14 @@ const loadQuestions = () => questionIndex(questionFiles[`../../../deployments/${
 // Optional stage record: deployments/<network>.stage.json (see ./stage.ts). A
 // running keeper may still be writing it, so it is parsed leniently.
 const stageFiles = import.meta.glob<unknown>("../../../deployments/*.stage.json", { eager: true, import: "default" });
-const loadStage = () => parseStage(stageFiles[`../../../deployments/${NETWORK}.stage.json`]);
+// The open-dispute demo (`dispute-demo.json`, same market shape) staged its markets with the same operator key.
+const disputeDemoFiles = import.meta.glob<unknown>("../../../deployments/*.dispute-demo.json", { eager: true, import: "default" });
+const loadStage = () => {
+  const staged = parseStage(stageFiles[`../../../deployments/${NETWORK}.stage.json`]);
+  const seen = new Set(staged.map((s) => s.marketId));
+  const disputes = parseStage(disputeDemoFiles[`../../../deployments/${NETWORK}.dispute-demo.json`]).filter((s) => !seen.has(s.marketId));
+  return [...staged, ...disputes];
+};
 
 // Optional DAO record: deployments/<network>.dao.json (see ./chain/dao.ts). It
 // is ignored unless its parameters rebuild to the scripts it names; checked
@@ -63,6 +71,19 @@ const loadAttestorRecord = (): LoadedAttestor | null => {
     attestor: loadAttestor(attestorFiles[`../../../deployments/${NETWORK}.attestor.json`], NETWORK, deployment?.hashes.outcome),
   };
   return attestorChecked.attestor;
+};
+
+// Optional dispute record: deployments/<network>.dispute.json (see
+// ./chain/dispute.ts). It is ignored unless the dispute script, rebuilt from
+// this deployment's outcome policy, its arbiter and its bond, has the hash and
+// addresses it names; checked once per page load.
+const disputeFiles = import.meta.glob<unknown>("../../../deployments/*.dispute.json", { eager: true, import: "default" });
+let disputeChecked: { dispute: LoadedDispute | null } | null = null;
+const loadDisputeRecord = (): LoadedDispute | null => {
+  disputeChecked ??= {
+    dispute: loadDispute(disputeFiles[`../../../deployments/${NETWORK}.dispute.json`], NETWORK, deployment?.hashes.outcome),
+  };
+  return disputeChecked.dispute;
 };
 
 export function ClientProvider({ children }: { children: ReactNode }) {
@@ -104,6 +125,7 @@ export function ClientProvider({ children }: { children: ReactNode }) {
         stage: loadStage,
         dao: loadDaoRecord,
         attestor: loadAttestorRecord,
+        dispute: loadDisputeRecord,
         onSettled: (txHash) => {
           onSettledRef.current(txHash);
           for (const ms of SETTLE_REFETCH_MS) setTimeout(() => refetchRef.current(), ms);

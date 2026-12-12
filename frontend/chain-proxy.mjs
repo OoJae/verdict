@@ -21,12 +21,13 @@
 //
 //   Name   Chain proxy
 //   If     Request Path, Starts with, /chain/
-//   Then   Rate Limit: Fixed Window, Time Window 60s, Request Limit 300,
+//   Then   Rate Limit: Fixed Window, Time Window 60s, Request Limit 600,
 //          Key IP, then Too Many Requests (429)
 //
-// The rule counts every request, the ones the cache answers too. A page load
-// sends 10 to 30; 300 a minute leaves room for several visitors behind one
-// address (a shared network) while cutting a script off. Rate limiting is on
+// The rule counts every request, the ones the cache answers too. An open tab
+// sends 50 to 90 a minute with the 16 preprod markets (more markets, more
+// reads); 600 a minute leaves room for several visitors behind one address (a
+// shared network, a demo room) while cutting a script off. Rate limiting is on
 // every Vercel plan; Hobby allows one such rule.
 
 const MAX_BODY = 256 * 1024;
@@ -44,10 +45,11 @@ const QUERY = [
 
 /**
  * Requests one client address may send on to the provider each minute, per
- * instance. A tab sends about 30 a minute (a page load, then a refresh every
- * 20 s), so this leaves room for several visitors behind one address.
+ * instance. A tab sends 50 to 90 a minute with the preprod markets (a page
+ * load, then a refresh every 20 s, growing with the number of markets), so
+ * this leaves room for several visitors behind one address.
  */
-const RATE_PER_MINUTE = 240;
+const RATE_PER_MINUTE = 600;
 
 /**
  * How long a host's shared cache (Vercel's, say) may reuse a successful read,

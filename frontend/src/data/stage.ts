@@ -16,8 +16,10 @@ export interface StageMarket {
   observation: (Observation & { outcome: Outcome | null }) | null;
   proposed: Outcome | null;
   decided: Outcome | null;
-  /** Transaction hashes by step (e.g. create, propose, veto, arbitrate). */
+  /** Transaction hashes by step (e.g. create, propose, veto, arbitrate; dispute, decide, settle for a staged dispute). */
   txs: Record<string, string>;
+  /** What became of a staged dispute's bond, in the record's words (dispute-demo.json). */
+  bond: string | null;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -51,9 +53,23 @@ export function parseStage(raw: unknown): StageMarket[] {
       proposed: outcome(m.proposed),
       decided: outcome(m.decided),
       txs,
+      bond: str(m.bond),
     });
   }
   return out;
+}
+
+/** A staged dispute's steps in order, with their transactions: empty unless the record has a dispute transaction. */
+export function disputeHistory(s: StageMarket): { step: string; tx: string }[] {
+  if (!hex32(s.txs.dispute)) return [];
+  const steps: [string, string][] = [
+    ["propose", s.proposed ? `Proposed ${s.proposed}` : "Proposed"],
+    ["dispute", "Disputed with a bond"],
+    ["decide", s.decided ? `The arbiter decided ${s.decided}` : "The arbiter decided"],
+    ["stand", "The proposal was let stand"],
+    ["settle", "Bond settled"],
+  ];
+  return steps.filter(([k]) => hex32(s.txs[k])).map(([k, step]) => ({ step, tx: s.txs[k]! }));
 }
 
 /** Transaction hashes of a staged market's resolution steps (propose, veto, arbitrate/decide). */

@@ -218,6 +218,8 @@ export interface MarketDispute {
   bond: BondView | null;
   /** From when anyone may let a disputed proposal stand (POSIX ms), while disputed. */
   standFrom: PosixMs | null;
+  /** A dispute the operator staged (dispute-demo.json): its steps, and what became of the bond. */
+  history?: { steps: { step: string; tx: TxHash }[]; bond: string | null } | null;
 }
 
 /** A holder's YES / NO balance in one market. */

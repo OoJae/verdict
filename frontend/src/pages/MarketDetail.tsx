@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ActionPanel } from "../components/ActionPanel";
 import { AttestorPanel } from "../components/AttestorPanel";
 import { DaoPollPanel } from "../components/DaoPollPanel";
+import { DisputePanel } from "../components/DisputePanel";
 import { MarketWarningsCard } from "../components/MarketWarnings";
 import { OrderBookCard } from "../components/OrderBook";
 import { QuestionPanel } from "../components/QuestionPanel";
@@ -127,7 +128,9 @@ export function MarketDetailPage({ id }: { id: string }) {
   }, [mq.data, pending !== null, id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [side, setSide] = useState<HTMLDivElement | null>(null);
   const sideTop = useStickyTop(side, SIDE_TOP_PX);
-  useDocumentTitle(pageTitle({ page: "market", id }, mq.data?.question?.title ?? (mq.data === null ? "Market not found" : null)));
+  useDocumentTitle(
+    pageTitle({ page: "market", id }, mq.data?.question?.title ?? (mq.data === null ? (pending ? "Waiting for the market" : "Market not found") : null)),
+  );
   // Read through the action context: every address of the connected account, not only its change address.
   const pq = useQuery(
     () => (actor.ctx ? client.positionsOf(actor.ctx) : Promise.resolve([])),
@@ -155,7 +158,7 @@ export function MarketDetailPage({ id }: { id: string }) {
       <section>
         <a href={href.markets} className="back">← Markets</a>
         <h1>Waiting for the market to appear on chain…</h1>
-        <div className="card" aria-live="polite">
+        <div className="card">
           <p>
             You created this market {formatRelative(pending.at, now)} in transaction{" "}
             <a href={txUrl(NETWORK, pending.txHash)} target="_blank" rel="noreferrer" className="mono">
@@ -164,7 +167,10 @@ export function MarketDetailPage({ id }: { id: string }) {
             . It shows here once that transaction is in a block, usually within a minute. This page checks again every
             few seconds.
           </p>
-          {mq.error && <p className="muted small">The last check could not read the chain ({mq.error}); trying again.</p>}
+          {/* Announced when it changes; the time above ticks every second, so it stays out of the live region. */}
+          <p className="muted small" aria-live="polite">
+            {mq.error ? `The last check could not read the chain (${mq.error}); trying again.` : ""}
+          </p>
         </div>
       </section>
     );
@@ -176,7 +182,9 @@ export function MarketDetailPage({ id }: { id: string }) {
         <a href={href.markets} className="back">← Markets</a>
         <h1>Market not found</h1>
         <div className="card">
-          No market with this id was found. <a href={href.markets}>Back to markets</a>
+          <p>
+            No market with this id was found. <a href={href.markets}>Back to markets</a>
+          </p>
         </div>
       </section>
     );
@@ -256,6 +264,7 @@ export function MarketDetailPage({ id }: { id: string }) {
         <div className="stack rest">
           {question}
           {poll}
+          <DisputePanel key={`dispute:${d.marketId}`} m={m} now={now} />
           {info.phase !== "Trading" && book}
 
           <div className="card">
@@ -276,9 +285,10 @@ export function MarketDetailPage({ id }: { id: string }) {
                 : m.attestor
                   ? "A proposal carrying the attestor group's signature can be submitted by anyone inside [resolve after, resolution timeout]."
                   : "The resolver proposes inside [resolve after, resolution timeout]."}{" "}
-              The proposal becomes final after the challenge window unless the guardian vetoes; a vetoed market is
-              Disputed until the guardian arbitrates, or Void if it does not decide in time. With no proposal by the
-              timeout, every token pays half a unit.
+              {m.dispute
+                ? "The proposal becomes final after the challenge window unless someone disputes it by locking a bond; a disputed market waits for the arbiter, and if the arbiter does not decide, anyone can let the proposal stand near the end."
+                : "The proposal becomes final after the challenge window unless the guardian vetoes; a vetoed market is Disputed until the guardian arbitrates, or Void if it does not decide in time."}{" "}
+              With no proposal by the timeout, every token pays half a unit.
             </p>
             <Timeline m={d} now={now} createdAt={m.createdAt} />
           </div>

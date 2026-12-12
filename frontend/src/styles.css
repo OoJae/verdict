@@ -1217,6 +1217,35 @@ ul.plain li {
   .header-right .btn {
     padding: 0.35rem 0.6rem;
   }
+  /* With a wallet connected the row holds the pill, the theme menu and the
+     wallet's address: let it shrink, and cut the address short, rather than
+     push the page wider than the screen. */
+  .header-right {
+    /* A zero basis keeps the row beside the brand; the wallet gives way. */
+    flex: 1 1 0;
+    min-width: 0;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+  }
+  .header-right > * {
+    flex-shrink: 0;
+  }
+  .header-right > .wallet {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .header-right .wallet > .btn {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .wallet-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .theme-select {
+    max-width: 4.6rem;
+  }
   .main {
     padding: 1rem 0.75rem 2.5rem;
   }
@@ -1226,6 +1255,11 @@ ul.plain li {
   }
 }
 @media (max-width: 380px) {
+  /* Five sections on one row at 320 px. */
+  .nav a {
+    padding: 0.3rem 0.3rem;
+    font-size: 0.85rem;
+  }
   .brand-name {
     position: absolute;
     width: 1px;

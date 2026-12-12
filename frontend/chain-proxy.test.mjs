@@ -165,9 +165,9 @@ describe("chain proxy rate limit", () => {
     expect(clientAddress(req("198.51.100.1"), true)).toBe("198.51.100.1");
     expect(clientAddress(req("1.1.1.1, 198.51.100.1"), true)).toBe("198.51.100.1"); // the proxy's own entry
     expect(clientAddress(req(undefined), true)).toBe("10.0.0.1");
-    expect(ratePerMinute({})).toBe(240);
+    expect(ratePerMinute({})).toBe(600);
     expect(ratePerMinute({ CHAIN_RATE_PER_MINUTE: "0" })).toBe(0);
-    expect(ratePerMinute({ CHAIN_RATE_PER_MINUTE: "lots" })).toBe(240);
+    expect(ratePerMinute({ CHAIN_RATE_PER_MINUTE: "lots" })).toBe(600);
   });
 
   it("answers 429 with Retry-After before the provider sees a request over the limit", async () => {

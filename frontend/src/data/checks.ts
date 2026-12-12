@@ -40,7 +40,7 @@ export function marketWarnings(m: Market, now: PosixMs): MarketWarning[] {
         level: "caution",
         code: "question-unread",
         tag: "Question not read",
-        text: `The market's question could not be read just now (${m.questionError}), so the checks that need it were skipped. It is read again on the next refresh.`,
+        text: `The market's question could not be read just now: ${m.questionError.replace(/[.\s]+$/, "")}. The checks that need it were skipped; it is read again on the next refresh.`,
       });
     } else {
       out.push({
@@ -70,7 +70,8 @@ export function marketWarnings(m: Market, now: PosixMs): MarketWarning[] {
         tag: "Observed after timeout",
         text: `The question is observed at ${utc(at)}, but a result may be proposed only until ${utc(d.resolutionTimeout)}. The market can only time out, and then every token pays half a unit.`,
       });
-    } else if (at !== d.cutoff) {
+    } else if (at !== d.cutoff && !m.staged) {
+      // The operator's staged markets are observed after their cutoff on purpose (their stage record says when).
       out.push({
         level: "caution",
         code: "observe-not-at-cutoff",

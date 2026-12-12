@@ -305,7 +305,8 @@ export function QuestionPanel({ m, now }: { m: Market; now: number }) {
           {m.questionError ? (
             // A read failed: that says nothing about whether the question can be reproduced.
             <p className="warn">
-              The market's question could not be read just now: {m.questionError}. It is read again on the next refresh.
+              The market's question could not be read just now: {m.questionError.replace(/[.\s]+$/, "")}. It is read again on
+              the next refresh.
             </p>
           ) : (
             <p className="muted">

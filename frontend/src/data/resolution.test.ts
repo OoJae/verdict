@@ -8,7 +8,7 @@ import {
   krakenCovers,
   pickEvidence,
 } from "./resolution";
-import { parseStage, resolutionTxs, stageEvidence } from "./stage";
+import { disputeHistory, parseStage, resolutionTxs, stageEvidence } from "./stage";
 import type { Evidence, Observation, Status } from "./types";
 
 const MIN = 60_000;
@@ -255,5 +255,32 @@ describe("stage record", () => {
     expect(stageEvidence(ms[1]!)).toBeNull();
     expect(parseStage(undefined)).toEqual([]);
     expect(parseStage({ markets: "x" })).toEqual([]);
+  });
+
+  it("reads a staged dispute's steps and bond from the dispute-demo record", () => {
+    const tx = (c: string) => c.repeat(64);
+    const [d1] = parseStage({
+      markets: [
+        {
+          label: "D1 overturned",
+          marketId: MARKET,
+          proposed: "No",
+          decided: "Yes",
+          bond: "returned",
+          txs: { create: tx("1"), propose: tx("2"), dispute: tx("3"), decide: tx("4"), settle: tx("5") },
+        },
+      ],
+    });
+    expect(d1!.bond).toBe("returned");
+    expect(disputeHistory(d1!)).toEqual([
+      { step: "Proposed No", tx: tx("2") },
+      { step: "Disputed with a bond", tx: tx("3") },
+      { step: "The arbiter decided Yes", tx: tx("4") },
+      { step: "Bond settled", tx: tx("5") },
+    ]);
+    // A staged market with no dispute transaction has no dispute history.
+    const [plain] = parseStage({ markets: [{ marketId: MARKET, txs: { propose: tx("2") } }] });
+    expect(disputeHistory(plain!)).toEqual([]);
+    expect(plain!.bond).toBeNull();
   });
 });

@@ -125,7 +125,7 @@ import type {
 } from "../client";
 import { VerdictError } from "../client";
 import { cip20Lines, evidenceFromLines } from "../resolution";
-import { resolutionTxs, stageEvidence, type StageMarket } from "../stage";
+import { disputeHistory, resolutionTxs, stageEvidence, type StageMarket } from "../stage";
 import type {
   AssetClass,
   AttestationEvidence,
@@ -426,9 +426,12 @@ export class ChainClient implements VerdictClient {
     const d = this.disputeFor(b);
     if (!d || !isDisputable(m.datum, d.info)) return null;
     const mine = bonds?.find((x) => x.bond.marketId === m.datum.marketId) ?? null;
+    const staged = this.stagedEntry(m.datum.marketId);
+    const steps = staged ? disputeHistory(staged) : [];
     return {
       info: d.info,
       standFrom: standFrom(m.datum),
+      history: steps.length > 0 ? { steps, bond: staged!.bond } : null,
       bond: mine && {
         ref: outRefOf(mine.utxo),
         lovelace: mine.lovelace,
@@ -572,6 +575,9 @@ export class ChainClient implements VerdictClient {
     if (g.kind === "script" && g.hash === b.record.hashes.gNs) {
       const { keys, threshold } = b.record.params.guardian;
       labels.guardian = `${threshold}-of-${keys.length} guardian multisig`;
+    } else if (g.kind === "script" && g.hash === this.disputeFor(b)?.info.hash) {
+      const d = this.disputeFor(b)!.info;
+      labels.guardian = `open disputes, decided by ${d.arbiterLabel ?? "the recorded arbiter"}`;
     }
     // Overwritten by toMarket for the resolvers this build knows (its DAO, its attestor group).
     const r = m.datum.resolver;
@@ -581,6 +587,15 @@ export class ChainClient implements VerdictClient {
       labels.resolver = r.kind === "single" ? "a script unknown to this app" : "scripts unknown to this app";
     }
     return labels;
+  }
+
+  /** The stage record's entry for a market, or null. */
+  private stagedEntry(marketId: string): StageMarket | null {
+    try {
+      return this.options.stage?.().find((s) => s.marketId === marketId) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** True when this build's stage record names the market: one the deployment's operator staged. */
