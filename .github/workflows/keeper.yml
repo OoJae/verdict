@@ -1,5 +1,5 @@
-# The hosted keeper (docs/keeper.md): one bounded pass every 10 minutes on
-# preprod, as the keeper's own key (account 0 of the KEEPER_MNEMONIC secret).
+# The hosted keeper (docs/keeper.md): one bounded pass on preprod, scheduled
+# every 10 minutes, as the keeper's own key (account 0 of the KEEPER_MNEMONIC secret).
 # It proposes results only on markets created with the keeper's credential as
 # their resolver, and takes the steps anyone may take. Its key holds no
 # protocol role: no guardian, arbiter, committee, admin, attestor or deployer

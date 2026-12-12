@@ -1,6 +1,6 @@
 // The hosted keeper: one bounded pass of every hosted job, then exit
 // (docs/keeper.md). `just keeper` runs a pass; .github/workflows/keeper.yml
-// runs one every 10 minutes.
+// schedules one every 10 minutes.
 //
 // A pass acts as one key, account 0 of KEEPER_MNEMONIC (keeper-node.ts), and
 // every transaction goes through `guardedRuntime`'s send, which:
