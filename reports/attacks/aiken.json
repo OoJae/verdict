@@ -203,6 +203,11 @@
           "expects": "reject"
         },
         {
+          "title": "dv3_given_condition_not_known_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
           "title": "dv3_given_market_not_known_rejected",
           "status": "pass",
           "expects": "reject"
@@ -308,6 +313,16 @@
           "expects": "reject"
         },
         {
+          "title": "dv1_proposal_without_its_beacon_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_a_veto_alongside_is_not_a_second_proposal",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
           "title": "dv1_market_off_the_outcome_address_fails",
           "status": "pass",
           "expects": "reject"
@@ -343,6 +358,21 @@
           "expects": "reject"
         },
         {
+          "title": "dv4_void_side_with_a_void_leg_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_short_market_id_with_its_leg_present_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_one_leg_combo_accepts",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
           "title": "dv4_nine_legs_fail",
           "status": "pass",
           "expects": "reject"
@@ -371,6 +401,11 @@
           "title": "composed_market_rejects_a_proposal_without_the_credential",
           "status": "pass",
           "expects": "reject"
+        },
+        {
+          "title": "pr3_another_derived_instance_does_not_authorize",
+          "status": "pass",
+          "expects": "both"
         },
         {
           "title": "composed_market_rejects_a_second_proposal",

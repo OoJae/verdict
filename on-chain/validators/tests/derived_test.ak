@@ -246,6 +246,16 @@ test dv3_given_condition_not_met_market_outcome_rejected() {
   !run(given(), propose(Yes, [leg(a, no()), leg(b, yes())]))
 }
 
+test dv3_given_condition_not_known_rejected() {
+  // Only the market is read: with its condition unknown, a conditional gives
+  // nothing, not Void, whatever the market says.
+  let legs = [leg(b, yes())]
+  !run(given(), propose(VoidOutcome, legs)) && !run(given(), propose(Yes, legs)) && !run(
+    given(),
+    propose(No, legs),
+  )
+}
+
 test dv3_given_market_not_known_rejected() {
   let legs = [leg(a, yes())]
   !run(given(), propose(Yes, legs)) && !run(given(), propose(No, legs)) && !run(
@@ -468,6 +478,53 @@ test dv1_two_proposals_fail() fail {
   )
 }
 
+test dv1_proposal_without_its_beacon_fails() fail {
+  // The proposed input is at the outcome address with the market's datum,
+  // but holds no beacon: it is not a market, so it is not a proposal.
+  let tx = propose(Yes, [leg(a, yes()), leg(b, yes())])
+  run(
+    combo(),
+    Transaction {
+      ..tx,
+      inputs: [
+        input(
+          market_ref(),
+          output(
+            vtest.outcome_addr(),
+            from_lovelace(min_ada),
+            derived_market(Open),
+          ),
+        ),
+      ],
+    },
+  )
+}
+
+test dv1_a_veto_alongside_is_not_a_second_proposal() {
+  // Only ProposeResolution spends count: a second market vetoed in the same
+  // transaction leaves one proposal, and the instance accepts it.
+  let second = MarketDatum {
+    ..derived_market(Proposed { outcome: No, finalize_after: 1_600 }),
+    market_id: c,
+  }
+  let r2 = oref(tx_b, 1)
+  let tx = propose(Yes, [leg(a, yes()), leg(b, yes())])
+  run(
+    combo(),
+    Transaction {
+      ..tx,
+      inputs: [
+        input(market_ref(), market_output(derived_market(Open))),
+        input(r2, market_output(second)),
+      ],
+      redeemers: [
+        spend(market_ref(), ProposeResolution { outcome: Yes, out_ix: 0 }),
+        spend(r2, Veto { out_ix: 1 }),
+      ],
+    },
+  )
+}
+
 test dv1_market_off_the_outcome_address_fails() fail {
   // A copy of the derived market at a key address is not a market.
   let tx = propose(Yes, [leg(a, yes()), leg(b, yes())])
@@ -521,6 +578,32 @@ test dv4_condition_is_the_market_fails() fail {
 
 test dv4_short_market_id_fails() fail {
   run(AllOf([Leg(#"aa00", Yes)]), propose(Yes, yes_legs()))
+}
+
+test dv4_void_side_with_a_void_leg_fails() fail {
+  // Only DV4 refuses this: leg b "on Void" ended Void, so without the side
+  // check every leg would be on its side and Yes would be accepted.
+  run(
+    AllOf([Leg(a, Yes), Leg(b, VoidOutcome)]),
+    propose(Yes, [leg(a, yes()), leg(b, void())]),
+  )
+}
+
+test dv4_short_market_id_with_its_leg_present_fails() fail {
+  // Only DV4 refuses this: a leg holding the short id's beacon is read, and
+  // without the 32-byte check it would decide Yes.
+  run(
+    AllOf([Leg(#"aa00", Yes)]),
+    propose(
+      Yes,
+      [input(oref(tx_c, 9), market_output(leg_datum(#"aa00", yes())))],
+    ),
+  )
+}
+
+test dv4_one_leg_combo_accepts() {
+  // Control for the two above: the same transaction with a well-formed id.
+  run(AllOf([Leg(a, Yes)]), propose(Yes, [leg(a, yes())]))
 }
 
 test dv4_nine_legs_fail() fail {
@@ -601,6 +684,34 @@ test composed_market_rejects_a_proposal_without_the_credential() {
       withdrawals: [],
     },
   )
+}
+
+test pr3_another_derived_instance_does_not_authorize() {
+  // A52: an instance the attacker registered, whose own leg (c) ended Yes,
+  // runs in a proposal of the market, whose resolver is another instance
+  // with legs a and b still open. The attacker's instance accepts, as its
+  // formula is decided; the market's own instance is not run, and the market
+  // refuses the proposal because its resolver did not authorize it (PR3).
+  let other: ByteArray = #"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+  let tx = Transaction {
+    ..propose(Yes, [leg(a, Open), leg(b, Open), leg(c, yes())]),
+    withdrawals: [Pair(Script(other), 0)],
+  }
+  and {
+    derived.derived.withdraw(
+      outcome_hash,
+      AllOf([Leg(c, Yes)]),
+      Void,
+      Script(other),
+      tx,
+    ),
+    !run(combo(), tx),
+    !run_outcome(
+      derived_market(Open),
+      ProposeResolution { outcome: Yes, out_ix: 0 },
+      tx,
+    ),
+  }
 }
 
 test composed_market_rejects_a_second_proposal() {

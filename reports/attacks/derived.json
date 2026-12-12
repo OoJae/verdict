@@ -177,6 +177,25 @@
           ]
         }
       ]
+    },
+    {
+      "group": "derived markets on the TxEmulator",
+      "test": "an instance the attacker registered, whose own leg decides it, cannot propose a market it does not resolve",
+      "id": "A52",
+      "rules": [
+        "PR3"
+      ],
+      "rejections": [
+        {
+          "note": "PR3: the market proposed Yes through another derived instance, whose own leg ended Yes",
+          "rules": [
+            "PR3"
+          ],
+          "rejectedBy": [
+            "outcome · spend"
+          ]
+        }
+      ]
     }
   ]
 }
