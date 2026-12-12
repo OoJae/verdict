@@ -25,6 +25,7 @@ import { pollPhaseAt } from "../dao";
 import { evidenceFromLines, krakenCovers } from "../resolution";
 import type {
   AttestationEvidence,
+  DisputeInfo,
   AttestorInfo,
   Balances,
   DaoInfo,
@@ -565,6 +566,22 @@ export class MockClient implements VerdictClient {
   async attestorInfo(): Promise<AttestorInfo | null> {
     await this.delay();
     return demoAttestorInfo();
+  }
+
+  async disputeResult(): Promise<TxHash> {
+    throw new VerdictError("Disputes run on chain only: the demo data has no dispute guardian.");
+  }
+
+  async letResultStand(): Promise<TxHash> {
+    throw new VerdictError("Disputes run on chain only: the demo data has no dispute guardian.");
+  }
+
+  async settleBond(): Promise<TxHash> {
+    throw new VerdictError("Disputes run on chain only: the demo data has no dispute guardian.");
+  }
+
+  async disputeInfo(): Promise<DisputeInfo | null> {
+    return null;
   }
 
   async attestationOf(market: Market): Promise<AttestationEvidence> {

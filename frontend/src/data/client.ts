@@ -7,6 +7,7 @@
 
 import type { BrowserWallet } from "@meshsdk/core";
 import type {
+  DisputeInfo,
   AssetClass,
   AttestationEvidence,
   AttestorInfo,
@@ -181,6 +182,16 @@ export interface VerdictClient {
   attestationOf(market: Market): Promise<AttestationEvidence>;
   /** The attestor group this build checks markets against, or null when it has none. */
   attestorInfo(): Promise<AttestorInfo | null>;
+
+  // Open disputes. A market's bond comes with the market (`Market.dispute`).
+  /** Dispute a proposed result by locking the bond; it goes back to the connected wallet if the arbiter overturns the result. */
+  disputeResult(ctx: ActionContext, req: { marketId: Hex }): Promise<TxHash>;
+  /** The arbiter has not decided and the last third of the window is here: confirm the proposal and return the bond. */
+  letResultStand(ctx: ActionContext, req: { marketId: Hex }): Promise<TxHash>;
+  /** Settle a bond whose dispute is over: back to its challenger, or to the Cardano treasury. */
+  settleBond(ctx: ActionContext, req: { marketId: Hex }): Promise<TxHash>;
+  /** The dispute guardian this build knows, or null. */
+  disputeInfo(): Promise<DisputeInfo | null>;
 }
 
 /** An error whose message is safe and useful to show to a user. */
