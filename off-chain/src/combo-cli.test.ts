@@ -87,6 +87,9 @@ describe("combo commands (emulator)", () => {
 
     await expect(run("combo-quote", `${ids[0]!.slice(0, 10)}:maybe`, "50", "10")).rejects.toThrow(/Not a leg/);
     await expect(run("combo-quote", `${ids[0]}:yes`, "50", "10", "--on-void", "half")).rejects.toThrow(/refund or drop/);
+    // Trading on the legs closes in 10 minutes: a quote cannot stay takeable past that.
+    await expect(run("combo-quote", `${ids[0]}:yes`, "50", "10", "--until", "1h")).rejects.toThrow(/after market .*'s cutoff/);
+    expect((await run("combo-quote", "--help")).replace(/\s+/g, " ")).toContain("--until is how long the quote can be taken: at most until the earliest leg cutoff");
     const quoted = await run("combo-quote", `${ids[0]!.slice(0, 10)}:yes,${ids[1]!.slice(0, 10)}:no`, "50", "10");
     expect(quoted).toMatch(/mm quoted 2 leg\(s\) at 5 to 1/);
     const ref = /: ([0-9a-f]{64}#\d+)/.exec(quoted)![1]!;
@@ -98,6 +101,11 @@ describe("combo commands (emulator)", () => {
     const ticket = /: ([0-9a-f]{64}#\d+)/.exec(took)![1]!;
     expect(await run("combos")).toMatch(/ticket[\s\S]*Unknown[\s\S]*waiting for the legs/);
     expect(await run("combo-settle")).toMatch(/combos: nothing to do/);
+    // A ticket that names neither mm nor alice is not bob's to pay for, unless he says --all.
+    expect(await run("combo-settle", "--as", "bob")).toMatch(/combos: left alone: 1 ticket\(s\) \(they do not name bob as maker or taker; --all settles them too\)/);
+    expect(await run("combo-settle", "--as", "bob", "--all", "--dry-run")).toMatch(/--all: settling anyone's tickets, at most 10 transactions a round[\s\S]*combos: nothing to do/);
+    await expect(run("combo-settle", "--all", "--max", "0")).rejects.toThrow(/--max must be a positive whole number; got 0/);
+    await expect(run("combo-settle", ticket, "--all")).rejects.toThrow(/give no out ref with them/);
 
     // A quote nobody took goes back to its maker, and only to its maker.
     const again = await run("combo-quote", `${ids[0]}:no`, "5", "5", "--until", "5m", "--as", "mm");

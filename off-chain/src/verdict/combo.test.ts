@@ -9,14 +9,18 @@
 // address, pay two tickets with one payment, and refund early.
 
 import { deserializeTx } from "@meshsdk/core-cst";
-import { output, type OutputPart, referenceInput, spend, type UTxO } from "@meshsdk/core";
+import { type IFetcher, output, type OutputPart, referenceInput, serializeData, spend, type UTxO } from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { writeAttackReport } from "./attacks.testkit.js";
 import { comboDatumToData, comboPaidToData, comboSpendToData, marketDatumToData, plutusAddressFromBech32, plutusAddressToBech32 } from "./codec.js";
 import {
+  asCombo,
+  comboDeposit,
   comboLabel,
   comboOutlook,
+  comboPartiesAt,
+  comboPayouts,
   type ComboScripts,
   comboScripts,
   comboShares,
@@ -32,6 +36,7 @@ import {
   settleByRange,
   settleComboParts,
   takeComboParts,
+  termsProblem,
   ticketLabel,
 } from "./combo.js";
 import { type Key, setupWorld, type World } from "./emulator.testkit.js";
@@ -321,6 +326,84 @@ describe("combo tickets on the TxEmulator", () => {
     expect(settleByRange(narrow, mds)).toBeNull();
   });
 
+  // -------------------------------------------------------------- what the SDK refuses
+
+  /** `u` as anyone could pay it to the address: with `amount` and, if given, the datum `d`. */
+  const planted = (u: UTxO, amount: UTxO["output"]["amount"], d?: ComboDatum): UTxO => ({
+    ...u,
+    output: { ...u.output, amount, ...(d ? { plutusData: serializeData(comboDatumToData(d)) } : {}) },
+  });
+  const units = (w: ComboWorld, lovelace: bigint, stake: bigint, extra: { unit: string; quantity: string }[] = []) => [
+    { unit: "lovelace", quantity: lovelace.toString() },
+    { unit: assetUnit(w.tusd), quantity: stake.toString() },
+    ...extra,
+  ];
+
+  it("lists and settles only tickets that hold exactly what their datum states, and never pays a deposit's shortfall unless told to", async () => {
+    const w = await fork();
+    const ids = await legs(w, 1);
+    const t = await take(w, await quote(w, ids, ["Yes"]));
+    const d = t.datum;
+    const after = d.settleBy + 1000;
+    expect(asCombo(t.utxo, w.combo)).toEqual(t);
+    const variants = [
+      planted(t.utxo, units(w, 2n * d.deposit + 1n, POT)),
+      planted(t.utxo, units(w, 2n * d.deposit, MAKER_STAKE)),
+      planted(t.utxo, units(w, 2n * d.deposit, POT, [{ unit: `${w.scripts.pool.hash}00`, quantity: "1" }])),
+    ];
+    for (const u of variants) {
+      expect(asCombo(u, w.combo)).toBeNull();
+      expect(() => settleComboParts(w.ctx, w.combo, { ticket: { utxo: u, datum: d }, markets: [], now: w.now() })).toThrow(/does not hold exactly two deposits and the pot/);
+      expect(() => expireComboParts(w.ctx, w.combo, { ticket: { utxo: u, datum: d }, now: after })).toThrow(/does not hold exactly two deposits and the pot/);
+    }
+    const fetcher = { fetchAddressUTxOs: async () => [t.utxo, ...variants] } as unknown as IFetcher;
+    expect(await listCombos(fetcher, w.combo)).toEqual([t]);
+
+    // The real deposit covers each payout: no lovelace is added.
+    const coin = (o: OutputPart) => BigInt((o as unknown as { output: { amount: { coin: string } } }).output.amount.coin);
+    expect(comboPayouts(w.ctx, t, comboShares("TakerWins", d.makerStake, d.takerStake)).map(coin)).toEqual([d.deposit, d.deposit]);
+    // A ticket-shaped output with a deposit too small for its payouts: listed (it holds what it says), never topped up.
+    const small: ComboDatum = { ...d, deposit: 1_000_000n };
+    const tiny = { utxo: planted(t.utxo, units(w, 2n * small.deposit, POT), small), datum: small };
+    expect(asCombo(tiny.utxo, w.combo)).toEqual(tiny);
+    expect(() => expireComboParts(w.ctx, w.combo, { ticket: tiny, now: after })).toThrow(/deposit \(1000000 lovelace\) is below the \d+ a payout needs; the SDK does not pay the difference/);
+    expect(() => comboPayouts(w.ctx, tiny, comboShares("Refund", d.makerStake, d.takerStake))).toThrow(/does not pay the difference/);
+    const topped = comboPayouts(w.ctx, tiny, comboShares("Refund", d.makerStake, d.takerStake), true);
+    for (const o of topped) expect(coin(o)).toBeGreaterThan(small.deposit);
+    expect(() => expireComboParts(w.ctx, w.combo, { ticket: tiny, now: after, topUp: true })).not.toThrow();
+
+    // Who a ticket names: the full address, stake credential included.
+    expect(comboPartiesAt(d, parties(w).maker.address)).toEqual(["Maker"]);
+    expect(comboPartiesAt(d, parties(w).taker.address)).toEqual(["Taker"]);
+    expect(comboPartiesAt(d, parties(w).settler.address)).toEqual([]);
+    expect(comboPartiesAt({ ...d, maker: { ...d.maker, stake: { kind: "key", hash: "ab".repeat(28) } } }, parties(w).maker.address)).toEqual([]);
+  });
+
+  it("refuses a quote whose take_until is after a leg's cutoff (and so after settle_by), a quote whose deposit is below comboDeposit, and a malformed market id", async () => {
+    const w = await fork();
+    const { taker } = parties(w);
+    const ids = await legs(w, 2);
+    const mds = await Promise.all(ids.map(async (id) => (await market(w, id)).datum));
+    const r = settleByRange(w.combo, mds)!;
+    // A take_until after settle_by is after every leg's cutoff too, and refused as that.
+    await expect(quoteAction(w, ids, ["Yes", "No"], { takeUntil: r.latest + 1 })).rejects.toThrow(/after market .*'s cutoff/);
+    await expect(quoteAction(w, ids, ["Yes", "No"], { takeUntil: mds[1]!.cutoff + 1 })).rejects.toThrow(/after market .*'s cutoff/);
+    const ok = await quoteAction(w, ids, ["Yes", "No"], { takeUntil: Math.min(...mds.map((m) => m.cutoff)) });
+    expect(ok.deposit).toBe(comboDeposit(w.ctx, w.combo, ok.datum));
+
+    // A quote at the address whose deposit is below what its payouts need: it holds what it says, but the SDK will not take it.
+    const q = await quote(w, ids, ["Yes", "No"]);
+    const short: ComboDatum = { ...q.datum, deposit: comboDeposit(w.ctx, w.combo, q.datum) - 1n };
+    const shortQ = { utxo: planted(q.utxo, units(w, short.deposit, MAKER_STAKE), short), datum: short };
+    expect(asCombo(shortQ.utxo, w.combo)).toEqual(shortQ);
+    const markets = await legMarkets(w, q.datum);
+    expect(() => takeComboParts(w.ctx, w.combo, { quote: shortQ, markets, taker: taker.address, now: w.now() })).toThrow(/deposit \(\d+ lovelace\) is below the \d+ its settlement outputs need/);
+    expect(() => takeComboParts(w.ctx, w.combo, { quote: q, markets, taker: taker.address, now: w.now() })).not.toThrow();
+
+    expect(termsProblem({ ...q.datum, legs: [{ marketId: "a".repeat(63), side: "Yes" }] })).toMatch(/^Not a market id/);
+    expect(termsProblem({ ...q.datum, legs: [{ marketId: "a".repeat(64), side: "Yes" }] })).toBeNull();
+  });
+
   // -------------------------------------------------------------- must-reject
 
   it("A47 (CB3): taking a quote after its take_until is rejected", async () => {
@@ -332,25 +415,55 @@ describe("combo tickets on the TxEmulator", () => {
     expect((await w.reject(parties(w).taker, late)).map((f) => f.label)).toContain(comboLabel(q.utxo));
   });
 
-  it("A48 (CB4): taking a quote with a forged leg, or a leg no longer open, is rejected", async () => {
+  it("A48 (CB4): taking a quote with a forged leg, or with a leg left out, is rejected", async () => {
     const w = await fork();
     const { taker } = parties(w);
     const ids = await legs(w, 2);
-    // Takeable after the legs' cutoffs, so a leg can be proposed while the quote is still out.
-    const q = await quote(w, ids, ["Yes", "Yes"], { takeUntil: w.now() + 400_000 });
+    const q = await quote(w, ids, ["Yes", "Yes"]);
     const [m1, m2] = await legMarkets(w, q.datum);
     const fake = { utxo: await lookalike(w, taker, m2!.datum), datum: m2!.datum };
     const forged = takeComboParts(w.ctx, w.combo, { quote: q, markets: [m1!, fake], taker: taker.address, now: w.now(), ttlMs: TTL });
     expect((await w.reject(taker, forged, "CB4: a look-alike market without its beacon stands in for a leg")).map((f) => f.label)).toContain(comboLabel(q.utxo));
+    const ticket: ComboDatum = { ...q.datum, taken: { taker: plutusAddressFromBech32(taker.address), quote: q.utxo.input } };
+    const window = { until: w.now() + TTL };
+    const oneLeg = rawTake(w, q.utxo, ticket, [m1!.utxo], window);
+    expect((await w.reject(taker, oneLeg, "CB4: only one of the two legs is read")).map((f) => f.label)).toContain(comboLabel(q.utxo));
+    // A leg already proposed cannot occur while a quote is takeable (A59); the Aiken tests cover it.
+    await w.send(taker, rawTake(w, q.utxo, ticket, [m1!.utxo, m2!.utxo], window));
+  });
 
-    await propose(w, ids[0]!, "Yes");
-    expect(w.now()).toBeLessThan(q.datum.takeUntil);
-    const proposed = await market(w, ids[0]!);
-    expect(() => takeComboParts(w.ctx, w.combo, { quote: q, markets: [proposed, m2!], taker: taker.address, now: w.now() })).toThrow(/no longer open/);
-    // Passed in as if it were still Open: the chain reads the market as it is.
-    const asOpen = { ...proposed, datum: { ...proposed.datum, status: { kind: "Open" as const } } };
-    const stale = takeComboParts(w.ctx, w.combo, { quote: q, markets: [asOpen, m2!], taker: taker.address, now: w.now(), ttlMs: TTL });
-    expect((await w.reject(taker, stale, "CB4: a leg already proposed")).map((f) => f.label)).toContain(comboLabel(q.utxo));
+  it("A59 (CB4): taking a quote whose take_until runs past a leg's cutoff is rejected", async () => {
+    const w = await fork();
+    const { maker, taker } = parties(w);
+    const ids = await legs(w, 2);
+    const mds = await Promise.all(ids.map(async (id) => (await market(w, id)).datum));
+    const cutoff = Math.min(...mds.map((m) => m.cutoff));
+    // The SDK will not write such a quote.
+    await expect(quoteAction(w, ids, ["Yes", "Yes"], { takeUntil: cutoff + 60_000 })).rejects.toThrow(/after market .*'s cutoff/);
+    // A maker writes one by hand, takeable for a minute after trading closes, when an answer may be known;
+    // beside it, the same quote with the default take_until (the cutoff).
+    const a = await quoteAction(w, ids, ["Yes", "Yes"], { onVoid: "DropLeg" });
+    const late: ComboDatum = { ...a.datum, takeUntil: cutoff + 60_000 };
+    const out = (d: ComboDatum, label: string) =>
+      output({ label, address: w.combo.address, value: { lovelace: d.deposit, [assetUnit(d.stake)]: MAKER_STAKE }, datum: { type: "inline", data: comboDatumToData(d) } });
+    const built = await w.send(maker, swap({ ...a, parts: [...a.parts, out(a.datum, "control")] }, "comboQuote", [out(late, "comboQuote")]));
+    const at = (label: string) => w.em.utxos({ address: w.combo.address }).find((u) => u.input.txHash === built.txHash && u.input.outputIndex === built.outputs.findIndex((o) => o.label === label))!;
+    const [lateQ, okQ] = [at("comboQuote"), at("control")];
+    const markets = await legMarkets(w, late);
+    const refs = markets.map((m) => m.utxo);
+    const ticketOf = (d: ComboDatum, q: UTxO): ComboDatum => ({ ...d, taken: { taker: plutusAddressFromBech32(taker.address), quote: q.input } });
+    const listed = (await listCombos(w.em, w.combo)).find((c) => c.utxo.input.txHash === built.txHash && c.datum.takeUntil === late.takeUntil)!;
+    expect(() => takeComboParts(w.ctx, w.combo, { quote: listed, markets, taker: taker.address, now: w.now() })).toThrow(/after market .*'s cutoff/);
+    // Refused even by a take that ends before the cutoff: the quote's terms are what the script checks.
+    const early = { until: w.now() + TTL };
+    expect(early.until).toBeLessThanOrEqual(cutoff);
+    expect((await w.reject(taker, rawTake(w, lateQ, ticketOf(late, lateQ), refs, early), "CB4: take_until after the legs' cutoff")).map((f) => f.label)).toContain(comboLabel(lateQ));
+    // The same take of the quote with the default take_until is accepted.
+    await w.send(taker, rawTake(w, okQ, ticketOf(a.datum, okQ), refs, early));
+    // And once trading has closed, the late quote's take is still refused.
+    w.advanceTo(cutoff + 10_000);
+    const after = rawTake(w, lateQ, ticketOf(late, lateQ), refs, { until: cutoff + 60_000 });
+    expect((await w.reject(taker, after, "CB4: a take after the legs' cutoff")).map((f) => f.label)).toContain(comboLabel(lateQ));
   });
 
   it("A49 (CB5): a take that rewrites the maker, the stakes or the taker's stake in the ticket is rejected", async () => {

@@ -15,6 +15,7 @@ import {
   type AssetClass,
   cancelComboParts,
   comboOutlook,
+  comboPartiesAt,
   comboScripts,
   type ComboScripts,
   type ComboUtxo,
@@ -183,29 +184,52 @@ export type ComboEvent = { ref: string; action: string; txHash?: string; note?: 
 
 const refText = (u: ComboUtxo) => `${u.utxo.input.txHash}#${u.utxo.input.outputIndex}`;
 
+/** With `all`, the most settlements and refunds one round submits, unless `max` says otherwise. */
+export const ALL_ROUND_MAX = 10;
+
 /**
  * One keeper round for combos: settle every ticket its legs decide, and
- * refund every ticket past its settle_by. Anyone may run it; `payer` pays
- * the fees and is paid nothing. Each ticket is a transaction of its own, so
- * one failure does not stop the rest. `only` limits the round to one ticket.
+ * refund every ticket past its settle_by. `payer` pays the fees and is paid
+ * nothing; it never adds lovelace to a payout (see comboPayouts). Each ticket
+ * is a transaction of its own, built at the chain time read just before it,
+ * so one failure or a slow confirmation does not stop the rest.
+ *
+ * By default the round acts only on tickets that name the payer as maker or
+ * taker. Anyone can pay a ticket-shaped output to the combo address without
+ * a take, and each settlement costs the payer its fee; a party settles
+ * because it wants its own pot. `all` acts on every listed ticket, at most
+ * `max` transactions a round (default ALL_ROUND_MAX). `only` limits the round
+ * to that one ticket, whoever its parties are.
  */
 export async function comboRound(
   rt: VerdictRuntime,
   c: ComboScripts,
-  opts: { payer: Role; dryRun?: boolean; ttlMs?: number; only?: ComboUtxo },
+  opts: { payer: Role; dryRun?: boolean; ttlMs?: number; only?: ComboUtxo; all?: boolean; max?: number },
 ): Promise<ComboEvent[]> {
-  const now = await rt.now();
   const events: ComboEvent[] = [];
-  const tickets = (opts.only ? [opts.only] : await listCombos(rt.provider, c)).filter((t) => t.datum.taken !== null);
+  const listed = (opts.only ? [opts.only] : await listCombos(rt.provider, c)).filter((t) => t.datum.taken !== null);
+  const payerAddress = rt.wallets[opts.payer].address;
+  const own = (t: ComboUtxo) => comboPartiesAt(t.datum, payerAddress).length > 0;
+  const tickets = opts.only !== undefined || opts.all === true ? listed : listed.filter(own);
+  const others = listed.length - tickets.length;
+  const max = opts.max ?? (opts.all === true ? ALL_ROUND_MAX : Number.POSITIVE_INFINITY);
+  let sent = 0;
   for (const t of tickets) {
     const ref = refText(t);
+    if (sent >= max) {
+      events.push({ ref, action: "left for the next round", note: `at most ${max} transactions a round` });
+      continue;
+    }
     try {
+      const now = await rt.now();
       if (now > t.datum.settleBy) {
         if (opts.dryRun) {
           events.push({ ref, action: "would refund", note: "past settle_by" });
           continue;
         }
-        const built = await rt.send(opts.payer, expireComboParts(rt.ctx, c, { ticket: t, now, ttlMs: opts.ttlMs ?? 120_000 }));
+        const a = expireComboParts(rt.ctx, c, { ticket: t, now, ttlMs: opts.ttlMs ?? 120_000 });
+        sent++;
+        const built = await rt.send(opts.payer, a);
         events.push({ ref, action: "refunded", txHash: built.txHash, note: "past settle_by" });
         continue;
       }
@@ -217,11 +241,15 @@ export async function comboRound(
         continue;
       }
       const a = settleComboParts(rt.ctx, c, { ticket: t, markets: [...markets.values()], now, ttlMs: opts.ttlMs ?? 120_000 });
+      sent++;
       const built = await rt.send(opts.payer, a);
       events.push({ ref, action: `settled (${a.decision})`, txHash: built.txHash });
     } catch (e) {
       events.push({ ref, action: "failed", note: safeErrorText(e).slice(0, 200) });
     }
+  }
+  if (others > 0) {
+    events.push({ ref: `${others} ticket(s)`, action: "left alone:", note: `they do not name ${opts.payer} as maker or taker; --all settles them too` });
   }
   return events;
 }

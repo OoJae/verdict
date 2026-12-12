@@ -42,7 +42,7 @@ import {
 } from "./parts.js";
 import { assetUnit, effective, getMarket, type MarketUtxo, quantityOf } from "./readers.js";
 import { comboScript, type VerdictScripts } from "./scripts.js";
-import type { AssetClass, ComboDatum, ComboLeg, ComboParty, Effective, MarketDatum, OnVoid, OutRef, PlutusAddress } from "./types.js";
+import type { AssetClass, ComboDatum, ComboLeg, ComboParty, Credential, Effective, MarketDatum, OnVoid, OutRef, PlutusAddress } from "./types.js";
 
 /** The most legs a quote may have (verdict/combo.max_legs). */
 export const MAX_LEGS = 8;
@@ -330,10 +330,19 @@ export function termsProblem(d: Pick<ComboDatum, "legs" | "stake" | "makerStake"
   return null;
 }
 
-/** CB4, as the SDK states it, for one leg's market; null when it is live and fits `settleBy`. */
-function legProblem(c: Pick<ComboScripts, "params">, md: MarketDatum, settleBy: number): string | null {
+/**
+ * CB4, as the SDK states it, for one leg's market; null when it is live,
+ * still trading at `takeUntil`, and fits `settleBy`.
+ */
+function legProblem(c: Pick<ComboScripts, "params">, md: MarketDatum, takeUntil: number, settleBy: number): string | null {
   const id = md.marketId.slice(0, 10);
   if (md.status.kind !== "Open") return `Market ${id}… is ${md.status.kind}, no longer open`;
+  if (takeUntil > md.cutoff) {
+    return (
+      `take_until (${new Date(takeUntil).toISOString()}) is after market ${id}…'s cutoff (${new Date(md.cutoff).toISOString()}), ` +
+      "when its trading closes: a quote can be taken only while every leg's answer is still unknown"
+    );
+  }
   if (finalBy(md) + c.params.settleWindow > settleBy) {
     return `Market ${id}… is final for sure only at ${new Date(finalBy(md)).toISOString()}; settle_by must leave the settle window after that`;
   }
@@ -351,14 +360,31 @@ function legMarkets(d: Pick<ComboDatum, "legs">, markets: readonly MarketUtxo[])
 
 const asAddress = (a: string | PlutusAddress): PlutusAddress => (typeof a === "string" ? plutusAddressFromBech32(a) : a);
 
+const sameCredential = (a: Credential | null, b: Credential | null): boolean =>
+  a === null || b === null ? a === b : a.kind === b.kind && a.hash.toLowerCase() === b.hash.toLowerCase();
+
+/**
+ * The parties of `d` paid at exactly `address`, stake credential included:
+ * none, one, or both when a maker took its own quote. A keeper, or a Settle
+ * button, uses it to act only on tickets the wallet is a party to.
+ */
+export function comboPartiesAt(d: Pick<ComboDatum, "maker" | "taken">, address: string | PlutusAddress): ComboParty[] {
+  const a = asAddress(address);
+  const at = (b: PlutusAddress) => sameCredential(a.payment, b.payment) && sameCredential(a.stake, b.stake);
+  const out: ComboParty[] = [];
+  if (at(d.maker)) out.push("Maker");
+  if (d.taken !== null && at(d.taken.taker)) out.push("Taker");
+  return out;
+}
+
 // ------------------------------------------------------------------ parts
 
 /**
  * Post a quote: "every leg ends on its side", `makerStake` against
  * `takerStake` of `stake`. The maker wins the pot unless every leg hits.
- * Takeable until `takeUntil` (default: the earliest leg cutoff); decided by
- * the legs until `settleBy` (default: the latest the legs allow, the earliest
- * leg claim deadline). Locks the deposit and the maker's stake.
+ * Takeable until `takeUntil` (default, and latest: the earliest leg cutoff);
+ * decided by the legs until `settleBy` (default: the latest the legs allow,
+ * the earliest leg claim deadline). Locks the deposit and the maker's stake.
  */
 export function quoteComboParts(
   ctx: VerdictContext,
@@ -392,13 +418,13 @@ export function quoteComboParts(
   const range = settleByRange(c, mds);
   if (!range) throw new Error("These legs leave no time to settle: the last one is final for sure only after another may be retired");
   const settleBy = p.settleBy ?? range.latest;
-  for (const md of mds) {
-    const why = legProblem(c, md, settleBy);
-    if (why) throw new Error(why);
-  }
   const takeUntil = p.takeUntil ?? Math.min(...mds.map((m) => m.cutoff));
   if (takeUntil <= p.now) throw new Error(`The quote would stop being takeable at ${new Date(takeUntil).toISOString()}, which has passed`);
-  if (takeUntil > settleBy) throw new Error("take_until is after settle_by");
+  // These also keep take_until before settle_by: a leg's cutoff comes before its resolution timeout, and settle_by after it.
+  for (const md of mds) {
+    const why = legProblem(c, md, takeUntil, settleBy);
+    if (why) throw new Error(why);
+  }
   const base = { maker, legs, onVoid: p.onVoid ?? "RefundAll", stake, makerStake: p.makerStake, takerStake: p.takerStake, takeUntil, settleBy } as const;
   const needed = comboDeposit(ctx, c, base);
   const deposit = p.deposit ?? needed;
@@ -423,8 +449,9 @@ export function quoteComboParts(
  * Take a whole quote (CB1-CB5): spend it into a ticket that adds the taker's
  * deposit and stake, reading every leg market by reference. `taker` is where
  * the taker's payouts go. Refuses a quote whose legs are no longer open or no
- * longer fit its `settle_by`, after its `take_until`, or whose deposit would
- * not cover a settlement output.
+ * longer fit its `settle_by`, whose `take_until` is after a leg's cutoff,
+ * after its `take_until`, or whose deposit would not cover a settlement
+ * output.
  */
 export function takeComboParts(
   ctx: VerdictContext,
@@ -439,7 +466,7 @@ export function takeComboParts(
   if (p.now > d.takeUntil) throw new Error(`The quote stopped being takeable at ${new Date(d.takeUntil).toISOString()}`);
   const markets = legMarkets(d, p.markets);
   for (const m of markets) {
-    const why = legProblem(c, m.datum, d.settleBy);
+    const why = legProblem(c, m.datum, d.takeUntil, d.settleBy);
     if (why) throw new Error(why);
   }
   const taker = asAddress(p.taker);
@@ -500,16 +527,32 @@ export function cancelComboParts(ctx: VerdictContext, c: ComboScripts, p: { quot
   };
 }
 
-/** The two settlement outputs of a ticket, each with its deposit (raised to the ledger's minimum if needed) and share. */
-function payouts(ctx: VerdictContext, t: ComboUtxo, shares: { maker: bigint; taker: bigint }): OutputPart[] {
+/**
+ * The two settlement outputs of a ticket, each with its deposit and share.
+ * When a deposit is below the ledger's minimum for its output, the SDK
+ * refuses unless `topUp` is set, in which case the payer adds the
+ * difference. Anyone can pay a ticket-shaped output to the address without
+ * a take; without this rule a settler would pay for one with a deposit too
+ * small for its payouts. A quote built by `quoteComboParts` never needs it,
+ * as long as the ledger's coins per UTxO byte do not rise.
+ */
+export function comboPayouts(ctx: VerdictContext, t: ComboUtxo, shares: { maker: bigint; taker: bigint }, topUp = false): OutputPart[] {
   const d = t.datum;
+  if (d.taken === null) throw new Error("That is a quote nobody took: it has no payouts");
   const ticket = refOf(t.utxo);
   const pay = (party: ComboParty, to: PlutusAddress, amount: bigint) => {
     const draft = payOutput(ctx, to, d.stake, amount, d.deposit, ticket, party, payLabel(t.utxo, party));
     const min = minCoin(draft, { coinsPerUtxoSize: cpus(ctx) });
-    return min > d.deposit ? payOutput(ctx, to, d.stake, amount, min, ticket, party, payLabel(t.utxo, party)) : draft;
+    if (min <= d.deposit) return draft;
+    if (!topUp) {
+      throw new Error(
+        `${comboLabel(t.utxo)}: its deposit (${d.deposit} lovelace) is below the ${min} a payout needs; the SDK does not pay the difference ` +
+          "(a party settling its own ticket can pass topUp)",
+      );
+    }
+    return payOutput(ctx, to, d.stake, amount, min, ticket, party, payLabel(t.utxo, party));
   };
-  return [pay("Maker", d.maker, shares.maker), pay("Taker", d.taken!.taker, shares.taker)];
+  return [pay("Maker", d.maker, shares.maker), pay("Taker", d.taken.taker, shares.taker)];
 }
 
 function checkTicket(c: ComboScripts, t: ComboUtxo): void {
@@ -526,7 +569,14 @@ function checkTicket(c: ComboScripts, t: ComboUtxo): void {
 export function settleComboParts(
   ctx: VerdictContext,
   c: ComboScripts,
-  p: { ticket: ComboUtxo; markets: readonly MarketUtxo[]; now: number; ttlMs?: number },
+  p: {
+    ticket: ComboUtxo;
+    markets: readonly MarketUtxo[];
+    now: number;
+    ttlMs?: number;
+    /** Pay up to the ledger's minimum where a deposit falls short (see comboPayouts); for a party settling its own ticket. */
+    topUp?: boolean;
+  },
 ): Action & { decision: ComboDecision; shares: { maker: bigint; taker: bigint } } {
   checkTicket(c, p.ticket);
   const d = p.ticket.datum;
@@ -535,7 +585,7 @@ export function settleComboParts(
   const o = comboOutlook(d, new Map([...byId].map(([k, m]) => [k, m.datum])), p.now);
   if (o.decision === null) throw new Error("The legs do not decide this ticket yet");
   const shares = comboShares(o.decision, d.makerStake, d.takerStake);
-  const [makerOut, takerOut] = payouts(ctx, p.ticket, shares);
+  const [makerOut, takerOut] = comboPayouts(ctx, p.ticket, shares, p.topUp === true);
   const labels = { maker: payLabel(p.ticket.utxo, "Maker"), taker: payLabel(p.ticket.utxo, "Taker") };
   return {
     decision: o.decision,
@@ -557,10 +607,10 @@ export function settleComboParts(
 }
 
 /** Expire (CB11): after `settle_by`, anyone returns both stakes and deposits. Reads no market. */
-export function expireComboParts(ctx: VerdictContext, c: ComboScripts, p: { ticket: ComboUtxo; now: number; ttlMs?: number }): Action {
+export function expireComboParts(ctx: VerdictContext, c: ComboScripts, p: { ticket: ComboUtxo; now: number; ttlMs?: number; topUp?: boolean }): Action {
   checkTicket(c, p.ticket);
   const d = p.ticket.datum;
-  const [makerOut, takerOut] = payouts(ctx, p.ticket, comboShares("Refund", d.makerStake, d.takerStake));
+  const [makerOut, takerOut] = comboPayouts(ctx, p.ticket, comboShares("Refund", d.makerStake, d.takerStake), p.topUp === true);
   const labels = { maker: payLabel(p.ticket.utxo, "Maker"), taker: payLabel(p.ticket.utxo, "Taker") };
   return {
     window: { from: lowerBound(p.now, d.settleBy + 1), until: upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS) },

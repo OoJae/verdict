@@ -13,7 +13,7 @@
 // default role are in ./cli-usage.ts, which `help` and `<command> --help`
 // print. The checks made before building (the market's phase, the role's
 // key, the role's funds) are in ./cli-checks.ts. Open disputes and results
-// as credentials run in ./dispute-cli.ts.
+// as credentials run in ./dispute-cli.ts, and combo tickets in ./combo-cli.ts.
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -245,11 +245,11 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   "combo-quote": ["on-void", "until", "settle-by"],
   "combo-take": [],
   "combo-cancel": [],
-  "combo-settle": ["dry-run", "every"],
+  "combo-settle": ["all", "max", "dry-run", "every"],
 };
 
 /** The options that take no value; every other option takes one. */
-const BOOLEAN_FLAGS = new Set(["vault", "json", "dao", "attestor", "tx", "dry-run", "veto", "arbitrate", "ref"]);
+const BOOLEAN_FLAGS = new Set(["vault", "json", "dao", "attestor", "tx", "dry-run", "veto", "arbitrate", "ref", "all"]);
 
 const ALL_FLAGS = new Set([...COMMON_FLAGS, ...Object.values(COMMAND_FLAGS).flat()]);
 

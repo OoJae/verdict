@@ -1,5 +1,6 @@
 // CLI commands for combo tickets (src/combo-node.ts). runVerdictCommand hands
-// these commands here with its parsed arguments and runtime. Stakes are in
+// these commands here with its parsed arguments and runtime; their usage and
+// help are in src/cli-usage.ts. Stakes are in
 // tUSD (6 decimals); a leg is a market id (or a unique prefix of one) and a
 // side, as `3f9a…:yes`. Record: deployments/<network>.combo.json.
 //
@@ -9,13 +10,16 @@
 //   combos [marketId]                      every quote and ticket, its legs as they read now, and what is next
 //   combo-quote <leg>[,<leg>…] <maker-stake> <taker-stake> [--on-void refund|drop] [--until 1h]
 //              [--settle-by 2d] [--as role]   quote "every leg ends on its side": the taker's stake wins the
-//                                          pot if every leg does (default --as mm)
+//                                          pot if every leg does (default --as mm); --until is at most
+//                                          the earliest leg cutoff
 //   combo-take <txHash#ix> [--as role]     take a whole quote (default --as alice)
 //   combo-cancel <txHash#ix>… [--as role]  the maker takes back quotes nobody took (default --as mm)
-//   combo-settle [txHash#ix] [--as role] [--dry-run] [--every 1m]   settle every ticket its legs decide and
-//                                          refund every ticket past its settle_by (the payer is paid nothing)
+//   combo-settle [txHash#ix] [--as role] [--all] [--max 10] [--dry-run] [--every 1m]   settle every ticket
+//                                          naming the role that its legs decide, and refund those past
+//                                          settle_by (the payer is paid nothing); --all: anyone's tickets
 
-import { type ComboEvent, cancelCombo, comboAt, comboRound, deployCombo, quoteCombo, requireCombo, takeCombo } from "./combo-node.js";
+import { ALL_ROUND_MAX, type ComboEvent, cancelCombo, comboAt, comboRound, deployCombo, quoteCombo, requireCombo, takeCombo } from "./combo-node.js";
+import { usageLine } from "./cli-usage.js";
 import { type Role, type VerdictRuntime } from "./deploy-node.js";
 import { safeErrorText } from "./node.js";
 import {
@@ -73,6 +77,12 @@ export async function parseLegs(rt: VerdictRuntime, s: string): Promise<{ market
   return legs;
 }
 
+/** A positive whole number given to `flag`. */
+function positiveCount(s: string, flag: string): number {
+  if (!/^\d+$/.test(s) || Number(s) < 1) throw new Error(`${flag} must be a positive whole number; got ${s}`);
+  return Number(s);
+}
+
 const refOf = (c: ComboUtxo) => `${c.utxo.input.txHash}#${c.utxo.input.outputIndex}`;
 
 function printEvents(events: ComboEvent[]): void {
@@ -128,7 +138,7 @@ export async function runComboCommand(rt: VerdictRuntime, command: string, args:
     }
 
     case "combo-quote": {
-      if (args.length < 3) throw new Error("usage: combo-quote <leg>[,<leg>…] <maker-stake> <taker-stake> [--on-void refund|drop] [--until 1h] [--settle-by 2d] [--as role]");
+      if (args.length < 3) throw new Error(usageLine(command));
       const c = await requireCombo(rt);
       const onVoid = flags["on-void"] === undefined ? "RefundAll" : flags["on-void"] === "refund" ? "RefundAll" : flags["on-void"] === "drop" ? "DropLeg" : null;
       if (onVoid === null) throw new Error(`--on-void is refund or drop, not ${String(flags["on-void"])}`);
@@ -151,7 +161,7 @@ export async function runComboCommand(rt: VerdictRuntime, command: string, args:
     }
 
     case "combo-take": {
-      if (!args[0]) throw new Error("usage: combo-take <txHash#ix> [--as role]");
+      if (!args[0]) throw new Error(usageLine(command));
       const c = await requireCombo(rt);
       const who = as("alice");
       const t = await takeCombo(rt, c, await comboAt(rt, c, args[0]), who, ttlMs);
@@ -161,7 +171,7 @@ export async function runComboCommand(rt: VerdictRuntime, command: string, args:
     }
 
     case "combo-cancel": {
-      if (args.length === 0) throw new Error("usage: combo-cancel <txHash#ix>… [--as role]");
+      if (args.length === 0) throw new Error(usageLine(command));
       const c = await requireCombo(rt);
       const quotes = await Promise.all(args.map((a) => comboAt(rt, c, a)));
       const r = await cancelCombo(rt, c, quotes, as("mm"));
@@ -170,13 +180,17 @@ export async function runComboCommand(rt: VerdictRuntime, command: string, args:
     }
 
     case "combo-settle": {
+      const max = typeof flags.max === "string" ? positiveCount(flags.max, "--max") : undefined;
+      const all = flags.all === true;
+      if (args[0] && (all || max !== undefined)) throw new Error("--all and --max are for rounds over every ticket; give no out ref with them");
       const c = await requireCombo(rt);
       const only = args[0] ? await comboAt(rt, c, args[0]) : undefined;
       const every = typeof flags.every === "string" ? h.parseDuration(flags.every) : undefined;
       if (only && every !== undefined) throw new Error("--every watches every ticket; give no out ref with it");
+      if (all) console.log(`--all: settling anyone's tickets, at most ${max ?? ALL_ROUND_MAX} transactions a round; the payer pays each fee`);
       for (;;) {
         try {
-          printEvents(await comboRound(rt, c, { payer: as("mm"), dryRun: flags["dry-run"] === true, ttlMs, only }));
+          printEvents(await comboRound(rt, c, { payer: as("mm"), dryRun: flags["dry-run"] === true, ttlMs, only, all, max }));
         } catch (e) {
           if (every === undefined) throw e;
           console.log(`round failed: ${safeErrorText(e)}`);
