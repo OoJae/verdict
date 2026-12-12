@@ -43,6 +43,21 @@ describe("friendlyChainError", () => {
     expect(friendlyChainError(new Error("Pools hold 3, short of the 5 owed")).message).toMatch(/pools hold less/);
   });
 
+  it("keeps only the message and status of a provider failure, not its HTTP headers", () => {
+    // Mesh serialises a failed request with its headers.
+    const thrown = JSON.stringify({
+      data: { status_code: 500, error: "x", message: "upstream trouble" },
+      headers: { "x-vercel-id": "lhr1::iad1::abcde-1797040444687-fadad56b4d93", "content-type": "application/json" },
+      status: 500,
+    });
+    const v = friendlyChainError(Object.assign(meshError("TxBuildError", "PROVIDER_FAILED", "provider failed"), { cause: thrown }));
+    expect(v.message).toBe("The chain provider could not be read: upstream trouble (HTTP 500)");
+    expect(friendlyChainError(thrown).message).toBe("upstream trouble (HTTP 500)");
+    // Through this site's own proxy, a refusal is about the browser, not a key.
+    const refused = JSON.stringify({ data: "This proxy serves its own pages only", headers: {}, status: 403 });
+    expect(friendlyChainError(refused, "build", { ownProxy: true }).message).toMatch(/did not identify the request as coming from this site/);
+  });
+
   it("passes VerdictErrors through", () => {
     const v = new VerdictError("as is");
     expect(friendlyChainError(v)).toBe(v);

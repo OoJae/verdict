@@ -1,0 +1,145 @@
+// Checks of a market's terms, made in the browser. Anyone can open a market:
+// with a valid creation message, naming this deployment's attestor group, and
+// still a trap (observed before trading closes, observed after it can be
+// resolved, resolved by a key or script nobody here knows, or locked until
+// 2099). These checks say so on the market page and keep such markets out of
+// the default market list. Pure: no I/O, so both clients and the pages share
+// them and they are unit-tested.
+
+import { adaUsdTerms } from "verdict-off-chain";
+import { phaseOf } from "./phase";
+import { PHASES, type Market, type MarketWarning, type PosixMs } from "./types";
+
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+
+/** Further away than this, a cutoff or a resolution timeout is not a plausible market's. */
+export const YEAR_MS = 365 * DAY;
+
+/** Longest plausible wait from the cutoff to the resolution timeout (markets opened here allow a day; staged ones a week). */
+export const MAX_RESOLUTION_MS = 30 * DAY;
+
+/**
+ * A proposal must land before the resolution timeout, and the sources serve
+ * the observation's candle only once it has passed: an observation less
+ * than this before the timeout cannot be proposed in time.
+ */
+export const PROPOSE_MARGIN_MS = MIN;
+
+const utc = (t: PosixMs) => `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/** What this app's checks find wrong with a market's terms, serious ones ahead of cautions. */
+export function marketWarnings(m: Market, now: PosixMs): MarketWarning[] {
+  const d = m.datum;
+  const out: MarketWarning[] = [];
+
+  // The question.
+  if (!m.question) {
+    if (m.questionError) {
+      out.push({
+        level: "caution",
+        code: "question-unread",
+        tag: "Question not read",
+        text: `The market's question could not be read just now (${m.questionError}), so the checks that need it were skipped. It is read again on the next refresh.`,
+      });
+    } else {
+      out.push({
+        level: "serious",
+        code: "question-unknown",
+        tag: "Unknown question",
+        text: "No published question, and no message of the market's transactions, reproduces its question hash: nobody can tell what it asks.",
+      });
+    }
+  }
+
+  // When an ADA/USD question is observed.
+  const terms = m.question ? adaUsdTerms(m.question) : null;
+  if (terms) {
+    const at = terms.observeAt;
+    if (at < d.cutoff) {
+      out.push({
+        level: "serious",
+        code: "observe-before-cutoff",
+        tag: "Observed before cutoff",
+        text: `The question is observed at ${utc(at)}, before trading closes at ${utc(d.cutoff)}: its answer can be known while the market still trades.`,
+      });
+    } else if (at + PROPOSE_MARGIN_MS > d.resolutionTimeout) {
+      out.push({
+        level: "serious",
+        code: "observe-after-timeout",
+        tag: "Observed after timeout",
+        text: `The question is observed at ${utc(at)}, but a result may be proposed only until ${utc(d.resolutionTimeout)}. The market can only time out, and then every token pays half a unit.`,
+      });
+    } else if (at !== d.cutoff) {
+      out.push({
+        level: "caution",
+        code: "observe-not-at-cutoff",
+        tag: "Observed after cutoff",
+        text: `The question is observed at ${utc(at)}, not when trading closes (${utc(d.cutoff)}). Markets opened in this app are observed at the cutoff.`,
+      });
+    }
+  }
+
+  // Who resolves it: this build's attestor group or DAO, or a market its stage record names.
+  if (!m.attestor && !m.dao && !m.staged) {
+    const r = d.resolver;
+    if (r.type === "Single" && r.credential.type === "VerificationKey") {
+      out.push({
+        level: "serious",
+        code: "resolver-key",
+        tag: "Unknown resolver",
+        text: "A single key, unknown to this app, resolves this market: whoever holds it proposes the result alone. The guardian may veto a wrong proposal within the challenge window, and with no proposal every token pays half a unit.",
+      });
+    } else {
+      out.push({
+        level: "serious",
+        code: "resolver-unknown",
+        tag: "Unknown resolver",
+        text: "The resolver is a script unknown to this app. It may be one nobody can satisfy, and then the market can only time out.",
+      });
+    }
+  }
+
+  // How long collateral can stay locked before anything is proposed.
+  if (d.resolutionTimeout > now + YEAR_MS) {
+    out.push({
+      level: "serious",
+      code: "timeout-far",
+      tag: "Far-off timeout",
+      text: `A result may be proposed until ${utc(d.resolutionTimeout)}, more than a year from now: collateral can stay locked until then.`,
+    });
+  } else if (d.resolutionTimeout - d.cutoff > MAX_RESOLUTION_MS) {
+    const days = Math.round((d.resolutionTimeout - d.cutoff) / DAY);
+    out.push({
+      level: "serious",
+      code: "timeout-far",
+      tag: "Far-off timeout",
+      text: `A result may be proposed until ${utc(d.resolutionTimeout)}, ${days} days after trading closes: collateral can stay locked that long.`,
+    });
+  }
+
+  return out.sort((a, b) => (a.level === b.level ? 0 : a.level === "serious" ? -1 : 1));
+}
+
+/** True when a check found something serious: the market is left out of the default list. */
+export function isUnverified(m: Pick<Market, "warnings">): boolean {
+  return (m.warnings ?? []).some((w) => w.level === "serious");
+}
+
+/**
+ * The market list's order: by phase (trading at the top, expired at the
+ * bottom), then by cutoff, latest at the top. A cutoff more than a year away
+ * is not believed: such a market sorts last in its phase instead of topping
+ * the list for ever.
+ */
+export function sortMarkets<M extends Pick<Market, "datum">>(markets: readonly M[], now: PosixMs): M[] {
+  const key = (m: M) => ({
+    phase: PHASES.indexOf(phaseOf(m.datum, now).phase),
+    far: m.datum.cutoff > now + YEAR_MS ? 1 : 0,
+    cutoff: m.datum.cutoff,
+  });
+  return markets
+    .map((m) => ({ m, k: key(m) }))
+    .sort((a, b) => a.k.phase - b.k.phase || a.k.far - b.k.far || b.k.cutoff - a.k.cutoff)
+    .map((x) => x.m);
+}

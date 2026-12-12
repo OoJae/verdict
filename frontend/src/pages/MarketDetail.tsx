@@ -1,6 +1,7 @@
 import { ActionPanel } from "../components/ActionPanel";
 import { AttestorPanel } from "../components/AttestorPanel";
 import { DaoPollPanel } from "../components/DaoPollPanel";
+import { MarketWarningsCard } from "../components/MarketWarnings";
 import { OrderBookCard } from "../components/OrderBook";
 import { QuestionPanel } from "../components/QuestionPanel";
 import { TradePanel } from "../components/TradePanel";
@@ -105,13 +106,14 @@ export function MarketDetailPage({ id }: { id: string }) {
   const now = useNow(1000);
   const actor = useActor();
   const mq = useQuery(() => client.getMarket(id), [client, id, version]);
+  // Read through the action context: every address of the connected account, not only its change address.
   const pq = useQuery(
-    () => (actor.ctx ? client.positionsOf(actor.ctx.address) : Promise.resolve([])),
+    () => (actor.ctx ? client.positionsOf(actor.ctx) : Promise.resolve([])),
     [client, actor.ctx?.address, version],
   );
   const held = mq.data?.datum.collateral;
   const bq = useQuery(
-    () => (actor.ctx && held ? client.balancesOf(actor.ctx.address, held) : Promise.resolve(null)),
+    () => (actor.ctx && held ? client.balancesOf(actor.ctx, held) : Promise.resolve(null)),
     [client, actor.ctx?.address, version, held && held.policy + held.name],
   );
   const venue = client.venueStatus();
@@ -174,6 +176,7 @@ export function MarketDetailPage({ id }: { id: string }) {
 
       <div className="detail-grid">
         <div className="stack">
+          <MarketWarningsCard m={m} />
           {info.phase === "Trading" ? (
             <>
               {book}
@@ -222,8 +225,8 @@ export function MarketDetailPage({ id }: { id: string }) {
             <h2>Pools</h2>
             <div className="row gap wrap stats">
               <div><div className="muted small">Collateral</div><div className="mono">{formatCollateral(total, m.datum.collateral)}</div></div>
-              <div><div className="muted small">YES supply</div><div className="mono">{formatCount(m.supply.yes)}</div></div>
-              <div><div className="muted small">NO supply</div><div className="mono">{formatCount(m.supply.no)}</div></div>
+              <div><div className="muted small">YES supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.yes)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
+              <div><div className="muted small">NO supply</div>{m.supply ? <div className="mono">{formatCount(m.supply.no)}</div> : <div className="muted" title="The supply could not be read">unknown</div>}</div>
               <div><div className="muted small">Pool UTxOs</div><div className="mono">{m.pools.length}</div></div>
             </div>
             {m.pools.length > 0 ? (

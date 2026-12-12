@@ -8,7 +8,7 @@ import {
   stakePositionDatumToData,
   voteDatumToData,
 } from "@contracts-library/meshjs";
-import { KoiosProvider, serializeData, type UTxO } from "@meshsdk/core";
+import { type BrowserWallet, KoiosProvider, serializeData, type UTxO } from "@meshsdk/core";
 import {
   adaUsdQuestion,
   type AssetClass,
@@ -47,6 +47,7 @@ import { ChainClient, type ChainProvider, fetchTxCbor, policySupply } from "./Ch
 import { checkDaoRecord, type LoadedDao } from "./dao";
 import { questionIndex, sha256Hex } from "./questions";
 import { hasVenue, recordScripts, scriptsFor } from "./scripts";
+import type { StageMarket } from "../stage";
 import { ownerOf, quoteFromError } from "./venue";
 
 const h28 = (c: string) => c.repeat(56);
@@ -137,7 +138,11 @@ function utxo(address: string, amount: Record<string, bigint>, datum?: string): 
   };
 }
 
-async function world(deployment: DeploymentRecord = RECORD, extra: (idA: string) => UTxO[] = () => []) {
+async function world(
+  deployment: DeploymentRecord = RECORD,
+  extra: (idA: string) => UTxO[] = () => [],
+  opts: { failSupply?: boolean; stage?: () => StageMarket[] } = {},
+) {
   const idA = h32("a");
   const idB = h32("b");
   const mdA = await marketDatum(idA);
@@ -172,11 +177,14 @@ async function world(deployment: DeploymentRecord = RECORD, extra: (idA: string)
     async get(url: string) {
       if (url === "blocks/latest") return { time: NOW / 1000 };
       if (url.startsWith(`assets/policy/${POOL}`)) {
+        if (opts.failSupply) throw JSON.stringify({ data: { message: "upstream trouble" }, headers: {}, status: 500 });
         return [
           { asset: POOL + yesName(idA), quantity: "12" },
           { asset: POOL + noName(idA), quantity: "10" },
         ];
       }
+      // No CIP-20 message in these market transactions.
+      if (/^txs\/[0-9a-f]{64}\/metadata$/.test(url)) return [];
       throw new Error(`unexpected GET ${url}`);
     },
     async submitTx(): Promise<string> {
@@ -188,8 +196,9 @@ async function world(deployment: DeploymentRecord = RECORD, extra: (idA: string)
     network: "preprod",
     deployment,
     questions: () => questionIndex([QUESTION]),
+    stage: opts.stage,
   });
-  return { client, idA, idB };
+  return { client, idA, idB, utxos };
 }
 
 const hasBlueprint = (() => {
@@ -287,6 +296,94 @@ describe("ChainClient readers", () => {
     await expect(client.mint({ address: ME, wallet: null }, { marketId: idA, sets: 1n })).rejects.toThrow(
       /Connect a wallet/,
     );
+  });
+
+  it("refuses to act for an account the wallet no longer speaks for, before building anything", async () => {
+    const OTHER = plutusAddressToBech32({ payment: { kind: "key", hash: h28("b") }, stake: null }, 0);
+    let changed = 0;
+    const { idA, utxos } = await world();
+    const make = (address: string, networkId = 0) => {
+      const signed: string[] = [];
+      const wallet = {
+        getNetworkId: async () => networkId,
+        getChangeAddress: async () => address,
+        getCollateral: async () => [],
+        getUtxos: async () => utxos.filter((u) => u.output.address === address),
+        signTx: async (tx: string) => {
+          signed.push(tx);
+          throw new Error("not in this test");
+        },
+      } as unknown as BrowserWallet;
+      return { wallet, signed };
+    };
+    const { client } = await world();
+    (client.options as { onAccountChange?: () => void }).onAccountChange = () => changed++;
+    // Connected as ME; the user switched to OTHER in the extension.
+    const switched = make(OTHER);
+    await expect(client.mint({ address: ME, wallet: switched.wallet }, { marketId: idA, sets: 1n })).rejects.toThrow(
+      "Your wallet account changed. Reconnect it to continue.",
+    );
+    await expect(client.redeem({ address: ME, wallet: switched.wallet }, { marketId: idA, yes: 1n, no: 0n })).rejects.toThrow(
+      /account changed/,
+    );
+    expect(switched.signed).toEqual([]);
+    expect(changed).toBe(2);
+    // The wallet moved to another network.
+    const mainnet = make(ME, 1);
+    await expect(client.mint({ address: ME, wallet: mainnet.wallet }, { marketId: idA, sets: 1n })).rejects.toThrow(
+      /another network than this app \(preprod\)/,
+    );
+    // A wallet that reports CIP-30 AccountChange.
+    const gone = {
+      getNetworkId: async () => 0,
+      getChangeAddress: async () => {
+        throw { code: -4, info: "account changed" };
+      },
+    } as unknown as BrowserWallet;
+    await expect(client.mint({ address: ME, wallet: gone }, { marketId: idA, sets: 1n })).rejects.toThrow(/account changed/);
+    // The same account goes on (to fail later, for want of reference scripts in this fake chain).
+    const same = make(ME);
+    const err = (await client.mint({ address: ME, wallet: same.wallet }, { marketId: idA, sets: 1n }).catch((e: unknown) => e)) as Error;
+    expect(err.message).not.toMatch(/account changed|another network/);
+  });
+
+  it("reads positions and balances of the connected account from its wallet, every address of it", async () => {
+    // A second address of the same account, which the provider read of the change address never sees.
+    const SECOND = plutusAddressToBech32({ payment: { kind: "key", hash: h28("c") }, stake: { kind: "key", hash: h28("1") } }, 0);
+    const { client, idA, idB, utxos } = await world();
+    const extra = utxo(SECOND, { lovelace: 2_000_000n, [TUSD]: 1_000_000n, [POOL + yesName(idA)]: 3n });
+    const wallet = { getUtxos: async () => [...utxos.filter((u) => u.output.address === ME), extra] } as unknown as BrowserWallet;
+    const ctx = { address: ME, wallet };
+    expect(await client.positionsOf(ctx)).toEqual([
+      { marketId: idA, yes: 8n, no: 2n },
+      { marketId: idB, yes: 0n, no: 1n },
+    ]);
+    expect(await client.balancesOf(ctx)).toEqual({ lovelace: 23_000_000n, collateral: 5_000_000n });
+    // A bare address still reads that address only.
+    expect(await client.positionsOf(ME)).toEqual([
+      { marketId: idA, yes: 5n, no: 2n },
+      { marketId: idB, yes: 0n, no: 1n },
+    ]);
+    const failing = { getUtxos: async () => Promise.reject({ code: -2, info: "locked" }) } as unknown as BrowserWallet;
+    await expect(client.positionsOf({ address: ME, wallet: failing })).rejects.toThrow(/wallet's UTxOs could not be read/);
+  });
+
+  it("warns about a single-key resolver unknown to this app, but not on the markets its stage record names", async () => {
+    const idA = h32("a");
+    const stage = (): StageMarket[] => [
+      { label: "M-OPEN", target: "open", marketId: idA, threshold: null, questionHash: null, observeAt: null, observation: null, proposed: null, decided: null, txs: {} },
+    ];
+    const { client, idB } = await world(RECORD, () => [], { stage });
+    const ms = await client.listMarkets();
+    const a = ms.find((m) => m.datum.marketId === idA)!;
+    const b = ms.find((m) => m.datum.marketId === idB)!;
+    expect(a.staged).toBe(true);
+    expect(a.labels.resolver).toBe("single key, the operator's (this build's stage record)");
+    expect(a.warnings).toEqual([]);
+    expect(b.staged).toBe(false);
+    expect(b.labels.resolver).toBe("a single key, unknown to this app");
+    // B's question is unknown, its resolver a key, and its timeout years after its cutoff.
+    expect(b.warnings?.map((w) => w.code)).toEqual(["question-unknown", "resolver-key", "timeout-far"]);
   });
 });
 
@@ -767,7 +864,8 @@ describe("attestor markets", () => {
       expect(of(id).dao).toBeNull();
     }
     expect(of(ids.idB).attestor).toBeNull(); // the same hash as a key credential
-    expect(of(ids.idB).labels.resolver).toBe("single key");
+    expect(of(ids.idB).labels.resolver).toBe("a single key, unknown to this app");
+    expect(of(ids.idB).warnings?.map((w) => w.code)).toContain("resolver-key");
     expect((await client.getMarket(ids.idA))!.attestor?.source).toBe("deployments/preprod.attestor.json");
   });
 
@@ -867,7 +965,7 @@ describe("position supply", () => {
       // A stale cache that still counts burned tokens.
       return [{ asset_name: "00aa", total_supply: "9999" }];
     });
-    const supply = await policySupply(koios, "pp");
+    const supply = (await policySupply(koios, "pp"))!;
     expect(supply.get("00aa")).toBe(2006n);
     expect(supply.get("01aa")).toBe(2n);
     expect(supply.has("00bb")).toBe(false);
@@ -882,7 +980,41 @@ describe("position supply", () => {
       if (url.startsWith("policy_asset_addresses")) throw new Error("Request failed with status code 500");
       return [{ asset_name: "00aa", total_supply: "4" }];
     });
-    expect((await policySupply(koios, "pp")).get("00aa")).toBe(4n);
+    expect((await policySupply(koios, "pp"))?.get("00aa")).toBe(4n);
+  });
+
+  it("is unknown (null), not zero, when it cannot be read; empty when nothing was minted (404)", async () => {
+    const failing = koiosWith(async () => {
+      throw new Error("Request failed with status code 500");
+    });
+    expect(await policySupply(failing, "pp")).toBeNull();
+    const blockfrost = (get: (url: string) => Promise<unknown>) => ({ get }) as unknown as ChainProvider;
+    // Mesh's providers throw a JSON string carrying the response's headers.
+    const meshError = (status: number) =>
+      JSON.stringify({ data: { status_code: status, message: "x" }, headers: { "x-vercel-id": "lhr1::abcde-1797040444687-f" }, status });
+    expect(
+      await policySupply(
+        blockfrost(async () => {
+          throw meshError(500);
+        }),
+        "pp",
+      ),
+    ).toBeNull();
+    expect(
+      await policySupply(
+        blockfrost(async () => {
+          throw meshError(404);
+        }),
+        "pp",
+      ),
+    ).toEqual(new Map());
+  });
+
+  it("shows a market's supply as unknown when the read fails", async () => {
+    const { client, idA } = await world(RECORD, () => [], { failSupply: true });
+    const m = await client.getMarket(idA);
+    expect(m?.supply).toBeNull();
+    expect(m?.pools).toHaveLength(2);
   });
 });
 
@@ -892,7 +1024,7 @@ describe("questions from the chain", () => {
   const terms = { threshold: "0.1240", observeAt: at };
   const tx = (c: string) => h32(c);
 
-  async function setup() {
+  async function setup(control: { fail: boolean } = { fail: false }) {
     const hashOf = async (threshold: string) => sha256Hex(questionText(adaUsdQuestion(threshold, at)));
     const hash = await hashOf("0.1240");
     const ids = { good: h32("1"), reworded: h32("2"), other: h32("3") };
@@ -927,6 +1059,14 @@ describe("questions from the chain", () => {
       async get(url: string) {
         if (url.startsWith("assets/policy/")) return [];
         const m = /^txs\/([0-9a-f]{64})\/metadata$/.exec(url);
+        if (m && control.fail) {
+          // A 500 whose headers hold "404" (a Vercel request id), serialised the way Mesh throws it.
+          throw JSON.stringify({
+            data: { status_code: 500, message: "upstream trouble" },
+            headers: { "x-vercel-id": "lhr1::iad1::abcde-1797040444687-fadad56b4d93" },
+            status: 500,
+          });
+        }
         if (m) {
           reads.push(m[1]!);
           // Blockfrost's shape: one row per label.
@@ -960,6 +1100,25 @@ describe("questions from the chain", () => {
     await client.listMarkets();
     await client.getMarket(ids.reworded);
     expect(reads.sort()).toEqual([tx("a"), tx("b"), tx("c")]);
+  });
+
+  it("says a question could not be read, instead of not reproducible, and reads it again once the provider recovers", async () => {
+    const control = { fail: true };
+    const { client, ids } = await setup(control);
+    const during = (await client.getMarket(ids.good))!;
+    expect(during.question).toBeNull();
+    expect(during.questionError).toBe("upstream trouble (HTTP 500)");
+    expect(during.warnings?.map((w) => [w.code, w.level])).toContainEqual(["question-unread", "caution"]);
+    expect(during.warnings?.some((w) => w.code === "question-unknown")).toBe(false);
+    control.fail = false;
+    const after = (await client.getMarket(ids.good))!;
+    expect(after.question?.title).toBe("Will ADA/USD be at or above 0.1240 USD at 2026-12-11 18:30 UTC?");
+    expect(after.questionError).toBeNull();
+    // A message that reproduces nothing is "not found": no read error.
+    const reworded = (await client.getMarket(ids.reworded))!;
+    expect(reworded.question).toBeNull();
+    expect(reworded.questionError).toBeNull();
+    expect(reworded.warnings?.map((w) => w.code)).toContain("question-unknown");
   });
 });
 

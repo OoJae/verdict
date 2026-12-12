@@ -3,6 +3,7 @@
 
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
 import { retryRateLimited, strictAddressUtxos } from "verdict-off-chain";
+import { httpErrorInfo, shortHttpError } from "./httpError";
 import { shareReads } from "./reads";
 import type { ProviderChoice } from "./resolve";
 
@@ -78,7 +79,7 @@ export async function checkProvider(c: ProviderChoice, p: MeshProvider, expected
     }
     return { ok: true, networkMagic: magic, message: "Connected." };
   } catch (e) {
-    let message = describeProviderError(e);
+    let message = describeProviderError(e, { ownProxy: isOwnProxy(c) });
     if (c.kind === "koios" && /could not reach/i.test(message)) {
       message = "Koios could not be read from this page (it does not send CORS headers). Run the dev server, which proxies it, or add a Blockfrost or Demeter key in Settings.";
     }
@@ -86,19 +87,53 @@ export async function checkProvider(c: ProviderChoice, p: MeshProvider, expected
   }
 }
 
-export function describeProviderError(e: unknown): string {
-  const text = typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
-  const body = (e as { response?: { data?: unknown } } | null)?.response?.data;
-  if (typeof body === "string" && /tier limit/i.test(body)) {
+/**
+ * True when the provider is the proxy of the server that hosts this page
+ * (chain-proxy.mjs, at `<origin>/chain`): it holds the key, and it serves
+ * only requests a browser marks as coming from this site.
+ */
+export function isOwnProxy(c: ProviderChoice, origin: string | undefined = globalThis.location?.origin): boolean {
+  if (c.kind !== "blockfrost-url" || !origin) return false;
+  try {
+    const u = new URL(c.url);
+    return u.origin === origin && (u.pathname === "/chain" || u.pathname.startsWith("/chain/"));
+  } catch {
+    return false;
+  }
+}
+
+/** What chain-proxy.mjs answers a request no page of this site made (no Sec-Fetch-Site: same-origin). */
+const PROXY_REFUSAL = /serves its own pages only/i;
+
+export const PROXY_BROWSER_MESSAGE =
+  "This browser did not identify the request as coming from this site; try a current browser.";
+
+export interface DescribeOptions {
+  /** The provider is this site's own /chain proxy (see `isOwnProxy`). */
+  ownProxy?: boolean;
+}
+
+/** A provider failure in a sentence: its message and status, never its headers. */
+export function describeProviderError(e: unknown, opts: DescribeOptions = {}): string {
+  const info = httpErrorInfo(e);
+  const body = typeof info.body === "string" ? info.body : "";
+  const text = `${info.message} ${body}`;
+  if (/tier limit/i.test(text)) {
     // Koios's public tier counts requests per IP address per day.
     return "Keyless Koios has reached its daily limit for this IP address (about 5,000 requests). Add a Koios token, a Blockfrost project id or a Demeter URL in Settings.";
   }
-  if (/40[13]/.test(text) || /project_id|forbidden|unauthori[sz]ed/i.test(text)) {
+  const refused = info.status === 401 || info.status === 403 || (info.status === null && /project_id|forbidden|unauthori[sz]ed/i.test(text));
+  if (refused) {
+    if (PROXY_REFUSAL.test(text)) return PROXY_BROWSER_MESSAGE;
+    if (opts.ownProxy) {
+      // The proxy passes the upstream's answer on: a refused key is the server's, not the visitor's.
+      return /project|token|key/i.test(text) ? "This site's chain provider refused the site's key. Try again later." : PROXY_BROWSER_MESSAGE;
+    }
     return "The provider refused the key. Check it in Settings.";
   }
-  if (/429/.test(text)) return "The provider is rate-limiting requests. Wait a minute, or add a key in Settings.";
-  if (/network error|failed to fetch|ERR_NETWORK|ENOTFOUND/i.test(text)) {
+  if (info.status === 429) return "The provider is rate-limiting requests. Wait a minute, or add a key in Settings.";
+  if (info.status === null && /network error|failed to fetch|ERR_NETWORK|ENOTFOUND/i.test(text)) {
     return "Could not reach the provider. Check the URL and your connection.";
   }
-  return text.length > 200 ? text.slice(0, 200) + "…" : text;
+  return shortHttpError(e);
 }

@@ -171,7 +171,21 @@ describe("book depth", () => {
   it("computes the spread and the implied YES probability", () => {
     expect(formatPrice(spreadOf(side)!)).toBe("0.04");
     expect(impliedYesOf(side, 1_000_000n)).toBeCloseTo(0.62, 10);
-    expect(impliedYesOf({ ...side, ask: null }, 1_000_000n)).toBeCloseTo(0.6, 10);
     expect(impliedYesOf({ asks: [], bids: [], ask: null, bid: null }, 1_000_000n)).toBeNull();
+  });
+
+  it("implies a probability only from a two-sided book of some size", () => {
+    // A lone ask at 0.95 (the planted-market case) implies nothing, nor does a lone bid.
+    const lone = view(5, "ask", 950_000n, 500n);
+    expect(impliedYesOf({ asks: [lone], bids: [], ask: lone, bid: null }, 1_000_000n)).toBeNull();
+    expect(impliedYesOf({ ...side, asks: [], ask: null }, 1_000_000n)).toBeNull();
+    // A token-sized bid under a large ask is not a market either.
+    const dust = view(6, "bid", 940_000n, 1n);
+    expect(impliedYesOf({ asks: [lone], bids: [dust], ask: lone, bid: dust }, 1_000_000n)).toBeNull();
+    // Orders at the same best price add up to the minimum size.
+    const a = view(7, "bid", 940_000n, 6n);
+    const b = view(8, "bid", 940_000n, 4n);
+    expect(impliedYesOf({ asks: [lone], bids: [a, b], ask: lone, bid: a }, 1_000_000n)).toBeCloseTo(0.945, 10);
+    expect(impliedYesOf({ asks: [lone], bids: [a, b], ask: lone, bid: a }, 1_000_000n, 11n)).toBeNull();
   });
 });

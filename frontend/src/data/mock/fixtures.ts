@@ -294,6 +294,8 @@ function toMarket(spec: Spec, now: number): Market {
     createdAt: spec.createdAt,
     dao,
     attestor,
+    // The demo's own markets: its operator staged every one its DAO or attestor group does not resolve.
+    staged: !dao && !attestor,
   };
 }
 

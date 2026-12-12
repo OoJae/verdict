@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { DATA_MODE, NETWORK } from "../env";
 import { deployment } from "../deployments";
+import { isOwnProxy } from "../provider/mesh";
 import { useProvider } from "../provider/ProviderContext";
 import { forgetReads } from "../provider/reads";
 import { type LoadedAttestor, loadAttestor } from "./chain/attestor";
@@ -65,7 +66,7 @@ const loadAttestorRecord = (): LoadedAttestor | null => {
 };
 
 export function ClientProvider({ children }: { children: ReactNode }) {
-  const { provider } = useProvider();
+  const { provider, choice } = useProvider();
   const [version, setVersion] = useState(0);
   // Drop the reads the provider kept (./provider/reads.ts) so the refetch reads the chain.
   const invalidate = useCallback(() => {
@@ -89,6 +90,9 @@ export function ClientProvider({ children }: { children: ReactNode }) {
   };
   const onSettledRef = useRef(onSettled);
   onSettledRef.current = onSettled;
+  // An action found the wallet on another account or network: read the wallet again.
+  const walletRefreshRef = useRef(wallet.refresh);
+  walletRefreshRef.current = wallet.refresh;
 
   const client = useMemo<VerdictClient>(() => {
     if (DATA_MODE === "chain") {
@@ -104,10 +108,14 @@ export function ClientProvider({ children }: { children: ReactNode }) {
           onSettledRef.current(txHash);
           for (const ms of SETTLE_REFETCH_MS) setTimeout(() => refetchRef.current(), ms);
         },
+        ownProxy: isOwnProxy(choice),
+        onAccountChange: () => void walletRefreshRef.current(),
       });
     }
     mockSingleton ??= new MockClient();
     return mockSingleton;
+    // `choice` changes only together with `provider`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider]);
 
   const api = useMemo(() => ({ client, version, invalidate, settled }), [client, version, invalidate, settled]);

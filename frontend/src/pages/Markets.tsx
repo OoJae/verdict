@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
 import { Countdown } from "../components/Countdown";
+import { WarningTags } from "../components/MarketWarnings";
 import { PhaseBadge } from "../components/PhaseBadge";
+import { isUnverified, sortMarkets } from "../data/checks";
 import { useClient } from "../data/ClientContext";
 import { nextDeadline, phaseOf } from "../data/phase";
 import { PHASES, type Market, type Phase } from "../data/types";
+import { MIN_IMPLIED_SIZE } from "../data/venue";
 import { formatCollateral, formatCount, formatPercent } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
 import { href } from "../lib/router";
@@ -17,10 +20,17 @@ export function MarketsPage() {
   const now = useNow(1000);
   const q = useQuery(() => client.listMarkets(), [client, version]);
   const [filter, setFilter] = useState<Phase | "All">("All");
+  const [showUnverified, setShowUnverified] = useState(false);
 
+  // Markets that fail a serious check (../data/checks.ts) are left out unless asked for.
+  const unverified = useMemo(() => (q.data ?? []).filter(isUnverified).length, [q.data]);
   const rows = useMemo(
-    () => (q.data ?? []).map((m) => ({ m, info: phaseOf(m.datum, now) })),
-    [q.data, now],
+    () =>
+      sortMarkets(
+        (q.data ?? []).filter((m) => showUnverified || !isUnverified(m)),
+        now,
+      ).map((m) => ({ m, info: phaseOf(m.datum, now) })),
+    [q.data, now, showUnverified],
   );
   const counts = useMemo(() => {
     const c = new Map<Phase, number>();
@@ -60,6 +70,12 @@ export function MarketsPage() {
           </button>
         ))}
       </div>
+      {unverified > 0 && (
+        <label className="row gap small muted" style={{ marginBottom: "1rem" }}>
+          <input type="checkbox" checked={showUnverified} onChange={(e) => setShowUnverified(e.target.checked)} />
+          Show unverified markets ({unverified}): markets whose terms fail this app's checks
+        </label>
+      )}
 
       {q.error && <div className="card err">{q.error}</div>}
       {q.loading && !q.data && <div className="card muted">Loading markets…</div>}
@@ -83,6 +99,7 @@ export function MarketsPage() {
                       Attestors
                     </span>
                   )}
+                  <WarningTags m={m} />
                   {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted small">Closed for claims</span>}
                 </div>
                 <h3>{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h3>
@@ -98,12 +115,16 @@ export function MarketsPage() {
                       <span className="mono">{formatPercent(m.impliedYes)}</span>
                     </div>
                   ) : (
-                    <div className="muted" title="Needs a price from an external venue">—</div>
+                    <div className="muted" title="Needs a bid and an ask in the YES book">—</div>
                   )}
                 </div>
                 <div>
                   <div className="muted small">Open sets</div>
-                  <div className="mono">{formatCount(m.supply.yes < m.supply.no ? m.supply.yes : m.supply.no)}</div>
+                  {m.supply ? (
+                    <div className="mono">{formatCount(m.supply.yes < m.supply.no ? m.supply.yes : m.supply.no)}</div>
+                  ) : (
+                    <div className="muted" title="The supply could not be read">unknown</div>
+                  )}
                 </div>
                 <div>
                   <div className="muted small">Collateral</div>
@@ -115,8 +136,8 @@ export function MarketsPage() {
         })}
       </div>
       <p className="muted small">
-        Implied probability is indicative and comes from an external venue when one is available; Verdict itself has no
-        pricing.
+        Implied YES is the mid of a market's YES book, shown only when it has both a bid and an ask of at least{" "}
+        {MIN_IMPLIED_SIZE.toString()} tokens. It is indicative; Verdict itself sets no prices.
       </p>
     </section>
   );

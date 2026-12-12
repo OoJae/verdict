@@ -213,12 +213,22 @@ export function spreadOf(side: BookSide): Price | null {
   return { num: a.num * b.den - b.num * a.den, den: a.den * b.den };
 }
 
-/** The YES mid price as a probability of `unit` (best bid and ask, or the one there is). */
-export function impliedYesOf(yes: BookSide, unit: bigint): number | null {
-  const v = (p: Price | null | undefined) => (p ? Number(p.num) / Number(p.den) : null);
-  const bid = v(yes.bid?.price);
-  const ask = v(yes.ask?.price);
-  const mid = bid !== null && ask !== null ? (bid + ask) / 2 : bid ?? ask;
-  if (mid === null || unit <= 0n) return null;
+/** Fewest tokens the best bid and the best ask must each offer for the book to imply a probability. */
+export const MIN_IMPLIED_SIZE = 10n;
+
+/**
+ * The YES mid price as a probability of `unit`, from a two-sided book only:
+ * a best bid and a best ask, each offering at least `minSize` tokens at its
+ * price. A lone ask (anyone can rest one at 0.95) implies nothing.
+ */
+export function impliedYesOf(yes: BookSide, unit: bigint, minSize: bigint = MIN_IMPLIED_SIZE): number | null {
+  const bid = yes.bid?.price;
+  const ask = yes.ask?.price;
+  if (!bid || !ask || unit <= 0n) return null;
+  const sizeAt = (orders: OrderView[], p: Price) =>
+    orders.filter((o) => o.price && o.price.num * p.den === p.num * o.price.den).reduce((s, o) => s + o.size, 0n);
+  if (sizeAt(yes.bids, bid) < minSize || sizeAt(yes.asks, ask) < minSize) return null;
+  const v = (p: Price) => Number(p.num) / Number(p.den);
+  const mid = (v(bid) + v(ask)) / 2;
   return Math.min(1, Math.max(0, mid / Number(unit)));
 }

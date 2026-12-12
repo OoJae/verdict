@@ -302,10 +302,17 @@ export function QuestionPanel({ m, now }: { m: Market; now: number }) {
         </>
       ) : (
         <>
-          <p className="muted">
-            No published question document, and no CIP-20 message of the market's transactions, reproduces this market's
-            question_hash.
-          </p>
+          {m.questionError ? (
+            // A read failed: that says nothing about whether the question can be reproduced.
+            <p className="warn">
+              The market's question could not be read just now: {m.questionError}. It is read again on the next refresh.
+            </p>
+          ) : (
+            <p className="muted">
+              No published question document, and no CIP-20 message of the market's transactions, reproduces this
+              market's question_hash.
+            </p>
+          )}
           <dl className="kv">
             <div>
               <dt>Question hash</dt>

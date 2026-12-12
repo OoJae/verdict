@@ -136,9 +136,12 @@ export interface Market {
   questionVerified: boolean;
   labels: RoleLabels;
   pools: Pool[];
-  /** Circulating YES / NO supply. */
-  supply: { yes: bigint; no: bigint };
-  /** Indicative YES probability from an external venue, or null when none. */
+  /** Circulating YES / NO supply, or null when it could not be read (unknown, not zero). */
+  supply: { yes: bigint; no: bigint } | null;
+  /**
+   * Indicative YES probability: the mid of the market's YES book when it has
+   * both a bid and an ask of at least a minimum size (see `impliedYesOf`), else null.
+   */
   impliedYes: number | null;
   /** When the market was created (POSIX ms), when known. */
   createdAt: PosixMs | null;
@@ -148,6 +151,39 @@ export interface Market {
   attestor: AttestorInfo | null;
   /** Open disputes: set when the market's guardian is this build's dispute script, else null. */
   dispute?: MarketDispute | null;
+  /** True when this build's stage record names the market: one the deployment's operator staged. */
+  staged?: boolean;
+  /**
+   * Why the question could not be looked up, when reading the market's
+   * transaction failed (it is tried again on the next read). Unset or null
+   * when the lookup finished, whether or not it found the question.
+   */
+  questionError?: string | null;
+  /** What this app's checks found wrong with the market's terms (../checks.ts). */
+  warnings?: MarketWarning[];
+}
+
+/**
+ * A problem with a market's terms, found in the browser. A `serious` one
+ * means the market may be a trap (its answer can be known while it trades,
+ * it can only time out, nobody known to this app resolves it, or nobody can
+ * tell what it asks): such markets are left out of the default market list.
+ */
+export interface MarketWarning {
+  level: "serious" | "caution";
+  code:
+    | "question-unknown"
+    | "question-unread"
+    | "observe-before-cutoff"
+    | "observe-after-timeout"
+    | "observe-not-at-cutoff"
+    | "resolver-key"
+    | "resolver-unknown"
+    | "timeout-far";
+  /** A few words for the market list. */
+  tag: string;
+  /** A sentence for the market page. */
+  text: string;
 }
 
 /** The dispute guardian this build knows (deployments/<network>.dispute.json, checked). */
