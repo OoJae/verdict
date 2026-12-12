@@ -564,6 +564,11 @@
           "expects": "reject"
         },
         {
+          "title": "ec4_eight_options_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
           "title": "ec4_a_market_linked_twice_rejected",
           "status": "pass",
           "expects": "reject"
@@ -584,9 +589,19 @@
           "expects": "reject"
         },
         {
+          "title": "ec6_unit_equal_to_min_unit_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
           "title": "ec6_unit_below_min_unit_rejected",
           "status": "pass",
           "expects": "reject"
+        },
+        {
+          "title": "ec6_unit_equal_to_outcome_count_accepted",
+          "status": "pass",
+          "expects": "accept"
         },
         {
           "title": "ec6_unit_below_outcome_count_rejected",
@@ -609,6 +624,11 @@
           "expects": "reject"
         },
         {
+          "title": "ec8_cutoff_exactly_the_min_trading_window_away_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
           "title": "ec8_cutoff_too_soon_rejected",
           "status": "pass",
           "expects": "reject"
@@ -619,9 +639,19 @@
           "expects": "reject"
         },
         {
-          "title": "ec9_cutoff_after_a_markets_resolve_after_rejected",
+          "title": "ec9_cutoff_after_the_markets_cutoff_rejected",
           "status": "pass",
           "expects": "reject"
+        },
+        {
+          "title": "ec9_cutoff_after_a_markets_cutoff_but_before_its_resolve_after_rejected",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ec9_claim_deadline_equal_to_a_markets_accepted",
+          "status": "pass",
+          "expects": "accept"
         },
         {
           "title": "ec9_claim_deadline_outliving_a_market_rejected",
@@ -970,6 +1000,11 @@
         },
         {
           "title": "es2_sweep_minting_positions_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es2_sweep_burning_another_events_positions_rejected",
           "status": "pass",
           "expects": "reject"
         },

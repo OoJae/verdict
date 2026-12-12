@@ -309,7 +309,7 @@ A range event splits one question into N outcomes and prices them as one market:
 - **EC6** The collateral is allowed, `unit ≥ min_unit` and `unit ≥ N`.
 - **EC7** The mint fee, creator share and fee address equal the config (snapshots).
 - **EC8** `cutoff ≥ hi + min_trading_window`, with a finite upper bound `hi`.
-- **EC9** Every linked market is read as in ER1, is Open, and fits the event's timeline: `cutoff ≤ resolve_after`, so minting ends before any linked market can take a proposal; `claim_deadline ≤` the market's claim deadline, so the market cannot be retired while the event can still pay; and `claim_deadline ≥ resolution_timeout + 2·challenge_window + min_claim_window`, so holders keep the claim window after the latest a linked market can become final (C8's rule, for each market).
+- **EC9** Every linked market is read as in ER1, is Open, and fits the event's timeline: `cutoff ≤` the market's cutoff, so the event stops minting no later than any linked market stops trading, and so before any can take a proposal (C8: `resolve_after ≥ cutoff`); `claim_deadline ≤` the market's claim deadline, so the market cannot be retired while the event can still pay; and `claim_deadline ≥ resolution_timeout + 2·challenge_window + min_claim_window`, so holders keep the claim window after the latest a linked market can become final (C8's rule, for each market).
 - **EC10** The creator is well-formed and is not the event script.
 - **EC11** When the config's creation fee is non-zero, the outputs at exactly `fee_address` whose inline datum is `CreationFee{e}` hold at least that many lovelace in total.
 
@@ -347,7 +347,7 @@ A range event splits one question into N outcomes and prices them as one market:
 | EK8 unpaired_pending | unpaired burn, result pending | reject |
 | EK9 touch | no mint and no burn | reject |
 
-The redeem row pays by the result, for `b_k` of outcome `k` burnt: a winner `w` pays `b_w·unit`, so the other outcomes pay nothing; Void pays `⌊(Σ b_k)·unit / N⌋`. Void rounds down in the vault's favour, so a holder who redeems one token at a time leaves at most `N − 1` base units per transaction in the vault, swept after the claim deadline. Minting needs no linked market: EC9 makes the cutoff no later than any linked market's `resolve_after`.
+The redeem row pays by the result, for `b_k` of outcome `k` burnt: a winner `w` pays `b_w·unit`, so the other outcomes pay nothing; Void pays `⌊(Σ b_k)·unit / N⌋`. Void rounds down in the vault's favour, so a holder who redeems one token at a time leaves at most `N − 1` base units per transaction in the vault, swept after the claim deadline. Minting needs no linked market: EC9 makes the cutoff no later than any linked market's cutoff, and so before any can take a proposal.
 
 **EventSweep:**
 - **ES1** `lo > claim_deadline`.
@@ -372,7 +372,7 @@ The snapshot is the vault's own datum, which EC7 checked, so a sweep cannot be p
   - tagged fee and sweep outputs;
   - one beacon per market continuation;
   - one event vault per transaction (I21), and event ids that never equal a market id.
-- **I12 Time partition.** `lo` and `hi` are the finite bounds of a transaction's validity range; the ledger treats `hi` as exclusive. Minting needs `hi ≤ cutoff`; proposing needs `lo ≥ resolve_after` and `hi ≤ resolution_timeout`; a veto needs `hi < f` and a decision `hi < d`; exits need `hi ≤ claim_deadline`, and sweeping and retiring `lo > claim_deadline`. Where `resolve_after = cutoff`, the last mint ends before any proposal can start, because `hi` is exclusive. Events follow the same partition with their own cutoff and claim deadline, and EC9 puts an event's cutoff no later than any linked market's `resolve_after`.
+- **I12 Time partition.** `lo` and `hi` are the finite bounds of a transaction's validity range; the ledger treats `hi` as exclusive. Minting needs `hi ≤ cutoff`; proposing needs `lo ≥ resolve_after` and `hi ≤ resolution_timeout`; a veto needs `hi < f` and a decision `hi < d`; exits need `hi ≤ claim_deadline`, and sweeping and retiring `lo > claim_deadline`. Where `resolve_after = cutoff`, the last mint ends before any proposal can start, because `hi` is exclusive. Events follow the same partition with their own cutoff and claim deadline, and EC9 puts an event's cutoff no later than any linked market's cutoff.
 - **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
 - **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
@@ -403,6 +403,7 @@ The snapshot is the vault's own datum, which EC7 checked, so a sweep cannot be p
 - **Transaction scope.**
   - One market per accountant transaction.
   - The accountant cannot share a transaction with a status change of the same market, because the market UTxO must be a reference input.
+  - One event vault per transaction (EV2), so one transaction cannot pay out of two events.
   - A `bls_attestor` or `resolve_effect` withdrawal needs the transaction to propose exactly one market (BA1, RE2a), or for `resolve_effect` none (RE2b). A `dispute` withdrawal needs exactly one market input (DG1–DG3), and a bond is spent only alone (DB2–DB5). Each of these withdrawals authorizes anything that names its script, so without the rule a second market could ride on it.
 - **Stray UTxOs.** A UTxO sent directly to the pool or outcome address without the datum and tokens those scripts expect can never be spent: the accountant rejects every transaction that includes it. Funds sent there by mistake are lost.
 - **Pool lovelace.** The accountant counts collateral only (AC4). Any accountant transaction that recreates a pool may return it with the ledger minimum and keep the rest, and a merge or sweep frees the pools' deposits. Only the min-ADA deposits of whoever opened each pool are exposed; no collateral is.
@@ -421,7 +422,8 @@ The snapshot is the vault's own datum, which EC7 checked, so a sweep cannot be p
 - **Range events.**
   - An event trusts its linked markets: each one's resolver, guardian and timeout, with every limit above. Its creator chooses which markets to link, and the chain checks only that they are genuine, Open and inside the event's windows (EC9). It does not check that their questions are the thresholds or options the event's question names, or that the thresholds ascend. The SDK checks that thresholds it is given ascend. When the linked markets are published ADA/USD questions observed at one minute, the command line takes the thresholds from those markets' own question documents and refuses them if they do not ascend; for any other markets the caller must give the event's question. A reader can compare the linked markets' question documents with the event's.
   - Linked answers can contradict each other: Yes above a threshold and No below it, or two options both Yes. The event is then Void, so a resolver error on one linked market voids the whole event even when the others are right.
-  - One vault per event: transactions on the same event contend for one UTxO, and two of them in one block conflict. Each event's vault is separate.
+  - One vault per event: transactions on the same event contend for one UTxO, and two of them in one block conflict. Each event's vault is separate. Anyone can keep a busy vault occupied for the cost of a transaction fee, for example by minting and burning one set in turn. No funds can be locked by it: claims stay valid until the claim deadline and the sweep always works. The creator, who gets `creator_share_bps` of what is left at the sweep, has a weak reason to do this near the claim deadline. Binary markets avoid the contention with many pool UTxOs and a merge; sharding the vault the same way would need several vaults per event, each with a marker minted at creation, and a merge.
+  - The SDK gives an event the latest windows EC9 accepts: the earliest cutoff and the earliest claim deadline of its linked markets. A linked market that stops trading before it takes proposals (C8 allows `resolve_after > cutoff`) therefore stops the event's minting when it stops trading.
   - Exits wait for every linked market. An unpaired token redeems only when all linked markets are final, so the latest of them sets the time; complete sets burn at any time.
   - Void rounds down. A Void event pays `⌊(Σ b_k)·unit / N⌋` per transaction, so a holder who redeems in small pieces leaves up to `N − 1` base units behind each time; they go to the sweep.
   - The order book (`order`) does not list event positions; they trade as plain native tokens.
@@ -515,7 +517,7 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A44 | Pay two pool outputs in one accountant transaction | AC3 |
 | A45 | *Control:* a pure burn after the claim deadline is accepted | K17 |
 | A46 | *Control:* rewards credited to the pool's reward account do not block minting, since the accountant runs whatever the withdrawal amount | W1, I7 |
-| A47 | Redeem more than the result pays: a losing outcome at the winner's unit, more than a floor of 1/N per token on a Void event, or one base unit over either | EK7, I19 |
+| A47 | Redeem more than the result pays: a losing outcome at the winner's unit, more than a floor of 1/N per token on a Void event, one base unit over either, or an option paid as the winner when two options answered Yes | EK7, ER5, I19 |
 | A48 | Burn unpaired positions while a linked market is pending: inside its challenge window, before its timeout, or with no lower bound | EK8, ER2 |
 | A49 | Redeem against a forged boundary market: a look-alike beacon under another policy, the real beacon at another address, a datum naming another market, or no market at all | ER1 |
 | A50 | Spend two event vaults in one transaction so one burn is paid twice, or burn another event's positions against this event's vault | EV2, EV3, I21 |
@@ -524,7 +526,7 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A53 | Dust and min-ADA tricks on the vault: strip its lovelace, add a junk token, a stake credential or a reference script to its continuation, or change its terms | EV4 |
 | A54 | Mint unequal counts, mint one outcome while burning another, mint after the cutoff, or mint without paying the unit plus the fee | EK2, EK3, EK4, EK5 |
 | A55 | Create an event without spending its seed, mint a second token at creation, or name the beacon freely | EC1, EC2, EC4 |
-| A56 | Create an event over a market that is not Open, linked twice, missing, or whose windows do not fit the event's | EC4, EC9 |
+| A56 | Create an event over a market that is not Open, linked twice, missing, or whose windows do not fit the event's: a cutoff after the market stops trading (even an hour before it takes proposals), or a claim deadline after its own or too close to its timeout | EC4, EC9 |
 | A57 | Mint event positions without the vault, or through a UTxO planted at the event address without the beacon | EM2, EV1, I20 |
 | A58 | *Control:* complete sets still burn while S_M is paused and while the linked markets are pending, and a pure burn needs no vault | EK6, EM1, I7, I8 |
 

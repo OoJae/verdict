@@ -129,16 +129,16 @@ validator event(
           ed.fee_address == cfg.fee_address,
           // EC8
           ed.cutoff >= hi + cfg.min_trading_window,
-          // EC9: every linked market is genuine, opens for proposals no earlier
-          // than the cutoff, outlives the claim deadline, and is final with
-          // the claim window to spare.
+          // EC9: every linked market is genuine, trades at least until the
+          // cutoff (and so takes no proposal before it, C8), outlives the
+          // claim deadline, and is final with the claim window to spare.
           list.all(
             ed.markets,
             fn(m) {
               let md = read_market(self.reference_inputs, outcome_policy, m)
               and {
                 md.status == Open,
-                ed.cutoff <= md.resolve_after,
+                ed.cutoff <= md.cutoff,
                 ed.claim_deadline <= md.claim_deadline,
                 ed.claim_deadline >= md.resolution_timeout + 2 * md.challenge_window + cfg.min_claim_window,
               }

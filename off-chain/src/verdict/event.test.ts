@@ -55,7 +55,7 @@ import {
 } from "./event.js";
 import { flat, swap } from "./mutate.testkit.js";
 import { type Action, applyConfigParts, lowerBound, proposeConfigParts, proposeResolutionParts, upperBound, type Window } from "./parts.js";
-import { collateralUnit, quantityOf } from "./readers.js";
+import { collateralUnit, type MarketUtxo, quantityOf } from "./readers.js";
 import { TUSD_NAME, yesName } from "./scripts.js";
 import { createMarket, faucet, market, mintSets, TTL, tusdOf, UNIT, walletUtxos } from "./scenario.testkit.js";
 import type { Outcome } from "./types.js";
@@ -326,7 +326,7 @@ describe("range events on the TxEmulator", () => {
     await w.send(alice, win);
   }, 120_000);
 
-  it("the SDK refuses thresholds that do not ascend, a market linked twice, a closed market and a paused config", async () => {
+  it("the SDK refuses thresholds that do not ascend, a market linked twice, windows that do not fit, a closed market and a paused config", async () => {
     const w = await fork(base);
     expect(() => checkThresholds(["0.13", "0.12"])).toThrow(/must ascend/);
     expect(() => checkThresholds(["0.12", "0.12"])).toThrow(/must ascend/);
@@ -337,12 +337,18 @@ describe("range events on the TxEmulator", () => {
     const settings = await w.config();
     const seed = walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!;
     const terms = { kind: "Ranges" as EventKind, markets: ms, questionHash: "ab".repeat(32), collateral: w.tusd, unit: UNIT, creator: w.creator.address };
-    const make = (t: Partial<typeof terms> & { thresholds?: string[] }, s = settings) => createEventParts(w.ctx, w.ev, { seed, settings: s, terms: { ...terms, ...t }, now: w.now(), ttlMs: TTL });
+    const make = (t: Partial<typeof terms> & { thresholds?: string[]; cutoff?: number; claimDeadline?: number }, s = settings) => createEventParts(w.ctx, w.ev, { seed, settings: s, terms: { ...terms, ...t }, now: w.now(), ttlMs: TTL });
     expect(() => make({ thresholds: ["0.13", "0.12"] })).toThrow(/must ascend/);
     expect(() => make({ thresholds: ["0.12"] })).toThrow(/1 thresholds for 2 markets/);
     expect(() => make({ markets: [ms[0]!, ms[0]!] })).toThrow(/linked twice/);
     expect(() => make({ kind: "Options", markets: [ms[0]!] })).toThrow(/2 to 8 outcomes/);
     expect(() => make({ unit: 1n })).toThrow(/unit must be/);
+    // Windows the chain refuses too (EC9), refused before building.
+    const md = ms[0]!.datum;
+    const cfg = settings.datum.current;
+    expect(() => make({ cutoff: md.cutoff + 1 })).toThrow(/The cutoff is after market [0-9a-f]{64} stops trading/);
+    expect(() => make({ claimDeadline: md.claimDeadline + 1 })).toThrow(/The claim deadline is after market [0-9a-f]{64}'s own/);
+    expect(() => make({ claimDeadline: md.resolutionTimeout + 2 * md.challengeWindow + cfg.minClaimWindow - 1 })).toThrow(/less than the claim window/);
     expect(() => make({}, { ...settings, datum: { ...settings.datum, current: { ...settings.datum.current, paused: true } } })).toThrow(/paused/);
     await resolve(w, ids, ["Yes", null], { final: false });
     const proposed = await Promise.all(ids.map((id) => market(w, id)));
@@ -410,7 +416,7 @@ describe("range events must reject", () => {
   };
   const traders = (w: EW) => w.traders as [Key, Key, Key];
 
-  it("A47 (EK7, I19): a redeem that pays more than the result is refused: a losing range at the winner's unit, or one base unit over a winner or a Void floor", async () => {
+  it("A47 (EK7, ER5, I19): a redeem that pays more than the result is refused: a losing range at the winner's unit, one base unit over a winner or a Void floor, or an option paid as the winner when two answered Yes", async () => {
     const w = await resolved();
     const [alice] = traders(w);
     const e = await vault(w, E1);
@@ -427,6 +433,16 @@ describe("range events must reject", () => {
     const one = await redeem(v, ve, [1n, 0n, 0n, 0n]);
     expect(one).toMatchObject({ result: { kind: "Void" }, payout: UNIT / 4n });
     await pair(v, alice, one, swap(one, OUT, [vaultOut(v, ve, ve.collateral - UNIT / 4n - 1n)]), "EK7, I19: one base unit over a Void event's floor");
+    // Two options answer Yes: the options event is Void, so neither Yes wins, on chain as in the SDK.
+    const o = await fork(open);
+    const opt = await newEvent(o, "Options", ids);
+    await mintE(o, alice, opt.eventId, 1n);
+    await resolve(o, ids, ["Yes", "Yes", "No"]);
+    const oe = await vault(o, opt.eventId);
+    expect(eventResultAt(oe.datum, await linkedMarkets(o.em, o.scripts, oe.datum), o.now())).toEqual({ kind: "Void" });
+    const third = await redeem(o, oe, [1n, 0n, 0n]);
+    expect(third).toMatchObject({ result: { kind: "Void" }, payout: UNIT / 3n });
+    await pair(o, alice, third, swap(third, OUT, [vaultOut(o, oe, oe.collateral - UNIT)]), "ER5, EK7: an option paid the unit when two options answered Yes");
   }, 120_000);
 
   it("A48 (EK8, ER2): unpaired positions burnt while a linked market is pending are refused", async () => {
@@ -599,7 +615,7 @@ describe("range events must reject", () => {
     await w.reject(w.creator, freely, "EC2, EC4: the beacon named freely");
   }, 120_000);
 
-  it("A56 (EC4, EC9): an event over a market linked twice, a market not on chain, or markets whose windows do not fit is refused", async () => {
+  it("A56 (EC4, EC9): an event over a market linked twice, a market not on chain, or markets whose windows do not fit is refused, including a cutoff after they stop trading", async () => {
     const w = await fork(open);
     const ms = await Promise.all(ids.map((id) => market(w, id)));
     const seed = walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!;
@@ -620,7 +636,37 @@ describe("range events must reject", () => {
     await w.reject(w.creator, datum({ markets: [ids[0]!, ids[1]!, "cd".repeat(32)] }), "EC9: a linked market that is not on chain");
     await w.reject(w.creator, datum({ claimDeadline: ms[0]!.datum.claimDeadline + 1 }), "EC9: a claim deadline past a linked market's own");
     await w.reject(w.creator, datum({ cutoff: ms[0]!.datum.resolveAfter + 1 }), "EC9: a cutoff after the linked markets can take proposals");
-  }, 120_000);
+
+    // Markets that stop trading an hour before they take proposals (C8 allows it): an event over them mints until they stop trading.
+    const l = await fork(open);
+    const cfg = (await l.config()).datum.current;
+    const cutoff = l.now() + TTL + 600_000;
+    const windows = { cutoff, resolveAfter: cutoff + 3_600_000, resolutionTimeout: cutoff + 7_200_000 };
+    const late: MarketUtxo[] = [];
+    for (let i = 0; i < 2; i++) {
+      const claimDeadline = windows.resolutionTimeout + 2 * cfg.challengeWindow + cfg.minClaimWindow;
+      late.push(await market(l, (await createMarket(l, { terms: { ...windows, claimDeadline } })).marketId));
+    }
+    const lateTerms = { kind: "Options" as EventKind, markets: late, questionHash: "ce".repeat(32), collateral: l.tusd, unit: UNIT, creator: l.creator.address };
+    const lateSeed = walletUtxos(l, l.creator).find((u) => u.output.amount.length === 1)!;
+    const lateSettings = await l.config();
+    const lateOk = createEventParts(l.ctx, l.ev, { seed: lateSeed, settings: lateSettings, terms: lateTerms, now: l.now(), ttlMs: TTL });
+    expect(lateOk.datum.cutoff).toBe(cutoff);
+    expect(() => createEventParts(l.ctx, l.ev, { seed: lateSeed, settings: lateSettings, terms: { ...lateTerms, cutoff: cutoff + 60_000 }, now: l.now(), ttlMs: TTL })).toThrow(
+      /The cutoff is after market [0-9a-f]{64} stops trading/,
+    );
+    const lateDatum = swap(lateOk, OUT, [
+      output({ label: OUT, address: l.ev.address, value: { lovelace: 5_000_000n, [l.ev.hash + lateOk.eventId]: 1n }, datum: { type: "inline", data: eventDatumToData({ ...lateOk.datum, cutoff: cutoff + 60_000 }) } }),
+    ]);
+    await l.reject(l.creator, lateDatum, "EC9: a cutoff after the linked markets stop trading, an hour before they take proposals");
+    // The event as the SDK makes it: once the markets stop trading it is Closed, and no longer mints.
+    await l.send(l.creator, lateOk);
+    l.advanceTo(cutoff + 1_800_000);
+    const le = await vault(l, lateOk.eventId);
+    expect(eventPhaseOf(le.datum, await linkedMarkets(l.em, l.scripts, le.datum), l.now())).toBe("Closed");
+    const settingsNow = (await l.config()).utxo;
+    expect(() => eventMintParts(l.ctx, l.ev, { event: le, settings: settingsNow, k: 1n, now: l.now(), ttlMs: TTL })).toThrow(/Window closed/);
+  }, 180_000);
 
   it("A57 (EM2, EV1, I20): positions minted without the vault, or through a UTxO planted at the event address, are refused", async () => {
     const w = await fork(open);

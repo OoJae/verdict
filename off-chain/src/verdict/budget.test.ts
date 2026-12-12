@@ -310,6 +310,21 @@ describe("transaction budgets on the TxEmulator", () => {
     expect(ids).toHaveLength(3);
   });
 
+  it("the largest event: 8 options over 8 linked markets, Void, every outcome burnt", async () => {
+    const { w, last, ev, vault, resolveAll } = await eventWorld("Options", 8);
+    const t = w.traders[0]!;
+    const g = "Largest event (8 options over 8 linked markets)";
+    record(g, "Create an event over 8 linked markets", last());
+    await w.send(t, eventMintParts(w.ctx, ev, { event: await vault(), settings: (await w.config()).utxo, k: 3n, now: w.now(), ttlMs: TTL }));
+    record(g, "Mint 3 sets of 8 options", last());
+    // No option answers Yes: the event is Void, and the redeem reads all 8 markets.
+    await resolveAll(Array.from({ length: 8 }, () => "No" as const));
+    const e = await vault();
+    const burn = [3n, 2n, 3n, 2n, 3n, 2n, 3n, 1n];
+    await w.send(t, eventRedeemParts(w.ctx, ev, { event: e, markets: await linkedMarkets(w.em, w.scripts, e.datum), burn, now: w.now(), ttlMs: TTL }));
+    record(g, "Redeem unequal amounts of all 8 options on Void (8 markets read)", last());
+  });
+
   it("scaling: a range event reading every linked market", async () => {
     for (const n of [2, 4, 7]) {
       const { w, last, ev, vault, resolveAll } = await eventWorld("Ranges", n);

@@ -27,10 +27,11 @@
     },
     {
       "group": "range events must reject",
-      "test": "a redeem that pays more than the result is refused: a losing range at the winner's unit, or one base unit over a winner or a Void floor",
+      "test": "a redeem that pays more than the result is refused: a losing range at the winner's unit, one base unit over a winner or a Void floor, or an option paid as the winner when two answered Yes",
       "id": "A47",
       "rules": [
         "EK7",
+        "ER5",
         "I19"
       ],
       "rejections": [
@@ -57,6 +58,16 @@
           "rules": [
             "EK7",
             "I19"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ER5, EK7: an option paid the unit when two options answered Yes",
+          "rules": [
+            "ER5",
+            "EK7"
           ],
           "rejectedBy": [
             "event · spend"
@@ -456,7 +467,7 @@
     },
     {
       "group": "range events must reject",
-      "test": "an event over a market linked twice, a market not on chain, or markets whose windows do not fit is refused",
+      "test": "an event over a market linked twice, a market not on chain, or markets whose windows do not fit is refused, including a cutoff after they stop trading",
       "id": "A56",
       "rules": [
         "EC4",
@@ -492,6 +503,15 @@
         },
         {
           "note": "EC9: a cutoff after the linked markets can take proposals",
+          "rules": [
+            "EC9"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EC9: a cutoff after the linked markets stop trading, an hour before they take proposals",
           "rules": [
             "EC9"
           ],

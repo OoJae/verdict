@@ -31,7 +31,7 @@ describe("attack report", () => {
     const stand = r.rejections.find((x) => x.rules.includes("DG3"))!;
     expect(stand).toMatchObject({ suite: "dispute", rejectedBy: ["dispute · withdraw"] });
     const overpaid = r.rejections.filter((x) => x.id === "A47");
-    expect(overpaid.length).toBe(3);
+    expect(overpaid.length).toBe(4);
     expect(overpaid.every((x) => x.suite === "events" && x.rejectedBy.join() === "event · spend")).toBe(true);
     const sweeps = r.rejections.filter((x) => x.id === "A15");
     expect(sweeps.length).toBe(4);

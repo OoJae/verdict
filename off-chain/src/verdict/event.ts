@@ -443,7 +443,7 @@ export type EventTerms = {
   unit: bigint;
   /** Bech32 address, or its Plutus form. */
   creator: string | PlutusAddress;
-  /** Default: the earliest `resolve_after` among the linked markets. */
+  /** Default: the earliest cutoff among the linked markets, the latest EC9 accepts. */
   cutoff?: number;
   /** Default: the earliest claim deadline among the linked markets. */
   claimDeadline?: number;
@@ -479,10 +479,10 @@ export function createEventParts(
   for (const m of t.markets) {
     if (m.datum.status.kind !== "Open") throw new Error(`Linked market ${m.datum.marketId} is not Open`);
   }
-  const cutoff = t.cutoff ?? Math.min(...t.markets.map((m) => m.datum.resolveAfter));
+  const cutoff = t.cutoff ?? Math.min(...t.markets.map((m) => m.datum.cutoff));
   const claimDeadline = t.claimDeadline ?? Math.min(...t.markets.map((m) => m.datum.claimDeadline));
   for (const { datum: md } of t.markets) {
-    if (cutoff > md.resolveAfter) throw new Error(`The cutoff is after market ${md.marketId} can take a proposal`);
+    if (cutoff > md.cutoff) throw new Error(`The cutoff is after market ${md.marketId} stops trading`);
     if (claimDeadline > md.claimDeadline) throw new Error(`The claim deadline is after market ${md.marketId}'s own`);
     if (claimDeadline < md.resolutionTimeout + 2 * md.challengeWindow + cfg.minClaimWindow) {
       throw new Error(`The claim deadline leaves less than the claim window after market ${md.marketId} can be final`);

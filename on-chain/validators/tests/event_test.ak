@@ -1,9 +1,10 @@
 //// Validator-level tests for `event` (spec/verdict.md §5): range events.
 //// Each group starts from an accepted base transaction; every other test
 //// changes one thing and is rejected. The linked markets are the fixture
-//// market under three ids; the event's cutoff (1_000) is their
-//// `resolve_after` and its claim deadline (4_000) is inside theirs (5_000).
+//// market under three ids; the event's cutoff (1_000) is their cutoff and
+//// `resolve_after`, and its claim deadline (4_000) is inside theirs (5_000).
 
+use aiken/collection/list
 use aiken/interval
 use aiken/primitive/bytearray
 use cardano/address.{Address, Inline, Script, VerificationKey}
@@ -130,6 +131,11 @@ fn linked(id: ByteArray, status: Status) -> Input {
       MarketDatum { ..market(status), market_id: id },
     ),
   )
+}
+
+/// A linked market with the datum `md` (its id included), as a reference input.
+fn linked_datum(md: MarketDatum) -> Input {
+  input(oref(tx_b, 0), output(address.from_script(outcome_hash), beacon_value(md.market_id), md))
 }
 
 fn open_markets() -> List<Input> {
@@ -287,6 +293,22 @@ test ec4_nine_outcomes_rejected() {
   !create(create_tx(EventDatum { ..options(), markets: nine }))
 }
 
+test ec4_eight_options_accepted() {
+  // The most outcomes an event may have (paired with nine, above).
+  let eight = [m1, m2, m3, m4, mk(5), mk(6), mk(7), mk(8)]
+  let ed = EventDatum { ..options(), markets: eight }
+  let tx = create_tx(ed)
+  create(
+    with_vault(
+      Transaction {
+        ..tx,
+        reference_inputs: [default_settings_ref(), ..list.map(eight, fn(m) { linked(m, Open) })],
+      },
+      output(event_addr(), from_lovelace(vault_ada) |> add(event_hash, eid(), 1), ed),
+    ),
+  )
+}
+
 test ec4_a_market_linked_twice_rejected() {
   !create(create_tx(EventDatum { ..options(), markets: [m1, m2, m1] }))
 }
@@ -318,6 +340,19 @@ test ec6_collateral_not_allowed_rejected() {
   !create(create_tx(EventDatum { ..ranges(), collateral: AssetClass { policy: tusd_policy, name: "tUSD2" } }))
 }
 
+test ec6_unit_equal_to_min_unit_accepted() {
+  let tx = create_tx(ranges())
+  create(
+    Transaction {
+      ..tx,
+      reference_inputs: [
+        settings_ref(MarketConfig { ..default_config(), min_unit: unit }),
+        ..open_markets()
+      ],
+    },
+  )
+}
+
 test ec6_unit_below_min_unit_rejected() {
   let tx = create_tx(ranges())
   !create(
@@ -329,6 +364,11 @@ test ec6_unit_below_min_unit_rejected() {
       ],
     },
   )
+}
+
+test ec6_unit_equal_to_outcome_count_accepted() {
+  // Four outcomes: a unit of 4 still pays each a whole base unit on Void.
+  create(create_tx(EventDatum { ..ranges(), unit: 4 }))
 }
 
 test ec6_unit_below_outcome_count_rejected() {
@@ -348,6 +388,11 @@ test ec7_fee_address_other_than_the_config_rejected() {
   !create(create_tx(EventDatum { ..ranges(), fee_address: key_addr(attacker_key) }))
 }
 
+test ec8_cutoff_exactly_the_min_trading_window_away_accepted() {
+  // hi 990 + min_trading_window 10 = the cutoff, 1_000.
+  create(Transaction { ..create_tx(ranges()), validity_range: interval.before(990) })
+}
+
 test ec8_cutoff_too_soon_rejected() {
   // min_trading_window is 10: hi 991 needs a cutoff of 1_001.
   !create(Transaction { ..create_tx(ranges()), validity_range: interval.before(991) })
@@ -357,8 +402,36 @@ test ec8_no_upper_bound_rejected() fail {
   create(Transaction { ..create_tx(ranges()), validity_range: interval.everything })
 }
 
-test ec9_cutoff_after_a_markets_resolve_after_rejected() {
+test ec9_cutoff_after_the_markets_cutoff_rejected() {
   !create(create_tx(EventDatum { ..ranges(), cutoff: 1_001 }))
+}
+
+test ec9_cutoff_after_a_markets_cutoff_but_before_its_resolve_after_rejected() {
+  // m3 stops trading at 900 and takes proposals from 1_000. An event over it
+  // may mint until 900, not until 1_000.
+  let early = MarketDatum { ..market(Open), market_id: m3, cutoff: 900 }
+  let at = fn(cutoff) {
+    let ed = EventDatum { ..ranges(), cutoff: cutoff }
+    let tx = create_tx(ed)
+    create(
+      with_vault(
+        Transaction {
+          ..tx,
+          reference_inputs: [default_settings_ref(), linked(m1, Open), linked(m2, Open), linked_datum(early)],
+        },
+        output(event_addr(), from_lovelace(vault_ada) |> add(event_hash, eid(), 1), ed),
+      ),
+    )
+  }
+  and {
+    at(900),
+    !at(901),
+    !at(1_000),
+  }
+}
+
+test ec9_claim_deadline_equal_to_a_markets_accepted() {
+  create(create_tx(EventDatum { ..ranges(), claim_deadline: 5_000 }))
 }
 
 test ec9_claim_deadline_outliving_a_market_rejected() {
@@ -949,6 +1022,12 @@ test es2_sweep_keeping_the_beacon_rejected() {
 test es2_sweep_minting_positions_rejected() {
   let tx = sweep_tx(4_001)
   !spend(ranges(), EventSweep, Transaction { ..tx, mint: add(tx.mint, event_hash, outcome_name(eid(), 0), 1) })
+}
+
+test es2_sweep_burning_another_events_positions_rejected() {
+  // Burns under the policy are this event's positions only, as in EV3.
+  let tx = sweep_tx(4_001)
+  !spend(ranges(), EventSweep, Transaction { ..tx, mint: add(tx.mint, event_hash, outcome_name(mk(9), 0), -1) })
 }
 
 test es2_sweep_paying_back_to_the_event_address_rejected() {
