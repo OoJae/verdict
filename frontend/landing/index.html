@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <script src="/hash-redirect.js"></script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Verdict · Conditional-token markets on Cardano</title>
+    <meta
+      name="description"
+      content="Lock one unit of collateral and hold one YES and one NO. A resolver proposes the answer, a public challenge window follows, and the winning token redeems for the whole unit. On Cardano preprod; not audited."
+    />
+    <meta name="theme-color" content="#0e0d0b" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="canonical" href="https://verdict-cardano.vercel.app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Verdict" />
+    <meta property="og:url" content="https://verdict-cardano.vercel.app/" />
+    <meta property="og:title" content="Verdict · One unit. Two answers. One verdict." />
+    <meta
+      property="og:description"
+      content="Conditional-token markets on Cardano: one unit of collateral becomes one YES and one NO, and the winning side redeems for the whole unit. On preprod; not audited."
+    />
+    <meta property="og:image" content="https://verdict-cardano.vercel.app/og.png" />
+    <meta property="og:image:alt" content="The Verdict seal: a bronze disc split by a seam into a YES piece and a NO piece." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Verdict · One unit. Two answers. One verdict." />
+    <meta
+      name="twitter:description"
+      content="Conditional-token markets on Cardano: one unit of collateral becomes one YES and one NO, and the winning side redeems for the whole unit. On preprod; not audited."
+    />
+    <meta name="twitter:image" content="https://verdict-cardano.vercel.app/og.png" />
+    <link rel="preload" as="image" href="/seal-poster.webp" type="image/webp" fetchpriority="high" />
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <a class="skip" href="#landing">Skip to the content</a>
+
+    <header class="site-header" data-header>
+      <div class="bar">
+        <a class="brand" href="/" aria-label="Verdict, home">
+          <svg class="mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+            <defs>
+              <mask id="seam-header" maskUnits="userSpaceOnUse">
+                <rect width="64" height="64" fill="#fff" />
+                <path d="M11.60 7.56L32 52L52.40 7.56" fill="none" stroke="#000" stroke-width="4" stroke-linejoin="miter" stroke-miterlimit="8" />
+              </mask>
+            </defs>
+            <g mask="url(#seam-header)">
+              <path class="mark-outer" d="M13.26 11.19L32 52L50.74 11.19A28 28 0 1 1 13.26 11.19Z" />
+              <path class="mark-wedge" d="M13.26 11.19A28 28 0 0 1 50.74 11.19L32 52Z" />
+            </g>
+          </svg>
+          <span class="wordmark" aria-hidden="true">Verdict</span>
+        </a>
+        <nav class="nav" aria-label="Main">
+          <ul>
+            <li><a href="/app/#/">Markets</a></li>
+            <li><a href="#settle" data-scroll-to="settle">How it settles</a></li>
+            <li><a href="/app/#/protocol">Protocol</a></li>
+            <li><a href="/app/#/attacks">Attacks</a></li>
+          </ul>
+        </nav>
+        <a class="btn btn--primary btn--small header-cta" href="/app/#/">Open the markets</a>
+        <button class="menu-button" type="button" aria-haspopup="dialog" aria-controls="menu" data-menu-open>Menu</button>
+      </div>
+    </header>
+
+    <dialog class="menu" id="menu" aria-label="Menu">
+      <div class="menu-inner">
+        <div class="menu-top">
+          <span class="menu-label">Menu</span>
+          <button class="menu-button" type="button" data-menu-close>Close</button>
+        </div>
+        <nav aria-label="Menu">
+          <ul class="menu-links">
+            <li><a href="/app/#/">Markets</a></li>
+            <li><a href="#settle" data-scroll-to="settle">How it settles</a></li>
+            <li><a href="/app/#/protocol">Protocol</a></li>
+            <li><a href="/app/#/attacks">Attacks</a></li>
+          </ul>
+        </nav>
+        <a class="btn btn--primary menu-cta" href="/app/#/">Open the markets</a>
+        <p class="menu-note">Preprod · not audited · tUSD is a test asset with no value.</p>
+      </div>
+    </dialog>
+
+    <main id="landing" tabindex="-1">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="wrap hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow hero-in" style="--in: 0">
+              <span>Preprod</span><span aria-hidden="true"> · </span><span>{{ marketCount }} staged markets</span><span aria-hidden="true"> · </span><span>3 ways to resolve</span><span aria-hidden="true"> · </span><span>Not audited</span>
+            </p>
+            <h1 class="hero-title" id="hero-title">
+              <span class="line" style="--line: 0"><span>One unit.</span></span>
+              <span class="line" style="--line: 1"><span>Two answers.</span></span>
+              <span class="line" style="--line: 2"><span>One <em>verdict</em>.</span></span>
+            </h1>
+            <p class="lede hero-in" style="--in: 5">
+              A market asks a yes-or-no question. Lock&nbsp;1&nbsp;tUSD and you hold one YES and one NO. When the answer is final, the winning token redeems for the whole unit.
+            </p>
+            <div class="actions hero-in" style="--in: 6">
+              <a class="btn btn--primary" href="/app/#/">Open the markets</a>
+              <a class="btn btn--quiet" href="#settle" data-scroll-to="settle">See how a market settles <span class="arrow-down" aria-hidden="true">↓</span></a>
+            </div>
+          </div>
+
+          <div class="hero-seal">
+            <div class="seal-stage" id="seal-stage">
+              <picture class="seal-poster">
+                <source srcset="/seal-poster.webp" type="image/webp" />
+                <img
+                  src="/seal-poster.png"
+                  width="1000"
+                  height="1000"
+                  alt="A bronze seal engraved with Verdict's V-shaped seam, cut by a straight seam into a YES piece and a larger NO piece."
+                  fetchpriority="high"
+                  decoding="async"
+                  draggable="false"
+                />
+              </picture>
+            </div>
+            <div class="readout hero-in" style="--in: 7">
+              <label class="readout-control">
+                <span class="visually-hidden">YES price</span>
+                <input
+                  class="price-range"
+                  id="price"
+                  type="range"
+                  min="5"
+                  max="95"
+                  step="1"
+                  value="35"
+                  aria-valuetext="YES 35 percent, NO 65 percent"
+                  style="--p: 35%"
+                />
+              </label>
+              <p class="readout-line">
+                <span class="readout-yes">YES <span data-yes>0.35</span></span><span class="sep" aria-hidden="true">·</span><span>NO <span data-no>0.65</span></span><span class="sep sep--sum" aria-hidden="true">·</span><span class="readout-sum">together <span data-sum>1.00</span> tUSD</span>
+              </p>
+              <p class="readout-hint">Drag the seam</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="settle" id="settle" aria-labelledby="settle-title" tabindex="-1">
+        <div class="wrap settle-body">
+          <header class="settle-head">
+            <p class="label">How it settles</p>
+            <h2 class="section-title" id="settle-title">From one unit to one <em>verdict</em>.</h2>
+          </header>
+
+          <div class="settle-stage" id="settle-stage" aria-hidden="true">
+            <p class="void-note" data-void-note><em>Void</em>: both pieces pay ½.</p>
+          </div>
+
+          <ol class="chapters" id="chapters">
+            <li class="chapter" data-reveal>
+              <div class="chapter-inner">
+                <p class="chapter-num"><span>01</span> Lock</p>
+                <h3 class="chapter-title">One unit becomes a pair.</h3>
+                <p>
+                  Lock one unit of collateral in the market's pool, plus a small mint fee, and you receive one YES and one NO. Hand both back at any time before the claim deadline and the pool returns the unit.
+                </p>
+                <p class="fact">mint · 1 tUSD → 1 YES + 1 NO</p>
+              </div>
+            </li>
+            <li class="chapter" data-reveal>
+              <div class="chapter-inner">
+                <p class="chapter-num"><span>02</span> Trade</p>
+                <h3 class="chapter-title">The price is the seam.</h3>
+                <p>
+                  YES and NO are ordinary native tokens, traded on Verdict's own order book or anywhere tokens trade. A pair always burns back for one unit, so their prices add up to about one unit, and the YES price reads as the market's chance of Yes.
+                  To buy YES, the app compares the asks with minting a pair and selling the NO, and builds the cheaper in one transaction.
+                </p>
+                <p class="fact">YES 0.35 + NO 0.65 = 1 tUSD</p>
+              </div>
+            </li>
+            <li class="chapter" data-reveal>
+              <div class="chapter-inner">
+                <p class="chapter-num"><span>03</span> Resolve</p>
+                <h3 class="chapter-title">A proposal, then a window.</h3>
+                <p>
+                  After the event, the market's resolver proposes the answer: a key, a DAO poll of stakers, or a {{ attestorGroup }} attestor group signing together. Inside the challenge window the market's guardian can veto it. On new markets anyone can, by locking a {{ disputeBond }} bond, and an arbiter decides.
+                </p>
+                <p class="fact">propose → challenge window → final</p>
+              </div>
+            </li>
+            <li class="chapter" data-reveal>
+              <div class="chapter-inner">
+                <p class="chapter-num"><span>04</span> Settle</p>
+                <h3 class="chapter-title">The winning half is made whole.</h3>
+                <p>
+                  If nobody vetoes, the answer is final when the window closes, by time alone: no transaction is needed. Each winning token redeems for the full unit and the other side pays nothing. If the market resolves Void, or nobody proposes before the timeout, every token pays half.
+                </p>
+                <p class="fact">YES → 1 tUSD · NO → 0 · Void → ½ each</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section decide" aria-labelledby="decide-title">
+        <div class="wrap">
+          <header class="section-head" data-reveal>
+            <p class="label">Resolution</p>
+            <h2 class="section-title" id="decide-title">Three ways to decide.</h2>
+          </header>
+          <div class="cols">
+            <article class="col" data-reveal>
+              <h3 class="col-title">A resolver key</h3>
+              <p>
+                On the ADA/USD markets a keeper proposes once the observation time has passed, with its evidence attached: the Kraken and Coinbase closes the question names. In the app, Check the resolution fetches the closes again in your browser and compares them with the proposal.
+              </p>
+            </article>
+            <article class="col" data-reveal>
+              <h3 class="col-title">A DAO poll of stakers</h3>
+              <p>
+                A ContractsLibrary DAO poll, used unchanged, lists the market's three answers as its options. After the tally, one transaction ends the poll and proposes the winning side on that market, and on no other.
+              </p>
+            </article>
+            <article class="col" data-reveal>
+              <h3 class="col-title">A {{ attestorGroup }} attestor group</h3>
+              <p>
+                Any {{ attestorThreshold }} of {{ attestorSize }} attestors sign the answer with shares of one BLS12-381 key, and their partial signatures combine into one. The validator checks it with one pairing, and the app checks it again in your browser.
+              </p>
+            </article>
+          </div>
+          <p class="disputes" data-reveal>
+            <span class="label label--inline">Open disputes</span>
+            On preprod, every new market's guardian is the dispute script: anyone can veto a proposal by locking a {{ disputeBond }} bond, and an arbiter decides. If the arbiter overturns the proposal the bond goes back; if it confirms it, the bond goes to the Cardano treasury, less a 2 ADA tip for whoever settles it.
+          </p>
+        </div>
+      </section>
+
+      <section class="section tools" aria-labelledby="tools-title">
+        <div class="wrap">
+          <header class="section-head" data-reveal>
+            <p class="label">Built on</p>
+            <h2 class="section-title" id="tools-title">Four open tools.</h2>
+          </header>
+          <ul class="tool-list">
+            <li class="tool" data-reveal>
+              <h3 class="tool-name"><a href="{{ repo }}#how-cardano-init-is-used">cardano-init</a></h3>
+              <p>The repository began as the output of <code>cardano-init --contracts-library</code> and keeps its frame: Aiken writes the blueprint, Mesh reads it, and a Yaci DevKit devnet runs the integration tests.</p>
+            </li>
+            <li class="tool" data-reveal>
+              <h3 class="tool-name"><a href="{{ repo }}#how-contractslibrary-is-used">ContractsLibrary <span class="version">{{ contractsLibraryVersion }}</span></a></h3>
+              <p>
+                On chain, Verdict uses <code>settings/reference</code>, <code>settings/utils</code>, <code>smart_wallet/checks</code>, <code>authorization</code>, <code>withdraw_zero</code>, <code>dao/proposal/effect</code> and <code>dao/utils</code>; off chain, the library's DAO validators and linear vesting through <code>@contracts-library/meshjs</code>.
+              </p>
+            </li>
+            <li class="tool" data-reveal>
+              <h3 class="tool-name"><a href="{{ repo }}/tree/main/on-chain/validators">Aiken <span class="version">{{ aikenVersion }}</span></a></h3>
+              <p>Every validator is written in Aiken and compiled into the CIP-57 blueprint the SDK reads its scripts from.</p>
+            </li>
+            <li class="tool" data-reveal>
+              <h3 class="tool-name"><a href="{{ repo }}/tree/main/off-chain/src/verdict">Mesh <span class="version">{{ meshVersion }}</span></a></h3>
+              <p>The SDK builds every transaction with Mesh, and the app runs that same code in your browser; the end-to-end tests run the real validators on Mesh's TxEmulator.</p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section checked" aria-labelledby="checked-title">
+        <div class="wrap checked-grid">
+          <header class="section-head" data-reveal>
+            <p class="label">Checked in public</p>
+            <h2 class="section-title" id="checked-title">Every refusal on the record.</h2>
+          </header>
+          <dl class="stats">
+            <div class="stat" data-reveal>
+              <dt class="stat-label">validator tests</dt>
+              <dd class="stat-num">{{ validatorTests }}</dd>
+            </div>
+            <div class="stat" data-reveal>
+              <dt class="stat-label">attack transactions refused</dt>
+              <dd class="stat-num">{{ refusedAttacks }}</dd>
+            </div>
+          </dl>
+          <div class="checked-copy" data-reveal>
+            <p>
+              The validator tests come in pairs: a valid transaction accepted, then single-field changes to it rejected, across {{ validatorModules }} validator modules. Each refused transaction is listed with its attack, the rule it breaks and the script that rejected it. CI rebuilds the report and fails if it differs from the committed copy.
+            </p>
+            <p class="review-note">The author's own review, not an audit.</p>
+            <a class="link-arrow" href="/app/#/attacks">See every attack<span class="arrow" aria-hidden="true">→</span></a>
+          </div>
+        </div>
+      </section>
+
+      <section class="section live" aria-labelledby="live-title">
+        <div class="wrap">
+          <header class="section-head" data-reveal>
+            <p class="label">Live on preprod</p>
+            <h2 class="section-title" id="live-title">Three markets from the record.</h2>
+          </header>
+          <ol class="markets">
+            {{ featuredMarkets }}
+          </ol>
+          <div class="live-actions" data-reveal>
+            <a class="btn btn--primary" href="/app/#/">Open the markets</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-grid">
+        <div class="footer-brand">
+          <svg class="mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+            <defs>
+              <mask id="seam-footer" maskUnits="userSpaceOnUse">
+                <rect width="64" height="64" fill="#fff" />
+                <path d="M11.60 7.56L32 52L52.40 7.56" fill="none" stroke="#000" stroke-width="4" stroke-linejoin="miter" stroke-miterlimit="8" />
+              </mask>
+            </defs>
+            <g mask="url(#seam-footer)">
+              <path class="mark-outer" d="M13.26 11.19L32 52L50.74 11.19A28 28 0 1 1 13.26 11.19Z" />
+              <path class="mark-wedge" d="M13.26 11.19A28 28 0 0 1 50.74 11.19L32 52Z" />
+            </g>
+          </svg>
+          <p>Verdict · conditional-token markets on Cardano · preprod</p>
+        </div>
+        <nav class="footer-nav" aria-label="Footer">
+          <ul>
+            <li><a href="{{ repo }}">Repository</a></li>
+            <li><a href="/brand">Brand</a></li>
+            <li><a href="/app/#/protocol">Protocol</a></li>
+            <li><a href="/app/#/attacks">Attacks</a></li>
+          </ul>
+        </nav>
+        <p class="footer-note">Experimental. Not audited. tUSD is a test asset with no value.</p>
+      </div>
+    </footer>
+
+    <div class="seal-labels" aria-hidden="true">
+      <span class="seal-label seal-label--yes" data-label="hero-yes"><span class="seal-label-text">YES 0.35</span></span>
+      <span class="seal-label" data-label="hero-no"><span class="seal-label-text">NO 0.65</span></span>
+      <span class="seal-label seal-label--yes" data-label="settle-yes"><span class="seal-label-text">YES 0.50</span></span>
+      <span class="seal-label" data-label="settle-no"><span class="seal-label-text">NO 0.50</span></span>
+      <span class="seal-label seal-label--below" data-label="settle-unit"><span class="seal-label-text">1 unit · 1.00 tUSD</span></span>
+      <span class="seal-label seal-label--below" data-label="settle-bond"><span class="seal-label-text">Bond · {{ disputeBond }}</span></span>
+    </div>
+  </body>
+</html>
