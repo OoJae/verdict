@@ -21,4 +21,5 @@ it("with no blueprint bundled, status says to build the on-chain component", asy
     log.mockRestore();
     exit.mockRestore();
   }
-});
+  // The import loads the whole command line, which takes several seconds on a busy machine.
+}, 30_000);
