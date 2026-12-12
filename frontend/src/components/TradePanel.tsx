@@ -10,7 +10,7 @@ import type { Market, OrderBook, OrderKind, Position, Side, TradeAction, VenueSt
 import { describeQuote, formatPrice, parsePrice, perToken, sideLabel } from "../data/venue";
 import { TUSD_FAUCET_HREF } from "../lib/faucet";
 import { collateralSymbol, formatAda, formatCollateral, formatCount, formatDateTime, isFaucetAsset, parseCount } from "../lib/format";
-import { useDebounced, useQuery } from "../lib/hooks";
+import { clockNow, useDebounced, useQuery } from "../lib/hooks";
 import { defaultLimitPrice, formatImplied } from "../lib/price";
 import { routeNotice } from "../lib/quote";
 import { useActor } from "../wallet/useActor";
@@ -195,7 +195,7 @@ function LimitOrder({
   const minFill = minIn.trim() === "" ? undefined : parseCount(minIn);
   const ms = EXPIRY[expiry]!.ms;
   // Previews count the expiry from when the form opened; placing counts it from the click.
-  const [base] = useState(() => Date.now());
+  const [base] = useState(() => clockNow());
   const validUntil = ms === null ? null : base + ms;
   const errors: string[] = [];
   if (qty === null || qty <= 0n) errors.push("Enter a whole number of tokens.");
@@ -295,7 +295,7 @@ function LimitOrder({
           actor.ctx &&
           req &&
           run(`Placed a ${sideLabel(side)} ${kind}: ${qty} at ${formatPrice(price!)}`, () =>
-            client.placeOrder(actor.ctx!, { ...req, validUntil: ms === null ? null : Date.now() + ms }),
+            client.placeOrder(actor.ctx!, { ...req, validUntil: ms === null ? null : clockNow() + ms }),
           )
         }
       >

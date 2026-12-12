@@ -17,6 +17,7 @@ import {
 } from "../data/resolution";
 import type { Evidence, EvidenceSet, Market } from "../data/types";
 import { formatDateTime, shortHex, txUrl } from "../lib/format";
+import { clockNow } from "../lib/hooks";
 import { NETWORK } from "../env";
 import { Copy } from "./Copy";
 
@@ -221,7 +222,7 @@ function ResolutionCheckSection({ m, now }: { m: Market; now: number }) {
       const check = checkResolution({
         threshold: terms.threshold,
         observeAt: terms.observeAt,
-        now: Date.now(),
+        now: clockNow(),
         fresh,
         status: m.datum.status,
         evidence,

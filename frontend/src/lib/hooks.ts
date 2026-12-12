@@ -13,6 +13,11 @@ export function setClock(next: (() => number) | null): void {
   clockMoved();
 }
 
+/** The time now, from the same clock `useNow` reads (practice mode's while it is on). */
+export function clockNow(): number {
+  return clock();
+}
+
 /** Tell every `useNow` to read the time now: practice mode's clock jumped. */
 export function clockMoved(): void {
   for (const read of clockReaders) read();
