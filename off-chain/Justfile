@@ -241,7 +241,20 @@ grant-recover id *args: _install
 # Rerun the end-to-end rejection suites and write ../reports/attacks/*.json
 # (every attack tried and the script that rejected it; the frontend's Attacks page).
 attack-report: _install
-    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts
+    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts src/verdict/practice.test.ts
+
+# Read from public Koios (keyless; no .env is read). `--markets 12` keeps
+# that many markets; `--cache <dir>` reuses answers.
+# Practice mode's snapshot of the live deployment: ../deployments/practice/<network>.json
+practice-snapshot *args: _install
+    npx tsx src/practice-node.ts {{args}}
+
+# Evaluated by the chain through public Koios's Ogmios (keyless; nothing is
+# signed or submitted). `--all` puts each attack to every market, `--only
+# A9,A23` reruns some, `--proof` writes <network>.proof.json.
+# Put the attack report's attacks to live markets: ../reports/live-attacks/<network>.json
+live-attacks *args: _install
+    npx tsx src/live-attacks-node.ts {{args}}
 
 clean:
     @rm -rf node_modules dist

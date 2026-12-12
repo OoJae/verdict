@@ -15,3 +15,6 @@ export * from "./provider.js";
 export * from "./credential.js";
 export * from "./dispute.js";
 export * from "./when-verdict.js";
+export * from "./practice.js";
+export * from "./live-attacks.js";
+export * from "./mutate.js";

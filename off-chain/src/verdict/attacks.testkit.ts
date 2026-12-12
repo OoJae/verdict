@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
 
+import { scriptOf } from "./live-attacks.js";
+
 export type Failure = { tag: string; index: number; label?: string; part: string; logs: string[] };
 
 type Rejection = { test: string; note?: string; failures: Failure[] };
@@ -21,27 +23,9 @@ export function recordRejection(failures: Failure[], note?: string): void {
   rejections.push({ test: expect.getState().currentTestName ?? "", note, failures });
 }
 
-/** The script a failing redeemer belongs to, from the label of its part. */
-const SCRIPTS: [RegExp, string][] = [
-  [/^(beacon|market)$/, "outcome"],
-  [/^(positions|poolIn|pool|accountant)$/, "pool"],
-  [/^order:/, "order"],
-  [/^attestor$/, "bls_attestor"],
-  [/^(dispute|bond|bondToken)$/, "dispute"],
-  [/^when_verdict$/, "when_verdict"],
-  [/^effect:/, "resolve_effect"],
-  [/^dao:proposal$/, "ContractsLibrary DAO proposal"],
-];
-
-const PURPOSES: Record<string, string> = { SPEND: "spend", MINT: "mint", REWARD: "withdraw", CERT: "publish", VOTE: "vote", PROPOSE: "propose" };
-
-export function scriptOf(f: Failure): string {
-  const label = f.label ?? "";
-  const script = SCRIPTS.find(([re]) => re.test(label))?.[1] ?? (label || f.part);
-  const purpose = PURPOSES[f.tag] ?? f.tag.toLowerCase();
-  const detail = label === "accountant" ? " (accountant)" : "";
-  return `${script} · ${purpose}${detail}`;
-}
+// The script a failing redeemer belongs to, named from the label of its part
+// (shared with the live attack runner).
+export { scriptOf };
 
 export type AttackCase = {
   group: string;

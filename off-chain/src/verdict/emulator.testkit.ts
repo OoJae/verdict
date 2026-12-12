@@ -82,7 +82,7 @@ function partsOf(actions: Action | Action[] | TxPart[]): TxPart[] {
   return compose(...([actions].flat() as Action[]));
 }
 
-function wrap(base: Omit<World, "now" | "advance" | "advanceTo" | "send" | "build" | "reject" | "config" | "sc" | "fork">): World {
+export function wrap(base: Omit<World, "now" | "advance" | "advanceTo" | "send" | "build" | "reject" | "config" | "sc" | "fork">): World {
   const w = base as World;
   const signersFor = (payer: Key, extra: Key[] = []) =>
     [payer, ...extra, ...w.allKeys].map((k) => k.signer);

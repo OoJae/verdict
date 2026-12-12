@@ -21,4 +21,6 @@ it("with no blueprint bundled, status says to build the on-chain component", asy
     log.mockRestore();
     exit.mockRestore();
   }
-});
+  // Importing the whole command line takes about 3 s alone, and over the 5 s
+  // default while the rest of the suite runs on a busy machine.
+}, 30_000);
