@@ -93,7 +93,7 @@ export default defineConfig({
   },
   esbuild: { target: "esnext" },
   test: {
-    include: ["src/**/*.test.ts", "*.test.mjs"],
+    include: ["src/**/*.test.ts", "landing/**/*.test.ts", "*.test.mjs"],
     environment: "node",
   },
 });

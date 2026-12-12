@@ -1,0 +1,1400 @@
+/*
+ * The landing page: Chamber (dark) only. Values come from brand/tokens.css;
+ * read brand/DESIGN.md before changing anything here. One loud thing (the
+ * seal); everything else is ink, vellum, hairlines and type.
+ */
+
+@view-transition {
+  navigation: auto;
+}
+
+:root {
+  --header-h: 72px;
+  --max: 1320px;
+  --stage-h: calc(100svh - var(--header-h));
+  color-scheme: dark;
+}
+@media (max-width: 899px) {
+  :root {
+    --header-h: 60px;
+    --stage-h: 46svh;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--ink);
+  color: var(--vellum);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: var(--header-h);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.lenis) {
+    scroll-behavior: smooth;
+  }
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  font-family: var(--font-body);
+  font-size: var(--step-0);
+  line-height: 1.6;
+  font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+}
+
+/* Film: a static grain over everything, the seal included. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background-image: var(--grain);
+  opacity: var(--grain-opacity);
+  pointer-events: none;
+}
+
+img,
+svg,
+canvas {
+  display: block;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--verdigris);
+  outline-offset: 2px;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  color: var(--vellum);
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.skip {
+  position: fixed;
+  left: var(--gutter);
+  top: 12px;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 1em;
+  background: var(--verdigris);
+  color: var(--verdigris-ink);
+  font-weight: 600;
+  border-radius: var(--radius);
+  text-decoration: none;
+  transform: translateY(-160%);
+}
+.skip:focus-visible {
+  transform: none;
+}
+
+.wrap {
+  width: 100%;
+  max-width: var(--max);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+/* ---- type ------------------------------------------------------------------------- */
+
+.label,
+.eyebrow,
+.chapter-num,
+.stamp,
+.market-id,
+.stat-label,
+.menu-label {
+  font-family: var(--font-mono);
+  font-size: var(--step--2);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ash);
+}
+.label {
+  margin: 0 0 var(--space-5);
+}
+
+.section-title,
+.chapter-title,
+.hero-title,
+.col-title,
+.market-q,
+.tool-name,
+.wordmark,
+.menu-links {
+  font-family: var(--font-display);
+  font-optical-sizing: none;
+  font-variation-settings: "opsz" 96;
+  font-weight: 440;
+}
+.section-title {
+  margin: 0;
+  font-size: var(--step-4);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+em {
+  font-style: italic;
+}
+
+/* ---- header ----------------------------------------------------------------------- */
+
+.site-header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 20;
+  height: var(--header-h);
+  view-transition-name: site-header;
+}
+.site-header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ink);
+  border-bottom: var(--hairline);
+  opacity: 0;
+  transition: opacity var(--dur-hover) var(--ease-out);
+}
+.site-header.is-solid::before {
+  opacity: 1;
+}
+.bar {
+  position: relative;
+  height: 100%;
+  max-width: var(--max);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.brand {
+  --mark: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mark) * 0.35);
+  min-height: 44px;
+  text-decoration: none;
+  color: var(--vellum);
+}
+.mark {
+  width: var(--mark, 28px);
+  height: var(--mark, 28px);
+  flex: none;
+}
+.mark-outer {
+  fill: var(--vellum);
+}
+.mark-wedge {
+  fill: var(--verdigris);
+}
+.wordmark {
+  font-style: italic;
+  font-weight: 500;
+  /* The wordmark's cap height is 0.62 x the mark's height. */
+  font-size: calc(var(--mark) * 0.62 / 0.66);
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
+.nav {
+  margin-left: auto;
+}
+.nav ul {
+  display: flex;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nav a,
+.footer-nav a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  font-size: var(--step--1);
+  font-weight: 500;
+  color: var(--ash);
+  text-decoration: none;
+  transition: color var(--dur-hover) var(--ease-out);
+}
+.nav a::after,
+.footer-nav a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform var(--dur-hover) var(--ease-out);
+}
+.nav a:hover,
+.footer-nav a:hover {
+  color: var(--vellum);
+}
+.nav a:hover::after,
+.footer-nav a:hover::after {
+  transform: scaleX(1);
+}
+
+.menu-button {
+  display: none;
+  margin-left: auto;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 0.9em;
+  background: transparent;
+  color: var(--vellum);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  font: 500 var(--step--1) / 1 var(--font-body);
+  cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.menu-button:active {
+  transform: scale(0.97);
+}
+
+/* Tablets: the links move into the menu; the primary action stays in the bar.
+   Phones: the bar holds the mark and the menu, and the menu holds the action. */
+@media (max-width: 1023px) {
+  .nav {
+    display: none;
+  }
+  .bar {
+    gap: var(--space-3);
+  }
+  .bar .header-cta {
+    margin-left: auto;
+  }
+  .menu-button {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 0;
+  }
+}
+@media (max-width: 479px) {
+  .bar .header-cta {
+    display: none;
+  }
+  .menu-button {
+    margin-left: auto;
+  }
+}
+
+.menu {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--ink);
+  color: var(--vellum);
+}
+.menu::backdrop {
+  background: rgba(14, 13, 11, 0.7);
+}
+.menu-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-height: 100%;
+  padding: 0 var(--gutter) var(--space-7);
+}
+.menu-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--header-h);
+}
+.menu-top .menu-button {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+}
+.menu-links {
+  margin: var(--space-6) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--step-3);
+  line-height: 1.05;
+  letter-spacing: -0.015em;
+}
+.menu-links li {
+  border-top: var(--hairline);
+}
+.menu-links li:last-child {
+  border-bottom: var(--hairline);
+}
+.menu-links a {
+  display: flex;
+  align-items: center;
+  min-height: 64px;
+  text-decoration: none;
+}
+.menu-cta {
+  align-self: flex-start;
+}
+.menu-note {
+  margin: auto 0 0;
+  font-size: var(--step--1);
+  color: var(--ash);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .menu[open] .menu-inner {
+    animation: rise-in var(--dur-route) var(--ease-out) both;
+  }
+}
+
+/* ---- buttons ---------------------------------------------------------------------- */
+
+.btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  min-height: 44px;
+  padding: 0.7em 1.1em;
+  border-radius: var(--radius);
+  font: 600 var(--step-0) / 1 var(--font-body);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  isolation: isolate;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn--small {
+  min-height: 44px;
+  padding: 0.6em 1em;
+  font-size: var(--step--1);
+}
+.btn--primary {
+  background: var(--verdigris);
+  color: var(--verdigris-ink);
+}
+/* The strike: one narrow band of light crossing the button. */
+.btn--primary::after {
+  content: "";
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 14%;
+  background: rgba(255, 255, 255, 0.45);
+  transform: translateX(-200%) skewX(-18deg);
+  pointer-events: none;
+}
+.btn--primary.is-striking::after {
+  animation: strike 500ms var(--ease-out);
+}
+@keyframes strike {
+  to {
+    transform: translateX(900%) skewX(-18deg);
+  }
+}
+.btn--quiet {
+  padding-inline: 0.2em;
+  color: var(--vellum);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 0.3em;
+  text-decoration-thickness: 1px;
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    text-decoration-color var(--dur-hover) var(--ease-out);
+}
+.btn--quiet:hover {
+  text-decoration-color: currentColor;
+}
+.arrow-down,
+.arrow {
+  display: inline-block;
+  transition: transform var(--dur-hover) var(--ease-out);
+}
+.btn--quiet:hover .arrow-down {
+  transform: translateY(2px);
+}
+
+/* ---- hero --------------------------------------------------------------------------- */
+
+.hero {
+  position: relative;
+  /* The poster sits right of its stage on wide screens; nothing may widen the page. */
+  overflow-x: clip;
+  min-height: 100svh;
+  padding-top: var(--header-h);
+  display: flex;
+  align-items: center;
+}
+.hero-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--gutter);
+  align-items: center;
+  padding-block: var(--space-6) var(--space-7);
+}
+.hero-copy {
+  grid-column: 1 / span 7;
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+}
+/* The one grid break: the seal's stage reaches back under the headline's columns. */
+.hero-seal {
+  grid-column: 6 / -1;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.eyebrow {
+  margin: 0 0 var(--space-6);
+}
+.hero-title {
+  margin: 0;
+  font-size: var(--step-5);
+  font-weight: 460;
+  line-height: 0.92;
+  letter-spacing: -0.025em;
+}
+.hero-title .line {
+  display: block;
+  /* As wide as its words: the mask clips the rise, never the line's end where it runs past the
+     copy column into the seal's stage. */
+  width: max-content;
+  overflow: hidden;
+  white-space: nowrap;
+  /* Room for the italic's overhang and the descenders inside the mask. */
+  padding: 0.04em 0.12em 0.08em 0;
+  margin: -0.04em 0 -0.08em;
+}
+.hero-title .line > span {
+  display: inline-block;
+}
+.lede {
+  margin: var(--space-6) 0 0;
+  max-width: 36ch;
+  font-size: var(--step-1);
+  line-height: 1.5;
+  color: var(--vellum);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+  margin-top: var(--space-6);
+}
+
+.seal-stage {
+  position: relative;
+  width: min(100%, calc(100svh - var(--header-h) - 8.5rem), 720px);
+  aspect-ratio: 1;
+  touch-action: pan-y;
+  /* The page's one gradient: a soft pool of warm light behind the seal. */
+  background: radial-gradient(closest-side, rgba(226, 190, 136, 0.085), rgba(226, 190, 136, 0.025) 62%, rgba(226, 190, 136, 0) 100%);
+}
+/* Wide screens: the seal sits 12% of its stage right of centre (HERO_SHIFT in
+   scene/controller.ts), so the headline meets its rim rather than its face. The poster, the
+   pool of light and the readout move with it. */
+@media (min-width: 900px) {
+  .seal-stage {
+    background: radial-gradient(50% 50% at 62% 50%, rgba(226, 190, 136, 0.085), rgba(226, 190, 136, 0.025) 62%, rgba(226, 190, 136, 0) 100%);
+  }
+  .seal-poster {
+    translate: 12% 0;
+  }
+  .readout {
+    margin-left: calc(0.24 * min(100%, calc(100svh - var(--header-h) - 8.5rem), 720px));
+  }
+}
+.scene .seal-stage {
+  cursor: ew-resize;
+}
+.seal-stage.is-dragging {
+  cursor: grabbing;
+}
+.seal-poster,
+.seal-poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* The stage takes the drag; a native image drag would cancel it. */
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.seal-live .seal-poster {
+  opacity: 0;
+  transition: opacity 0.3s linear 0.1s;
+}
+/* Once live, the canvas draws the pool around the seal and carries it along. */
+.seal-live .seal-stage {
+  background: none;
+}
+
+.readout {
+  position: relative;
+  display: grid;
+  /* The bar and the hint share one slot under the numbers: whichever shows, the readout keeps
+     its height, so a late fallback moves nothing below it. */
+  grid-template-areas: "line" "slot";
+  justify-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius);
+  text-align: center;
+}
+/* The scene fades the readout's text while the seal glides over it; focus brings it back. */
+.readout:focus-within .readout-line,
+.readout:focus-within .readout-hint {
+  opacity: 1 !important;
+}
+.readout-line {
+  grid-area: line;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 0.6em;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--vellum);
+}
+.readout-line .sep {
+  color: var(--edge);
+}
+.readout-yes {
+  color: var(--verdigris);
+}
+.readout-hint {
+  grid-area: slot;
+  min-height: 44px;
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--ash);
+  /* Shown only while the seal is the control; the visible bar needs no caption. */
+  visibility: hidden;
+}
+.scene .readout-hint {
+  visibility: visible;
+}
+
+/* The range input. With the live seal it is visually hidden (the seam is the control) but
+   still takes the keyboard; without it, it is a visible seam bar. */
+.readout-control {
+  grid-area: slot;
+  display: block;
+  width: min(100%, 320px);
+}
+.price-range {
+  --p: 35%;
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.price-range:focus-visible {
+  outline: none;
+}
+.price-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--verdigris) 0 calc(var(--p) - 1px), var(--ink) calc(var(--p) - 1px) calc(var(--p) + 1px), var(--rule) calc(var(--p) + 1px));
+}
+.price-range::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--verdigris) 0 calc(var(--p) - 1px), var(--ink) calc(var(--p) - 1px) calc(var(--p) + 1px), var(--rule) calc(var(--p) + 1px));
+}
+.price-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 24px;
+  margin-top: -10px;
+  border-radius: 2px;
+  background: var(--vellum);
+  border: 2px solid var(--ink);
+}
+.price-range::-moz-range-thumb {
+  width: 14px;
+  height: 24px;
+  border-radius: 2px;
+  background: var(--vellum);
+  border: 2px solid var(--ink);
+}
+.readout:has(.price-range:focus-visible) {
+  outline: 2px solid var(--verdigris);
+  outline-offset: 2px;
+}
+.scene .readout-control {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  opacity: 0;
+  pointer-events: none;
+}
+.scene .price-range {
+  height: 100%;
+}
+/* The same from the opening paint whenever the scene is about to start (script on, motion
+   allowed), so starting it moves nothing; a fallback (.no-scene) brings the bar back. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  :root:not(.no-scene) .readout-control {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    opacity: 0;
+    pointer-events: none;
+  }
+  :root:not(.no-scene) .price-range {
+    height: 100%;
+  }
+  :root:not(.no-scene) .readout-hint {
+    visibility: visible;
+  }
+}
+
+/* Load choreography: the seal rises out of the dark, the headline's lines rise inside their
+   masks, then the lede, then the actions. CSS only, so it never waits on script. */
+@media (prefers-reduced-motion: no-preference) {
+  .seal-poster {
+    animation: seal-rise var(--dur-hero) var(--ease-out) both;
+  }
+  .hero-title .line > span {
+    animation: line-up var(--dur-hero) var(--ease-out) both;
+    animation-delay: calc(140ms + var(--line) * var(--stagger));
+  }
+  .hero-in {
+    animation: rise-in var(--dur-hero) var(--ease-out) both;
+    animation-delay: calc(var(--in) * var(--stagger) + 60ms);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .seal-poster,
+  .hero-title .line > span,
+  .hero-in {
+    animation: fade-in 200ms linear both;
+  }
+}
+@keyframes seal-rise {
+  from {
+    opacity: 0;
+    transform: translateY(9%) scale(0.965);
+  }
+  40% {
+    opacity: 1;
+  }
+}
+@keyframes line-up {
+  from {
+    transform: translateY(105%);
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---- the live seal ------------------------------------------------------------------- */
+
+/* Phones: above the page, so the pinned settle stage's ink can hide the chapters passing under it.
+   Wide screens: behind the page, so the hero's headline (the grid break) reads over the seal. */
+.seal-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  z-index: 3;
+  pointer-events: none;
+}
+@media (min-width: 900px) {
+  .seal-canvas {
+    z-index: -1;
+  }
+}
+.seal-labels {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.no-scene .seal-labels {
+  display: none;
+}
+.seal-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  color: var(--vellum);
+  will-change: transform, opacity;
+}
+.seal-label-text {
+  position: absolute;
+  left: 0;
+  bottom: 18px;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: var(--step--2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+/* A hairline leader from the caption down to the piece. */
+.seal-label::after {
+  content: "";
+  position: absolute;
+  left: -0.5px;
+  bottom: 2px;
+  width: 1px;
+  height: 12px;
+  background: currentColor;
+  opacity: 0.55;
+}
+.seal-label--yes {
+  color: var(--verdigris);
+}
+.seal-label--below .seal-label-text {
+  bottom: auto;
+  top: 18px;
+  color: var(--ash);
+}
+.seal-label--below::after {
+  bottom: auto;
+  top: 2px;
+}
+
+/* ---- sections -------------------------------------------------------------------------- */
+
+.section {
+  position: relative;
+  padding-block: var(--space-8);
+  border-top: var(--hairline);
+}
+.section-head {
+  margin-bottom: var(--space-7);
+  max-width: 40rem;
+}
+
+/* ---- how it settles -------------------------------------------------------------------- */
+
+.settle {
+  position: relative;
+  border-top: var(--hairline);
+}
+/* Wide, live: the seal glides down the right-hand columns into its stage, so the section's rule
+   stops at the chapter column instead of crossing its path. */
+@media (min-width: 900px) {
+  .scene .settle {
+    border-top: 0;
+  }
+  .scene .settle-head {
+    border-top: var(--hairline);
+  }
+}
+.settle:focus {
+  outline: none;
+}
+.settle-body {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--gutter);
+}
+.settle-head {
+  grid-column: 1 / span 6;
+  padding-top: var(--space-8);
+  padding-bottom: var(--space-6);
+}
+.chapters {
+  grid-column: 1 / span 6;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chapter-inner {
+  max-width: 34rem;
+}
+.chapter-num {
+  margin: 0 0 var(--space-4);
+}
+.chapter-num span {
+  color: var(--vellum);
+  margin-right: 0.6em;
+}
+.chapter-title {
+  margin: 0 0 var(--space-5);
+  font-size: var(--step-3);
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.chapter p:not([class]) {
+  margin: 0;
+  max-width: 44ch;
+}
+.fact {
+  margin: var(--space-5) 0 0;
+  padding-top: var(--space-4);
+  border-top: var(--hairline);
+  font-family: var(--font-mono);
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+  color: var(--ash);
+}
+.settle-stage {
+  display: none;
+}
+.void-note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: clamp(0.5rem, 2svh, 1.5rem);
+  margin: 0;
+  text-align: center;
+  font-size: var(--step--1);
+  color: var(--ash);
+  opacity: 0;
+}
+.void-note em {
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 72;
+  font-size: 1.25em;
+  color: var(--vellum);
+}
+
+/* Stacked (no WebGL, reduced motion, or before the scene starts): plain chapters. */
+.chapters .chapter {
+  padding-block: var(--space-6);
+  border-top: var(--hairline);
+}
+@media (min-width: 900px) {
+  html:not(.scene) .chapters {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--gutter);
+    padding-bottom: var(--space-8);
+  }
+}
+html:not(.scene) .settle-body {
+  padding-bottom: var(--space-7);
+}
+
+/* Pinned: the stage holds still on the right while the four chapters scroll past on the left.
+   Each chapter is one stage tall, with half a stage above the opening chapter and below the closing one, so the
+   scroll progress through the chapters is the scene's progress (DESIGN.md, "The 3D seal"). */
+.scene .settle-stage {
+  display: block;
+  position: sticky;
+  top: var(--header-h);
+  height: var(--stage-h);
+}
+.scene .chapters .chapter {
+  display: flex;
+  align-items: center;
+  border-top: 0;
+  padding-block: 0;
+}
+@media (min-width: 900px) {
+  .scene .settle-body {
+    grid-template-rows: auto 1fr;
+  }
+  .scene .settle-head {
+    grid-row: 1;
+    height: calc(var(--stage-h) / 2);
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding-bottom: var(--space-6);
+  }
+  .scene .settle-stage {
+    grid-column: 7 / -1;
+    grid-row: 1 / span 2;
+    align-self: start;
+  }
+  .scene .chapters {
+    grid-row: 2;
+    padding-bottom: calc(var(--stage-h) / 2);
+  }
+  .scene .chapters .chapter {
+    height: var(--stage-h);
+  }
+}
+/* Phones: the stage pins under the header and the chapters pass beneath it. A block (not a
+   grid) here, so the sticky stage's containing block is the whole chapter run. */
+@media (max-width: 899px) {
+  .settle-body {
+    display: block;
+  }
+  .scene .settle-stage {
+    z-index: 2;
+    margin-inline: calc(var(--gutter) * -1);
+    background-color: var(--ink);
+    border-bottom: var(--hairline);
+  }
+  .scene .chapters {
+    padding-block: calc((100svh - var(--header-h) - var(--stage-h)) / 2);
+  }
+  .scene .chapters .chapter {
+    min-height: calc(100svh - var(--header-h) - var(--stage-h));
+  }
+}
+/* The live scene sets each chapter's strength from its distance to the reading line. */
+.scene .chapter-inner {
+  will-change: opacity;
+}
+
+/* ---- three ways to decide ----------------------------------------------------------------- */
+
+.cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-7) var(--gutter);
+}
+.col {
+  padding-top: var(--space-5);
+  border-top: var(--hairline);
+}
+.col-title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--step-2);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  font-variation-settings: "opsz" 72;
+}
+.col p,
+.tool p {
+  margin: 0;
+  color: var(--ash);
+  max-width: 44ch;
+}
+.disputes {
+  margin: var(--space-7) 0 0;
+  padding-top: var(--space-5);
+  border-top: var(--hairline);
+  max-width: var(--measure);
+}
+.label--inline {
+  display: block;
+  margin-bottom: var(--space-3);
+}
+
+/* ---- tools ---------------------------------------------------------------------------------- */
+
+.tool-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-7) var(--gutter);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tool {
+  padding-top: var(--space-5);
+  border-top: var(--hairline);
+}
+.tool-name {
+  margin: 0 0 var(--space-3);
+  font-size: var(--step-2);
+  line-height: 1.15;
+  font-variation-settings: "opsz" 72;
+}
+.tool-name a {
+  display: inline-block;
+  /* A 44 px target without changing the heading's rhythm. */
+  padding-block: 0.45em;
+  margin-block: -0.45em;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  transition: text-decoration-color var(--dur-hover) var(--ease-out);
+}
+.tool-name a:hover {
+  text-decoration-color: var(--verdigris);
+}
+.version {
+  font-family: var(--font-mono);
+  font-size: var(--step--1);
+  letter-spacing: 0.02em;
+  color: var(--ash);
+  vertical-align: 0.35em;
+  margin-left: 0.3em;
+}
+
+/* ---- checked in public ------------------------------------------------------------------------ */
+
+.checked-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--gutter);
+}
+.checked-grid .section-head {
+  grid-column: 1 / -1;
+}
+.stats {
+  grid-column: 1 / span 7;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gutter);
+  margin: 0;
+}
+.stat {
+  margin: 0;
+  padding-top: var(--space-4);
+  border-top: var(--hairline);
+}
+.stat-num {
+  margin: var(--space-3) 0 0;
+  font-family: var(--font-mono);
+  font-size: clamp(3.25rem, 1.6rem + 6.5vw, 8rem);
+  font-weight: 400;
+  line-height: 0.95;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+  color: var(--vellum);
+}
+.checked-copy {
+  grid-column: 9 / -1;
+  align-self: end;
+}
+.checked-copy p {
+  margin: 0 0 var(--space-4);
+  color: var(--ash);
+}
+.review-note {
+  color: var(--vellum) !important;
+}
+.link-arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: 44px;
+  color: var(--verdigris);
+  font-weight: 600;
+  text-decoration: none;
+}
+.link-arrow:hover .arrow,
+.market-link:hover .arrow {
+  transform: translateX(3px);
+}
+
+/* ---- live markets ------------------------------------------------------------------------------ */
+
+.markets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: var(--hairline);
+}
+.market {
+  border-top: var(--hairline);
+}
+.market-link {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) auto;
+  grid-template-areas:
+    "meta q go"
+    "meta dates go"
+    "meta how go";
+  gap: var(--space-2) var(--gutter);
+  padding-block: var(--space-6);
+  text-decoration: none;
+  transition: transform var(--dur-hover) var(--ease-out);
+}
+.market-link:hover {
+  transform: translateX(2px);
+}
+.market-meta {
+  grid-area: meta;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: var(--space-2) var(--space-3);
+}
+.market-q {
+  grid-area: q;
+  font-size: var(--step-2);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  font-variation-settings: "opsz" 72;
+  text-wrap: balance;
+}
+.market-dates {
+  grid-area: dates;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  font-family: var(--font-mono);
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+  color: var(--ash);
+}
+.market-how {
+  grid-area: how;
+  font-size: var(--step--1);
+  color: var(--ash);
+}
+.market-go {
+  grid-area: go;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: 44px;
+  font-size: var(--step--1);
+  font-weight: 600;
+  color: var(--verdigris);
+}
+/* A hash reads as the chain writes it: lower case. */
+.market-id {
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+.stamp {
+  display: inline-block;
+  padding: 0.2em 0.5em;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  line-height: 1.3;
+}
+.stamp--trading {
+  color: var(--verdigris);
+}
+.stamp--final {
+  color: var(--vellum);
+}
+.stamp--quiet {
+  color: var(--ash);
+}
+.live-actions {
+  margin-top: var(--space-7);
+}
+
+/* ---- footer -------------------------------------------------------------------------------------- */
+
+.site-footer {
+  border-top: var(--hairline);
+  padding-block: var(--space-7) var(--space-6);
+  font-size: var(--step--1);
+  color: var(--ash);
+}
+.footer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-5) var(--gutter);
+  align-items: center;
+}
+.footer-brand {
+  --mark: 24px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.footer-brand p,
+.footer-note {
+  margin: 0;
+}
+.footer-nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.footer-note {
+  grid-column: 1 / -1;
+  padding-top: var(--space-5);
+  border-top: var(--hairline);
+}
+
+/* ---- reveals ---------------------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .js [data-reveal] {
+    opacity: 0;
+    transform: translateY(24px);
+    transition:
+      opacity var(--dur-reveal) var(--ease-out),
+      transform var(--dur-reveal) var(--ease-out);
+  }
+  .js [data-reveal].is-in {
+    opacity: 1;
+    transform: none;
+  }
+  .js .cols [data-reveal]:nth-child(2),
+  .js .tool-list [data-reveal]:nth-child(2n),
+  .js .stats [data-reveal]:nth-child(2) {
+    transition-delay: var(--stagger);
+  }
+  .js .cols [data-reveal]:nth-child(3) {
+    transition-delay: calc(var(--stagger) * 2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .js [data-reveal] {
+    opacity: 0;
+    transition: opacity 200ms linear;
+  }
+  .js [data-reveal].is-in {
+    opacity: 1;
+  }
+  @view-transition {
+    navigation: none;
+  }
+}
+
+/* ---- phones and tablets -------------------------------------------------------------------------------- */
+
+@media (max-width: 899px) {
+  .hero {
+    min-height: auto;
+    align-items: flex-start;
+  }
+  .hero-grid {
+    padding-top: var(--space-3);
+    row-gap: var(--space-5);
+  }
+  .hero-copy,
+  .hero-seal {
+    grid-column: 1 / -1;
+  }
+  .hero-seal {
+    grid-row: 1;
+  }
+  .hero-copy {
+    grid-row: 2;
+  }
+  .seal-stage {
+    width: min(72vw, 46svh, 420px);
+  }
+  .readout {
+    margin-top: var(--space-2);
+  }
+  .cols,
+  .tool-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stats {
+    grid-column: 1 / -1;
+  }
+  .checked-copy {
+    grid-column: 1 / -1;
+    margin-top: var(--space-7);
+  }
+  .market-link {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "meta"
+      "q"
+      "dates"
+      "how"
+      "go";
+    gap: var(--space-3);
+  }
+  .market-go {
+    justify-self: start;
+  }
+  .footer-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 600px) and (max-width: 899px) {
+  .cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tool-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 479px) {
+  /* The readout in two clean lines: the pair, then the sum. */
+  .readout-line .sep--sum {
+    display: none;
+  }
+  .readout-sum {
+    flex-basis: 100%;
+  }
+  .eyebrow span[aria-hidden="true"] {
+    display: none;
+  }
+  .eyebrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15em 1.1em;
+  }
+  .actions .btn--primary {
+    flex: 1 1 100%;
+  }
+  .actions .btn--quiet {
+    justify-content: flex-start;
+  }
+}
