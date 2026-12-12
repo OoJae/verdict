@@ -10,13 +10,19 @@ import { questionIndex } from "./chain/questions";
 import type { VerdictClient } from "./client";
 import { MockClient } from "./mock/MockClient";
 import { parseStage } from "./stage";
+import { useWallet } from "../wallet/WalletContext";
 
 interface ClientApi {
   client: VerdictClient;
   /** Bumped after every action so readers refetch. */
   version: number;
   invalidate: () => void;
+  /** Transactions sent from this page that are in a block. */
+  settled: ReadonlySet<string>;
 }
+
+/** When to read the chain again after a transaction is in a block. */
+const SETTLE_REFETCH_MS = [5_000, 12_000];
 
 const Ctx = createContext<ClientApi | null>(null);
 
@@ -66,8 +72,23 @@ export function ClientProvider({ children }: { children: ReactNode }) {
     forgetReads(provider);
     setVersion((v) => v + 1);
   }, [provider]);
-  const invalidateRef = useRef(invalidate);
-  invalidateRef.current = invalidate;
+  const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
+  const wallet = useWallet();
+  // A transaction is in a block: refetch, and read the wallet's balance again.
+  const onSettled = (txHash: string) => {
+    invalidate();
+    void wallet.refresh();
+    setSettled((s) => new Set(s).add(txHash));
+  };
+  // Again a little later: Blockfrost-compatible providers report a transaction
+  // a few seconds before their address balances include it.
+  const refetchRef = useRef(invalidate);
+  refetchRef.current = () => {
+    invalidate();
+    void wallet.refresh();
+  };
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
 
   const client = useMemo<VerdictClient>(() => {
     if (DATA_MODE === "chain") {
@@ -79,15 +100,17 @@ export function ClientProvider({ children }: { children: ReactNode }) {
         stage: loadStage,
         dao: loadDaoRecord,
         attestor: loadAttestorRecord,
-        // Refetch once a submitted transaction is in a block.
-        onSettled: () => invalidateRef.current(),
+        onSettled: (txHash) => {
+          onSettledRef.current(txHash);
+          for (const ms of SETTLE_REFETCH_MS) setTimeout(() => refetchRef.current(), ms);
+        },
       });
     }
     mockSingleton ??= new MockClient();
     return mockSingleton;
   }, [provider]);
 
-  const api = useMemo(() => ({ client, version, invalidate }), [client, version, invalidate]);
+  const api = useMemo(() => ({ client, version, invalidate, settled }), [client, version, invalidate, settled]);
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
 }
 

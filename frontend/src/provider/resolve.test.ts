@@ -6,6 +6,7 @@ import {
   maskUrl,
   normaliseBlockfrostUrl,
   resolveProvider,
+  sameOriginUrl,
   validateStored,
 } from "./resolve";
 
@@ -85,5 +86,17 @@ describe("helpers", () => {
     expect(loadStored(s("not json"))).toBeNull();
     expect(loadStored(s('{"kind":"other","value":"x"}'))).toBeNull();
     expect(loadStored(s('{"kind":"koios","value":""}'))).toEqual({ kind: "koios", value: "" });
+  });
+});
+
+describe("a hosted build's proxy", () => {
+  it("turns a path into this origin's Blockfrost-compatible URL and leaves the rest alone", () => {
+    const url = sameOriginUrl("/chain", "https://app.example");
+    expect(url).toBe("https://app.example/chain/api/v0");
+    expect(resolveProvider(null, { VITE_BLOCKFROST_URL: url }, "preprod")).toMatchObject({ kind: "blockfrost-url", url, source: "env" });
+    expect(sameOriginUrl("https://x.example/api/v0", "https://app.example")).toBe("https://x.example/api/v0");
+    expect(sameOriginUrl("//evil.example", "https://app.example")).toBe("//evil.example");
+    expect(sameOriginUrl("/chain", undefined)).toBeUndefined();
+    expect(sameOriginUrl(undefined, "https://app.example")).toBeUndefined();
   });
 });

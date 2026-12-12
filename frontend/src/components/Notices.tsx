@@ -1,6 +1,8 @@
-// Transaction results and errors, shown bottom-right.
+// Transaction results and errors, shown bottom-right. A submitted transaction
+// stays up until it is in a block, so nobody takes the wait for a failure.
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useClient } from "../data/ClientContext";
 import { NETWORK } from "../env";
 import { shortHex, txUrl } from "../lib/format";
 
@@ -11,26 +13,52 @@ export interface Notice {
   detail?: string;
   txHash?: string;
   simulated?: boolean;
+  /** Submitted, not yet seen in a block. */
+  pending?: boolean;
 }
 
+/** How long to wait for a block before saying so (ChainClient stops polling at 5 min). */
+const PENDING_MS = 5 * 60_000 + 15_000;
+
 interface NoticeApi {
-  notify: (n: Omit<Notice, "id">) => void;
+  notify: (n: Omit<Notice, "id" | "pending">) => void;
 }
 
 const Ctx = createContext<NoticeApi | null>(null);
 let seq = 0;
 
 export function NoticeProvider({ children }: { children: ReactNode }) {
+  const { settled } = useClient();
   const [items, setItems] = useState<Notice[]>([]);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
   const notify = useCallback(
-    (n: Omit<Notice, "id">) => {
+    (n: Omit<Notice, "id" | "pending">) => {
       const id = ++seq;
-      setItems((xs) => [...xs.slice(-3), { ...n, id }]);
-      setTimeout(() => dismiss(id), n.kind === "error" ? 12_000 : 8_000);
+      const pending = n.kind === "success" && n.txHash !== undefined && !n.simulated;
+      setItems((xs) => [...xs.slice(-3), { ...n, id, pending }]);
+      if (pending) {
+        setTimeout(
+          () =>
+            setItems((xs) =>
+              xs.map((x) =>
+                x.id === id && x.pending
+                  ? { ...x, pending: false, kind: "info", detail: "Not seen in a block after 5 minutes. Check it on Cardanoscan before trying again." }
+                  : x,
+              ),
+            ),
+          PENDING_MS,
+        );
+      } else setTimeout(() => dismiss(id), n.kind === "error" ? 12_000 : 8_000);
     },
     [dismiss],
   );
+  useEffect(() => {
+    const landed = items.filter((x) => x.pending && x.txHash && settled.has(x.txHash));
+    if (landed.length === 0) return;
+    const ids = new Set(landed.map((x) => x.id));
+    setItems((xs) => xs.map((x) => (ids.has(x.id) ? { ...x, pending: false, detail: "Confirmed in a block." } : x)));
+    for (const id of ids) setTimeout(() => dismiss(id), 8_000);
+  }, [items, settled, dismiss]);
   const api = useMemo(() => ({ notify }), [notify]);
   return (
     <Ctx.Provider value={api}>
@@ -44,6 +72,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
                 ×
               </button>
             </div>
+            {n.pending && <div className="notice-detail">Submitted. Waiting for a block, usually a minute or so…</div>}
             {n.detail && <div className="notice-detail">{n.detail}</div>}
             {n.txHash &&
               (n.simulated ? (

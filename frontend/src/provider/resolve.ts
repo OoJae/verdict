@@ -4,7 +4,8 @@
 //   1. A key or URL saved in the Settings modal (localStorage).
 //   2. VITE_* build-time variables:
 //        VITE_BLOCKFROST_URL         Blockfrost-compatible URL, key in the
-//                                    host (Demeter) or none needed
+//                                    host (Demeter) or none needed, or the
+//                                    path of this server's proxy ("/chain")
 //        VITE_BLOCKFROST_PROJECT_ID  classic Blockfrost project id
 //        VITE_KOIOS_TOKEN            Koios bearer token
 //   3. Keyless public Koios for the configured network.
@@ -46,6 +47,17 @@ export function detectKind(value: string): ProviderKind | null {
   if (/^(mainnet|preprod|preview)[A-Za-z0-9]{20,}$/.test(v)) return "blockfrost";
   if (/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(v)) return "koios"; // JWT
   return null;
+}
+
+/**
+ * A path such as "/chain" names the proxy of the server that hosts the page
+ * (chain-proxy.mjs), which keeps the key: "<origin>/chain/api/v0". Anything
+ * else is returned as it is.
+ */
+export function sameOriginUrl(v: string | undefined, origin: string | undefined): string | undefined {
+  const path = v?.trim();
+  if (!path || !/^\/[a-z]+$/.test(path)) return v;
+  return origin ? `${origin}${path}/api/v0` : undefined;
 }
 
 /** Normalise a Blockfrost-compatible base URL: no trailing slash, /api/v0 when no path. */

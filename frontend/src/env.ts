@@ -2,7 +2,7 @@
 
 import { resolveDataMode, type DataMode } from "./data/mode";
 import { deployment } from "./deployments";
-import { parseNetwork, type ProviderEnv } from "./provider/resolve";
+import { parseNetwork, type ProviderEnv, sameOriginUrl } from "./provider/resolve";
 
 const e = import.meta.env;
 
@@ -15,7 +15,7 @@ export const NETWORK = parseNetwork(e.VITE_NETWORK);
 export const DATA_MODE: DataMode = resolveDataMode(e.VITE_DATA, deployment !== null);
 
 export const PROVIDER_ENV: ProviderEnv = {
-  VITE_BLOCKFROST_URL: e.VITE_BLOCKFROST_URL,
+  VITE_BLOCKFROST_URL: sameOriginUrl(e.VITE_BLOCKFROST_URL, globalThis.location?.origin),
   VITE_BLOCKFROST_PROJECT_ID: e.VITE_BLOCKFROST_PROJECT_ID,
   VITE_KOIOS_TOKEN: e.VITE_KOIOS_TOKEN,
 };
