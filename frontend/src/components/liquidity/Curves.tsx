@@ -26,6 +26,20 @@ function yesPriceText(c: CurveView, m: Market): string {
   return `${formatPrice(c.yesPrice)} ${collateralSymbol(m.datum.collateral)}${pct ? ` (${pct})` : ""}`;
 }
 
+/**
+ * "about 1.20 tUSD (60%)": the YES price a new curve starts at. Whole sets
+ * rarely split into reserves at exactly the typed price, so it is rounded to
+ * a cent of the collateral, as the other prices on the page are shown.
+ */
+function startingPriceText(m: Market, yes: bigint, no: bigint): string {
+  const exact = { num: m.datum.unit * no, den: yes + no };
+  const cent = 10_000n;
+  const rounded = ((exact.num + (exact.den * cent) / 2n) / (exact.den * cent)) * cent;
+  const pct = formatImplied(exact, m.datum.unit);
+  const approx = rounded * exact.den === exact.num ? "" : "about ";
+  return `${approx}${formatPrice(rounded)} ${collateralSymbol(m.datum.collateral)}${pct ? ` (${pct})` : ""}`;
+}
+
 /** The market's curves as a list: one receipt per curve, the viewer's own with a Close button. */
 export function CurveList({
   curves,
@@ -130,7 +144,7 @@ export function OpenCurveForm({
           rows={[
             ["The curve holds", `${formatCount(r.yes)} YES · ${formatCount(r.no)} NO`, true],
             ["You keep", `${formatCount(k! - r.yes)} YES · ${formatCount(k! - r.no)} NO`],
-            ["YES starts at", `${formatPrice({ num: market.datum.unit * r.no, den: r.yes + r.no })} ${collateralSymbol(market.datum.collateral)}`],
+            ["YES starts at", startingPriceText(market, r.yes, r.no)],
             ["ADA locked (returned on close)", "the ledger minimum, shown by your wallet"],
             NETWORK_FEE_ROW,
           ]}
