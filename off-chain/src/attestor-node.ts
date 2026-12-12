@@ -5,10 +5,12 @@
 //
 // How shares are dealt is outside the protocol (spec, bls_attestor): a dealer
 // or a distributed key generation. On preprod one operator holds all of them.
-// The dealer's seed is the deployer key's signature over a fixed label.
-// Ed25519 signatures are deterministic, so the same key deals the same group
-// on every run and no new secret has to be stored. The record holds only
-// public values: the group key and each attestor's public key.
+// The dealer's seed is the deployer key's CIP-8 signature over a label
+// (dealerLabel). Ed25519 signatures are deterministic, so the same key deals
+// the same group on every run and no new secret has to be stored. The record
+// holds only public values: the group key, each attestor's public key, and
+// the dealer version. Whoever gets the deployer key to sign that label learns
+// every share, so the key must never sign it for anyone else.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,6 +26,7 @@ import {
   attestedProposeParts,
   attestorScripts,
   type AttestorScripts,
+  type AttestorSharing,
   combinePartials,
   dealSharing,
   isAttestedMarket,
@@ -47,13 +50,52 @@ export type AttestorRecord = {
   shareKeys: string[];
   hash: string;
   rewardAddress: string;
+  /**
+   * How the dealer seed was derived (dealerLabel). Records dealt before
+   * version 2 have none, such as the live preprod group: they use version 1.
+   */
+  dealerVersion?: DealerSeedVersion;
   txs: { register?: string };
 };
 
 export const DEFAULT_GROUP = { threshold: 3, size: 5 };
 
-/** The label the deployer key signs to seed the dealer. Changing it deals a new group. */
-const DEALER_LABEL = "verdict attestor dealer v1";
+export type DealerSeedVersion = 1 | 2;
+
+/** The seed version new deals use. */
+export const DEALER_SEED_VERSION: DealerSeedVersion = 2;
+
+/** What a group's dealing depends on, besides the deployer key. */
+export type DealerGroup = { network: string; threshold: number; size: number; version: DealerSeedVersion };
+
+/**
+ * The label the deployer key signs to seed the dealer. Version 1 is one
+ * fixed label. Coefficient 0, the group's secret, does not depend on t or n,
+ * so a version 1 deal at another threshold or size gives the same group key,
+ * and so does one on another network with the same network id (preview and
+ * preprod). Version 2 names the network, t and n in the label, so each gives
+ * its own key. Version 1 stays for the groups already dealt with it.
+ */
+export function dealerLabel(g: DealerGroup): string {
+  if (g.version === 1) return "verdict attestor dealer v1";
+  return `verdict attestor dealer v2 ${JSON.stringify({ network: g.network, threshold: g.threshold, size: g.size })}`;
+}
+
+/** Deal the group from `sign`, a CIP-8 signer (hex payload in, signature hex out), over dealerLabel. */
+export async function dealGroup(sign: (payloadHex: string) => Promise<string>, g: DealerGroup): Promise<AttestorSharing> {
+  const sig = await sign(Buffer.from(dealerLabel(g)).toString("hex"));
+  return dealSharing(blake2b(hexToBytes(sig), { dkLen: 32 }), g.threshold, g.size);
+}
+
+/** A record's dealing: version 1 when it names none. */
+export function dealerGroupOf(rec: Pick<AttestorRecord, "network" | "threshold" | "size" | "dealerVersion">): DealerGroup {
+  const version = rec.dealerVersion ?? 1;
+  if (version !== 1 && version !== 2) throw new Error(`Unknown dealer seed version ${String(version)} in the attestor record`);
+  return { network: rec.network, threshold: rec.threshold, size: rec.size, version };
+}
+
+/** The group's script with the dealing its record names, so its shares can be dealt again. */
+export type RecordedAttestor = AttestorScripts & { dealer: DealerGroup };
 
 export function attestorPath(network: string, dir = DEPLOYMENTS_DIR): string {
   return join(dir, `${network}.attestor.json`);
@@ -71,31 +113,29 @@ function saveAttestorRecord(rec: AttestorRecord, dir: string): void {
 }
 
 /** Rebuild the group's script from its record, and check its hash. */
-export function attestorFromRecord(rt: VerdictRuntime, rec: AttestorRecord): AttestorScripts {
+export function attestorFromRecord(rt: VerdictRuntime, rec: AttestorRecord): RecordedAttestor {
   const a = attestorScripts(rt.ctx, { groupKey: rec.groupKey, networkTag: rec.networkTag, threshold: rec.threshold, size: rec.size });
   if (a.hash !== rec.hash || a.rewardAddress !== rec.rewardAddress) {
     throw new Error(`${rec.network}.attestor.json does not match this deployment's outcome policy`);
   }
-  return a;
+  return { ...a, dealer: dealerGroupOf(rec) };
 }
 
-export function requireAttestor(rt: VerdictRuntime, dir = DEPLOYMENTS_DIR): AttestorScripts {
+export function requireAttestor(rt: VerdictRuntime, dir = DEPLOYMENTS_DIR): RecordedAttestor {
   const rec = loadAttestorRecord(rt.network, dir);
   if (!rec?.txs.register) throw new Error(`No attestor group on ${rt.network}: run attest-deploy first`);
   return attestorFromRecord(rt, rec);
 }
 
 /** Deal the group from the deployer key (see the header). */
-async function dealFromDeployer(rt: VerdictRuntime, threshold: number, size: number) {
+async function dealFromDeployer(rt: VerdictRuntime, g: DealerGroup) {
   const d = rt.wallets.deployer;
-  const sig = await d.wallet.signData(Buffer.from(DEALER_LABEL).toString("hex"), d.address);
-  const seed = blake2b(hexToBytes(sig.signature), { dkLen: 32 });
-  return dealSharing(seed, threshold, size);
+  return dealGroup(async (payload) => (await d.wallet.signData(payload, d.address)).signature, g);
 }
 
 /** The dealt group, checked against its record: the deployer key must be the one that dealt it. */
-async function sharesFor(rt: VerdictRuntime, attestor: AttestorScripts) {
-  const s = await dealFromDeployer(rt, attestor.params.threshold, attestor.params.size);
+async function sharesFor(rt: VerdictRuntime, attestor: RecordedAttestor) {
+  const s = await dealFromDeployer(rt, attestor.dealer);
   if (s.groupKey !== attestor.params.groupKey) throw new Error("This deployer key did not deal the recorded attestor group");
   return s;
 }
@@ -117,7 +157,8 @@ export async function deployAttestor(
     log(`The attestor group is already registered on ${rt.network}.`);
     return existing;
   }
-  const s = await dealFromDeployer(rt, group.threshold, group.size);
+  // A new deal names its network, t and n in the seed (version 2).
+  const s = await dealFromDeployer(rt, { network: rt.network, ...group, version: DEALER_SEED_VERSION });
   const networkTag = `verdict-${rt.network}`;
   const a = attestorScripts(rt.ctx, { groupKey: s.groupKey, networkTag, threshold: s.threshold, size: s.size });
   const rec: AttestorRecord = {
@@ -129,6 +170,7 @@ export async function deployAttestor(
     shareKeys: s.shareKeys,
     hash: a.hash,
     rewardAddress: a.rewardAddress,
+    dealerVersion: DEALER_SEED_VERSION,
     txs: {},
   };
   saveAttestorRecord(rec, dir);
@@ -152,7 +194,7 @@ export type Attestation = {
  */
 export async function attest(
   rt: VerdictRuntime,
-  attestor: AttestorScripts,
+  attestor: RecordedAttestor,
   marketId: string,
   outcome: Outcome,
   signers: number[],
@@ -175,7 +217,7 @@ export async function attest(
 /** Propose `outcome` with the group's signature. Anyone may submit it; `payer` pays the fee. */
 export async function proposeAttested(
   rt: VerdictRuntime,
-  attestor: AttestorScripts,
+  attestor: RecordedAttestor,
   market: MarketUtxo,
   outcome: Outcome,
   signers: number[],
@@ -203,7 +245,7 @@ export async function proposeAttested(
  */
 export async function attestorRound(
   rt: VerdictRuntime,
-  attestor: AttestorScripts,
+  attestor: RecordedAttestor,
   questions: Map<string, QuestionDoc>,
   opts: { signers?: number[]; payer?: Role; dryRun?: boolean; ttlMs?: number; observe?: (at: number) => Promise<Observation> } = {},
 ): Promise<KeeperEvent[]> {
