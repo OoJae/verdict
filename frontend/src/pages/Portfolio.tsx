@@ -5,10 +5,10 @@ import { PhaseBadge } from "../components/PhaseBadge";
 import { useNotices } from "../components/Notices";
 import { useClient } from "../data/ClientContext";
 import { VerdictError } from "../data/client";
-import { claimableOf, phaseOf } from "../data/phase";
-import type { Market, Position } from "../data/types";
-import { collateralSymbol, formatCollateral, formatCount, formatUnits } from "../lib/format";
+import type { Market } from "../data/types";
+import { formatCollateral, formatCount } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
+import { holdingsOf, summaryOf } from "../lib/portfolio";
 import { href } from "../lib/router";
 import { useActor } from "../wallet/useActor";
 import { friendlyWalletError } from "../wallet/errors";
@@ -35,24 +35,14 @@ export function PortfolioPage() {
   }
 
   const markets = new Map<string, Market>((mq.data ?? []).map((m) => [m.datum.marketId, m]));
-  const rows = (pq.data ?? [])
-    .map((p) => ({ p, m: markets.get(p.marketId) }))
-    .filter((r): r is { p: Position; m: Market } => !!r.m)
-    .map((r) => {
-      const info = phaseOf(r.m.datum, now);
-      return { ...r, info, claim: claimableOf(info, r.m.datum.unit, r.p.yes, r.p.no) };
-    })
-    .sort((a, b) => (b.claim.now > a.claim.now ? 1 : b.claim.now < a.claim.now ? -1 : 0));
+  // Null until both reads have answered once: a failed read is not "nothing held".
+  const rows = holdingsOf(pq.data, mq.data, now);
+  // Both reads usually fail together, with the same words.
+  const readErrors = [...new Set([pq.error, mq.error].filter((e): e is string => !!e))];
+  const summary = summaryOf(rows, readErrors.length > 0);
+  const unknownTitle = summary.claimable === "unknown" ? "The positions could not be read" : undefined;
 
-  // One total per collateral: tUSD and USDCx do not add up.
-  const totals = new Map<string, bigint>();
-  for (const r of rows) {
-    const c = collateralSymbol(r.m.datum.collateral);
-    if (r.claim.now > 0n) totals.set(c, (totals.get(c) ?? 0n) + r.claim.now);
-  }
-  const claimable = [...totals].map(([c, v]) => `${formatUnits(v)} ${c}`).join(" + ") || formatCollateral(0n);
-
-  const act = async (r: (typeof rows)[number]) => {
+  const act = async (r: NonNullable<typeof rows>[number]) => {
     const ctx = actor.ctx!;
     const id = r.m.datum.marketId;
     setBusy(id);
@@ -91,27 +81,35 @@ export function PortfolioPage() {
       <div className="row gap wrap summary">
         <div className="card stat">
           <div className="muted small">Claimable now</div>
-          <div className="big mono">{claimable}</div>
+          <div className={`big mono${summary.known ? "" : " muted"}`} title={unknownTitle}>{summary.claimable}</div>
         </div>
         <div className="card stat">
           <div className="muted small">Wallet tUSD</div>
-          <div className="big mono">{bq.data ? formatCollateral(bq.data.collateral) : "—"}</div>
+          {bq.data ? (
+            <div className="big mono">{formatCollateral(bq.data.collateral)}</div>
+          ) : (
+            <div className="big mono muted" title={bq.error ? "The wallet's balance could not be read" : undefined}>
+              {bq.error ? "unknown" : "—"}
+            </div>
+          )}
         </div>
         <div className="card stat">
           <div className="muted small">Markets held</div>
-          <div className="big mono">{rows.length}</div>
+          <div className={`big mono${summary.known ? "" : " muted"}`} title={unknownTitle}>{summary.held}</div>
         </div>
       </div>
 
-      {pq.error && <div className="card err">{pq.error}</div>}
-      {(pq.loading || mq.loading) && !pq.data && <div className="card muted">Loading positions…</div>}
-      {pq.data && rows.length === 0 && (
+      {readErrors.map((e) => (
+        <div key={e} className="card err">{e}</div>
+      ))}
+      {!rows && readErrors.length === 0 && <div className="card muted">Loading positions…</div>}
+      {rows && rows.length === 0 && (
         <div className="card muted">
           No positions yet. Mint a set on a <a href={href.markets}>trading market</a>.
         </div>
       )}
 
-      {rows.length > 0 && (
+      {rows && rows.length > 0 && (
         <div className="card table-wrap">
           <table className="table">
             <thead>
