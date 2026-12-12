@@ -6,12 +6,72 @@
 // `derived` validator's table. Pure: the caller reads the creation's CIP-20
 // lines and the legs' datums.
 
-import { decide, derivedScript, type Formula, formulaInLines, formulaToData } from "verdict-off-chain";
+import { checkFormula, decide, derivedScript, type Formula, formulaInLines, formulaMarketIds, formulaToData } from "verdict-off-chain";
 
 import { effective } from "./phase";
-import type { Hex, Outcome, PosixMs, Resolver, Status } from "./types";
+import type { DerivedLeg, Hex, Outcome, PosixMs, Resolver, Status } from "./types";
 
 export type { Formula } from "verdict-off-chain";
+
+/** A market's formula as deployments/<network>.derived.json records it (the CLI writes it when it creates the market). */
+export type DerivedRecordEntry = { marketId: Hex; formula: Formula };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const HEX32 = /^[0-9a-f]{64}$/;
+const sideOf = (v: unknown): "Yes" | "No" | null => (v === "Yes" || v === "No" ? v : null);
+const legOf = (v: unknown) => (isObj(v) && typeof v.marketId === "string" && HEX32.test(v.marketId) && sideOf(v.side) ? { marketId: v.marketId, side: sideOf(v.side)! } : null);
+
+/**
+ * The formulas a derived record names. Lenient: an entry that is not a
+ * well-formed formula (DV4) is skipped. The record carries no authority: a
+ * formula is used only when its instance hashes to the market's resolver.
+ */
+export function parseDerivedRecord(raw: unknown): DerivedRecordEntry[] {
+  if (!isObj(raw) || !Array.isArray(raw.markets)) return [];
+  const out: DerivedRecordEntry[] = [];
+  for (const e of raw.markets) {
+    if (!isObj(e) || typeof e.marketId !== "string" || !HEX32.test(e.marketId) || !isObj(e.formula)) continue;
+    const f = e.formula;
+    let formula: Formula | null = null;
+    if (f.kind === "allOf" && Array.isArray(f.legs)) {
+      const legs = f.legs.map(legOf);
+      if (legs.every((l) => l !== null)) formula = { kind: "allOf", legs: legs as { marketId: string; side: "Yes" | "No" }[] };
+    } else if (f.kind === "given" && typeof f.market === "string" && HEX32.test(f.market)) {
+      const condition = legOf(f.condition);
+      if (condition) formula = { kind: "given", condition, market: f.market };
+    }
+    if (!formula) continue;
+    try {
+      checkFormula(formula);
+    } catch {
+      continue;
+    }
+    out.push({ marketId: e.marketId, formula });
+  }
+  return out;
+}
+
+/** The resolver label of a derived market: "other markets: a combo of 2 legs", or "other markets: a conditional". */
+export function derivedLabel(formula: Formula): string {
+  if (formula.kind === "given") return "other markets: a conditional";
+  const n = formula.legs.length;
+  return `other markets: a combo of ${n} leg${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * A derived market's legs found among `markets`, in the formula's order; a
+ * leg not found (retired, or no market of this deployment) is left out.
+ */
+export function legsOf<M extends Omit<DerivedLeg, "title"> & { questionHash: Hex }>(
+  formula: Formula,
+  markets: readonly M[],
+  titleOf: (questionHash: Hex) => string | null,
+): DerivedLeg[] {
+  return formulaMarketIds(formula).flatMap((id) => {
+    const l = markets.find((m) => m.marketId === id);
+    return l ? [{ marketId: id, cutoff: l.cutoff, resolutionTimeout: l.resolutionTimeout, status: l.status, title: titleOf(l.questionHash) }] : [];
+  });
+}
 
 /** What a page needs of a leg: its status and timeout, and its question's title when known. */
 export type LegMarket = { status: Status; resolutionTimeout: PosixMs; title?: string | null };

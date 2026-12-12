@@ -14,6 +14,12 @@
 //   attestor markets -> the resolver against the build's attestor record
 //                   (./attestor.ts); attestationOf reads the proposing
 //                   transaction's CBOR (fetchTxCbor) for the group's signature
+//   derived markets -> the formula from the build's derived record, else from
+//                   the creation's CIP-20 message (the beacon's minting
+//                   transaction), kept only when its instance hashes to the
+//                   resolver (../derived.ts); read once per market; the legs
+//                   from the same market list (getMarket reads the list once
+//                   for a derived market)
 // Actions (Mesh TxBuilder on the same provider; payer and signer = the CIP-30 wallet):
 //   mint   -> mintSetParts     (S_M and the market as reference inputs; tops up the largest canonical pool)
 //   burn   -> burnSetParts     (pays k * unit out of the largest canonical pools)
@@ -52,6 +58,8 @@ import {
   createMarketParts,
   creationLines,
   type Credential as SdkCredential,
+  derivedQuestion,
+  formulaMarketIds,
   type DeploymentRecord,
   faucetParts,
   getMarket as sdkGetMarket,
@@ -109,6 +117,7 @@ import { type DescribeOptions, describeProviderError } from "../../provider/mesh
 import type { Network } from "../../provider/resolve";
 import { ACCOUNT_CHANGED, friendlyWalletError, isAccountChange } from "../../wallet/errors";
 import { marketWarnings, sortMarkets } from "../checks";
+import { type DerivedRecordEntry, derivedLabel, type Formula, formulaHash, formulaOf, legsOf } from "../derived";
 import type {
   ActionContext,
   Holder,
@@ -139,6 +148,7 @@ import type {
   EvidenceSet,
   Market,
   MarketDao,
+  MarketDerived,
   Observation,
   OrderBook,
   OrderPreview,
@@ -155,7 +165,7 @@ import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
 import { daoEffectsOf, DaoResolvers, daoInfoOf, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
 import { friendlyChainError, type Stage } from "./errors";
-import { castVotesOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
+import { castVotesOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply, statusOf } from "./map";
 import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
 import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
@@ -181,6 +191,8 @@ export interface ChainClientOptions {
   attestor?: () => LoadedAttestor | null;
   /** The open-dispute guardian (deployments/<network>.dispute.json, checked), when there is one. */
   dispute?: () => LoadedDispute | null;
+  /** Derived markets' formulas (deployments/<network>.derived.json), each used only when it hashes to its market's resolver. */
+  derived?: () => DerivedRecordEntry[];
   /** Fetches both sources' closes (default: the SDK's `observe`, from the browser). */
   observe?: (observeAt: number) => Promise<Observation>;
   /** Called once a submitted transaction is seen in a block. */
@@ -485,6 +497,13 @@ export class ChainClient implements VerdictClient {
   private daoBase: DaoBase | null = null;
   private attestorLoaded: { attestor: LoadedAttestor; info: AttestorInfo } | null | undefined = undefined;
   private disputeLoaded: { loaded: LoadedDispute; info: DisputeInfo } | null | undefined = undefined;
+  /**
+   * Derived markets' formulas found so far, by market id; null for a market
+   * whose creation was read and states no formula of its resolver. A
+   * creation never changes, so neither does the answer; a read that failed or
+   * found nothing indexed yet is not kept, and is tried again on the next read.
+   */
+  private readonly formulas = new Map<string, { formula: Formula; hash: string } | null>();
 
   /** The build's dispute guardian, loaded once; null without one, or for another outcome policy. */
   private disputeFor(b: Base): { loaded: LoadedDispute; info: DisputeInfo } | null {
@@ -701,12 +720,14 @@ export class ChainClient implements VerdictClient {
     supply: PositionSupply | null,
     orders: UTxO[] | null = null,
     dao: MarketDao | null = null,
+    derived: MarketDerived | null = null,
   ): Promise<Market> {
     const q = await this.questions();
     const labels = this.labelsFor(b, m);
     if (dao) labels.resolver = "DAO poll";
     const attestor = this.attestorOf(b, m);
     if (attestor) labels.resolver = `attestor group, ${attestor.threshold} of ${attestor.size}`;
+    if (derived) labels.resolver = derivedLabel(derived.formula);
     const market = marketOf(
       m,
       {
@@ -720,6 +741,7 @@ export class ChainClient implements VerdictClient {
       b.networkId,
     );
     market.staged = this.isStaged(m.datum.marketId);
+    market.derived = derived;
     market.questionError = market.question ? null : (this.questionReadErrors.get(m.datum.marketId) ?? null);
     // Indicative YES probability: the mid of the market's YES book, when it has
     // a bid and an ask of some size. Only orders against this market's own
@@ -749,14 +771,17 @@ export class ChainClient implements VerdictClient {
    * to the market's `question_hash`. Best effort: a market whose question
    * cannot be read is shown without it, and says why.
    */
-  private async findQuestions(markets: MarketUtxo[]): Promise<void> {
+  private async findQuestions(markets: MarketUtxo[], all: MarketUtxo[] = markets): Promise<void> {
     const listed = await this.questions();
-    const missing = markets.filter(
+    const unknown = markets.filter(
       (m) =>
         !listed.has(m.datum.questionHash) &&
         !this.chainQuestions.has(m.datum.questionHash) &&
         !this.noQuestionIn.has(lookupKey(m)),
     );
+    // A derived market's question follows from its formula: rebuilt with no request when it can be.
+    const missing: MarketUtxo[] = [];
+    for (const m of unknown) if (!(await this.derivedQuestionFor(m, all, listed))) missing.push(m);
     if (missing.length === 0) return;
     const b = this.resolve();
     const lookups = new Map<string, Lookup>(missing.map((m) => [m.datum.marketId, { unindexed: [] }]));
@@ -793,6 +818,8 @@ export class ChainClient implements VerdictClient {
         this.questionReadErrors.delete(id);
         continue;
       }
+      // Its legs' questions may have been found just now.
+      if (await this.derivedQuestionFor(m, all, listed)) continue;
       // A read that failed (a provider error) is tried again on the next read,
       // and its market says so instead of "no question reproduces the hash".
       // So is a 404 while the indexer may still be catching up.
@@ -819,6 +846,102 @@ export class ChainClient implements VerdictClient {
         this.noQuestionIn.add(lookupKey(m));
       }
     }
+  }
+
+  /**
+   * The question of a derived market whose formula is known, rebuilt as the
+   * SDK writes it (`derivedQuestion`): naming its legs by their questions, as
+   * the CLI does, or by market id alone. Kept, and true, only when its text
+   * hashes to the market's `question_hash`.
+   */
+  private async derivedQuestionFor(m: MarketUtxo, all: MarketUtxo[], listed: Map<string, QuestionDoc>): Promise<boolean> {
+    const f = this.formulas.get(m.datum.marketId);
+    if (!f) return false;
+    const docOf = (h: string) => listed.get(h) ?? this.chainQuestions.get(h) ?? null;
+    const legs = formulaMarketIds(f.formula).map((id) => {
+      const l = all.find((x) => x.datum.marketId === id);
+      return { marketId: id, question: l ? docOf(l.datum.questionHash) : null };
+    });
+    for (const doc of [derivedQuestion(f.formula, legs, f.hash), derivedQuestion(f.formula, [], f.hash)]) {
+      if ((await sha256Hex(questionText(doc))) === m.datum.questionHash) {
+        this.chainQuestions.set(m.datum.questionHash, doc);
+        this.questionReadErrors.delete(m.datum.marketId);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The formulas of markets that may be derived: a single script resolver
+   * that is not this build's attestor group. From the build's derived record
+   * when it names the market, else from the CIP-20 message of the
+   * transaction that minted the market's beacon, its creation
+   * (`formulaLines`). Either way a formula is kept only when its instance,
+   * built for this deployment's outcome policy, is the market's resolver.
+   * Best effort: a market whose creation cannot be read now is tried again
+   * on the next read, and meanwhile keeps the "Unknown resolver" warning.
+   */
+  private async findFormulas(markets: MarketUtxo[]): Promise<void> {
+    try {
+      const b = this.resolve();
+      const policy = b.scripts.outcome.hash;
+      const scriptOf = (m: MarketUtxo) => {
+        const r = m.datum.resolver;
+        return r.kind === "single" && r.credential.kind === "script" ? r.credential.hash.toLowerCase() : null;
+      };
+      const candidates = markets.filter((m) => scriptOf(m) !== null && !this.formulas.has(m.datum.marketId) && !this.attestorOf(b, m));
+      if (candidates.length === 0) return;
+      let record: DerivedRecordEntry[] = [];
+      try {
+        record = this.options.derived?.() ?? [];
+      } catch {
+        record = [];
+      }
+      const rest: MarketUtxo[] = [];
+      for (const m of candidates) {
+        const entry = record.find((e) => e.marketId === m.datum.marketId);
+        if (entry && formulaHash(entry.formula, policy, b.networkId) === scriptOf(m)) {
+          this.formulas.set(m.datum.marketId, { formula: entry.formula, hash: scriptOf(m)! });
+        } else rest.push(m);
+      }
+      if (rest.length === 0) return;
+      const beacon = (m: MarketUtxo) => policy + m.datum.marketId;
+      const mints = await this.beaconMintTxs([...new Set(rest.map(beacon))]);
+      const created = new Map<string, string>();
+      for (const m of rest) {
+        const tx = mints.minted.get(beacon(m));
+        if (tx) created.set(m.datum.marketId, tx);
+      }
+      const read = await this.txMessagesSettled([...new Set(created.values())]);
+      for (const m of rest) {
+        const tx = created.get(m.datum.marketId);
+        // Not indexed yet, or the read failed: tried again on the next read.
+        if (!tx || read.failed.has(tx) || read.unknown.has(tx)) continue;
+        const hash = scriptOf(m)!;
+        const formula = formulaOf(read.messages.get(tx) ?? null, m.datum.marketId, { type: "Single", credential: { type: "Script", hash } }, policy, b.networkId);
+        this.formulas.set(m.datum.marketId, formula ? { formula, hash } : null);
+      }
+    } catch {
+      // Best effort, as above.
+    }
+  }
+
+  /** A derived market's formula and its legs among `all` (null: not read), or null when the market is not one this app found. */
+  private async derivedOf(m: MarketUtxo, all: MarketUtxo[] | null): Promise<MarketDerived | null> {
+    const f = this.formulas.get(m.datum.marketId);
+    if (!f) return null;
+    if (all === null) return { formula: f.formula, hash: f.hash, legs: null };
+    const q = await this.questions();
+    const titleOf = (h: string) => (q.get(h) ?? this.chainQuestions.get(h))?.title ?? null;
+    const markets = all.map((l) => ({
+      marketId: l.datum.marketId,
+      cutoff: l.datum.cutoff,
+      resolutionTimeout: l.datum.resolutionTimeout,
+      status: statusOf(l.datum.status),
+      questionHash: l.datum.questionHash,
+    }));
+    return { formula: f.formula, hash: f.hash, legs: legsOf(f.formula, markets, titleOf) };
   }
 
   /** What the message of `tx` (read in `r`) says about `m`'s question, added to `l`. */
@@ -953,10 +1076,11 @@ export class ChainClient implements VerdictClient {
         this.daoPolls(d),
       ]);
       const now = Date.now();
+      await this.findFormulas(markets);
       await this.findQuestions(markets);
       const out = await Promise.all(
         markets.map(async (m) => ({
-          ...(await this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now))),
+          ...(await this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now), await this.derivedOf(m, markets))),
           dispute: this.disputeOf(b, m, null, now),
         })),
       );
@@ -973,14 +1097,21 @@ export class ChainClient implements VerdictClient {
       const m = await sdkGetMarket(this.provider, b.scripts, marketId.toLowerCase());
       if (!m) return null;
       const d = this.daoFor(b);
-      const [pools, supply, orders, dao] = await Promise.all([
+      // A derived market's legs come from one read of the market list (null when it fails).
+      const legsAndQuestion = async () => {
+        await this.findFormulas([m]);
+        const all = this.formulas.get(m.datum.marketId) ? await sdkListMarkets(this.provider, b.scripts).catch(() => null) : null;
+        await this.findQuestions([m], all ?? [m]);
+        return all;
+      };
+      const [pools, supply, orders, dao, all] = await Promise.all([
         listPools(this.provider, b.scripts, m.datum.marketId),
         policySupply(this.provider, b.scripts.pool.hash),
         this.venueOrders(b),
         this.marketDao(d, m),
-        this.findQuestions([m]),
+        legsAndQuestion(),
       ]);
-      const market = await this.toMarket(b, m, pools, supply, orders, dao);
+      const market = await this.toMarket(b, m, pools, supply, orders, dao, await this.derivedOf(m, all));
       if (this.disputeFor(b) && isDisputable(m.datum, this.disputeFor(b)!.info)) {
         market.dispute = this.disputeOf(b, m, await this.bondsOf(b, m.datum.marketId), Date.now());
       }

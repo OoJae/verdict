@@ -3,7 +3,7 @@
 
 import { comboFormula, formulaLines, givenFormula, rangeFormula } from "verdict-off-chain";
 import { describe, expect, it } from "vitest";
-import { derivedView, formulaHash, formulaOf, type LegMarket, legResultAt } from "./derived";
+import { derivedLabel, derivedView, formulaHash, formulaOf, type LegMarket, legResultAt, legsOf, parseDerivedRecord } from "./derived";
 import type { Resolver } from "./types";
 
 const h28 = (c: string) => c.repeat(56);
@@ -68,5 +68,44 @@ describe("derived markets", () => {
     expect(v.outcome).toBeNull();
     expect(derivedView(f, new Map([[A, decided("Yes")], [B, decided("No")]]), 0).outcome).toBe("No");
     expect(derivedView(f, new Map([[A, decided("No")]]), 0).outcome).toBe("Void");
+  });
+
+  it("reads the derived record leniently: only well-formed formulas, each to be checked against its market's resolver", () => {
+    const combo = comboFormula([{ marketId: A, side: "Yes" }, { marketId: B, side: "No" }]);
+    const given = givenFormula(A, B, "No");
+    const entry = (marketId: string, formula: unknown) => ({ marketId, formula, hash: "ignored", txs: { create: h32("1") } });
+    const raw = {
+      network: "preprod",
+      markets: [
+        entry(MARKET, combo),
+        entry(h32("e"), given),
+        entry(h32("f"), { kind: "allOf", legs: [] }), // DV4: an empty combo
+        entry(h32("f"), { kind: "allOf", legs: [{ marketId: A, side: "Void" }] }),
+        entry(h32("f"), { kind: "given", condition: { marketId: A, side: "Yes" }, market: A }), // named twice
+        entry("not hex", combo),
+        { marketId: h32("f") },
+        "junk",
+      ],
+    };
+    expect(parseDerivedRecord(raw)).toEqual([
+      { marketId: MARKET, formula: combo },
+      { marketId: h32("e"), formula: given },
+    ]);
+    expect(parseDerivedRecord(null)).toEqual([]);
+    expect(parseDerivedRecord({ markets: "x" })).toEqual([]);
+  });
+
+  it("labels the resolver and lists the legs found, in the formula's order", () => {
+    expect(derivedLabel(comboFormula([{ marketId: A, side: "Yes" }]))).toBe("other markets: a combo of 1 leg");
+    expect(derivedLabel(rangeFormula(A, B))).toBe("other markets: a combo of 2 legs");
+    expect(derivedLabel(givenFormula(A, B))).toBe("other markets: a conditional");
+    const m = (marketId: string, cutoff: number) => ({ marketId, cutoff, resolutionTimeout: cutoff + 1, status: { type: "Open" as const }, questionHash: h32("9") });
+    const legs = legsOf(givenFormula(B, A), [m(A, 10), m(C, 30), m(B, 20)], (h) => (h === h32("9") ? "Q?" : null));
+    expect(legs).toEqual([
+      { marketId: B, cutoff: 20, resolutionTimeout: 21, status: { type: "Open" }, title: "Q?" },
+      { marketId: A, cutoff: 10, resolutionTimeout: 11, status: { type: "Open" }, title: "Q?" },
+    ]);
+    // A leg not among the markets is left out.
+    expect(legsOf(comboFormula([{ marketId: A, side: "Yes" }, { marketId: h32("e"), side: "Yes" }]), [m(A, 10)], () => null).map((l) => l.marketId)).toEqual([A]);
   });
 });
