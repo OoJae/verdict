@@ -6,7 +6,8 @@ import type { UTxO } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { limited, mergeRows, type StampedRow } from "../live-attacks-node.js";
-import { attackLine, blockfrostUtxoSet, LIVE_ATTACKS, ogmiosUtxoSet, onePerAttack, parseEvaluation, refusedBy, scriptOf } from "./live-attacks.js";
+import { attackLine, blockfrostUtxoSet, LIVE_ATTACKS, mutationOf, ogmiosUtxoSet, onePerAttack, parseEvaluation, refusedBy, sameScripts, scriptOf } from "./live-attacks.js";
+import type { Action } from "./parts.js";
 
 const UTXO: UTxO = {
   input: { txHash: "a77ac4e2" + "00".repeat(28), outputIndex: 1 },
@@ -71,6 +72,21 @@ describe("live attack runner", () => {
     expect(refusedBy(built, { kind: "accepted" })).toEqual([]);
   });
 
+  it("names what an attack changed in its honest twin, and compares the refusing scripts as sets", () => {
+    const [a, b, c] = [{ label: "accountant" }, { label: "orderNext:ab#0" }, { label: "orderNext:ab#0" }];
+    const honest = { window: { until: 1_000 }, parts: [a, b] } as unknown as Action;
+    expect(mutationOf(honest, { ...honest })).toEqual([]);
+    // The same label, another part: a change (its `:<ref>` suffix dropped).
+    expect(mutationOf(honest, { window: { until: 1_000 }, parts: [a, c] } as unknown as Action)).toEqual(["orderNext"]);
+    expect(mutationOf(honest, { window: { until: 1_000 }, parts: [b] } as unknown as Action)).toEqual(["accountant"]);
+    expect(mutationOf(honest, { window: {}, parts: [a, b] } as unknown as Action)).toEqual(["window"]);
+    expect(sameScripts(["pool · spend", "order · spend"], ["order · spend", "pool · spend"])).toBe(true);
+    expect(sameScripts(["pool · withdraw (accountant)"], ["pool · withdraw (accountant)", "pool · mint"])).toBe(false);
+    expect(sameScripts([], ["pool · spend"])).toBe(false);
+    // Every attack of the catalogue declares what it changes.
+    for (const x of LIVE_ATTACKS) expect(x.changes.length, x.key).toBeGreaterThan(0);
+  });
+
   it("hands the made-up UTxOs to each API in its own shape", () => {
     expect(blockfrostUtxoSet([UTXO])).toEqual([
       [{ txId: UTXO.input.txHash, index: 1 }, { address: UTXO.output.address, value: { coins: 5_000_000_000, assets: { [`${"ab".repeat(28)}.74555344`]: 100_000_000_000 } } }],
@@ -88,6 +104,9 @@ describe("live attack runner", () => {
     expect(attackLine(one[1]!)).toBe("skipped: no pool");
     expect(attackLine(row("A3", { verdict: "inconclusive", reason: "the evaluator is rate limited (HTTP 429)" }))).toBe("inconclusive: the evaluator is rate limited (HTTP 429)");
     expect(attackLine(row("A3", { verdict: "refused", refusedBy: ["order · spend"] }))).toBe("refused by order · spend (recorded: pool · spend)");
+    const twin = { verdict: "accepted" as const, refusedBy: [], txHash: "00".repeat(32) };
+    expect(attackLine(row("A23", { control: twin, verdict: "refused", refusedBy: ["pool · spend"], matches: true }))).toBe("refused by pool · spend (as recorded; its honest twin was accepted)");
+    expect(attackLine(row("A23", { control: { ...twin, verdict: "refused", refusedBy: ["pool · spend"] }, verdict: "inconclusive", reason: "its honest twin was refused too, by pool · spend, so the refusal would not show the attacked rule" }))).toMatch(/^inconclusive: its honest twin was refused too/);
   });
 
   it("replaces a report's rows by attack, keeping an earlier row where the daily limit cut the run short", () => {

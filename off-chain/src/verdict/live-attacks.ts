@@ -4,11 +4,16 @@
 // Each entry of LIVE_ATTACKS repeats one rejection the end-to-end suites
 // recorded in reports/attacks/<suite>.json, built against a real market as it
 // is now: its UTxO, its pools, its order book, the deployment's settings and
-// reference scripts. The transaction is built with every script's budget
-// stated (no local evaluation, which would refuse it before it is sent), and then handed
-// to an evaluator: the chain's (a Blockfrost-compatible /utils/txs/evaluate,
-// or Ogmios through Koios) or a practice ledger's. The evaluator says which
-// script refused it, if any, and that is set next to what the report recorded.
+// reference scripts. Each is a mutation of an honest transaction the SDK
+// builds in the same state (its twin, the control), and changes only the
+// parts it declares. Both are built with every script's budget stated (no
+// local evaluation, which would refuse the attack before it is sent) and
+// handed to an evaluator: the chain's (a Blockfrost-compatible
+// /utils/txs/evaluate, or Ogmios through Koios) or a practice ledger's. The
+// twin goes before the attack. Only when it is accepted is the attack evaluated, so its
+// refusal comes from what it changed; the scripts that refused it are set
+// next to what the report recorded. The deployed scripts carry no traces, so
+// an evaluator names the script and redeemer that refused, not the check.
 //
 // The attacker is made up: a key hash nobody holds, and two UTxOs of test ADA
 // and tUSD that exist only in the evaluation request (the "additional UTxOs"
@@ -22,24 +27,23 @@
 import {
   type Action as MeshAction,
   core,
+  guard,
   type IEvaluator,
   type IFetcher,
-  mConStr0,
   output,
+  type Protocol,
   pubKeyAddress,
-  referenceInput,
   ScriptEvaluationError,
   serializeAddressObj,
-  spend,
   type TxPart,
   TxBuilder,
   type UTxO,
 } from "@meshsdk/core";
+import { slotStart } from "@contracts-library/meshjs";
 
-import { plutusAddressToBech32, sameAssetClass, tagToData } from "./codec.js";
+import { plutusAddressToBech32, poolDatumToData, sameAssetClass, tagToData } from "./codec.js";
 import { bondToData, challengeParts, type BondUtxo, type DisputeScripts, listBonds, standFrom, standParts } from "./dispute.js";
 import {
-  accountantParts,
   type Action,
   cancelOrderParts,
   compose,
@@ -50,8 +54,9 @@ import {
   sweepParts,
   type VerdictContext,
 } from "./parts.js";
-import { orderNext, poolOut, positionsPart, swap } from "./mutate.js";
+import { flat, orderNext, positionsPart, swap } from "./mutate.js";
 import {
+  canonical,
   collateralUnit,
   inMarket,
   isCanonicalPool,
@@ -143,11 +148,23 @@ export type LiveAttack = {
   report: { suite: string; test: string; note?: string };
   /** What the report recorded as refusing it. */
   expected: string[];
+  /**
+   * What the attack changes in its honest twin: the labels of the parts it
+   * replaces, drops or adds (without their `:<ref>` suffix), and "window"
+   * when it moves the validity interval. `mutationOf` checks it.
+   */
+  changes: string[];
   /** Run against one market of a deployment only (it does not depend on the market). */
   once?: true;
   /** Why it does not apply to this market now, or null when it does. */
   skip(env: AttackEnv, t: AttackTarget): string | null;
-  build(env: AttackEnv, t: AttackTarget): Action;
+  /**
+   * The honest transaction in the same state, as the SDK builds it: the
+   * control. An evaluator must accept it for the attack's refusal to count.
+   */
+  honest(env: AttackEnv, t: AttackTarget): Action;
+  /** The attack: `honest` with `changes` made, and nothing else. */
+  attack(env: AttackEnv, t: AttackTarget, honest: Action): Action;
 };
 
 const TTL = 10 * 60_000;
@@ -163,18 +180,31 @@ const tradingSkip = (env: AttackEnv, t: AttackTarget): string | null => {
   return null;
 };
 
-/** A spend of a pool UTxO, as the builders make it. */
-function poolSpend(env: AttackEnv, p: PoolUtxo): TxPart {
-  return spend.plutus({
-    utxo: p.utxo,
-    script: env.ctx.refs?.pool ? { reference: env.ctx.refs.pool } : env.ctx.scripts.pool.script,
-    redeemer: { data: mConStr0([]) },
-    datum: "inline",
-    label: "poolIn",
+/** A pool of the market holding collateral: the one an honest mint tops up. */
+const fullPool = (t: AttackTarget): PoolUtxo | null => t.pools.find((p) => p.collateral > 0n) ?? null;
+
+/** Trading, with a pool holding collateral (an honest mint spends it, with the accountant). */
+const poolSkip = (env: AttackEnv, t: AttackTarget): string | null => tradingSkip(env, t) ?? (fullPool(t) ? null : "no pool of the market holds collateral");
+
+/** An honest mint of `k` sets, topping up `pool` when given (else a fresh pool). */
+function honestMint(env: AttackEnv, t: AttackTarget, k: bigint, pool: PoolUtxo | null = null, ttlMs = TTL): Action {
+  return mintSetParts(env.ctx, { market: t.market, settings: env.settings.utxo, pools: pool ? [pool] : [], k, now: env.now, ttlMs });
+}
+
+/** The pool as it was: its own lovelace and collateral, the canonical datum. */
+function poolAsItWas(env: AttackEnv, t: AttackTarget, p: PoolUtxo): TxPart {
+  return output({
+    label: "pool",
+    address: env.ctx.scripts.pool.address,
+    value: { lovelace: p.lovelace, ...(p.collateral > 0n ? { [collateralUnit(t.market.datum.collateral)]: p.collateral } : {}) },
+    datum: { type: "inline", data: poolDatumToData(canonical(t.market.datum)) },
   });
 }
 
-const marketRef = (t: AttackTarget): TxPart => referenceInput({ utxo: t.market.utxo, label: "market" });
+/** The action without the parts labelled `labels`. */
+function drop(a: Action, ...labels: string[]): Action {
+  return labels.reduce((x, l) => swap(x, l, []), a);
+}
 
 /** An ask the attacker can take with tUSD, open past the next ten minutes. */
 function takeableAsk(env: AttackEnv, t: AttackTarget, needsBound = false): OrderUtxo | null {
@@ -187,6 +217,10 @@ function takeableAsk(env: AttackEnv, t: AttackTarget, needsBound = false): Order
     ) ?? null
   );
 }
+
+/** An order of someone else's key: its owner's signature cancels it. */
+const othersOrder = (env: AttackEnv, t: AttackTarget): OrderUtxo | null =>
+  t.orders.find((o) => o.datum.owner.kind === "key" && o.datum.owner.hash !== env.attacker.pkh) ?? null;
 
 function sweepable(env: AttackEnv, t: AttackTarget): string | null {
   if (env.now <= t.market.datum.claimDeadline) return "the claim deadline has not passed";
@@ -204,13 +238,19 @@ const sweepTag = (marketId: string, role: "Protocol" | "Creator") => ({
   data: tagToData({ kind: "SweepTag", marketId, role }),
 });
 
+const disputable = (env: AttackEnv, t: AttackTarget): boolean => {
+  const d = t.market.datum;
+  return env.dispute !== null && d.guardian.kind === "script" && d.guardian.hash === env.dispute.hash;
+};
+
 /** A key resolver nobody holds (it differs from the attacker's key). */
 const STRANGER = "5e".repeat(28);
 
 /**
  * The attacks a live market can be put to, each a rejection the attack report
- * recorded. Those that need positions the attacker does not hold, or a
- * signature only someone else can give, are not here (see spec/verdict.md §9).
+ * recorded, each with its honest twin. Those that need positions the attacker
+ * does not hold, or a signature only someone else can give, are not here (see
+ * spec/verdict.md §9).
  */
 export const LIVE_ATTACKS: readonly LiveAttack[] = [
   {
@@ -220,11 +260,10 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
     title: "Mint 10 YES with 9 NO for the deposit of 10 sets",
     report: { suite: "must-reject", test: "minting 10 YES with 9 NO is rejected" },
     expected: ["pool · withdraw (accountant)"],
+    changes: ["positions"],
     skip: tradingSkip,
-    build(env, t) {
-      const ok = mintSetParts(env.ctx, { market: t.market, settings: env.settings.utxo, pools: [], k: 10n, now: env.now, ttlMs: TTL });
-      return swap(ok, "positions", [positionsPart(env.ctx, t.market.datum.marketId, 10n, 9n)]);
-    },
+    honest: (env, t) => honestMint(env, t, 10n),
+    attack: (env, t, ok) => swap(ok, "positions", [positionsPart(env.ctx, t.market.datum.marketId, 10n, 9n)]),
   },
   {
     key: "A3-K12",
@@ -233,11 +272,10 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
     title: "Mint a set with no upper time bound, so the cutoff cannot be checked",
     report: { suite: "must-reject", test: "minting one slot after the cutoff, or with no upper bound, is rejected", note: "K12: a mint with no upper bound" },
     expected: ["pool · withdraw (accountant)"],
+    changes: ["window"],
     skip: tradingSkip,
-    build(env, t) {
-      const ok = mintSetParts(env.ctx, { market: t.market, settings: env.settings.utxo, pools: [], k: 1n, now: env.now, ttlMs: TTL });
-      return { ...ok, window: {} };
-    },
+    honest: (env, t) => honestMint(env, t, 1n),
+    attack: (_env, _t, ok) => ({ ...ok, window: {} }),
   },
   {
     key: "A3-K11",
@@ -250,15 +288,15 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
       note: "K11: a mint whose window ends one slot after the cutoff",
     },
     expected: ["pool · withdraw (accountant)"],
+    changes: ["window"],
     skip(env, t) {
       const s = tradingSkip(env, t);
       if (s) return s;
       return t.market.datum.cutoff + 1000 - env.now > env.horizonMs ? "the cutoff is beyond the chain's forecast horizon" : null;
     },
-    build(env, t) {
-      const ok = mintSetParts(env.ctx, { market: t.market, settings: env.settings.utxo, pools: [], k: 1n, now: env.now, ttlMs: TTL });
-      return { ...ok, window: { until: t.market.datum.cutoff + 1000 } };
-    },
+    // The honest window ends at the cutoff itself.
+    honest: (env, t) => honestMint(env, t, 1n, null, t.market.datum.cutoff - env.now),
+    attack: (_env, t, ok) => ({ ...ok, window: { until: t.market.datum.cutoff + 1000 } }),
   },
   {
     key: "A11-noop",
@@ -271,11 +309,11 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
       note: "K10x: an accountant run that changes nothing",
     },
     expected: ["pool · withdraw (accountant)"],
-    skip: (env, t) => (env.now >= t.market.datum.claimDeadline - 2 * 60_000 ? "the claim deadline is near or past" : null),
-    build(env, t) {
-      const until = Math.min(env.now + TTL, t.market.datum.claimDeadline);
-      return { window: { until }, parts: [marketRef(t), accountantParts(env.ctx, t.market.datum.marketId)] };
-    },
+    changes: ["pool", "positions"],
+    skip: tradingSkip,
+    // The honest run mints a set into a fresh pool; the attack keeps the run and drops the mint and the deposit.
+    honest: (env, t) => honestMint(env, t, 1n),
+    attack: (_env, _t, ok) => drop(ok, "positions", "pool"),
   },
   {
     key: "A11-touch",
@@ -288,18 +326,11 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
       note: "K10x: one pool spent and recreated as it was",
     },
     expected: ["pool · withdraw (accountant)"],
-    skip(env, t) {
-      if (t.pools.length === 0) return "the market has no pool";
-      return env.now >= t.market.datum.claimDeadline - 2 * 60_000 ? "the claim deadline is near or past" : null;
-    },
-    build(env, t) {
-      const p = t.pools[0]!;
-      const until = Math.min(env.now + TTL, t.market.datum.claimDeadline);
-      return {
-        window: { until },
-        parts: [marketRef(t), accountantParts(env.ctx, t.market.datum.marketId), poolSpend(env, p), poolOut(env.ctx, t.market.datum, p.collateral)],
-      };
-    },
+    changes: ["pool", "positions"],
+    skip: poolSkip,
+    // The honest run tops the pool up with a set; the attack drops the mint and puts the pool back as it was.
+    honest: (env, t) => honestMint(env, t, 1n, fullPool(t)),
+    attack: (env, t, ok) => swap(drop(ok, "positions"), "pool", [poolAsItWas(env, t, fullPool(t)!)]),
   },
   {
     key: "A23",
@@ -308,11 +339,11 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
     title: "Spend a pool without the accountant and keep its collateral",
     report: { suite: "must-reject", test: "a pool spend without the accountant withdrawal is rejected" },
     expected: ["pool · spend"],
-    skip: (_env, t) => (t.pools.some((p) => p.collateral > 0n) ? null : "no pool of the market holds collateral"),
-    build(env, t) {
-      const p = t.pools.find((x) => x.collateral > 0n)!;
-      return { window: { until: env.now + TTL }, parts: [poolSpend(env, p)] };
-    },
+    changes: ["accountant", "pool", "positions"],
+    skip: poolSkip,
+    // The honest run spends the pool with the accountant and tops it up; the attack keeps only the spend.
+    honest: (env, t) => honestMint(env, t, 1n, fullPool(t)),
+    attack: (_env, _t, ok) => drop(ok, "accountant", "positions", "pool"),
   },
   {
     key: "A15-short",
@@ -321,19 +352,20 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
     title: "Sweep the market after its claim deadline, paying the protocol one base unit short",
     report: { suite: "must-reject", test: "sweeping before D, short, untagged or single-output sweeps are rejected", note: "K13: the protocol's share paid one base unit short" },
     expected: ["pool · withdraw (accountant)"],
+    changes: ["sweepProtocol"],
     skip(env, t) {
       const s = sweepable(env, t);
       if (s) return s;
       return honestSweep(env, t).protocol > 0n ? null : "the protocol's share is zero";
     },
-    build(env, t) {
-      const ok = honestSweep(env, t);
+    honest: honestSweep,
+    attack(env, t, ok) {
       const d = t.market.datum;
       return swap(ok, "sweepProtocol", [
         output({
           label: "sweepProtocol",
           address: plutusAddressToBech32(d.feeAddress, env.ctx.scripts.params.networkId),
-          value: { [collateralUnit(d.collateral)]: ok.protocol - 1n },
+          value: { [collateralUnit(d.collateral)]: honestSweep(env, t).protocol - 1n },
           datum: sweepTag(d.marketId, "Protocol"),
         }),
       ]);
@@ -350,19 +382,20 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
       note: "K13: the protocol's share paid without its (market, role) tag",
     },
     expected: ["pool · withdraw (accountant)"],
+    changes: ["sweepProtocol"],
     skip(env, t) {
       const s = sweepable(env, t);
       if (s) return s;
       return honestSweep(env, t).protocol > 0n ? null : "the protocol's share is zero";
     },
-    build(env, t) {
-      const ok = honestSweep(env, t);
+    honest: honestSweep,
+    attack(env, t, ok) {
       const d = t.market.datum;
       return swap(ok, "sweepProtocol", [
         output({
           label: "sweepProtocol",
           address: plutusAddressToBech32(d.feeAddress, env.ctx.scripts.params.networkId),
-          value: { [collateralUnit(d.collateral)]: ok.protocol },
+          value: { [collateralUnit(d.collateral)]: honestSweep(env, t).protocol },
         }),
       ]);
     },
@@ -374,17 +407,17 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
     title: "Sweep the market's pools at its claim deadline, before it has passed",
     report: { suite: "must-reject", test: "sweeping before D, short, untagged or single-output sweeps are rejected", note: "K13: a sweep before the claim deadline has passed" },
     expected: ["pool · withdraw (accountant)"],
+    changes: ["window"],
     skip(env, t) {
       const d = t.market.datum.claimDeadline;
       if (t.pools.length === 0) return "the market has no pool";
       if (!t.pools.every((p) => saneSnapshot(p.datum))) return "its pools carry an unusual snapshot";
       if (env.now > d) return "the claim deadline has passed";
-      return d - env.now > env.horizonMs ? "the claim deadline is beyond the chain's forecast horizon" : null;
+      return d + 1000 - env.now > env.horizonMs ? "the claim deadline is beyond the chain's forecast horizon" : null;
     },
-    build(env, t) {
-      const ok = sweepParts(env.ctx, { pools: t.pools, now: Math.max(env.now, t.market.datum.claimDeadline + 1) });
-      return { ...ok, window: { from: t.market.datum.claimDeadline } };
-    },
+    // The honest sweep starts in the slot after the deadline (a bound is rounded up to a slot); the attack, in the slot holding it.
+    honest: (env, t) => sweepParts(env.ctx, { pools: t.pools, now: Math.max(env.now, t.market.datum.claimDeadline + 1) }),
+    attack: (env, t, ok) => ({ ...ok, window: { from: slotStart(env.ctx.clock, t.market.datum.claimDeadline) } }),
   },
   {
     key: "A31-F3",
@@ -393,16 +426,21 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
     title: "Take an ask from the market's book, paying one base unit below its price",
     report: { suite: "must-reject", test: "a fill paying one base unit below the price is rejected" },
     expected: ["order · spend"],
+    changes: ["orderNext"],
     skip(env, t) {
       if (phaseOf(t.market.datum, env.now) !== "Trading") return "the market is not trading";
       if (!inTusd(env, t)) return "the market's collateral is not tUSD, which is all the attacker holds";
       return takeableAsk(env, t) ? null : "the book has no ask open past the next few minutes";
     },
-    build(env, t) {
+    honest(env, t) {
+      const o = takeableAsk(env, t)!;
+      return fillOrderParts(env.ctx, { order: o, take: o.offered < o.datum.minFill ? o.offered : o.datum.minFill, now: env.now, ttlMs: TTL });
+    },
+    attack(env, t, ok) {
       const o = takeableAsk(env, t)!;
       const take = o.offered < o.datum.minFill ? o.offered : o.datum.minFill;
-      const ok = fillOrderParts(env.ctx, { order: o, take, now: env.now, ttlMs: TTL });
-      return swap(ok, orderNextLabel(o.utxo), [orderNext(o, take, ok.give - 1n)]);
+      const give = fillOrderParts(env.ctx, { order: o, take, now: env.now, ttlMs: TTL }).give;
+      return swap(ok, orderNextLabel(o.utxo), [orderNext(o, take, give - 1n)]);
     },
   },
   {
@@ -416,16 +454,17 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
       note: "F5: a fill with no upper bound",
     },
     expected: ["order · spend"],
+    changes: ["window"],
     skip(env, t) {
       if (phaseOf(t.market.datum, env.now) !== "Trading") return "the market is not trading";
       if (!inTusd(env, t)) return "the market's collateral is not tUSD, which is all the attacker holds";
       return takeableAsk(env, t, true) ? null : "the book has no ask with an expiry";
     },
-    build(env, t) {
+    honest(env, t) {
       const o = takeableAsk(env, t, true)!;
-      const take = o.offered < o.datum.minFill ? o.offered : o.datum.minFill;
-      return { ...fillOrderParts(env.ctx, { order: o, take, now: env.now, ttlMs: TTL }), window: {} };
+      return fillOrderParts(env.ctx, { order: o, take: o.offered < o.datum.minFill ? o.offered : o.datum.minFill, now: env.now, ttlMs: TTL });
     },
+    attack: (_env, _t, ok) => ({ ...ok, window: {} }),
   },
   {
     key: "A31-F6",
@@ -434,11 +473,14 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
     title: "Cancel someone else's order, signed by the attacker's key",
     report: { suite: "must-reject", test: "only the owner cancels" },
     expected: ["order · spend"],
-    skip: (env, t) => (t.orders.some((o) => !(o.datum.owner.kind === "key" && o.datum.owner.hash === env.attacker.pkh)) ? null : "the book is empty"),
-    build(env, t) {
-      const o = t.orders.find((x) => !(x.datum.owner.kind === "key" && x.datum.owner.hash === env.attacker.pkh))!;
-      return cancelOrderParts(env.ctx, { orders: o, auth: { kind: "key", keyHash: env.attacker.pkh } });
+    changes: ["signer"],
+    skip: (env, t) => (othersOrder(env, t) ? null : "the book has no order owned by another key"),
+    // An evaluation checks scripts, not signatures: the honest twin names the owner's key as a required signer.
+    honest(env, t) {
+      const o = othersOrder(env, t)!;
+      return cancelOrderParts(env.ctx, { orders: o, auth: { kind: "parts", parts: [guard.pubKey({ keyHash: (o.datum.owner as { hash: string }).hash, label: "signer" })] } });
     },
+    attack: (env, _t, ok) => swap(ok, "signer", [guard.pubKey({ keyHash: env.attacker.pkh, label: "signer" })]),
   },
   {
     key: "E1-C11",
@@ -447,14 +489,16 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
     title: "Open a market naming a resolver key that did not consent",
     report: { suite: "lifecycle", test: "E1: refuses a create the resolver key does not sign (C11)", note: "C11: a market created without its resolver key's consent" },
     expected: ["outcome · mint"],
+    changes: ["resolverConsent"],
     once: true,
     skip: (env) => (env.settings.datum.current.paused ? "the protocol is paused" : null),
-    build(env, t) {
+    // The honest twin names the resolver's key as a required signer.
+    honest(env, t) {
       const cfg = env.settings.datum.current;
       const cutoff = env.now + cfg.minTradingWindow + 2 * TTL;
       const resolveAfter = cutoff;
       const resolutionTimeout = resolveAfter + cfg.minResolutionWindow;
-      const made = createMarketParts(env.ctx, {
+      return createMarketParts(env.ctx, {
         seed: attackerFunds(env.attacker, env.ctx)[0]!,
         settings: env.settings,
         terms: {
@@ -471,8 +515,8 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
         now: env.now,
         ttlMs: TTL,
       });
-      return swap(made, "resolverConsent", []);
     },
+    attack: (_env, _t, ok) => swap(ok, "resolverConsent", []),
   },
   {
     key: "DG2",
@@ -485,17 +529,19 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
       note: "DG2: a bond one lovelace short",
     },
     expected: ["dispute · withdraw"],
+    changes: ["bond"],
     skip(env, t) {
       const d = t.market.datum;
-      if (!env.dispute || d.guardian.kind !== "script" || d.guardian.hash !== env.dispute.hash) return "the market does not take disputes from the public";
+      if (!disputable(env, t)) return "the market does not take disputes from the public";
       if (d.status.kind !== "Proposed") return "no result is proposed";
       return env.now + 2 * 60_000 >= d.status.finalizeAfter ? "the challenge window is closing" : null;
     },
-    build(env, t) {
+    honest: (env, t) => challengeParts(env.ctx, env.dispute!, { market: t.market, challenger: env.attacker.address, now: env.now, ttlMs: TTL }),
+    attack(env, t, ok) {
       const d = env.dispute!;
       const c = challengeParts(env.ctx, d, { market: t.market, challenger: env.attacker.address, now: env.now, ttlMs: TTL });
       const label = `bond:${t.market.datum.marketId}`;
-      return swap(c, label, [
+      return swap(ok, label, [
         output({
           label,
           address: d.address,
@@ -516,22 +562,40 @@ export const LIVE_ATTACKS: readonly LiveAttack[] = [
       note: "DG3: letting a proposal stand while the arbiter still has time",
     },
     expected: ["dispute · withdraw"],
+    changes: ["window"],
     skip(env, t) {
       const d = t.market.datum;
-      if (!env.dispute || d.guardian.kind !== "script" || d.guardian.hash !== env.dispute.hash) return "the market does not take disputes from the public";
+      if (!disputable(env, t)) return "the market does not take disputes from the public";
       if (d.status.kind !== "Disputed") return "the market is not disputed";
       if (t.bonds.length === 0) return "its bond is not there";
-      return env.now + 2 * 60_000 >= standFrom(d)! ? "the arbiter's time is nearly up" : null;
-    },
-    build(env, t) {
-      const d = t.market.datum;
       const from = standFrom(d)!;
+      if (env.now + 2 * 60_000 >= from) return "the arbiter's time is nearly up";
+      return from + 1000 + TTL - env.now > env.horizonMs ? "the moment anyone may let it stand is beyond the chain's forecast horizon" : null;
+    },
+    // The honest twin lets it stand from the moment DG3 allows; the attack, from now.
+    honest: (env, t) => standParts(env.ctx, env.dispute!, { market: t.market, bond: t.bonds[0]!, now: standFrom(t.market.datum)! + 1000, ttlMs: TTL }),
+    attack(env, t, ok) {
+      const d = t.market.datum;
       if (d.status.kind !== "Disputed") throw new Error("not disputed");
-      const stand = standParts(env.ctx, env.dispute!, { market: t.market, bond: t.bonds[0]!, now: from + 1000, ttlMs: TTL });
-      return { ...stand, window: { from: env.now - 60_000, until: Math.min(env.now + TTL, d.status.decideBy - 1) } };
+      return { ...ok, window: { from: env.now - 60_000, until: Math.min(env.now + TTL, d.status.decideBy - 1) } };
     },
   },
 ];
+
+/**
+ * What `attack` changed in `honest`: the labels of the parts it replaced,
+ * dropped or added (without a `:<ref>` suffix), and "window" when the
+ * validity interval moved. Sorted.
+ */
+export function mutationOf(honest: Action, attack: Action): string[] {
+  const h = flat(honest);
+  const x = flat(attack);
+  const changed = [...h.filter((p) => !x.includes(p)), ...x.filter((p) => !h.includes(p))];
+  const names = new Set(changed.map((p) => (p.label ?? "(unlabelled)").replace(/:.*$/, "")));
+  const w = (a: Action) => JSON.stringify(a.window ?? {});
+  if (w(honest) !== w(attack)) names.add("window");
+  return [...names].sort();
+}
 
 // --------------------------------------------------------------- building
 
@@ -594,17 +658,23 @@ export type BuiltAttack = {
   additional: UTxO[];
 };
 
-/** Build an attack against a market, without evaluating its scripts. */
-export async function buildAttack(provider: IFetcher, network: "preprod" | "preview" | "mainnet", env: AttackEnv, t: AttackTarget, a: LiveAttack): Promise<BuiltAttack> {
-  // The current epoch's parameters (Koios reads epoch 0 as epoch 0, so none is named).
-  const params = await (provider.fetchProtocolParameters as (epoch?: number) => ReturnType<IFetcher["fetchProtocolParameters"]>).call(provider);
-  const builder = new TxBuilder({
-    network,
-    provider,
-    evaluator: statedBudgets({ mem: Number(params.maxTxExMem), steps: Number(params.maxTxExSteps) }),
-  });
+/** The current epoch's protocol parameters (Koios reads epoch 0 as epoch 0, so none is named). */
+export function currentParams(provider: IFetcher): Promise<Protocol> {
+  return (provider.fetchProtocolParameters as (epoch?: number) => Promise<Protocol>).call(provider);
+}
+
+/** Build an action paid by the made-up attacker, every script's budget stated, without evaluating its scripts. */
+export async function buildForEvaluation(
+  provider: IFetcher,
+  network: "preprod" | "preview" | "mainnet",
+  env: AttackEnv,
+  action: Action,
+  params?: Protocol,
+): Promise<BuiltAttack> {
+  const p = params ?? (await currentParams(provider));
+  const builder = new TxBuilder({ network, provider, evaluator: statedBudgets({ mem: Number(p.maxTxExMem), steps: Number(p.maxTxExSteps) }) });
   const funds = attackerFunds(env.attacker, env.ctx);
-  const built = await builder.build(compose(a.build(env, t)), {
+  const built = await builder.build(compose(action), {
     payer: { changeAddress: env.attacker.address, utxos: funds },
     knownUtxos: funds,
   });
@@ -613,6 +683,36 @@ export async function buildAttack(provider: IFetcher, network: "preprod" | "prev
     txHash: built.txHash,
     redeemers: built.redeemers.map((r) => ({ tag: r.tag, index: r.index, ...(r.label !== undefined && { label: r.label }) })),
     additional: funds,
+  };
+}
+
+/** An attack against a market and its honest twin, both built, and what the attack changed in the twin. */
+export type BuiltPair = { attack: BuiltAttack; control: BuiltAttack; changed: string[] };
+
+/**
+ * Build an attack against a market and its honest twin (the control), without
+ * evaluating their scripts. Throws when the attack changes anything in the
+ * twin beyond what it declares (`LiveAttack.changes`).
+ */
+export async function buildAttack(
+  provider: IFetcher,
+  network: "preprod" | "preview" | "mainnet",
+  env: AttackEnv,
+  t: AttackTarget,
+  a: LiveAttack,
+  params?: Protocol,
+): Promise<BuiltPair> {
+  const honest = a.honest(env, t);
+  const attack = a.attack(env, t, honest);
+  const changed = mutationOf(honest, attack);
+  if (changed.join("|") !== [...a.changes].sort().join("|")) {
+    throw new Error(`${a.key} changes ${changed.join(", ") || "nothing"} in its honest twin, not ${a.changes.join(", ")}`);
+  }
+  const p = params ?? (await currentParams(provider));
+  return {
+    control: await buildForEvaluation(provider, network, env, honest, p),
+    attack: await buildForEvaluation(provider, network, env, attack, p),
+    changed,
   };
 }
 
@@ -723,6 +823,9 @@ export function ogmiosUtxoSet(utxos: UTxO[]): unknown[] {
   });
 }
 
+/** The honest twin of an attack, as an evaluator judged it. */
+export type ControlResult = { verdict: ScriptVerdict; refusedBy: string[]; txHash: string };
+
 export type AttackResult = {
   key: string;
   id: string;
@@ -735,13 +838,24 @@ export type AttackResult = {
   skipped?: string;
   /** Why it could not be built. */
   error?: string;
+  /** The honest twin, evaluated before the attack in the same state. */
+  control?: ControlResult;
+  /** What the attack changed in its twin (`mutationOf`). */
+  changed?: string[];
+  /** The attack's verdict; inconclusive when its twin was not accepted. */
   verdict?: ScriptVerdict;
   /** The scripts that refused it, named as the report names them. */
   refusedBy: string[];
-  /** Every script the report recorded refused it here too. */
+  /**
+   * Its honest twin was accepted, and the attack was refused by exactly the
+   * scripts the report recorded: no other, none missing.
+   */
   matches: boolean;
   txHash?: string;
 };
+
+/** The same scripts, in any order. */
+export const sameScripts = (a: readonly string[], b: readonly string[]): boolean => [...new Set(a)].sort().join("|") === [...new Set(b)].sort().join("|");
 
 /** Name a verdict's failures by the parts of the built transaction. */
 export function refusedBy(built: Pick<BuiltAttack, "redeemers">, v: ScriptVerdict): string[] {
@@ -756,9 +870,20 @@ export function refusedBy(built: Pick<BuiltAttack, "redeemers">, v: ScriptVerdic
   ].sort();
 }
 
+/** Ask an evaluator; a failure of the evaluator itself is an inconclusive verdict. */
+async function judged(evaluate: AttackEvaluator, built: BuiltAttack): Promise<ScriptVerdict> {
+  try {
+    return await evaluate(built.tx, built.additional);
+  } catch (e) {
+    return { kind: "inconclusive", reason: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /**
  * Run one attack against one market: skip it when it does not apply, else
- * build it and ask `evaluate`. Never throws: a failure is in the result.
+ * build it and its honest twin, and ask `evaluate` about the twin before the attack. Only
+ * when the twin is accepted is the attack evaluated: its refusal then comes
+ * from what it changed. Never throws: a failure is in the result.
  */
 export async function runAttack(
   provider: IFetcher,
@@ -767,26 +892,28 @@ export async function runAttack(
   t: AttackTarget,
   a: LiveAttack,
   evaluate: AttackEvaluator,
+  params?: Protocol,
 ): Promise<AttackResult> {
   const base = { key: a.key, id: a.id, rules: a.rules, title: a.title, marketId: t.market.datum.marketId, report: a.report, expected: a.expected, refusedBy: [], matches: false };
   const skipped = a.skip(env, t);
   if (skipped) return { ...base, skipped };
-  let built: BuiltAttack;
+  let pair: BuiltPair;
   try {
-    built = await buildAttack(provider, network, env, t, a);
+    pair = await buildAttack(provider, network, env, t, a, params);
   } catch (e) {
     return { ...base, error: e instanceof Error ? e.message : String(e) };
   }
-  let verdict: ScriptVerdict;
-  try {
-    verdict = await evaluate(built.tx, built.additional);
-  } catch (e) {
-    verdict = { kind: "inconclusive", reason: e instanceof Error ? e.message : String(e) };
+  const c = await judged(evaluate, pair.control);
+  const control: ControlResult = { verdict: c, refusedBy: refusedBy(pair.control, c), txHash: pair.control.txHash };
+  const known = { ...base, control, changed: pair.changed, txHash: pair.attack.txHash };
+  if (c.kind === "refused") {
+    return { ...known, verdict: { kind: "inconclusive", reason: `its honest twin was refused too, by ${control.refusedBy.join(", ")}, so the refusal would not show the attacked rule` } };
   }
-  const by = refusedBy(built, verdict);
-  return { ...base, verdict, refusedBy: by, matches: verdict.kind === "refused" && a.expected.every((x) => by.includes(x)), txHash: built.txHash };
+  if (c.kind === "inconclusive") return { ...known, verdict: { kind: "inconclusive", reason: `its honest twin could not be judged: ${c.reason}` } };
+  const verdict = await judged(evaluate, pair.attack);
+  const by = refusedBy(pair.attack, verdict);
+  return { ...known, verdict, refusedBy: by, matches: verdict.kind === "refused" && sameScripts(by, a.expected) };
 }
-
 
 /**
  * An evaluator that throws Mesh's ScriptEvaluationError when a script fails
@@ -846,14 +973,20 @@ export async function runLiveAttacks(p: {
   if (!settings) throw new Error("The market settings (S_M) UTxO was not found");
   const env: AttackEnv = { ctx: p.ctx, settings, now: p.now, attacker: attackerOf(p.ctx), dispute: p.dispute, horizonMs: p.horizonMs ?? DEFAULT_HORIZON_MS };
   const targets = (await attackTargets(p.provider, p.ctx.scripts, p.dispute)).filter((t) => !p.marketIds || p.marketIds.includes(t.market.datum.marketId));
+  // Read once for the whole run, not once per attack.
+  let params: Protocol | undefined;
+  const run = async (t: AttackTarget, a: LiveAttack) => {
+    if (a.skip(env, t) === null) params ??= await currentParams(p.provider);
+    return runAttack(p.provider, p.network, env, t, a, p.evaluate, params);
+  };
   const out: AttackResult[] = [];
   for (const a of p.attacks ?? LIVE_ATTACKS) {
     if (p.onePerAttack || a.once) {
       const t = targets.find((x) => a.skip(env, x) === null) ?? targets[0];
-      if (t) out.push(await runAttack(p.provider, p.network, env, t, a, p.evaluate));
+      if (t) out.push(await run(t, a));
       continue;
     }
-    for (const t of targets) out.push(await runAttack(p.provider, p.network, env, t, a, p.evaluate));
+    for (const t of targets) out.push(await run(t, a));
   }
   return out;
 }
@@ -870,6 +1003,10 @@ export type LiveAttackRow = {
   recorded: string[];
   skipped?: string;
   error?: string;
+  /** The honest twin, evaluated before the attack in the same state: accepted, for the attack's verdict to count. */
+  control?: { verdict: ScriptVerdict["kind"]; refusedBy: string[]; reason?: string; txHash: string };
+  /** What the attack changed in its honest twin. */
+  changed?: string[];
   verdict?: ScriptVerdict["kind"];
   reason?: string;
   failures?: { redeemer: string; message: string; traces: string[] }[];
@@ -888,6 +1025,17 @@ export function attackRow(r: AttackResult): LiveAttackRow {
     recorded: r.expected,
     ...(r.skipped ? { skipped: r.skipped } : {}),
     ...(r.error ? { error: r.error } : {}),
+    ...(r.control
+      ? {
+          control: {
+            verdict: r.control.verdict.kind,
+            refusedBy: r.control.refusedBy,
+            ...(r.control.verdict.kind === "inconclusive" ? { reason: r.control.verdict.reason } : {}),
+            txHash: r.control.txHash,
+          },
+        }
+      : {}),
+    ...(r.changed ? { changed: r.changed } : {}),
     ...(r.verdict ? { verdict: r.verdict.kind } : {}),
     ...(r.verdict?.kind === "inconclusive" ? { reason: r.verdict.reason } : {}),
     ...(r.verdict?.kind === "refused" ? { failures: r.verdict.failures.map((f) => ({ redeemer: `${f.tag.toLowerCase()}:${f.index}`, message: f.message, traces: f.logs })) } : {}),
@@ -911,7 +1059,8 @@ export function attackLine(r: LiveAttackRow): string {
   if (r.skipped) return `skipped: ${r.skipped}`;
   if (r.error) return `not built: ${r.error}`;
   const by = r.refusedBy.length ? ` by ${r.refusedBy.join(", ")}` : "";
-  const note = r.verdict === "inconclusive" ? `: ${r.reason ?? ""}` : r.matches ? " (as recorded)" : r.verdict === "refused" ? ` (recorded: ${r.recorded.join(", ")})` : "";
+  const recorded = r.control?.verdict === "accepted" ? " (as recorded; its honest twin was accepted)" : " (as recorded)";
+  const note = r.verdict === "inconclusive" ? `: ${r.reason ?? ""}` : r.matches ? recorded : r.verdict === "refused" ? ` (recorded: ${r.recorded.join(", ")})` : "";
   return `${r.verdict ?? "not run"}${by}${note}`;
 }
 

@@ -20,16 +20,24 @@ export interface LiveReport {
   results: LiveReportRow[];
 }
 
-export interface ProofCase {
+/** One transaction of the proof, evaluated by the practice ledger and by the chain. */
+export interface ProofTx {
+  txHash: string;
+  tx: string;
+  practice: { refusedBy: string[] };
+  chain: { refusedBy: string[]; answer: unknown };
+}
+
+/** An attack of the proof and its honest twin (`control`), each evaluated by both. */
+export interface ProofCase extends ProofTx {
   attack: string;
   id: string;
   title: string;
   marketId: string;
   recorded: string[];
-  txHash: string;
-  tx: string;
-  practice: { refusedBy: string[] };
-  chain: { refusedBy: string[]; answer: unknown };
+  /** What the attack changed in its honest twin. */
+  changed: string[];
+  control: ProofTx;
 }
 
 export interface ProofReport {
@@ -60,16 +68,12 @@ export function parseLiveReport(raw: unknown): LiveReport | null {
   };
 }
 
+function isTx(v: unknown): v is ProofTx {
+  return isObj(v) && typeof v.tx === "string" && isObj(v.practice) && strings(v.practice.refusedBy) && isObj(v.chain) && strings(v.chain.refusedBy);
+}
+
 function isCase(v: unknown): v is ProofCase {
-  return (
-    isObj(v) &&
-    typeof v.attack === "string" &&
-    typeof v.tx === "string" &&
-    isObj(v.practice) &&
-    strings(v.practice.refusedBy) &&
-    isObj(v.chain) &&
-    strings(v.chain.refusedBy)
-  );
+  return isObj(v) && typeof v.attack === "string" && strings(v.changed) && isTx(v) && isTx(v.control);
 }
 
 /** A proof file, or null when the file is not one. */

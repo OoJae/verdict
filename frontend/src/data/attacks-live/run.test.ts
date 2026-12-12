@@ -1,14 +1,15 @@
 // The live attack checks, without a network: the attacks put to the practice
-// ledger (the committed preprod snapshot), each refused by the script the
-// attack report names; the same attacks put to "the chain" through this
-// site's /chain proxy and through Koios, with the evaluator's answers in
-// Ogmios v5 and v6 shapes; and the proof that a refusal in practice is the
-// chain's refusal, from the committed live report (and, once the lead has
-// run `just live-attacks --proof`, byte for byte from the proof file).
+// ledger (the committed preprod snapshot), each with its honest twin
+// accepted and the attack refused by the scripts the attack report names; the
+// same attacks put to "the chain" through this site's /chain proxy and
+// through Koios, with the evaluator's answers in Ogmios v5 and v6 shapes; how
+// a row is compared with the report; and the proof that a refusal in practice
+// is the chain's refusal, from the committed live report and, byte for byte,
+// from the proof file.
 
 import type { UTxO } from "@meshsdk/core";
 import { beforeAll, describe, expect, it } from "vitest";
-import { LIVE_ATTACKS, parseEvaluation, refusedBy, verdictsOf } from "verdict-off-chain";
+import { LIVE_ATTACKS, type LiveAttackRow, parseEvaluation, refusedBy, verdictsOf } from "verdict-off-chain";
 
 import { findRejection, parseAttackReport } from "../attacks";
 import { startPractice } from "../practice";
@@ -54,6 +55,59 @@ function fromV6Set(set: unknown[]): UTxO[] {
   }));
 }
 
+/** A hand-made row: A23's, refused by the script the report names, its twin accepted. */
+const row = (extra: Partial<LiveAttackRow> = {}): LiveAttackRow => {
+  const a = LIVE_ATTACKS.find((x) => x.key === "A23")!;
+  return {
+    attack: a.key,
+    id: a.id,
+    rules: a.rules,
+    title: a.title,
+    marketId: "ab".repeat(32),
+    report: a.report,
+    recorded: a.expected,
+    control: { verdict: "accepted", refusedBy: [], txHash: "00".repeat(32) },
+    changed: [...a.changes],
+    verdict: "refused",
+    refusedBy: ["pool · spend"],
+    matches: true,
+    ...extra,
+  };
+};
+
+describe("comparing a live run with the attack report", () => {
+  it("agrees only when the twin was accepted and the attack refused by exactly the scripts the report names", () => {
+    const agreement = (r: LiveAttackRow) => compareWithReport([r], attackReport)[0]!.agreement;
+    expect(compareWithReport([row()], attackReport)[0]!.recorded?.rejectedBy).toContain("pool · spend");
+    expect(agreement(row())).toBe("agrees");
+    // Accepted: the chain let the attack through.
+    expect(agreement(row({ verdict: "accepted", refusedBy: [], matches: false }))).toBe("differs");
+    // Refused by another script, or by one more than the report names.
+    expect(agreement(row({ refusedBy: ["order · spend"], matches: false }))).toBe("differs");
+    expect(agreement(row({ refusedBy: ["pool · spend", "pool · withdraw (accountant)"], matches: false }))).toBe("differs");
+    // Not evaluated, or the twin not accepted: nothing to compare.
+    expect(agreement(row({ verdict: undefined, refusedBy: [], skipped: "the market is not trading", matches: false }))).toBe("open");
+    expect(agreement(row({ verdict: undefined, refusedBy: [], error: "no pool", matches: false }))).toBe("open");
+    expect(agreement(row({ verdict: "inconclusive", reason: "the evaluator is rate limited (HTTP 429)", refusedBy: [], matches: false }))).toBe("open");
+    expect(agreement(row({ control: { verdict: "refused", refusedBy: ["pool · spend"], txHash: "00".repeat(32) }, verdict: "inconclusive", refusedBy: [], matches: false }))).toBe("open");
+    expect(agreement(row({ control: undefined }))).toBe("open");
+  });
+
+  it("finds the same refusals in two runs only where both accepted the twin and the same scripts refused the attack", () => {
+    const chain = [row(), row({ attack: "A9", refusedBy: ["pool · withdraw (accountant)"] }), row({ attack: "A3-K12", verdict: "accepted", refusedBy: [] })];
+    const same = (practice: LiveAttackRow[]) => sameRefusals(chain, practice).map((x) => [x.attack, x.same]);
+    expect(same([row(), row({ attack: "A9", refusedBy: ["pool · withdraw (accountant)"] })])).toEqual([
+      ["A23", true],
+      ["A9", true],
+    ]);
+    expect(same([row({ refusedBy: ["order · spend"] })])).toEqual([["A23", false]]);
+    expect(same([row({ verdict: "accepted", refusedBy: [] })])).toEqual([["A23", false]]);
+    expect(same([row({ control: { verdict: "refused", refusedBy: ["pool · spend"], txHash: "00".repeat(32) } })])).toEqual([["A23", false]]);
+    // Another market: not the same attack.
+    expect(same([row({ marketId: "cd".repeat(32) })])).toEqual([]);
+  });
+});
+
 describe("live attack checks", () => {
   let s: PracticeSession;
 
@@ -85,34 +139,50 @@ describe("live attack checks", () => {
     expect(s.ledger.history().length).toBeLessThanOrEqual(1);
   }, 300_000);
 
-  it("refuses in practice what the chain refused, by the same scripts (committed live report)", async () => {
+  it("refuses in practice every attack the chain refused, by the same scripts (committed live report)", async () => {
     expect(live, "reports/live-attacks/preprod.json").not.toBeNull();
     const chainRefused = live!.results.filter((r) => r.verdict === "refused");
     expect(chainRefused.length).toBeGreaterThanOrEqual(5);
-    for (const r of chainRefused) expect(r.matches, r.attack).toBe(true);
+    for (const r of chainRefused) {
+      expect(r.matches, r.attack).toBe(true);
+      expect(r.control?.verdict, r.attack).toBe("accepted");
+    }
     const practice = [];
     for (const r of chainRefused) {
       const run = await runPracticeAttacks(s, { only: [r.attack], marketIds: [r.marketId] });
       practice.push(...run.rows);
     }
-    // Every attack the practice ledger could put to the same market as the
-    // chain did (a newer snapshot may find a market past its trading).
+    // Every one, unless the snapshot holds that market in a state the attack
+    // does not apply to (a newer snapshot may find it past its trading): such
+    // a row must say why, and this list names them.
+    const skipped = practice.filter((p) => p.skipped).map((p) => `${p.attack}: ${p.skipped}`);
+    expect(skipped).toEqual([]);
     const same = sameRefusals(live!.results, practice);
-    expect(same.length).toBeGreaterThanOrEqual(Math.min(5, chainRefused.length));
+    expect(same.map((x) => x.attack).sort()).toEqual(chainRefused.map((r) => r.attack).sort());
     for (const x of same) expect(x, `${x.attack} on ${x.marketId.slice(0, 8)}`).toMatchObject({ same: true });
   }, 300_000);
 
-  it.skipIf(!proof)("evaluates the proof's transactions in practice as the chain did, byte for byte", async () => {
+  it("evaluates the proof's transactions in practice as the chain did, byte for byte", async () => {
+    expect(proof, "reports/live-attacks/preprod.proof.json").not.toBeNull();
     const p = proof!;
     const fresh = await startPractice({ tusd: 0n });
     const at = Date.parse(p.at);
     if (at > fresh.now()) await fresh.jumpTo(at);
     expect(p.cases.length).toBeGreaterThan(0);
+    type Raw = { tx: string; chain: { answer: unknown; refusedBy: string[] }; additional: UTxO[]; redeemers: { tag: string; index: number; label?: string }[] };
     for (const c of p.cases) {
-      const raw = c as typeof c & { additional: UTxO[]; redeemers: { tag: string; index: number; label?: string }[] };
+      const attack = LIVE_ATTACKS.find((a) => a.key === c.attack)!;
+      expect(c.changed, c.attack).toEqual([...attack.changes].sort());
+      // The honest twin: accepted by the chain, and by the practice ledger, unchanged.
+      const twin = c.control as typeof c.control & Raw;
+      expect(parseEvaluation(twin.chain.answer).kind, `${c.attack} twin`).toBe("accepted");
+      expect((await verdictsOf(fresh.ledger)(twin.tx, twin.additional)).kind, `${c.attack} twin`).toBe("accepted");
+      // The attack: refused by both, by the same redeemer and script, the one the report recorded.
+      const raw = c as typeof c & Raw;
       const chain = parseEvaluation(c.chain.answer);
       expect(chain.kind, c.attack).toBe("refused");
       expect(refusedBy(raw, chain)).toEqual(c.chain.refusedBy);
+      expect([...c.chain.refusedBy].sort(), c.attack).toEqual([...c.recorded].sort());
       const practice = await verdictsOf(fresh.ledger)(c.tx, raw.additional);
       expect(refusedBy(raw, practice), c.attack).toEqual(c.chain.refusedBy);
     }
@@ -147,8 +217,10 @@ describe("live attack checks", () => {
       expect(a.body.cbor).toMatch(/^[0-9a-f]+$/);
       expect(a.body.additionalUtxoSet.length).toBe(2);
     }
+    // Two evaluations per attack: its honest twin, then the attack.
     const evaluated = run.rows.filter((r) => r.verdict);
-    expect(evaluated.length).toBe(asked.length);
+    expect(asked.length).toBe(2 * evaluated.length);
+    for (const r of evaluated) expect(r.control?.verdict, r.attack).toBe("accepted");
     for (const c of compareWithReport(evaluated, attackReport)) expect(c.agreement, c.row.attack).toBe("agrees");
   }, 300_000);
 

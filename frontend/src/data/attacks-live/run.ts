@@ -173,27 +173,35 @@ export interface ComparedRow {
   /** The attack report's row, when the report has it. */
   recorded: Rejection | null;
   /**
-   * agrees: refused, by every script the report names. differs: refused by
-   * other scripts, or accepted. open: not evaluated (skipped, not built, or
-   * the evaluator could not judge it).
+   * agrees: the honest twin was accepted, and the attack refused by exactly
+   * the scripts the report names. differs: accepted, or refused by other
+   * scripts (or not by all of them). open: not evaluated (skipped, not
+   * built, the evaluator could not judge it, or its twin was not accepted).
    */
   agreement: "agrees" | "differs" | "open";
 }
+
+/** The same scripts, in any order. */
+const sameSet = (a: readonly string[], b: readonly string[]) => [...new Set(a)].sort().join("|") === [...new Set(b)].sort().join("|");
 
 export function compareWithReport(rows: LiveAttackRow[], report: AttackReport): ComparedRow[] {
   return rows.map((row) => {
     const recorded = findRejection(report, row.report) ?? null;
     const named = recorded?.rejectedBy ?? row.recorded;
     let agreement: ComparedRow["agreement"] = "open";
-    if (row.verdict === "accepted") agreement = "differs";
-    else if (row.verdict === "refused") agreement = named.every((s) => row.refusedBy.includes(s)) ? "agrees" : "differs";
+    // Without an accepted twin, neither an acceptance nor a refusal says anything about the attacked rule.
+    if (row.control?.verdict === "accepted") {
+      if (row.verdict === "accepted") agreement = "differs";
+      else if (row.verdict === "refused") agreement = sameSet(named, row.refusedBy) ? "agrees" : "differs";
+    }
     return { row, recorded, agreement };
   });
 }
 
 /**
  * Where a chain run and a practice run of the same attacks against the same
- * markets agree: for every attack both evaluated, the same scripts refused it.
+ * markets agree: for every attack both evaluated, both accepted its honest
+ * twin and the same scripts refused it.
  */
 export function sameRefusals(chain: LiveAttackRow[], practice: LiveAttackRow[]): { attack: string; marketId: string; chain: string[]; practice: string[]; same: boolean }[] {
   const out = [];
@@ -201,7 +209,8 @@ export function sameRefusals(chain: LiveAttackRow[], practice: LiveAttackRow[]):
     if (c.verdict !== "refused") continue;
     const p = practice.find((x) => x.attack === c.attack && x.marketId === c.marketId && x.verdict !== undefined);
     if (!p) continue;
-    out.push({ attack: c.attack, marketId: c.marketId, chain: c.refusedBy, practice: p.refusedBy, same: p.verdict === "refused" && p.refusedBy.join("|") === c.refusedBy.join("|") });
+    const twins = c.control?.verdict === "accepted" && p.control?.verdict === "accepted";
+    out.push({ attack: c.attack, marketId: c.marketId, chain: c.refusedBy, practice: p.refusedBy, same: twins && p.verdict === "refused" && sameSet(p.refusedBy, c.refusedBy) });
   }
   return out;
 }

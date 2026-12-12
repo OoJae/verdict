@@ -232,23 +232,54 @@ const byRef = (a: UTxO, b: UTxO) =>
 
 // ------------------------------------------------------------------- errors
 
-/** The ledger refused a transaction: one rule, in the ledger's own words. */
+/** The ledger refused a transaction: one rule, named as the node names it. */
 export class PracticeRejection extends Error {
   readonly name = "PracticeRejection";
   /** Read by Mesh's submit: a refusal by the ledger, not a failed delivery. */
   readonly kind = "rejected";
   readonly status = 400;
   constructor(
-    /** The ledger rule, e.g. `MissingKeyHashes`, `ScriptFailure`, `UtxoNotAvailable`. */
+    /**
+     * The rule: for phase 1, the cardano-ledger name of the earliest failure
+     * (`MissingVKeyWitnessesUTXOW`, `BadInputsUTxO`, `OutsideForecast`);
+     * for phase 2, `ScriptFailure`.
+     */
     readonly rule: string,
     message: string,
     /** 1: a ledger rule; 2: a Plutus script. */
     readonly phase: 1 | 2,
     /** The failing script, for phase 2. */
     readonly failure?: { tag: string; index: number; scriptHash?: string; logs: string[] },
+    /** Scalus's own name for the condition, when it differs from `rule` (`MissingKeyHashes`, `FeesOk`). */
+    readonly scalusRule?: string,
   ) {
     super(`${rule}: ${message}`);
   }
+}
+
+/**
+ * How far past the tip a node can turn a slot into a time: the stability
+ * window, 3k/f slots (k = 2160 on preprod and mainnet, 432 on preview;
+ * f = 1/20). The node refuses a Plutus transaction whose validity ends later
+ * (`OutsideForecast`); its own horizon runs at least this far, to the end of
+ * an epoch, so the practice ledger never accepts what the node refuses.
+ */
+export const FORECAST_SLOTS: Record<PracticeSnapshot["network"], number> = { mainnet: 129_600, preprod: 129_600, preview: 25_920 };
+
+/** A bound of a Plutus transaction's validity interval past `horizon` (a slot), or null. */
+function pastForecast(txHex: string, horizon: number, bounds: "upper" | "both"): { bound: "upper" | "lower"; slot: number } | null {
+  let tx: ReturnType<typeof core.Serialization.Transaction.fromCbor>;
+  try {
+    tx = core.Serialization.Transaction.fromCbor(core.Serialization.TxCBOR(txHex));
+  } catch {
+    return null;
+  }
+  if ((tx.witnessSet().redeemers()?.values().length ?? 0) === 0) return null;
+  const ttl = tx.body().ttl();
+  if (ttl !== undefined && Number(ttl) > horizon) return { bound: "upper", slot: Number(ttl) };
+  const start = bounds === "both" ? tx.body().validityStartInterval() : undefined;
+  if (start !== undefined && Number(start) > horizon) return { bound: "lower", slot: Number(start) };
+  return null;
 }
 
 /** A lookup the practice ledger cannot answer: Mesh and the app read it as a 404. */
@@ -317,7 +348,7 @@ export type PracticeTx = {
 /** A dry run of a transaction: accepted, or the rule (and script) that refused it. */
 export type PracticeCheck =
   | { accepted: true; txHash: string }
-  | { accepted: false; rule: string; message: string; phase: 1 | 2; failure?: PracticeRejection["failure"] };
+  | { accepted: false; rule: string; message: string; phase: 1 | 2; failure?: PracticeRejection["failure"]; scalusRule?: string };
 
 /** Moments are named by the caller; the ledger only knows times. */
 export type PracticeClock = { now: number; slot: number };
@@ -551,16 +582,36 @@ export class PracticeLedger implements IFetcher, ISubmitter, IEvaluator {
         };
       }
     }
+    // Every phase-1 failure by its cardano-ledger name, as a node reports it (a dry run).
+    let failures: string[] = [];
+    try {
+      failures = target.ledgerFailures(bytes);
+    } catch {
+      failures = [];
+    }
+    // The forecast horizon (OutsideForecast), which Scalus does not check.
+    const horizon = target.getSlot() + FORECAST_SLOTS[this.state.snapshot.network];
+    const late = failures.length === 0 ? pastForecast(txHex, horizon, "upper") : null;
+    if (late) {
+      return {
+        accepted: false,
+        rule: "OutsideForecast",
+        message: `the validity interval ends at slot ${late.slot}, past the forecast horizon (slot ${horizon}), so no node can tell its time`,
+        phase: 1,
+      };
+    }
     const r = target.submitTx(bytes);
     if (r.isSuccess) return { accepted: true, txHash: r.txHash! };
-    const rule = r.errorRule ?? "Unknown";
-    const phase = rule === "ScriptFailure" && failure ? 2 : 1;
+    const scalusRule = r.errorRule ?? "Unknown";
+    const phase = scalusRule === "ScriptFailure" && failure ? 2 : 1;
+    const rule = phase === 1 ? (failures[0] ?? scalusRule) : scalusRule;
     return {
       accepted: false,
       rule,
       message: phase === 2 && scriptMessage ? scriptMessage : (r.error ?? ""),
       phase,
       ...(phase === 2 && failure && { failure: { ...failure, logs: failure.logs.length > 0 ? failure.logs : [...r.logs] } }),
+      ...(rule !== scalusRule && { scalusRule }),
     };
   }
 
@@ -572,7 +623,7 @@ export class PracticeLedger implements IFetcher, ISubmitter, IEvaluator {
    */
   async submitTx(txHex: string): Promise<string> {
     const verdict = this.judge(this.em, txHex);
-    if (!verdict.accepted) throw new PracticeRejection(verdict.rule, verdict.message, verdict.phase, verdict.failure);
+    if (!verdict.accepted) throw new PracticeRejection(verdict.rule, verdict.message, verdict.phase, verdict.failure, verdict.scalusRule);
     this.record(verdict.txHash, txHex);
     return verdict.txHash;
   }
@@ -605,6 +656,12 @@ export class PracticeLedger implements IFetcher, ISubmitter, IEvaluator {
   // ------------------------------------------------------------ IEvaluator
 
   async evaluateTx(txHex: string, additionalUtxos: UTxO[] = []): Promise<Omit<Action, "data">[]> {
+    // As a node's evaluator, which cannot give a script the time of a bound past its horizon.
+    const horizon = this.slot() + FORECAST_SLOTS[this.state.snapshot.network];
+    const late = pastForecast(txHex, horizon, "both");
+    if (late) {
+      throw new PracticeRejection("OutsideForecast", `the validity interval's ${late.bound} bound, slot ${late.slot}, is past the forecast horizon (slot ${horizon})`, 1);
+    }
     const held = new Set(
       this.em.getUtxos({ outRefs: additionalUtxos.map((u) => u.input) }).map((u) => refKey(u)),
     );

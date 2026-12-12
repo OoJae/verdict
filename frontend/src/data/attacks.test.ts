@@ -26,8 +26,11 @@ describe("attack report", () => {
 
   it("reads practice mode's rows: ledger rules and scripts, on the practice ledger", () => {
     const practice = r.rejections.filter((x) => x.suite === "practice");
-    expect(practice.map((x) => x.rules[0]).sort()).toEqual(["PM1", "PM2", "PM3", "PM4", "PM4"]);
-    expect(practice.find((x) => x.rules.includes("PM1"))!.rejectedBy).toEqual(["ledger · MissingKeyHashes"]);
+    expect(practice.map((x) => x.rules[0]).sort()).toEqual(["PM1", "PM2", "PM3", "PM3", "PM4", "PM4"]);
+    // Ledger rules by the names a node gives them.
+    expect(practice.find((x) => x.rules.includes("PM1"))!.rejectedBy).toEqual(["ledger · MissingVKeyWitnessesUTXOW"]);
+    expect(practice.find((x) => x.rules.includes("PM2"))!.rejectedBy).toEqual(["ledger · BadInputsUTxO"]);
+    expect(practice.filter((x) => x.rules.includes("PM3")).map((x) => x.rejectedBy[0]).sort()).toEqual(["ledger · OutsideForecast", "ledger · OutsideValidityIntervalUTxO"]);
     for (const x of practice.filter((y) => y.rules.includes("PM4"))) expect(x).toMatchObject({ rules: ["PM4", "K2"], rejectedBy: ["pool · withdraw (accountant)"] });
   });
 

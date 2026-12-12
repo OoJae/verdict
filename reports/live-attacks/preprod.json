@@ -1,8 +1,8 @@
 {
   "network": "preprod",
   "evaluator": "Ogmios evaluateTransaction, through public Koios (keyless)",
-  "at": "2026-12-12T12:25:06.000Z",
-  "note": "Each attack was built against a live market and evaluated by the chain; nothing was signed or submitted. The attacker's fee and tUSD come from made-up UTxOs given to the evaluator. Each row says when it was evaluated.",
+  "at": "2026-12-12T14:58:18.000Z",
+  "note": "Each attack was built against a live market, with its honest twin, and both were evaluated by the chain, the twin before the attack: an attack's refusal counts only when its twin was accepted. Nothing was signed or submitted. The attacker's fee and tUSD come from made-up UTxOs given to the evaluator. Each row says when it was evaluated.",
   "results": [
     {
       "attack": "A9",
@@ -19,6 +19,14 @@
       "recorded": [
         "pool · withdraw (accountant)"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "5763ee660a4e41ae5721e851d076b400e55a4485ed8fa075f86a24c4bc4de26e"
+      },
+      "changed": [
+        "positions"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -31,7 +39,7 @@
         "pool · withdraw (accountant)"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A3-K12",
@@ -49,6 +57,14 @@
       "recorded": [
         "pool · withdraw (accountant)"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "f965103a940877f0c9b8f1ce41dbe7933d38dec721994c5bc9f13e4feefaf3d0"
+      },
+      "changed": [
+        "window"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -61,7 +77,7 @@
         "pool · withdraw (accountant)"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A3-K11",
@@ -79,6 +95,14 @@
       "recorded": [
         "pool · withdraw (accountant)"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "64be9b93317554a881b233705cc7c6a8b447ec7b4333dc4f3a8fd36aae3c5fec"
+      },
+      "changed": [
+        "window"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -91,7 +115,7 @@
         "pool · withdraw (accountant)"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A11-noop",
@@ -100,7 +124,7 @@
         "K10x"
       ],
       "title": "Run the pool's accountant on the market and change nothing",
-      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "marketId": "2bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00",
       "report": {
         "suite": "must-reject",
         "test": "a no-op accountant run, or spending one pool and recreating it, is rejected",
@@ -109,6 +133,15 @@
       "recorded": [
         "pool · withdraw (accountant)"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "f965103a940877f0c9b8f1ce41dbe7933d38dec721994c5bc9f13e4feefaf3d0"
+      },
+      "changed": [
+        "pool",
+        "positions"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -121,7 +154,7 @@
         "pool · withdraw (accountant)"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A11-touch",
@@ -130,7 +163,7 @@
         "K10x"
       ],
       "title": "Spend one of the market's pools and put it back as it was",
-      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "marketId": "2bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00",
       "report": {
         "suite": "must-reject",
         "test": "a no-op accountant run, or spending one pool and recreating it, is rejected",
@@ -138,6 +171,15 @@
       },
       "recorded": [
         "pool · withdraw (accountant)"
+      ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "15cc8519082c8f7aaae723da1c4b1d179f090e581e88b92c5c35e2b868b40acb"
+      },
+      "changed": [
+        "pool",
+        "positions"
       ],
       "verdict": "refused",
       "failures": [
@@ -151,7 +193,7 @@
         "pool · withdraw (accountant)"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A23",
@@ -160,7 +202,7 @@
         "K15"
       ],
       "title": "Spend a pool without the accountant and keep its collateral",
-      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "marketId": "2bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00",
       "report": {
         "suite": "must-reject",
         "test": "a pool spend without the accountant withdrawal is rejected"
@@ -168,10 +210,20 @@
       "recorded": [
         "pool · spend"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "15cc8519082c8f7aaae723da1c4b1d179f090e581e88b92c5c35e2b868b40acb"
+      },
+      "changed": [
+        "accountant",
+        "pool",
+        "positions"
+      ],
       "verdict": "refused",
       "failures": [
         {
-          "redeemer": "spend:1",
+          "redeemer": "spend:0",
           "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
           "traces": []
         }
@@ -180,7 +232,7 @@
         "pool · spend"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A15-short",
@@ -198,6 +250,14 @@
       "recorded": [
         "pool · withdraw (accountant)"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "f172d41bd7a1a317b9fd4ef9a5863d0e184ce8aa2fedb0f1ab93d18fec667243"
+      },
+      "changed": [
+        "sweepProtocol"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -210,7 +270,7 @@
         "pool · withdraw (accountant)"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A15-untagged",
@@ -228,6 +288,14 @@
       "recorded": [
         "pool · withdraw (accountant)"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "f172d41bd7a1a317b9fd4ef9a5863d0e184ce8aa2fedb0f1ab93d18fec667243"
+      },
+      "changed": [
+        "sweepProtocol"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -240,7 +308,7 @@
         "pool · withdraw (accountant)"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A15-early",
@@ -261,7 +329,7 @@
       "skipped": "the claim deadline is beyond the chain's forecast horizon",
       "refusedBy": [],
       "matches": false,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A31-F3",
@@ -278,6 +346,14 @@
       "recorded": [
         "order · spend"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "2d6906c6610edce0fd3b4ce81bf22e954f973369a45f2abab993485ad1493245"
+      },
+      "changed": [
+        "orderNext"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -290,7 +366,7 @@
         "order · spend"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "A31c-F5",
@@ -308,6 +384,14 @@
       "recorded": [
         "order · spend"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "6af1ad2f65ba74529da27c47428240e6a0f2bbc91b211071a038ca9f1a17baa3"
+      },
+      "changed": [
+        "window"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -320,7 +404,7 @@
         "order · spend"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:58:18.000Z"
     },
     {
       "attack": "A31-F6",
@@ -337,6 +421,14 @@
       "recorded": [
         "order · spend"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "bdf3d6cb0dee990bc0e744e8f0d73eecd64235c47999722b2c310221bf0c23e9"
+      },
+      "changed": [
+        "signer"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -349,7 +441,7 @@
         "order · spend"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "E1-C11",
@@ -367,6 +459,14 @@
       "recorded": [
         "outcome · mint"
       ],
+      "control": {
+        "verdict": "accepted",
+        "refusedBy": [],
+        "txHash": "6bab4b842fc81664719c9c185631c527a99b6667e2f4d40f3abd6705cc69e911"
+      },
+      "changed": [
+        "resolverConsent"
+      ],
       "verdict": "refused",
       "failures": [
         {
@@ -379,7 +479,7 @@
         "outcome · mint"
       ],
       "matches": true,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "DG2",
@@ -400,7 +500,7 @@
       "skipped": "no result is proposed",
       "refusedBy": [],
       "matches": false,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     },
     {
       "attack": "DG3",
@@ -421,7 +521,7 @@
       "skipped": "the market is not disputed",
       "refusedBy": [],
       "matches": false,
-      "at": "2026-12-12T12:25:06.000Z"
+      "at": "2026-12-12T14:57:34.000Z"
     }
   ]
 }

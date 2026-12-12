@@ -15,7 +15,7 @@
             "PM1"
           ],
           "rejectedBy": [
-            "ledger · MissingKeyHashes"
+            "ledger · MissingVKeyWitnessesUTXOW"
           ]
         }
       ]
@@ -33,7 +33,7 @@
             "PM2"
           ],
           "rejectedBy": [
-            "ledger · UtxoNotAvailable"
+            "ledger · BadInputsUTxO"
           ]
         }
       ]
@@ -51,7 +51,25 @@
             "PM3"
           ],
           "rejectedBy": [
-            "ledger · TransactionExpired"
+            "ledger · OutsideValidityIntervalUTxO"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "practice ledger",
+      "test": "PM3: a Plutus transaction whose validity ends past the forecast horizon never lands, as on a node",
+      "rules": [
+        "PM3"
+      ],
+      "rejections": [
+        {
+          "note": "PM3: a faucet mint whose validity ends ten days ahead, past the forecast horizon",
+          "rules": [
+            "PM3"
+          ],
+          "rejectedBy": [
+            "ledger · OutsideForecast"
           ]
         }
       ]
