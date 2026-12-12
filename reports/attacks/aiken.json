@@ -678,6 +678,31 @@
           "status": "pass",
           "expects": "accept",
           "kind": "property"
+        },
+        {
+          "title": "fill_partial_at_exactly_min_fill",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "fill_partial_one_below_min_fill_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "fill_rejects_empty_refill_of_a_filled_order",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "fill_rejects_negative_denominator",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "fill_takes_the_rest_below_min_fill",
+          "status": "pass",
+          "expects": "accept"
         }
       ]
     },
@@ -1119,6 +1144,116 @@
           "title": "a33_control_pool_resolver_satisfied_by_pure_burn",
           "status": "pass",
           "expects": "accept"
+        },
+        {
+          "title": "c4_datum_names_another_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a5_unit_at_min",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a5_unit_one_step_below_min_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "c8_resolution_window_minimum",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "c9_per_outcome_yes_equals_guardian_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "rb1_retire_beacon_minting_a_second_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "pr2_propose_without_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a17_propose_with_reference_script_in_continuation_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "vt1_veto_without_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a18_veto_on_disputed_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a18_veto_on_decided_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ar1_arbitrate_without_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a42_arbitrate_on_open_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a42_arbitrate_on_decided_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a24_retire_without_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "rt2_retire_burning_another_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "rt2_retire_with_a_second_name_in_the_mint_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a16_second_beacon_paid_elsewhere_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "c4_long_question_hash_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "rb2_retire_beacon_with_another_markets_utxo_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "pr3_per_outcome_each_key_proposes_its_side",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "pr3_per_outcome_other_keys_rejected",
+          "status": "pass",
+          "expects": "both"
         }
       ]
     },
@@ -1575,6 +1710,111 @@
           "title": "w2_pool_input_without_datum_rejected",
           "status": "pass",
           "expects": "reject"
+        },
+        {
+          "title": "ac1_market_spent_instead_of_referenced_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k2_yes_only_mint_in_a_merge_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k2_no_only_mint_in_a_merge_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k10_merge_two_pools_into_none_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k13_sweep_creator_cut_rounds_down",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "k13_sweep_protocol_short_by_rounding_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k4_burn_set_emptying_the_pool",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "k17_burn_that_spends_a_pool_is_not_pure_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "w2_sweep_of_another_markets_pools_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "w2_staked_pool_input_is_counted_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a7_extra_staked_pool_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k17_pure_burn_with_a_yes_mint_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a28_sweep_mixing_pool_datums_paid_by_first_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k13_sweep_minting_yes_only_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k13_sweep_minting_no_only_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a15_short_creator_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k4_last_set_leaving_an_empty_pool",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a6b_sibling_name_in_balanced_pool_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a6_lookalike_policy_in_balanced_pool_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "k1_mint_fee_rounded_up",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "k1_mint_fee_rounded_down_rejected",
+          "status": "pass",
+          "expects": "reject"
         }
       ]
     },
@@ -1786,6 +2026,102 @@
           "title": "composed_library_poll_held_before_the_event_rejected",
           "status": "pass",
           "expects": "both"
+        }
+      ]
+    },
+    {
+      "module": "tests/settings_test",
+      "source": "on-chain/validators/tests/settings_test.ak",
+      "tests": [
+        {
+          "title": "settings_launch_in_bounds",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "settings_launch_out_of_bounds_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "settings_launch_by_propose_auth_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "settings_propose_in_bounds",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "settings_propose_out_of_bounds_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "settings_propose_inside_apply_delay_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "settings_propose_by_apply_auth_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "settings_apply_after_delay",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "settings_apply_by_propose_auth_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "committee_two_of_three",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "committee_one_of_three_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "committee_register",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "committee_deregister_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "test_usd_mint_up_to_max",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "test_usd_mint_above_max_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "test_usd_burn_any_amount",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "test_usd_other_name_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "test_usd_second_name_rejected",
+          "status": "pass",
+          "expects": "reject"
         }
       ]
     }

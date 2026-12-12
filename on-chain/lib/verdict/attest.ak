@@ -126,3 +126,13 @@ test verify_offchain_sdk_vector() {
     ),
   }
 }
+
+test outcome_tags_match_the_spec() {
+  // spec §5 bls_attestor: `00` Yes, `01` No, `02` Void (the off-chain signer
+  // uses the same bytes).
+  and {
+    outcome_tag(Yes) == #"00",
+    outcome_tag(No) == #"01",
+    outcome_tag(VoidOutcome) == #"02",
+  }
+}

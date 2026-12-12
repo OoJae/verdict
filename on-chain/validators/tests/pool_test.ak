@@ -849,3 +849,247 @@ test w2_pool_input_without_datum_rejected() fail {
   let base = merge_tx([unit, 2 * unit], 3 * unit)
   run(Transaction { ..base, inputs: [bare, ..base.inputs], outputs: [pool_output(md, 4 * unit)] })
 }
+
+// ======================================================= spec gaps (added)
+
+test ac1_market_spent_instead_of_referenced_rejected() fail {
+  // AC1 reads the market only from a reference input, so the accountant can
+  // never share a transaction with a status change of the same market.
+  let md = open_market()
+  let base = k4_tx(md, 2 * unit + fee1)
+  run(
+    Transaction {
+      ..base,
+      inputs: [vtest.market_input(md), ..base.inputs],
+      reference_inputs: [],
+    },
+  )
+}
+
+test k2_yes_only_mint_in_a_merge_rejected() {
+  let md = open_market()
+  !run(
+    pool_tx(
+      [pool_input(0, md, unit), pool_input(1, md, 2 * unit)],
+      refs(md),
+      [pool_output(md, 4 * unit)],
+      positions(market_id, 1, 0),
+      interval.between(0, 900),
+    ),
+  )
+}
+
+test k2_no_only_mint_in_a_merge_rejected() {
+  let md = open_market()
+  !run(
+    pool_tx(
+      [pool_input(0, md, unit), pool_input(1, md, 2 * unit)],
+      refs(md),
+      [pool_output(md, 4 * unit)],
+      positions(market_id, 0, 1),
+      interval.between(0, 900),
+    ),
+  )
+}
+
+test k10_merge_two_pools_into_none_rejected() {
+  let md = open_market()
+  !run(
+    pool_tx(
+      [pool_input(0, md, 0), pool_input(1, md, 0)],
+      [market_ref(md)],
+      [],
+      assets.zero,
+      interval.between(0, 4_000),
+    ),
+  )
+}
+
+test k13_sweep_creator_cut_rounds_down() {
+  // 10_000_001 swept at 30%: the creator gets 3_000_000, the protocol 7_000_001.
+  let md = open_market()
+  run(
+    pool_tx(
+      [pool_input(0, md, 10 * unit + 1)],
+      [],
+      [protocol_out(7 * unit + 1), creator_out(3 * unit)],
+      assets.zero,
+      interval.after(5_001),
+    ),
+  )
+}
+
+test k13_sweep_protocol_short_by_rounding_rejected() {
+  let md = open_market()
+  !run(
+    pool_tx(
+      [pool_input(0, md, 10 * unit + 1)],
+      [],
+      [protocol_out(7 * unit), creator_out(3 * unit + 1)],
+      assets.zero,
+      interval.after(5_001),
+    ),
+  )
+}
+
+test k4_burn_set_emptying_the_pool() {
+  // Three sets burnt take all three units; no pool output is needed.
+  let md = open_market()
+  run(
+    pool_tx(
+      [pool_input(0, md, 3 * unit)],
+      [market_ref(md)],
+      [],
+      positions(market_id, -3, -3),
+      interval.between(0, 4_000),
+    ),
+  )
+}
+
+test k17_burn_that_spends_a_pool_is_not_pure_rejected() {
+  // With a pool input it is ACCOUNT mode (K4): one set cannot take three units.
+  let md = open_market()
+  !run(
+    pool_tx(
+      [pool_input(0, md, 3 * unit)],
+      [market_ref(md)],
+      [],
+      positions(market_id, -1, -1),
+      interval.between(0, 4_000),
+    ),
+  )
+}
+
+test w2_sweep_of_another_markets_pools_rejected() fail {
+  // Pools of market #"ff" swept under Account([market_id]).
+  let other = MarketDatum { ..open_market(), market_id: #"ff" }
+  run(
+    pool_tx(
+      [pool_input(0, other, 10 * unit)],
+      [],
+      [protocol_out(7 * unit), creator_out(3 * unit)],
+      assets.zero,
+      interval.after(5_001),
+    ),
+  )
+}
+
+fn staked(o: Output) -> Output {
+  Output {
+    ..o,
+    address: Address {
+      payment_credential: Script(pool_hash),
+      stake_credential: Some(Inline(VerificationKey(attacker_key))),
+    },
+  }
+}
+
+test w2_staked_pool_input_is_counted_rejected() {
+  // A UTxO at the pool script with a stake credential is still a pool input:
+  // its collateral cannot leave outside the equation.
+  let md = open_market()
+  let p = pool_input(1, md, 5 * unit)
+  let base = k4_tx(md, 2 * unit + fee1)
+  !run(
+    Transaction {
+      ..base,
+      inputs: [vtest.input(p.output_reference, staked(p.output)), ..base.inputs],
+    },
+  )
+}
+
+test a7_extra_staked_pool_output_rejected() fail {
+  // A second output at the pool script, even with a stake credential, breaks AC3.
+  let md = open_market()
+  run(k1_base_with(md, [pool_output(md, unit + fee1), staked(pool_output(md, 0))]))
+}
+
+test k17_pure_burn_with_a_yes_mint_rejected() fail {
+  // Not a pure burn; ACCOUNT mode then needs the beacon.
+  run(pure_burn_tx(positions(market_id, 1, -1), interval.everything))
+}
+
+test a28_sweep_mixing_pool_datums_paid_by_first_rejected() fail {
+  // A planted empty pool, listed first, whose snapshot sends the creator's
+  // 30% of the canonical pools to the attacker.
+  let md = open_market()
+  let planted: PoolDatum = PoolDatum { ..snapshot(md), creator: key_addr(attacker_key) }
+  let p = vtest.input(oref(tx_a, 2), output(pool_addr(), tusd_value(0), planted))
+  let stolen = output(key_addr(attacker_key), tusd_value(3 * unit), sweep_tag(Creator))
+  let base = sweep_tx([protocol_out(7 * unit), stolen], 5_001)
+  run(Transaction { ..base, inputs: [p, ..base.inputs] })
+}
+
+test k13_sweep_minting_yes_only_rejected() {
+  !run(
+    Transaction {
+      ..sweep_tx([protocol_out(7 * unit), creator_out(3 * unit)], 5_001),
+      mint: positions(market_id, 1, 0),
+    },
+  )
+}
+
+test k13_sweep_minting_no_only_rejected() {
+  !run(
+    Transaction {
+      ..sweep_tx([protocol_out(7 * unit), creator_out(3 * unit)], 5_001),
+      mint: positions(market_id, 0, 1),
+    },
+  )
+}
+
+test a15_short_creator_output_rejected() {
+  !run(sweep_tx([protocol_out(7 * unit), creator_out(3 * unit - 1)], 5_001))
+}
+
+/// Burn the last set and leave a pool output holding `token` instead of
+/// collateral: the equation balances (K4), so only AC3 can reject.
+fn last_set_leaving(policy: ByteArray, name: ByteArray) -> Transaction {
+  let md = open_market()
+  let o =
+    output(pool_addr(), from_lovelace(min_ada) |> add(policy, name, 1), snapshot(md))
+  pool_tx(
+    [pool_input(0, md, unit)],
+    [market_ref(md)],
+    [o],
+    positions(market_id, -1, -1),
+    interval.between(0, 4_000),
+  )
+}
+
+test k4_last_set_leaving_an_empty_pool() {
+  let md = open_market()
+  run(
+    pool_tx(
+      [pool_input(0, md, unit)],
+      [market_ref(md)],
+      [pool_output(md, 0)],
+      positions(market_id, -1, -1),
+      interval.between(0, 4_000),
+    ),
+  )
+}
+
+test a6b_sibling_name_in_balanced_pool_output_rejected() fail {
+  run(last_set_leaving(tusd_policy, "tUSDx"))
+}
+
+test a6_lookalike_policy_in_balanced_pool_output_rejected() fail {
+  run(last_set_leaving(junk_policy, "tUSD"))
+}
+
+/// A market whose unit makes the 50 bps mint fee fractional:
+/// 1_000_002 * 50 / 10_000 = 5_000.01, so fee(1) = 5_001.
+fn odd_fee_market() -> MarketDatum {
+  MarketDatum { ..open_market(), unit: 1_000_002 }
+}
+
+test k1_mint_fee_rounded_up() {
+  let md = odd_fee_market()
+  run(k1_base_with(md, [pool_output(md, 1_000_002 + 5_001)]))
+}
+
+test k1_mint_fee_rounded_down_rejected() {
+  let md = odd_fee_market()
+  !run(k1_base_with(md, [pool_output(md, 1_000_002 + 5_000)]))
+}

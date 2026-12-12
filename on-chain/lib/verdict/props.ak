@@ -396,3 +396,126 @@ test fixture_types_compile() {
   let _o: Outcome = VoidOutcome
   True
 }
+
+// ------------------------------------------------- spec gaps (added tests)
+
+test p11_names_are_tag_byte_then_first_31_bytes() {
+  let first_31 = #"01020304050607080910111213141516171819202122232425262728293031"
+  and {
+    yes_name(market_id) == builtin.cons_bytearray(1, first_31),
+    no_name(market_id) == builtin.cons_bytearray(0, first_31),
+  }
+}
+
+test k6_redeem_no_pays_unit_per_winner() {
+  let md = market(Decided { outcome: No })
+  and {
+    account_ok(md, ob(0, -4, 1, 1, -4 * md.unit, None, Some(4_000)), never),
+    !account_ok(md, ob(0, -4, 1, 1, -4 * md.unit - 1, None, Some(4_000)), never),
+    // Losing tokens pay nothing.
+    account_ok(md, ob(-4, 0, 1, 1, 0, None, Some(4_000)), never),
+    !account_ok(md, ob(-4, 0, 1, 1, -1, None, Some(4_000)), never),
+  }
+}
+
+test k2_one_sided_mint_rejected_in_any_shape() {
+  let md = open_market()
+  let lots = 1_000_000_000
+  and {
+    // A merge shape (2 pools in, 1 out) must not carry a YES-only or NO-only mint.
+    !account_ok(md, ob(1, 0, 2, 1, lots, None, Some(900)), always),
+    !account_ok(md, ob(0, 1, 2, 1, lots, None, Some(900)), always),
+    // The same merge without a mint is accepted.
+    account_ok(md, ob(0, 0, 2, 1, lots, None, Some(900)), always),
+  }
+}
+
+test k10_merge_needs_one_pool_out() {
+  let md = open_market()
+  and {
+    account_ok(md, ob(0, 0, 2, 1, 0, None, Some(1_500)), never),
+    // Two empty pools spent and none recreated is a touch.
+    !account_ok(md, ob(0, 0, 2, 0, 0, None, Some(1_500)), never),
+  }
+}
+
+test p8_sweep_split_creator_rounds_down() {
+  and {
+    sweep_split(10_001, 3_000) == (7_001, 3_000),
+    sweep_split(10_000, 3_000) == (7_000, 3_000),
+  }
+}
+
+test p9_config_bounds_edges() {
+  let c = default_config()
+  let day = 86_400_000
+  let asset = fn(i) { AssetClass { policy: tusd().policy, name: builtin.cons_bytearray(i, "") } }
+  let eight = [asset(1), asset(2), asset(3), asset(4), asset(5), asset(6), asset(7), asset(8)]
+  let name_32 = #"0000000000000000000000000000000000000000000000000000000000000000"
+  and {
+    // CF2: at most 8 assets; a name of at most 32 bytes.
+    config_ok(bounds(), MarketConfig { ..c, allowed_collateral: eight }),
+    !config_ok(bounds(), MarketConfig { ..c, allowed_collateral: [asset(9), ..eight] }),
+    config_ok(bounds(), MarketConfig { ..c, allowed_collateral: [AssetClass { ..tusd(), name: name_32 }] }),
+    !config_ok(
+      bounds(),
+      MarketConfig { ..c, allowed_collateral: [AssetClass { ..tusd(), name: builtin.cons_bytearray(0, name_32) }] },
+    ),
+    // CF3: 0 < min_unit <= 10^12.
+    !config_ok(bounds(), MarketConfig { ..c, min_unit: 0 }),
+    !config_ok(bounds(), MarketConfig { ..c, min_unit: -2 }),
+    config_ok(bounds(), MarketConfig { ..c, min_unit: 1_000_000_000_000 }),
+    !config_ok(bounds(), MarketConfig { ..c, min_unit: 1_000_000_000_002 }),
+    // CF4: 0 <= creation fee <= 100 ADA.
+    config_ok(bounds(), MarketConfig { ..c, creation_fee_lovelace: 100_000_000 }),
+    !config_ok(bounds(), MarketConfig { ..c, creation_fee_lovelace: 100_000_001 }),
+    !config_ok(bounds(), MarketConfig { ..c, creation_fee_lovelace: -1 }),
+    // CF7: challenge window ceiling of 7 days.
+    config_ok(bounds(), MarketConfig { ..c, challenge_window: 7 * day }),
+    !config_ok(bounds(), MarketConfig { ..c, challenge_window: 7 * day + 1 }),
+    // CF8: claim window ceiling of 365 days.
+    config_ok(bounds(), MarketConfig { ..c, min_claim_window: 365 * day }),
+    !config_ok(bounds(), MarketConfig { ..c, min_claim_window: 365 * day + 1 }),
+    // CF9: trading and resolution windows between the floor and 365 days.
+    !config_ok(bounds(), MarketConfig { ..c, min_trading_window: 9 }),
+    config_ok(bounds(), MarketConfig { ..c, min_trading_window: 365 * day }),
+    !config_ok(bounds(), MarketConfig { ..c, min_resolution_window: 9 }),
+    config_ok(bounds(), MarketConfig { ..c, min_resolution_window: 365 * day }),
+    !config_ok(bounds(), MarketConfig { ..c, min_resolution_window: 365 * day + 1 }),
+    // CF10: a well-formed key address.
+    !config_ok(
+      bounds(),
+      MarketConfig { ..c, fee_address: key_addr(#"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") },
+    ),
+  }
+}
+
+test p7_fee_rounds_up_on_any_unit(
+  args via fuzz.both(fuzz.int_between(1, 1_000), fuzz.both(fuzz.int_between(1, 500_000), fuzz.int_between(0, 200))),
+) {
+  let (k, (half_unit, bps)) = args
+  let unit = 2 * half_unit
+  let f = fee(k, unit, bps)
+  fuzz.label_when(k * unit * bps % 10000 == 0, @"exact", @"rounded up")
+  f * 10000 >= k * unit * bps && ( f - 1 ) * 10000 < k * unit * bps
+}
+
+test p9_collateral_policy_must_be_28_bytes() {
+  let c = default_config()
+  and {
+    config_ok(bounds(), MarketConfig { ..c, allowed_collateral: [tusd()] }),
+    !config_ok(
+      bounds(),
+      MarketConfig { ..c, allowed_collateral: [AssetClass { ..tusd(), policy: #"77" }] },
+    ),
+  }
+}
+
+test p9_fee_and_share_lower_bounds() {
+  let c = default_config()
+  and {
+    config_ok(bounds(), MarketConfig { ..c, mint_fee_bps: 0, creator_share_bps: 0 }),
+    !config_ok(bounds(), MarketConfig { ..c, mint_fee_bps: -1 }),
+    !config_ok(bounds(), MarketConfig { ..c, creator_share_bps: -1 }),
+  }
+}

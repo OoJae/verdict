@@ -972,3 +972,258 @@ test a33_control_pool_resolver_satisfied_by_pure_burn() {
     ),
   }
 }
+
+// ======================================================= spec gaps (added)
+
+test c4_datum_names_another_market_rejected() {
+  // The output holds the new beacon, but its datum names another market.
+  let md = MarketDatum { ..new_market(), market_id: market_id }
+  !create(
+    Transaction {
+      ..create_tx(new_market()),
+      outputs: [
+        output(vtest.outcome_addr(), beacon_value(new_id()), md),
+        fee_output(new_id(), 2_000_000),
+      ],
+    },
+  )
+}
+
+test a5_unit_at_min() {
+  let cfg = MarketConfig { ..default_config(), min_unit: 1_000_000 }
+  create(create_tx_with(new_market(), cfg, [key_a]))
+}
+
+test a5_unit_one_step_below_min_rejected() {
+  let cfg = MarketConfig { ..default_config(), min_unit: 1_000_002 }
+  !create(create_tx_with(new_market(), cfg, [key_a]))
+}
+
+test c8_resolution_window_minimum() {
+  // resolve_after 1_000 + min_resolution_window 10
+  create(create_tx(MarketDatum { ..new_market(), resolution_timeout: 1_010 }))
+}
+
+test c9_per_outcome_yes_equals_guardian_rejected() {
+  let md =
+    MarketDatum {
+      ..new_market(),
+      resolver: PerOutcome {
+        yes: Script(guardian_hash),
+        no: VerificationKey(key_a),
+        void: VerificationKey(key_a),
+      },
+    }
+  !create(create_tx(md))
+}
+
+test rb1_retire_beacon_minting_a_second_beacon_rejected() fail {
+  run_mint(
+    RetireBeacon,
+    Transaction {
+      ..retire_tx(5_001, [key_c]),
+      mint: from_asset(outcome_hash, market_id, 1),
+    },
+  )
+}
+
+test pr2_propose_without_upper_bound_rejected() fail {
+  // Even with finalize_after at its latest possible value, rt + cw.
+  propose(
+    open_market(),
+    Transaction {
+      ..propose_tx(open_market(), 2_100, 1_000, 1_500),
+      validity_range: interval.after(1_000),
+    },
+  )
+}
+
+test a17_propose_with_reference_script_in_continuation_rejected() {
+  let o =
+    market_output(with_status(open_market(), Proposed { outcome: Yes, finalize_after: 1_600 }))
+  !propose_with_output(
+    Output {
+      ..o,
+      reference_script: Some(
+        #"0123456789abcdef0123456789abcdef0123456789abcdef01234567",
+      ),
+    },
+  )
+}
+
+test vt1_veto_without_upper_bound_rejected() fail {
+  // Even with decide_by at its latest possible value, f - 1 + cw.
+  veto(Transaction { ..veto_tx(1_699, 1_200, 1_599), validity_range: interval.after(1_200) })
+}
+
+test a18_veto_on_disputed_market_rejected() fail {
+  // A second veto would push decide_by back.
+  let md = disputed()
+  run_spend(
+    md,
+    Veto { out_ix: 0 },
+    spend_tx(
+      md,
+      [market_output(with_status(md, Disputed { proposed: Yes, decide_by: 1_600 }))],
+      1_200,
+      1_500,
+      [],
+      guardian_withdrawal(),
+    ),
+  )
+}
+
+test a18_veto_on_decided_market_rejected() fail {
+  let md = market(Decided { outcome: Yes })
+  run_spend(
+    md,
+    Veto { out_ix: 0 },
+    spend_tx(
+      md,
+      [market_output(with_status(md, Disputed { proposed: Yes, decide_by: 1_600 }))],
+      1_200,
+      1_500,
+      [],
+      guardian_withdrawal(),
+    ),
+  )
+}
+
+test ar1_arbitrate_without_upper_bound_rejected() fail {
+  arbitrate(Transaction { ..arbitrate_tx(1_600, 1_650), validity_range: interval.after(1_600) })
+}
+
+test a42_arbitrate_on_open_market_rejected() fail {
+  let md = open_market()
+  run_spend(
+    md,
+    Arbitrate { outcome: No, out_ix: 0 },
+    spend_tx(
+      md,
+      [market_output(with_status(md, Decided { outcome: No }))],
+      1_200,
+      1_500,
+      [],
+      guardian_withdrawal(),
+    ),
+  )
+}
+
+test a42_arbitrate_on_decided_market_rejected() fail {
+  // A decided market's outcome is final (I6).
+  let md = market(Decided { outcome: Yes })
+  run_spend(
+    md,
+    Arbitrate { outcome: No, out_ix: 0 },
+    spend_tx(
+      md,
+      [market_output(with_status(md, Decided { outcome: No }))],
+      1_200,
+      1_500,
+      [],
+      guardian_withdrawal(),
+    ),
+  )
+}
+
+test a24_retire_without_lower_bound_rejected() fail {
+  retire(Transaction { ..retire_tx(5_001, [key_c]), validity_range: interval.before(9_000) })
+}
+
+test rt2_retire_burning_another_beacon_rejected() {
+  !retire(
+    Transaction {
+      ..retire_tx(5_001, [key_c]),
+      mint: from_asset(outcome_hash, #"ff", -1),
+    },
+  )
+}
+
+test rt2_retire_with_a_second_name_in_the_mint_rejected() {
+  !retire(
+    Transaction {
+      ..retire_tx(5_001, [key_c]),
+      mint: from_asset(outcome_hash, market_id, -1) |> add(outcome_hash, "x", 1),
+    },
+  )
+}
+
+test a16_second_beacon_paid_elsewhere_rejected() fail {
+  // Two beacons minted: one in a well-formed market output, one to a wallet.
+  let md = new_market()
+  create(
+    Transaction {
+      ..create_tx(md),
+      mint: from_asset(outcome_hash, new_id(), 2),
+      outputs: [
+        market_output(md),
+        fee_output(new_id(), 2_000_000),
+        plain_output(key_addr(attacker_key), beacon_value(new_id())),
+      ],
+    },
+  )
+}
+
+test c4_long_question_hash_rejected() {
+  let md =
+    MarketDatum {
+      ..new_market(),
+      question_hash: #"111111111111111111111111111111111111111111111111111111111111111111",
+    }
+  !create(create_tx(md))
+}
+
+test rb2_retire_beacon_with_another_markets_utxo_rejected() {
+  // The only outcome input holds another market's beacon.
+  let other = MarketDatum { ..open_market(), market_id: #"ff" }
+  !run_mint(
+    RetireBeacon,
+    Transaction { ..retire_tx(5_001, [key_c]), inputs: [market_input(other)] },
+  )
+}
+
+fn per_outcome_market() -> MarketDatum {
+  MarketDatum {
+    ..open_market(),
+    resolver: PerOutcome {
+      yes: VerificationKey(key_a),
+      no: VerificationKey(key_b),
+      void: VerificationKey(attacker_key),
+    },
+  }
+}
+
+fn propose_per_outcome(o, signer: ByteArray) -> Bool {
+  let md = per_outcome_market()
+  run_spend(
+    md,
+    ProposeResolution { outcome: o, out_ix: 0 },
+    spend_tx(
+      md,
+      [market_output(with_status(md, Proposed { outcome: o, finalize_after: 1_600 }))],
+      1_000,
+      1_500,
+      [signer],
+      [],
+    ),
+  )
+}
+
+test pr3_per_outcome_each_key_proposes_its_side() {
+  and {
+    propose_per_outcome(Yes, key_a),
+    propose_per_outcome(No, key_b),
+    propose_per_outcome(VoidOutcome, attacker_key),
+  }
+}
+
+test pr3_per_outcome_other_keys_rejected() {
+  and {
+    !propose_per_outcome(Yes, key_b),
+    !propose_per_outcome(Yes, attacker_key),
+    !propose_per_outcome(No, key_a),
+    !propose_per_outcome(No, attacker_key),
+    !propose_per_outcome(VoidOutcome, key_a),
+    !propose_per_outcome(VoidOutcome, key_b),
+  }
+}

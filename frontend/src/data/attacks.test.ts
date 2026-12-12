@@ -32,7 +32,7 @@ describe("attack report", () => {
   });
 
   it("lists every validator's tests from aiken check, all passing", () => {
-    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "dispute", "order", "outcome", "pool", "resolve_effect"]);
+    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "dispute", "order", "outcome", "pool", "resolve_effect", "settings"]);
     const total = r.modules.reduce((n, m) => n + m.tests.length, 0);
     expect(total).toBeGreaterThanOrEqual(261);
     for (const m of r.modules) {
@@ -42,7 +42,7 @@ describe("attack report", () => {
     }
     const order = r.modules.find((m) => m.validator === "order")!;
     expect(order.tests.some((t) => t.property)).toBe(true);
-    expect([order.rejects, order.accepts, order.both]).toEqual([23, 13, 1]);
+    expect([order.rejects, order.accepts, order.both]).toEqual([26, 15, 1]);
     // A rejection named without "rejected" is still read as one (from the source, not the title).
     expect(order.tests.find((t) => t.title === "fill_missing_continuation")!.expects).toBe("reject");
     expect(order.tests.find((t) => t.title === "a31_two_fills_one_continuation")!.expects).toBe("both");

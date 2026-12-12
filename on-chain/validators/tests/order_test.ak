@@ -552,3 +552,61 @@ test prop_fill_iff_price(
   )
   accepted == pays
 }
+
+// ======================================================= spec gaps (added)
+
+test fill_partial_at_exactly_min_fill() {
+  let d = OrderDatum { ..ask(None), min_fill: 4 }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(10, 0, min_ada))],
+    [order_output(chained(d, own_ref), order_value(6, 2_480_000, min_ada))],
+    None,
+  )
+  run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
+
+test fill_partial_one_below_min_fill_rejected() {
+  let d = OrderDatum { ..ask(None), min_fill: 5 }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(10, 0, min_ada))],
+    [order_output(chained(d, own_ref), order_value(6, 2_480_000, min_ada))],
+    None,
+  )
+  !run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
+
+test fill_rejects_empty_refill_of_a_filled_order() {
+  // Nothing of `offer` is left (F4 holds), so only F3's taken > 0 stops a
+  // "fill" that takes nothing and only rewrites prev_input.
+  let d = OrderDatum { ..ask(None), prev_input: Some(oref(tx_b, 3)) }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(0, 6_200_000, min_ada))],
+    [order_output(chained(d, own_ref), order_value(0, 6_200_000, min_ada))],
+    None,
+  )
+  !run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
+
+test fill_rejects_negative_denominator() {
+  // With price_den = -1, a "fill" that takes all 10 YES and the 6.2 tUSD of
+  // earlier proceeds satisfies given * den >= taken * num; only F3's
+  // price_den > 0 stops it.
+  let d = OrderDatum { ..ask(None), price_den: -1, prev_input: Some(oref(tx_b, 3)) }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(10, 6_200_000, min_ada))],
+    [order_output(chained(d, own_ref), order_value(0, 0, min_ada))],
+    None,
+  )
+  !run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
+
+test fill_takes_the_rest_below_min_fill() {
+  // 4 YES left and min_fill 10: taking all 4 is still a fill (F4).
+  let d = OrderDatum { ..ask(None), prev_input: Some(oref(tx_b, 3)) }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(4, 3_720_000, min_ada))],
+    [order_output(chained(d, own_ref), order_value(0, 6_200_000, min_ada))],
+    None,
+  )
+  run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
