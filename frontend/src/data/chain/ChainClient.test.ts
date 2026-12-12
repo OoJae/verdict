@@ -49,6 +49,8 @@ import { checkAttestation } from "../attestor";
 import { formulaHash } from "../derived";
 import { VerdictError } from "../client";
 import type { LoadedAttestor } from "./attestor";
+import { KEEPER_LABEL, type KeeperRecord, loadKeeper } from "./keeper";
+import keeperRecord from "../../../../deployments/preprod.keeper.json";
 import { hexBytes, scriptRewardAddress, testTxCbor } from "./attestor.testkit";
 import {
   ChainClient,
@@ -160,7 +162,13 @@ function utxo(address: string, amount: Record<string, bigint>, datum?: string): 
 async function world(
   deployment: DeploymentRecord = RECORD,
   extra: (idA: string) => UTxO[] = () => [],
-  opts: { failSupply?: boolean; stage?: () => StageMarket[]; fetchUTxOs?: (txHash: string, index?: number) => Promise<UTxO[]> } = {},
+  opts: {
+    failSupply?: boolean;
+    stage?: () => StageMarket[];
+    fetchUTxOs?: (txHash: string, index?: number) => Promise<UTxO[]>;
+    keeper?: () => KeeperRecord | null;
+    questions?: unknown[];
+  } = {},
 ) {
   const idA = h32("a");
   const idB = h32("b");
@@ -217,8 +225,9 @@ async function world(
     provider,
     network: "preprod",
     deployment,
-    questions: () => questionIndex([QUESTION]),
+    questions: () => questionIndex([QUESTION, ...(opts.questions ?? [])]),
     stage: opts.stage,
+    keeper: opts.keeper,
   });
   return { client, idA, idB, utxos };
 }
@@ -478,6 +487,38 @@ function book(idA: string): UTxO[] {
     orderUtxo(MY_KEY, yes, TUSD_CLASS, [640_000n, 1n], { [TUSD]: 3_200_000n }),
   ];
 }
+
+describe("keeper markets", () => {
+  it("recognises a market naming the recorded keeper's resolver, and only that credential", async () => {
+    const keeper = loadKeeper(keeperRecord, "preprod")!;
+    const [idK, idX, idT] = [h32("7"), h32("8"), h32("9")];
+    // Observed at the cutoff, as `market-create --resolver keeper` opens them.
+    const question = adaUsdQuestion("0.4500", 1_800_000_000_000);
+    const questionHash = await sha256Hex(questionText(question));
+    const at = async (id: string, hash: string, qh = questionHash) =>
+      utxo(
+        ADDR.outcome,
+        { lovelace: 3_000_000n, [OUTCOME + id]: 1n },
+        cbor(marketDatumToData({ ...(await marketDatum(id)), questionHash: qh, resolver: { kind: "single", credential: { kind: "script", hash } } })),
+      );
+    // K names the keeper; X another script that only claims to be it; T the keeper, asking a question the keeper cannot read.
+    const extra = [await at(idK, keeper.hash), await at(idX, h28("8")), await at(idT, keeper.hash, await sha256Hex(QUESTION))];
+    const { client } = await world(RECORD, () => extra, { keeper: () => keeper, questions: [question] });
+    const ms = await client.listMarkets();
+    const of = (id: string) => ms.find((m) => m.datum.marketId === id)!;
+    expect(of(idK).keeper).toMatchObject({ hash: keeper.hash, keyHash: keeper.keyHash, runs: keeper.runs, recorded: false, source: "deployments/preprod.keeper.json" });
+    expect(of(idK).labels.resolver).toBe(KEEPER_LABEL);
+    expect(of(idK).warnings).toEqual([]);
+    expect(of(idX).keeper).toBeNull();
+    expect(of(idX).warnings?.map((w) => w.code)).toContain("resolver-unknown");
+    expect(of(idT).keeper).not.toBeNull();
+    expect(of(idT).warnings?.map((w) => w.code)).toEqual(["keeper-terms"]);
+    // Without a record (or with the placeholder), no market is the keeper's.
+    const bare = (await world(RECORD, () => extra, { keeper: () => null, questions: [question] })).client;
+    expect((await bare.getMarket(idK))!.keeper).toBeNull();
+    expect((await bare.getMarket(idK))!.warnings?.map((w) => w.code)).toContain("resolver-unknown");
+  });
+});
 
 describe("L1 venue", () => {
   it("is not deployed while the record names no order script", async () => {

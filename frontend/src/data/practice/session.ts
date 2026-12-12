@@ -45,6 +45,7 @@ import { type LoadedDispute, loadDispute } from "../chain/dispute";
 import { questionIndex, sha256Hex } from "../chain/questions";
 import { type ActionContext, type CreatedMarket, type CreateMarketRequest, VerdictError } from "../client";
 import { parseStage, type StageMarket } from "../stage";
+import { MOMENT_LABEL, type PracticeMoment } from "./labels";
 import type { Hex, PosixMs, TxHash } from "../types";
 
 /** The records a session is built from (deployments/*.json, as committed). */
@@ -90,7 +91,7 @@ export interface PracticeMoments {
   claimDeadline: PosixMs | null;
 }
 
-export type PracticeMoment = keyof PracticeMoments;
+export type { PracticeMoment };
 
 export const DEFAULT_ADA = 10_000_000_000n;
 export const DEFAULT_TUSD = 1_000_000_000n;
@@ -136,6 +137,8 @@ export class PracticeSession {
     let dispute: LoadedDispute | null | undefined;
     let attestor: LoadedAttestor | null | undefined;
     const r = options.records;
+    // The session's wallets, once it exists: markets they resolve are practice markets, not unknown keys.
+    let keys: () => readonly string[] = () => [];
     const client = new ChainClient({
       provider: ledger,
       network,
@@ -148,11 +151,13 @@ export class PracticeSession {
       dao: () => null,
       attestor: () => (attestor ??= r.attestor ? loadAttestor(r.attestor, network, outcome) : null),
       dispute: () => (dispute ??= r.dispute ? loadDispute(r.dispute, network, outcome) : null),
+      practiceKeys: () => keys(),
       onSettled: options.onSettled,
       // Only the session's own wallets sign: never a connected wallet.
       acceptsWallet: (w) => w instanceof PracticeWallet,
     });
     const session = new PracticeSession(ledger, client, await PracticeSession.account(ledger, options.ada ?? DEFAULT_ADA, options.key), snapshot, deployment, options);
+    keys = () => session.accounts.map((a) => a.wallet.pkh);
     const tusd = options.tusd ?? DEFAULT_TUSD;
     if (tusd > 0n) await client.faucet(session.account.ctx, { amount: tusd });
     return session;
@@ -313,9 +318,4 @@ export class PracticeSession {
   }
 }
 
-export const MOMENT_LABEL: Record<PracticeMoment, string> = {
-  tradingCloses: "Trading closes",
-  proposal: "Proposal",
-  final: "Final",
-  claimDeadline: "Claim deadline",
-};
+export { MOMENT_LABEL };

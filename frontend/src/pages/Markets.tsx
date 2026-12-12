@@ -4,6 +4,7 @@ import { TryDemoLink } from "../components/DemoMode";
 import { LoadState } from "../components/LoadState";
 import { WarningTags } from "../components/MarketWarnings";
 import { PhaseBadge } from "../components/PhaseBadge";
+import { KeeperTag } from "../components/practice/Keeper";
 import { SeamBar } from "../components/SeamBar";
 import { isUnverified, sortMarkets } from "../data/checks";
 import { useClient } from "../data/ClientContext";
@@ -89,6 +90,7 @@ export function MarketRow({ m, info, now, index = 0 }: { m: Market; info: Return
               Attestors
             </span>
           )}
+          <KeeperTag m={m} />
           <WarningTags m={m} />
           {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted">Closed for claims</span>}
         </div>

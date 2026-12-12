@@ -1,9 +1,10 @@
 // Transaction results and errors, shown bottom-right. A submitted transaction
 // stays up until it is in a block, so nobody takes the wait for a failure.
 // When it lands, the seal stamps onto its notice: the app's one celebratory
-// moment (a simulated demo transaction is done at once, and stamps at once).
+// moment (a simulated demo transaction is done at once, and stamps at once;
+// so is one practice mode applied to its private ledger, with no explorer link).
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useClient } from "../data/ClientContext";
 import { NETWORK } from "../env";
 import { ADA_FAUCET_URL, TUSD_FAUCET_HREF, faucetHints } from "../lib/faucet";
@@ -35,6 +36,8 @@ export interface Notice {
   detail?: string;
   txHash?: string;
   simulated?: boolean;
+  /** Applied to practice mode's ledger in this tab: never on chain. Set by the provider while practice is on. */
+  practice?: boolean;
   /** Submitted, not yet seen in a block. */
   pending?: boolean;
   /** Seen in a block. */
@@ -52,13 +55,16 @@ const Ctx = createContext<NoticeApi | null>(null);
 let seq = 0;
 
 export function NoticeProvider({ children }: { children: ReactNode }) {
-  const { settled } = useClient();
+  const { settled, client } = useClient();
+  const practiceRef = useRef(false);
+  practiceRef.current = client.mode === "practice";
   const [items, setItems] = useState<Notice[]>([]);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
   const notify = useCallback(
-    (n: Omit<Notice, "id" | "pending" | "confirmed">) => {
+    (given: Omit<Notice, "id" | "pending" | "confirmed">) => {
       const id = ++seq;
-      const pending = n.kind === "success" && n.txHash !== undefined && !n.simulated;
+      const n = given.txHash !== undefined && practiceRef.current ? { ...given, practice: true } : given;
+      const pending = n.kind === "success" && n.txHash !== undefined && !n.simulated && !n.practice;
       setItems((xs) => [...xs.slice(-3), { ...n, id, pending }]);
       if (pending) {
         setTimeout(
@@ -101,7 +107,11 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
             {n.detail && <div className="notice-detail">{n.detail}</div>}
             {n.detail && n.kind === "error" && <FaucetLinks detail={n.detail} />}
             {n.txHash &&
-              (n.simulated ? (
+              (n.practice ? (
+                <div className="notice-detail">
+                  Applied to the practice ledger (not on chain). Tx <span className="mono">{shortHex(n.txHash)}</span>
+                </div>
+              ) : n.simulated ? (
                 <div className="notice-detail">
                   Simulated tx <span className="mono">{shortHex(n.txHash)}</span> (demo data, not on chain)
                 </div>
@@ -117,9 +127,9 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** A transaction that is done: confirmed in a block, or simulated on demo data. */
+/** A transaction that is done: confirmed in a block, simulated on demo data, or applied to the practice ledger. */
 function sealed(n: Notice): boolean {
-  return n.kind === "success" && !n.pending && n.txHash !== undefined && (n.confirmed === true || n.simulated === true);
+  return n.kind === "success" && !n.pending && n.txHash !== undefined && (n.confirmed === true || n.simulated === true || n.practice === true);
 }
 
 export function useNotices(): NoticeApi {

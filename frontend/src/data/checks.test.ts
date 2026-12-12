@@ -1,7 +1,7 @@
 import { adaUsdQuestion, comboFormula, derivedQuestion, givenFormula } from "verdict-off-chain";
 import { describe, expect, it } from "vitest";
 import { isUnverified, marketWarnings, sortMarkets, YEAR_MS } from "./checks";
-import type { AttestorInfo, DerivedLeg, Market, MarketDatum, MarketDerived, Resolver, Status } from "./types";
+import type { AttestorInfo, DerivedLeg, KeeperInfo, Market, MarketDatum, MarketDerived, Resolver, Status } from "./types";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -123,6 +123,35 @@ describe("market checks", () => {
     const dao = { effects: { yes: "01".repeat(28), no: "02".repeat(28), void: "03".repeat(28) }, version: "current" as const, polls: [] };
     expect(codes(market({ attestor: null, resolver: per, dao }))).toEqual([]);
     expect(codes(market({ attestor: null, resolver: KEY, staged: true }))).toEqual([]);
+  });
+
+  it("accept the hosted keeper on an ADA/USD question it reads, and flag one it cannot read", () => {
+    const keeper: KeeperInfo = {
+      keyHash: "06".repeat(28),
+      hash: "f4".repeat(28),
+      rewardAddress: "stake_test1keeper",
+      runs: "https://github.com/OoJae/verdict/actions/workflows/keeper.yml",
+      recorded: true,
+      source: "deployments/preprod.keeper.json",
+    };
+    const resolver: Resolver = { type: "Single", credential: { type: "Script", hash: keeper.hash } };
+    const keeperMarket = (o: Partial<Market> = {}) => ({ ...market({ attestor: null, resolver }), keeper, ...o });
+    // Opened by `market-create --resolver keeper`: observed at the cutoff.
+    expect(marketWarnings(keeperMarket(), NOW)).toEqual([]);
+    // A question that is not an ADA/USD threshold: the keeper never proposes, so the market is a trap.
+    const other = keeperMarket({ question: { title: "Will it rain in Lisbon on Friday?", description: "", sources: [], voidRule: "" } });
+    const w = marketWarnings(other, NOW);
+    expect(w.map((x) => x.code)).toEqual(["keeper-terms"]);
+    expect(w[0]!.tag).toBe("Keeper cannot read");
+    expect(isUnverified({ warnings: w })).toBe(true);
+    // The keeper's other refusals are the checks every market gets: observed before trading closes.
+    expect(marketWarnings({ ...market({ attestor: null, resolver, observeAt: NOW + H }), keeper }, NOW).map((x) => x.code)).toEqual(["observe-before-cutoff"]);
+    // A market that only claims the keeper (the client found no recorded credential): unknown resolver.
+    expect(codes(market({ attestor: null, resolver }))).toEqual(["resolver-unknown"]);
+  });
+
+  it("accept, in practice mode, a market one of the session's wallets resolves", () => {
+    expect(codes({ ...market({ attestor: null, resolver: KEY }), practiceResolver: true })).toEqual([]);
   });
 
   it("know a market resolved by other markets, and flag one that trades after a leg closes or names a leg not found", () => {

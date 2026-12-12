@@ -1,6 +1,6 @@
 // Minimal hash router: #/, #/market/<id>, #/create, #/portfolio, #/protocol
-// (#/protocol/faucet scrolls to the tUSD faucet), #/attacks. #/markets/trading
-// opens the market list showing one phase.
+// (#/protocol/faucet scrolls to the tUSD faucet), #/attacks, #/practice (turns
+// practice mode on). #/markets/trading opens the market list showing one phase.
 //
 // A change of page runs inside a view transition where the browser has them
 // and the visitor allows motion: the old main fades out, the new one rises
@@ -19,6 +19,7 @@ export type Route =
   | { page: "portfolio" }
   | { page: "protocol"; section?: "faucet" }
   | { page: "attacks" }
+  | { page: "practice" }
   | { page: "notfound" };
 
 export function parseRoute(hash: string): Route {
@@ -29,6 +30,7 @@ export function parseRoute(hash: string): Route {
   if (path === "/protocol") return { page: "protocol" };
   if (path === "/protocol/faucet") return { page: "protocol", section: "faucet" };
   if (path === "/attacks") return { page: "attacks" };
+  if (path === "/practice") return { page: "practice" };
   const list = /^\/markets\/([a-z]+)$/i.exec(path);
   const phase = list && PHASES.find((p) => p.toLowerCase() === list[1].toLowerCase());
   if (phase) return { page: "markets", phase };
@@ -52,6 +54,7 @@ const PAGE_TITLE: Record<Route["page"], string> = {
   portfolio: "Portfolio",
   protocol: "Protocol",
   attacks: "Attacks",
+  practice: "Practice",
   notfound: "Page not found",
 };
 
@@ -130,4 +133,5 @@ export const href = {
   protocol: "#/protocol",
   protocolFaucet: "#/protocol/faucet",
   attacks: "#/attacks",
+  practice: "#/practice",
 };
