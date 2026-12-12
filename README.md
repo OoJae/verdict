@@ -4,7 +4,7 @@
 
 > **Status:** not audited. ContractsLibrary is a 0.x preview and is not audited either. Verdict runs on preprod and on a local devnet only. `tUSD` is a test token.
 
-**Evidence:** [preprod transactions](docs/preprod-evidence.md) · [command line](docs/cli.md) · [tests](docs/tests.md) · [specification](spec/verdict.md) · [attack report](reports/attacks) · the author's reviews of [11 December](reports/review/2026-12-11.md) and [12 December](reports/review/2026-12-12.md)
+**Evidence:** [preprod transactions](docs/preprod-evidence.md) · [command line](docs/cli.md) · [tests](docs/tests.md) · [specification](spec/verdict.md) · [attack report](reports/attacks) · [solvency proof](formal/README.md) · the author's reviews of [11 December](reports/review/2026-12-11.md) and [12 December](reports/review/2026-12-12.md)
 
 ## Team
 
@@ -95,6 +95,7 @@ Requirements: [just](https://just.systems), Node 22 or later, [Aiken](https://ai
 ```bash
 just build   # on-chain (writes blueprint/plutus.json), then off-chain and the frontend
 just test    # Aiken tests, off-chain unit + emulator tests, frontend tests, devnet integration
+just prove   # z3 checks the solvency model (needs z3: apt install z3, brew install z3)
 ```
 
 With `CARDANO_INIT_REQUIRE_DEVNET=1`, `just test` fails instead of skipping when no devnet can start; CI runs it that way. On its initial run the devnet downloads Yaci DevKit's components, about 1.5 GB (see [`FRICTION.md`](FRICTION.md)).
@@ -246,13 +247,15 @@ Spec: [`when_verdict`](spec/verdict.md#when_verdict-results-as-credentials). Tes
 
 ## Security model
 
-- **Solvency.** Until the claim deadline, the pools for a market hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee; burns and redemptions may remove at most what they pay out.
+- **Solvency.** Until the claim deadline, the pools for a market hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee; burns and redemptions may remove at most what they pay out. z3 proves this for all integers on a model of the code (see **Proof** below).
 - **Exits.** Burning complete sets and redeeming never depend on the admin, the resolver or Settings.
 - **Authenticity.** Positions mint only against an authentic market beacon. Collateral is counted by its exact asset class, and pool outputs must be clean: the exact address, the canonical datum, no reference script, and only lovelace plus the exact collateral (AC3). Fee and sweep outputs carry `(market, role)` tags, so one output cannot satisfy two obligations.
 - **Roles.** Every resolver differs from the guardian, and neither may be the outcome script. Resolvers, the guardian and the creator are checked to be well-formed. A creator may name itself as resolver. Every resolver key co-signs market creation. The pool's own credential, which anyone can satisfy with a pure burn, can never hold a role in a market with positions (K16).
 - **Inherited trust.** The resolver is trusted, within the challenge window and the guardian's veto. A guardian majority can misdecide a disputed market: once any proposal exists, the guardian alone can veto it and arbitrate any outcome. Any `t` attestors of a group can sign any outcome; fewer than `t` learn nothing about the group's key. A real stablecoin issuer can freeze pool assets. On preprod one operator holds all guardian, committee and admin keys, all five attestor shares, and every VGOV stake position that votes in DAO polls. The full list is in [spec §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
 
 **Tests.** [`reports/attacks/`](reports/attacks) holds the 433 paired Aiken validator tests in eight modules (a valid base transaction accepted, single-field mutations rejected) and the 47 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push to main and every pull request, and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
+
+**Proof.** [`formal/`](formal/README.md) restates in SMT-LIB the code that moves numbers: the accountant's case table, the fee and payout rules, the pool's three modes and the status arcs with their time guards, each definition citing the Aiken lines it mirrors. z3 proves, over unbounded integers, that the solvency invariant holds by induction across every step (mint, set burn, redemption under each outcome, merge, pure burn, sweep, proposal, veto, decision, time passing), that a final result never changes, that positions are created only by a paid mint before the cutoff, that holders can always exit before the claim deadline, and that Void pays exactly half a unit per token. 22 deliberately broken copies of the model, each dropping one rule (a mint one base unit short, burns that skip the pairing check, a late veto, a timeout read before a live proposal, a pool output with a planted datum), must each give a counterexample, and do. The model's pure functions (the case table, fee, payout, effective resolution and sweep split) are checked against the code on 775 inputs that `aiken check` replays through the validators' own functions; the withdraw modes and status arcs are matched by line citations, and `just prove` fails when a cited Aiken file changes. It is a model of the arithmetic, not of Plutus: script evaluation, encoding, signatures and who may act are left to the tests. It found no counterexample in the shipped validators. CI runs `just prove` on every push to main and every pull request.
 
 **Review.** The author reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition): [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the author's own review, not an audit; `dispute` and `when_verdict` came after it. No critical or high findings. Two medium, both fixed: a DAO poll not bound to its market's options or event time (RE4, on-chain) and a sweeper that trusted a planted pool datum (in the SDK). The RE4 fix covers markets created after it; older DAO markets keep the original build, which the app labels. Three low and nine informational: R-6 was fixed on-chain with RE2a and RE2b, and the rest are fixed in the SDK or stated in §7. CI reruns the review's 40 proof tests on every push to main and every pull request (`just review-proofs`).
 
@@ -364,6 +367,7 @@ off-chain/src/         command line, deployment records, keepers, stage-demo, sm
 frontend/              Vite + React app (CIP-30 via Mesh BrowserWallet)
 devnet/                Yaci DevKit devnet for the integration tests
 spec/verdict.md        protocol specification: rules, case table, invariants, limitations
+formal/                SMT model of the accountant's arithmetic and its z3 proofs (just prove)
 deployments/           preprod records; the generated tables are built from them
 reports/               attack report, transaction budgets, the 2026-12-11 review and its proofs, the 2026-12-12 review
 docs/                  preprod evidence, command line, tests, the hosted keeper
