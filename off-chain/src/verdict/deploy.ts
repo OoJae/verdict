@@ -157,15 +157,22 @@ export function scriptsFromRecord(rec: DeploymentRecord): VerdictScripts {
   });
 }
 
-/** The reference-script UTxOs a record names, read back from the chain. */
+/**
+ * The reference-script UTxOs a record names, read back from the chain. The
+ * reads run together: each takes a few requests, and one after another they
+ * held up the browser's opening transaction for many seconds.
+ */
 export async function refsFromRecord(fetcher: IFetcher, rec: DeploymentRecord): Promise<ScriptRefs> {
+  const found = await Promise.all(
+    REF_NAMES.map(async (name) => {
+      const r = rec.refs[name];
+      if (!r) return null;
+      const [u] = await fetcher.fetchUTxOs(r.txHash, r.outputIndex);
+      return u?.output.scriptRef ? ([name, u] as const) : null;
+    }),
+  );
   const refs: ScriptRefs = {};
-  for (const name of REF_NAMES) {
-    const r = rec.refs[name];
-    if (!r) continue;
-    const [u] = await fetcher.fetchUTxOs(r.txHash, r.outputIndex);
-    if (u?.output.scriptRef) refs[name] = u;
-  }
+  for (const f of found) if (f) refs[f[0]] = f[1];
   return refs;
 }
 

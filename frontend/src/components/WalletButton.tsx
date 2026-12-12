@@ -4,6 +4,15 @@ import { ADA_FAUCET_URL } from "../lib/faucet";
 import { addressParts, formatAda } from "../lib/format";
 import { useWallet } from "../wallet/WalletContext";
 
+/**
+ * What a wallet with no collateral set means here: nothing to change. The
+ * app's transaction builder puts up one of the wallet's UTxOs itself (see
+ * ChainClient's `send`). The page banner and the wallet menu both say this.
+ */
+export const NO_COLLATERAL_NOTE =
+  "Your wallet has no collateral set, so one of its UTxOs is put up as collateral for script transactions. It is " +
+  "returned unless a script fails, and every transaction is checked against the scripts before you sign.";
+
 export function WalletButton() {
   const w = useWallet();
   const [open, setOpen] = useState(false);
@@ -40,10 +49,8 @@ export function WalletButton() {
     setOpen((o) => !o);
   };
 
-  const noAda = w.status === "connected" && !w.wrongNetwork && w.lovelace === 0n && NETWORK !== "mainnet" && DATA_MODE === "chain";
-
   return (
-    <div className="wallet" ref={ref}>
+    <div className={`wallet ${w.status}`} ref={ref}>
       <button
         ref={button}
         type="button"
@@ -64,41 +71,7 @@ export function WalletButton() {
       {open && (
         <div className="menu" id={menuId} role="region" aria-label="Wallet">
           {w.status === "connected" ? (
-            <>
-              <div className="menu-section">
-                <div className="muted small">{w.walletName}</div>
-                <div className="mono small break">{w.address}</div>
-                {w.lovelace !== null && <div>{formatAda(w.lovelace)}</div>}
-              </div>
-              {w.wrongNetwork && (
-                <div className="menu-section err small">
-                  The wallet is on {w.networkId === 1 ? "mainnet" : `network id ${w.networkId}`}. Switch it to {NETWORK} and reconnect.
-                </div>
-              )}
-              {noAda && (
-                <div className="menu-section warn small">
-                  This wallet has no ADA, which pays the network fee of every transaction.{" "}
-                  <a href={ADA_FAUCET_URL} target="_blank" rel="noreferrer">
-                    Get test ADA from the Cardano testnet faucet
-                  </a>
-                  , then refresh.
-                </div>
-              )}
-              {w.hasCollateral === false && !w.wrongNetwork && (
-                <div className="menu-section warn small">
-                  No collateral set. Enable collateral in your wallet settings (about 5 ADA) before using market actions.
-                </div>
-              )}
-              {w.warnings.map((m) => (
-                <div key={m} className="menu-section warn small">{m}</div>
-              ))}
-              <div className="menu-section row gap">
-                <button type="button" className="btn small" onClick={() => w.refresh()}>Refresh</button>
-                <button type="button" className="btn small ghost" onClick={() => { w.disconnect(); setOpen(false); }}>
-                  Disconnect
-                </button>
-              </div>
-            </>
+            <ConnectedMenu w={w} onDisconnect={() => setOpen(false)} />
           ) : w.installed.length === 0 ? (
             <div className="menu-section small">
               No CIP-30 wallet found in this browser. Install one (for example Lace, Eternl or Typhon), set it to {NETWORK}, then reload.
@@ -126,6 +99,46 @@ export function WalletButton() {
         </div>
       )}
     </div>
+  );
+}
+
+/** The menu of a connected wallet: which wallet, what needs doing, refresh and disconnect. */
+export function ConnectedMenu({ w, onDisconnect }: { w: ReturnType<typeof useWallet>; onDisconnect: () => void }) {
+  const noAda = w.status === "connected" && !w.wrongNetwork && w.lovelace === 0n && NETWORK !== "mainnet" && DATA_MODE === "chain";
+  return (
+    <>
+      <div className="menu-section">
+        <div className="muted small">{w.walletName}</div>
+        <div className="mono small break">{w.address}</div>
+        {w.lovelace !== null && <div>{formatAda(w.lovelace)}</div>}
+      </div>
+      {w.wrongNetwork && (
+        <div className="menu-section err small">
+          The wallet is on {w.networkId === 1 ? "mainnet" : `network id ${w.networkId}`}. Switch it to {NETWORK} and reconnect.
+        </div>
+      )}
+      {noAda && (
+        <div className="menu-section warn small">
+          This wallet has no ADA, which pays the network fee of every transaction.{" "}
+          <a href={ADA_FAUCET_URL} target="_blank" rel="noreferrer">
+            Get test ADA from the Cardano testnet faucet
+          </a>
+          , then refresh.
+        </div>
+      )}
+      {w.hasCollateral === false && !w.wrongNetwork && DATA_MODE === "chain" && (
+        <div className="menu-section muted small">{NO_COLLATERAL_NOTE}</div>
+      )}
+      {w.warnings.map((m) => (
+        <div key={m} className="menu-section warn small">{m}</div>
+      ))}
+      <div className="menu-section row gap">
+        <button type="button" className="btn small" onClick={() => w.refresh()}>Refresh</button>
+        <button type="button" className="btn small ghost" onClick={() => { w.disconnect(); onDisconnect(); }}>
+          Disconnect
+        </button>
+      </div>
+    </>
   );
 }
 

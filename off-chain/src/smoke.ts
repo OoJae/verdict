@@ -160,7 +160,10 @@ export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report:
       const d = byId.get(p.datum.marketId);
       return d !== undefined && isCanonicalPool(p, d, scripts);
     });
-    if (open.length === 0) throw new Error(`no market is trading (${markets.length} listed)`);
+    if (open.length === 0) {
+      // A fresh deployment has no market yet: say how to get past this check.
+      throw new Error(`no market is trading (${markets.length} listed); create one with market-create (or stage-demo), then rerun`);
+    }
     const attested = attestor ? markets.filter((m) => m.datum.resolver.kind === "single" && m.datum.resolver.credential.hash === attestor).length : 0;
     return `${markets.length} markets, ${open.length} trading${attested ? `, ${attested} resolved by the attestor group` : ""}; ${canonical.length} canonical pool(s)`;
   });

@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { DemoBanner, TryDemoLink } from "./components/DemoMode";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NoticeProvider } from "./components/Notices";
+import { ProviderPill } from "./components/ProviderPill";
 import { SettingsModal } from "./components/SettingsModal";
-import { WalletButton } from "./components/WalletButton";
+import { NO_COLLATERAL_NOTE, WalletButton } from "./components/WalletButton";
 import { ClientProvider } from "./data/ClientContext";
 import { deployment } from "./deployments";
 import { DATA_MODE, NETWORK } from "./env";
@@ -17,8 +18,7 @@ import { MarketDetailPage } from "./pages/MarketDetail";
 import { MarketsPage } from "./pages/Markets";
 import { PortfolioPage } from "./pages/Portfolio";
 import { ProtocolPage } from "./pages/Protocol";
-import { ProviderProvider, useProvider } from "./provider/ProviderContext";
-import { sourceLabel } from "./provider/resolve";
+import { ProviderProvider } from "./provider/ProviderContext";
 import { WalletProvider, useWallet } from "./wallet/WalletContext";
 
 // With all site data blocked, reading localStorage throws. Code that reads it
@@ -42,25 +42,6 @@ function useTheme(): [Theme, (t: Theme) => void] {
     writeItem(THEME_KEY, theme);
   }, [theme]);
   return [theme, setTheme];
-}
-
-function ProviderPill({ onClick }: { onClick: () => void }) {
-  const { choice, health } = useProvider();
-  const cls = health === null ? "" : health.ok ? "ok" : "err";
-  const name = choice.kind === "koios" ? "Koios" : "Blockfrost";
-  return (
-    <button
-      type="button"
-      className="pill"
-      onClick={onClick}
-      title={`Provider from ${sourceLabel(choice.source)}. Click to change.`}
-      aria-label={`Chain provider: ${NETWORK}, ${name}${health === null ? "" : health.ok ? ", reachable" : ", not reachable"}. Change`}
-    >
-      <span className={`dot-status ${cls}`} aria-hidden="true" />
-      {NETWORK}
-      <span className="pill-detail"> · {name}</span>
-    </button>
-  );
 }
 
 /** The banner about the connected wallet, when there is something to say. */
@@ -87,8 +68,7 @@ function walletBanner(w: ReturnType<typeof useWallet>) {
   if (w.hasCollateral === false && DATA_MODE === "chain") {
     return (
       <div key="wallet" className="banner info">
-        Your wallet has no collateral set, so one of its UTxOs is put up as collateral for script transactions. It is
-        returned unless a script fails, and every transaction is checked against the scripts before you sign.
+        {NO_COLLATERAL_NOTE}
       </div>
     );
   }
@@ -99,7 +79,8 @@ function walletBanner(w: ReturnType<typeof useWallet>) {
 function Page({ route }: { route: Route }) {
   switch (route.page) {
     case "markets":
-      return <MarketsPage />;
+      // Keyed by phase: a link to one phase opens on it, even from the list.
+      return <MarketsPage key={route.phase ?? "All"} phase={route.phase} />;
     case "market":
       // Keyed by id: a new market starts from a clean page instead of showing
       // the previous market while its initial read is in flight.

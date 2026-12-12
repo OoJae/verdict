@@ -19,17 +19,46 @@ const PRICE_RULE =
 export const VOID_RULE =
   "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one.";
 
-/** A threshold question on ADA/USD at `observeAt` (POSIX ms, on a minute). */
-export function adaUsdQuestion(threshold: string, observeAt: number): QuestionDoc {
+/**
+ * How a wrong proposal can be stopped, as the question states it. "veto": the
+ * guardian is a key multisig that vetoes (the original version of the text, which
+ * every market opened before open disputes hashed). "dispute": the guardian is
+ * the dispute script, so anyone can dispute by locking a bond and the arbiter
+ * decides (the second version). Only the last sentence differs.
+ */
+export type Challenge = "veto" | "dispute";
+
+/** Every version of the question text, from the oldest. */
+export const CHALLENGES: readonly Challenge[] = ["veto", "dispute"];
+
+const CHALLENGE_RULE: Record<Challenge, string> = {
+  veto: "The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.",
+  dispute:
+    "The resolver proposes; within the challenge window anyone may dispute a wrong proposal by locking a bond, and the arbiter decides.",
+};
+
+/**
+ * A threshold question on ADA/USD at `observeAt` (POSIX ms, on a minute).
+ * `challenge` says how a wrong proposal is stopped; it must match the
+ * guardian the market snapshots, so pass "dispute" when the config's guardian
+ * is the dispute script. The default writes the text of markets opened before
+ * open disputes, so their hashes still verify.
+ */
+export function adaUsdQuestion(threshold: string, observeAt: number, challenge: Challenge = "veto"): QuestionDoc {
   const when = new Date(observeAt).toISOString().replace(":00.000Z", " UTC").replace("T", " ");
   return {
     title: `Will ADA/USD be at or above ${threshold} USD at ${when}?`,
     description:
       `Resolves Yes if the ADA/USD price at ${when} is at or above ${threshold} USD, otherwise No. ` +
-      `${PRICE_RULE} The resolver proposes; a 2-of-3 guardian may veto a wrong proposal within the challenge window.`,
+      `${PRICE_RULE} ${CHALLENGE_RULE[challenge]}`,
     sources: SOURCES,
     voidRule: VOID_RULE,
   };
+}
+
+/** Every version of an ADA/USD question for these terms, from the oldest: one of them is the text a market hashed. */
+export function adaUsdQuestions(threshold: string, observeAt: number): QuestionDoc[] {
+  return CHALLENGES.map((c) => adaUsdQuestion(threshold, observeAt, c));
 }
 
 export type AdaUsdTerms = { threshold: string; observeAt: number };
@@ -38,10 +67,10 @@ const TITLE = /^Will ADA\/USD be at or above ([0-9]+(?:\.[0-9]+)?) USD at (\d{4}
 
 /**
  * The terms of an ADA/USD threshold question exactly as `adaUsdQuestion`
- * writes it, or null for any other question: the rules applied must be the
- * rules committed, so a document whose description, sources or void rule
- * differ in any way is not this question. A threshold finer than the 10^-12
- * that `answer` compares in is refused too.
+ * writes it, in either version, or null for any other question: the rules
+ * applied must be the rules committed, so a document whose description,
+ * sources or void rule differ in any way is not this question. A threshold
+ * finer than the 10^-12 that `answer` compares in is refused too.
  */
 export function adaUsdTerms(q: QuestionDoc): AdaUsdTerms | null {
   const m = TITLE.exec(q.title);
@@ -50,7 +79,8 @@ export function adaUsdTerms(q: QuestionDoc): AdaUsdTerms | null {
   if ((threshold.split(".")[1] ?? "").length > DECIMALS) return null;
   const observeAt = Date.parse(`${m[2]}T${m[3]}:00Z`);
   if (!Number.isFinite(observeAt)) return null;
-  if (questionText(q) !== questionText(adaUsdQuestion(threshold, observeAt))) return null;
+  const text = questionText(q);
+  if (!adaUsdQuestions(threshold, observeAt).some((v) => questionText(v) === text)) return null;
   return { threshold, observeAt };
 }
 
@@ -284,9 +314,10 @@ export function parseEvidence(lines: string[]): Evidence | null {
 
 /**
  * The CIP-20 message a CreateMarket carries for an ADA/USD question: its
- * terms, so that anyone can rebuild the question (`adaUsdQuestion` is a
- * function of the threshold and the observation time) and check it against
- * the market's `question_hash` without a list of question documents. Same
+ * terms, so that anyone can rebuild the question (each version of
+ * `adaUsdQuestion` is a function of the threshold and the observation time)
+ * and check it against the market's `question_hash` without a list of
+ * question documents. Same
  * layout as `evidenceLines`, with "create" for the action and no closes.
  */
 export function creationLines(p: { marketId: string; questionHash: string; terms: AdaUsdTerms }): string[] {
@@ -304,11 +335,12 @@ export function creationLines(p: { marketId: string; questionHash: string; terms
  * The ADA/USD question a Verdict message names: a creation message
  * (`creationLines`) or resolution evidence (`evidenceLines`), both of which
  * state the market, its question hash and the terms. The question is rebuilt
- * from the terms; it is the market's only if its text (`questionText`) hashes
- * to the market's `question_hash`, which the caller must check, since this
- * SDK leaves hashing to the caller.
+ * from the terms, in every version (`adaUsdQuestions`), since the message does
+ * not say which one the market hashed. One of them is the market's only if
+ * its text (`questionText`) hashes to the market's `question_hash`, which the
+ * caller must check, since this SDK leaves hashing to the caller.
  */
-export function questionInLines(lines: string[]): { marketId: string; questionHash: string; question: QuestionDoc } | null {
+export function questionInLines(lines: string[]): { marketId: string; questionHash: string; questions: QuestionDoc[] } | null {
   const [head, marketLabel, market, questionLabel, question] = lines;
   const hex64 = /^[0-9a-f]{64}$/;
   if (!/^verdict \S+/.test(head ?? "") || marketLabel !== "market" || questionLabel !== "question") return null;
@@ -319,7 +351,7 @@ export function questionInLines(lines: string[]): { marketId: string; questionHa
     const observeAt = Date.parse(w[2]!);
     // adaUsdQuestion states the time to the minute.
     if (!Number.isFinite(observeAt) || observeAt % 60_000 !== 0) return null;
-    return { marketId: market!, questionHash: question!, question: adaUsdQuestion(w[1]!, observeAt) };
+    return { marketId: market!, questionHash: question!, questions: adaUsdQuestions(w[1]!, observeAt) };
   }
   return null;
 }

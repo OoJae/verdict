@@ -49,11 +49,21 @@ const ACTION_LABEL: Record<string, string> = {
   stage: "Stage record",
 };
 
-function EvidenceRow({ e }: { e: Evidence }) {
+// On a market with open disputes a proposal is disputed by whoever locks the bond, and the arbiter decides.
+const DISPUTE_LABEL: Record<string, string> = { ...ACTION_LABEL, veto: "Dispute", decide: "Arbiter's decision" };
+
+/** How the status line names a challenged proposal. */
+export const challengedNote = (disputes: boolean) => (disputes ? " (disputed; the arbiter decides)" : " (vetoed by the guardian)");
+
+/** What the question hash badge says when the hash matches: demo data is not on chain. */
+export const hashMatchText = (mock: boolean) =>
+  mock ? "hash matches the market's question hash (demo data)" : "hash matches the on-chain question hash";
+
+function EvidenceRow({ e, disputes }: { e: Evidence; disputes: boolean }) {
   return (
     <div className="evidence">
       <div className="row between wrap gap">
-        <strong>{ACTION_LABEL[e.action] ?? e.action}</strong>
+        <strong>{(disputes ? DISPUTE_LABEL : ACTION_LABEL)[e.action] ?? e.action}</strong>
         <span className="small muted">
           {e.source === "metadata" ? "CIP-20 message (label 674)" : `deployments/${NETWORK}.stage.json`}
           {e.txHash && (
@@ -87,7 +97,17 @@ const STATUS_CLASS: Record<SourceCheck["status"], string> = {
   unstated: "muted",
 };
 
-function CheckResult({ check, evidence, set }: { check: ResolutionCheck; evidence: Evidence | null; set: EvidenceSet }) {
+function CheckResult({
+  check,
+  evidence,
+  set,
+  disputes,
+}: {
+  check: ResolutionCheck;
+  evidence: Evidence | null;
+  set: EvidenceSet;
+  disputes: boolean;
+}) {
   const tone =
     check.verdict === "matches" ? "ok" : check.verdict === "differs" ? "err" : check.verdict === "unproposed" ? "info" : "warn";
   return (
@@ -133,7 +153,7 @@ function CheckResult({ check, evidence, set }: { check: ResolutionCheck; evidenc
             {check.chain ? (
               <>
                 {check.chain.kind === "decided" ? "Decided" : "Proposed"} <strong>{check.chain.outcome}</strong>
-                {check.chain.kind === "vetoed" && <span className="muted small"> (vetoed by the guardian)</span>}
+                {check.chain.kind === "vetoed" && <span className="muted small">{challengedNote(disputes)}</span>}
               </>
             ) : (
               <span className="muted">nothing proposed</span>
@@ -162,9 +182,9 @@ function CheckResult({ check, evidence, set }: { check: ResolutionCheck; evidenc
         <div className="stack tight">
           <div className="muted small">Evidence</div>
           {set.onChain.map((e) => (
-            <EvidenceRow key={`${e.txHash}:${e.action}`} e={e} />
+            <EvidenceRow key={`${e.txHash}:${e.action}`} e={e} disputes={disputes} />
           ))}
-          {set.stage && <EvidenceRow e={set.stage} />}
+          {set.stage && <EvidenceRow e={set.stage} disputes={disputes} />}
         </div>
       )}
       {set.notes.map((n) => (
@@ -190,7 +210,8 @@ function ResolutionCheckSection({ m, now }: { m: Market; now: number }) {
     );
   }
   const ready = now >= terms.observeAt + MIN;
-  const chain = chainOutcomeOf(m.datum.status);
+  const disputes = !!m.dispute;
+  const chain = chainOutcomeOf(m.datum.status, disputes);
   const run = async () => {
     setBusy(true);
     setError(null);
@@ -204,6 +225,7 @@ function ResolutionCheckSection({ m, now }: { m: Market; now: number }) {
         fresh,
         status: m.datum.status,
         evidence,
+        disputes,
       });
       setResult({ check, evidence, set });
     } catch (e) {
@@ -233,7 +255,7 @@ function ResolutionCheckSection({ m, now }: { m: Market; now: number }) {
             {chain ? (
               <>
                 {chain.kind === "decided" ? "Decided" : "Proposed"} <strong>{chain.outcome}</strong>
-                {chain.kind === "vetoed" && <span className="muted small"> (vetoed by the guardian)</span>}
+                {chain.kind === "vetoed" && <span className="muted small">{challengedNote(disputes)}</span>}
               </>
             ) : (
               <span className="muted">nothing proposed yet</span>
@@ -254,12 +276,13 @@ function ResolutionCheckSection({ m, now }: { m: Market; now: number }) {
         </span>
       </div>
       {error && <p className="err small">{error}</p>}
-      {result && <CheckResult check={result.check} evidence={result.evidence} set={result.set} />}
+      {result && <CheckResult check={result.check} evidence={result.evidence} set={result.set} disputes={disputes} />}
     </div>
   );
 }
 
 export function QuestionPanel({ m, now }: { m: Market; now: number }) {
+  const { client } = useClient();
   const hash = useHashCheck(m);
   const d = m.datum;
   return (
@@ -291,9 +314,9 @@ export function QuestionPanel({ m, now }: { m: Market; now: number }) {
             <div>
               <dt>Question hash</dt>
               <dd>
-                <Copy value={d.questionHash} display={shortHex(d.questionHash)} />{" "}
-                {hash === "match" && <span className="badge ok">hash matches on-chain question_hash</span>}
-                {hash === "mismatch" && <span className="badge err">does not match on-chain question_hash</span>}
+                <Copy value={d.questionHash} display={shortHex(d.questionHash)} label="question hash" />{" "}
+                {hash === "match" && <span className="badge ok">{hashMatchText(client.mode === "mock")}</span>}
+                {hash === "mismatch" && <span className="badge err">does not match the market's question hash</span>}
                 {hash === "checking" && <span className="muted small">checking…</span>}
                 <div className="muted small">SHA-256 of the document's canonical JSON, computed in this browser.</div>
               </dd>
@@ -311,14 +334,14 @@ export function QuestionPanel({ m, now }: { m: Market; now: number }) {
           ) : (
             <p className="muted">
               No published question document, and no CIP-20 message of the market's transactions, reproduces this
-              market's question_hash.
+              market's question hash.
             </p>
           )}
           <dl className="kv">
             <div>
               <dt>Question hash</dt>
               <dd>
-                <Copy value={d.questionHash} display={shortHex(d.questionHash)} />
+                <Copy value={d.questionHash} display={shortHex(d.questionHash)} label="question hash" />
               </dd>
             </div>
           </dl>

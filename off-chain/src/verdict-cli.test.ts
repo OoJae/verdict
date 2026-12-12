@@ -110,7 +110,11 @@ describe("argument parsing", () => {
     expect(() => parseArgs(["m", "yes", "1", "--max-price="], "buy")).toThrow(/--max-price needs a value/);
     expect(() => parseArgs(["m", "yes", "1", "--max-price", "--as", "bob"], "buy")).toThrow(/--max-price needs a value/);
     expect(() => parseArgs(["m", "yes", "1", "--min-price", "0.5"], "buy")).toThrow(/Unknown option --min-price for buy/);
-    expect(() => parseArgs(["--as", "alice", "--as", "bob"], "markets")).toThrow(/--as is given twice/);
+    expect(() => parseArgs(["m", "1", "--as", "alice", "--as", "bob"], "market-mint")).toThrow(/--as is given twice/);
+    // A command that acts as fixed roles, or only reads, refuses --as rather than ignoring it.
+    expect(() => parseArgs(["--as", "alice"], "markets")).toThrow(/^markets takes no --as: it only reads$/);
+    expect(() => parseArgs(["usdcx", "--as", "alice"], "collateral-allow")).toThrow(/^collateral-allow takes no --as: the committee \(c1 \+ c2\) signs and the deployer pays$/);
+    for (const c of ["dispute-deploy", "dao-deploy", "attest-deploy"]) expect(() => parseArgs(["--as", "bob"], c)).toThrow(new RegExp(`^${c} takes no --as: `));
     expect(() => parseArgs(["--frobnicate"])).toThrow(/Unknown option --frobnicate/);
   });
 });
@@ -415,7 +419,7 @@ describe("amounts in the CLI's output (emulator)", () => {
 });
 
 describe("amounts in the CLI's errors (emulator)", () => {
-  it("market-burn states what the pools hold in tUSD; order-place checks --min-fill in tokens, for a bid as for an ask", async () => {
+  it("market-burn says how many sets the role holds; order-place checks --min-fill in tokens, for a bid as for an ask", async () => {
     const { em, rt, wallets, run } = await emulatorRuntime(["creator", "mm", "alice"]);
     await run("faucet", "100000000", "--to", "alice");
     const settings = (await readConfig(em, rt.scripts))!;
@@ -437,9 +441,11 @@ describe("amounts in the CLI's errors (emulator)", () => {
     await rt.send("creator", create, ["resolver"]);
     const id = create.marketId;
 
-    // One set minted: the pools hold its 1 tUSD and the 0.005 fee, short of three sets.
+    // One set minted: burning three is refused for the sets alice holds, the cause, not for the pools' shortfall.
     await run("market-mint", id, "1", "--as", "alice");
-    await expect(run("market-burn", id, "3", "--as", "alice")).rejects.toThrow(/^Pools hold 1\.005 tUSD, short of the 3 tUSD owed$/);
+    await expect(run("market-burn", id, "3", "--as", "alice")).rejects.toThrow(
+      new RegExp(`^alice holds 1 complete set\\(s\\) of ${id.slice(0, 16)}… \\(1 YES, 1 NO\\); burning 3 set\\(s\\) needs 3\\.$`),
+    );
     expect(await run("market-burn", id, "1", "--as", "alice")).toMatch(/^Burned 1 set\(s\) of /);
 
     // A bid's min fill goes to the order in tUSD (4 × 0.35 here); the bound is stated in the tokens typed.

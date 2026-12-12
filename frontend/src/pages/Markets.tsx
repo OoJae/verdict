@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { Countdown } from "../components/Countdown";
+import { TryDemoLink } from "../components/DemoMode";
+import { LoadState } from "../components/LoadState";
 import { WarningTags } from "../components/MarketWarnings";
 import { PhaseBadge } from "../components/PhaseBadge";
 import { isUnverified, sortMarkets } from "../data/checks";
@@ -15,11 +17,71 @@ function poolTotal(m: Market): bigint {
   return m.pools.reduce((s, p) => s + p.collateral, 0n);
 }
 
-export function MarketsPage() {
+/**
+ * One market in the list. The whole card is the link; it is named by the
+ * question alone and described by the phase line, so a screen reader does not
+ * read every figure on the card as the link's name.
+ */
+export function MarketRow({ m, info, now }: { m: Market; info: ReturnType<typeof phaseOf>; now: number }) {
+  const nd = nextDeadline(m.datum, now);
+  const title = `market-title-${m.datum.marketId}`;
+  const status = `market-status-${m.datum.marketId}`;
+  return (
+    <a className="card market-row" href={href.market(m.datum.marketId)} aria-labelledby={title} aria-describedby={status}>
+      <div className="market-main">
+        <div className="row gap wrap" id={status}>
+          <PhaseBadge phase={info.phase} effective={info.effective} />
+          {m.dao && (
+            <span className="tag" title="Resolved by a DAO poll of stakers">
+              DAO
+            </span>
+          )}
+          {m.attestor && (
+            <span className="tag" title={`Resolved by an attestor group: ${m.attestor.threshold} of ${m.attestor.size}`}>
+              Attestors
+            </span>
+          )}
+          <WarningTags m={m} />
+          {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted small">Closed for claims</span>}
+        </div>
+        <h2 className="market-title" id={title}>{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h2>
+      </div>
+      <div className="market-stats">
+        <div>
+          <div className="muted small">Implied YES</div>
+          {m.impliedYes !== null && (info.phase === "Trading" || info.phase === "Closed") ? (
+            <div className="prob">
+              <div className="prob-bar">
+                <span style={{ width: `${m.impliedYes * 100}%` }} />
+              </div>
+              <span className="mono">{formatPercent(m.impliedYes)}</span>
+            </div>
+          ) : (
+            <div className="muted" title="Needs a bid and an ask in the YES book">—</div>
+          )}
+        </div>
+        <div>
+          <div className="muted small">Open sets</div>
+          {m.supply ? (
+            <div className="mono">{formatCount(m.supply.yes < m.supply.no ? m.supply.yes : m.supply.no)}</div>
+          ) : (
+            <div className="muted" title="The supply could not be read">unknown</div>
+          )}
+        </div>
+        <div>
+          <div className="muted small">Collateral</div>
+          <div className="mono">{formatCollateral(poolTotal(m), m.datum.collateral)}</div>
+        </div>
+      </div>
+    </a>
+  );
+}
+
+export function MarketsPage({ phase }: { phase?: Phase }) {
   const { client, version } = useClient();
   const now = useNow(1000);
   const q = useQuery(() => client.listMarkets(), [client, version]);
-  const [filter, setFilter] = useState<Phase | "All">("All");
+  const [filter, setFilter] = useState<Phase | "All">(phase ?? "All");
   const [showUnverified, setShowUnverified] = useState(false);
 
   // Markets that fail a serious check (../data/checks.ts) are left out unless asked for.
@@ -49,9 +111,12 @@ export function MarketsPage() {
             always burns back for one unit until the claim deadline.
           </p>
         </div>
-        <a className="btn primary" href={href.create}>
-          Create a market
-        </a>
+        <div className="row gap wrap">
+          <a className="btn primary" href={href.create}>
+            Create a market
+          </a>
+          <TryDemoLink place="page" />
+        </div>
       </div>
 
       <div className="chips" role="group" aria-label="Show markets by phase">
@@ -83,63 +148,17 @@ export function MarketsPage() {
         </label>
       )}
 
-      {q.error && <div className="card err">{q.error}</div>}
-      {q.loading && !q.data && <div className="card muted">Loading markets…</div>}
+      {q.data === undefined ? (
+        <LoadState q={q} label="Loading markets…" />
+      ) : (
+        q.error && <div className="card err">Could not refresh the markets ({q.error}); showing the last read.</div>
+      )}
       {q.data && shown.length === 0 && <div className="card muted">No markets in this phase.</div>}
 
       <div className="market-list">
-        {shown.map(({ m, info }) => {
-          const nd = nextDeadline(m.datum, now);
-          return (
-            <a key={m.datum.marketId} className="card market-row" href={href.market(m.datum.marketId)}>
-              <div className="market-main">
-                <div className="row gap wrap">
-                  <PhaseBadge phase={info.phase} effective={info.effective} />
-                  {m.dao && (
-                    <span className="tag" title="Resolved by a DAO poll of stakers">
-                      DAO
-                    </span>
-                  )}
-                  {m.attestor && (
-                    <span className="tag" title={`Resolved by an attestor group: ${m.attestor.threshold} of ${m.attestor.size}`}>
-                      Attestors
-                    </span>
-                  )}
-                  <WarningTags m={m} />
-                  {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted small">Closed for claims</span>}
-                </div>
-                <h2 className="market-title">{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h2>
-              </div>
-              <div className="market-stats">
-                <div>
-                  <div className="muted small">Implied YES</div>
-                  {m.impliedYes !== null && (info.phase === "Trading" || info.phase === "Closed") ? (
-                    <div className="prob">
-                      <div className="prob-bar">
-                        <span style={{ width: `${m.impliedYes * 100}%` }} />
-                      </div>
-                      <span className="mono">{formatPercent(m.impliedYes)}</span>
-                    </div>
-                  ) : (
-                    <div className="muted" title="Needs a bid and an ask in the YES book">—</div>
-                  )}
-                </div>
-                <div>
-                  <div className="muted small">Open sets</div>
-                  {m.supply ? (
-                    <div className="mono">{formatCount(m.supply.yes < m.supply.no ? m.supply.yes : m.supply.no)}</div>
-                  ) : (
-                    <div className="muted" title="The supply could not be read">unknown</div>
-                  )}
-                </div>
-                <div>
-                  <div className="muted small">Collateral</div>
-                  <div className="mono">{formatCollateral(poolTotal(m), m.datum.collateral)}</div>
-                </div>
-              </div>
-            </a>
-          );
-        })}
+        {shown.map(({ m, info }) => (
+          <MarketRow key={m.datum.marketId} m={m} info={info} now={now} />
+        ))}
       </div>
       <p className="muted small">
         Implied YES is indicative: the middle of the best YES bid and ask in Verdict's own order book, divided by the

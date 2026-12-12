@@ -84,19 +84,21 @@ describe("describeQuote", () => {
   const mint: RouteQuote = { route: "mint", collateral: 6_350_000n, lovelace: 0n, fills: [{ ref: ref(1), take: 3_700_000n, give: 10n }] };
   const book: RouteQuote = { route: "book", collateral: 6_400_000n, lovelace: 1_150_000n, fills: [{ ref: ref(2), take: 10n, give: 6_400_000n }] };
 
-  it("shows the chosen route's route, total, per-token price, ADA left in outputs, and the alternative's cost", () => {
+  it("shows the chosen route's route, total, per-token price and the alternative's cost, with any ADA it adds to outputs", () => {
     const q: TradeQuote = { action: "buy", side: "Yes", qty: 10n, chosen: mint, options: [book, mint], error: null };
     const s = describeQuote(q);
+    // No ADA added, so no row for it.
     expect(s.rows).toEqual([
       { label: "Route", value: "Mint 10 sets, sell 10 NO" },
       { label: "You pay", value: "6.35 tUSD", strong: true },
       { label: "Per token", value: "0.635 tUSD" },
-      { label: "ADA left in outputs", value: "0.00 ADA" },
       { label: "Orders filled", value: "1" },
     ]);
     expect(s.alternatives).toEqual([
-      "Order book: buy from YES asks: 6.40 tUSD (0.64 per token, 1.15 ADA left in outputs); 0.05 tUSD more",
+      "Order book: buy from YES asks: 6.40 tUSD (0.64 per token, plus 1.15 ADA added to the market's outputs); 0.05 tUSD more",
     ]);
+    const viaBook = describeQuote({ ...q, chosen: book });
+    expect(viaBook.rows).toContainEqual({ label: "ADA added to the market's outputs", value: "1.15 ADA" });
     expect(s.error).toBeNull();
     expect(s.limit).toEqual({ num: 6_350_000n, den: 10n });
   });

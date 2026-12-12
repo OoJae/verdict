@@ -60,8 +60,11 @@ export interface ChainOutcome {
   kind: "proposed" | "vetoed" | "decided";
 }
 
-/** The outcome the market's status states (decided over proposed), or null when nothing was proposed. */
-export function chainOutcomeOf(status: Status): ChainOutcome | null {
+/**
+ * The outcome the market's status states (decided over proposed), or null when nothing was proposed.
+ * `disputes` is true for a market with open disputes, where an arbiter, not the guardian, decides.
+ */
+export function chainOutcomeOf(status: Status, disputes = false): ChainOutcome | null {
   switch (status.type) {
     case "Open":
       return null;
@@ -70,7 +73,7 @@ export function chainOutcomeOf(status: Status): ChainOutcome | null {
     case "Disputed":
       return { outcome: status.proposed, by: "the resolver proposed", kind: "vetoed" };
     case "Decided":
-      return { outcome: status.outcome, by: "the guardian decided", kind: "decided" };
+      return { outcome: status.outcome, by: disputes ? "the arbiter decided" : "the guardian decided", kind: "decided" };
   }
 }
 
@@ -112,6 +115,8 @@ export interface CheckInput {
   status: Status;
   /** The evidence to compare closes with (see `pickEvidence`), or null. */
   evidence: Evidence | null;
+  /** True for a market with open disputes: a proposal is disputed, and an arbiter decides. */
+  disputes?: boolean;
 }
 
 /** Closes are decimals from the same API strings; a relative 1e-9 absorbs float noise only. */
@@ -142,7 +147,7 @@ function sourceCheck(name: SourceName, fresh: number | null, stated: number | nu
  */
 export function checkResolution(input: CheckInput): ResolutionCheck {
   const { fresh, threshold, status, evidence } = input;
-  const chain = chainOutcomeOf(status);
+  const chain = chainOutcomeOf(status, input.disputes);
   const stated = evidence?.observation;
   const krakenExpired = fresh.kraken === null && !krakenCovers(input.observeAt, input.now);
   const sources = [
@@ -153,10 +158,15 @@ export function checkResolution(input: CheckInput): ResolutionCheck {
   const mean = fresh.kraken !== null && fresh.coinbase !== null ? (fresh.kraken + fresh.coinbase) / 2 : null;
 
   if (status.type === "Disputed") {
+    const late = input.now >= status.decideBy;
     notes.push(
-      input.now >= status.decideBy
-        ? "The guardian vetoed the proposal and did not decide before decide_by, so the market resolved Void: every token pays half a unit."
-        : "The guardian vetoed the proposal; it may still decide the outcome before decide_by.",
+      input.disputes
+        ? late
+          ? "The proposal was disputed and the arbiter did not decide in time, so the market resolved Void: every token pays half a unit."
+          : "The proposal was disputed; the arbiter may still decide the outcome before its deadline."
+        : late
+          ? "The guardian vetoed the proposal and did not decide before decide_by, so the market resolved Void: every token pays half a unit."
+          : "The guardian vetoed the proposal; it may still decide the outcome before decide_by.",
     );
   }
 
