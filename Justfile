@@ -43,10 +43,15 @@ test-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · testing · Vitest{{NORMAL}}'
     @just -f frontend/Justfile test
 
-# Long-running dev server; not part of the aggregated build/test.
+# Long-running dev servers; not part of the aggregated build/test. `frontend`
+# serves the app, `landing` the landing page and the brand sheet.
 frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · dev server · Vite{{NORMAL}}'
     @just -f frontend/Justfile dev
+
+landing:
+    @echo '{{BOLD + CYAN}}▶ frontend · landing dev server · Vite{{NORMAL}}'
+    @just -f frontend/Justfile landing
 
 # Is the preprod deployment alive and as recorded? Reads the chain (needs
 # off-chain/.env.local); add --tx to mint and burn a set as well.

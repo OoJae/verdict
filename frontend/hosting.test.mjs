@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, get as rawGet } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { CONTENT_SECURITY_POLICY, IMMUTABLE, SECURITY_HEADERS, createHandler, vercelRoutes } from "./hosting.mjs";
+import { CONTENT_SECURITY_POLICY, IMMUTABLE, SECURITY_HEADERS, createHandler, route, vercelRoutes } from "./hosting.mjs";
 
 describe("security headers", () => {
   it("allow the app's own script, WebAssembly, the price sources and https providers, and no framing", () => {
@@ -27,12 +27,26 @@ describe("Node host (server.mjs)", () => {
   let server;
   let at;
   const upstream = [];
+  const LANDING = '<!doctype html><title>Verdict</title><main id="landing"></main>';
+  const BRAND = "<!doctype html><title>Brand · Verdict</title>";
+  const APP = '<!doctype html><title>Verdict</title><div id="root"></div>';
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "verdict-host-"));
     mkdirSync(join(dir, "assets"));
-    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Verdict</title>");
-    writeFileSync(join(dir, "assets", "index-abc123.js"), "console.log(1)");
+    mkdirSync(join(dir, "app", "assets"), { recursive: true });
+    writeFileSync(join(dir, "index.html"), LANDING);
+    writeFileSync(join(dir, "brand.html"), BRAND);
+    writeFileSync(join(dir, "assets", "landing-abc123.js"), "console.log(1)");
+    writeFileSync(join(dir, "assets", "bodoni-moda-latin-opsz-italic-abc123.woff2"), "wOF2");
+    writeFileSync(join(dir, "assets", "plex-mono-abc123.woff"), "wOFF");
+    writeFileSync(join(dir, "assets", "seal-abc123.webp"), "RIFF");
+    writeFileSync(join(dir, "app", "index.html"), APP);
+    writeFileSync(join(dir, "app", "assets", "index-def456.js"), "console.log(2)");
+    writeFileSync(join(dir, "app", "favicon.svg"), "<svg/>");
     writeFileSync(join(dir, "favicon.svg"), "<svg/>");
+    writeFileSync(join(dir, "og.png"), "png");
+    writeFileSync(join(dir, "robots.txt"), "User-agent: *");
+    writeFileSync(join(dir, "site.webmanifest"), "{}");
     const env = { DEMETER_URL: "https://upstream.example/api/v0" };
     const fetchImpl = async (url) => {
       upstream.push(url);
@@ -46,14 +60,25 @@ describe("Node host (server.mjs)", () => {
     server?.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const get = (path, init) => fetch(at + path, init);
+  const get = (path, init) => fetch(at + path, { redirect: "manual", ...init });
   const head = (r, name) => r.headers.get(name);
+  const page = async (path) => {
+    const r = await get(path);
+    return [r.status, head(r, "content-type"), head(r, "cache-control"), await r.text()];
+  };
+  const html = (body) => [200, "text/html; charset=utf-8", "no-cache", body];
+  const missing = [404, "text/plain", "no-store", "Not found"];
 
   it("sends the security headers with every response", async () => {
     for (const [path, init] of [
       ["/"],
-      ["/assets/index-abc123.js"],
+      ["/brand"],
+      ["/app"],
+      ["/app/"],
+      ["/assets/landing-abc123.js"],
       ["/assets/missing.js"],
+      ["/app/assets/index-def456.js"],
+      ["/app/assets/missing.js"],
       ["/chain/api/v0/genesis", { headers: { "sec-fetch-site": "same-origin" } }],
       ["/chain/api/v0/genesis"],
       ["/", { method: "POST" }],
@@ -63,24 +88,71 @@ describe("Node host (server.mjs)", () => {
     }
   });
 
-  it("serves files, the page for every other path, and a 404 for a missing asset", async () => {
-    const page = await get("/market/ab");
-    expect([page.status, head(page, "content-type"), head(page, "cache-control"), await page.text()]).toEqual([
-      200,
-      "text/html; charset=utf-8",
-      "no-cache",
-      "<!doctype html><title>Verdict</title>",
-    ]);
-    const js = await get("/assets/index-abc123.js");
-    expect([js.status, head(js, "cache-control")]).toEqual([200, IMMUTABLE]);
-    expect(head(await get("/favicon.svg"), "cache-control")).toBe("no-cache");
-    for (const path of ["/assets/index-old999.js", "/assets/", "/assets/nested/x.css"]) {
-      const r = await get(path);
-      expect([r.status, head(r, "cache-control"), await r.text()], path).toEqual([404, "no-store", "Not found"]);
+  it("serves the landing page at the root and for every path outside the app", async () => {
+    for (const path of ["/", "/index.html", "/how-it-works", "/market/ab", "/app.html", "/chainx", "/brandx"]) {
+      expect(await page(path), path).toEqual(html(LANDING));
     }
-    const out = await get("/%2e%2e/%2e%2e/etc/passwd");
-    expect([out.status, await out.text()]).toEqual([200, "<!doctype html><title>Verdict</title>"]);
+  });
+
+  it("serves the brand sheet at /brand", async () => {
+    for (const path of ["/brand", "/brand/", "/brand.html"]) expect(await page(path), path).toEqual(html(BRAND));
+  });
+
+  it("redirects /app to /app/, keeping the query, and serves the app for any path under it", async () => {
+    const r = await get("/app");
+    expect([r.status, head(r, "location")]).toEqual([308, "/app/"]);
+    const q = await get("/app?demo=1");
+    expect([q.status, head(q, "location")]).toEqual([308, "/app/?demo=1"]);
+    for (const path of ["/app/", "/app/index.html", "/app/market/ab", "/app/deep/stale/link", "/app/assets"]) {
+      expect(await page(path), path).toEqual(html(APP));
+    }
+    expect(await page("/app/favicon.svg")).toEqual([200, "image/svg+xml", "no-cache", "<svg/>"]);
+  });
+
+  it("caches built assets in both trees for a year and answers 404 for a missing one", async () => {
+    for (const path of ["/assets/landing-abc123.js", "/app/assets/index-def456.js"]) {
+      const r = await get(path);
+      expect([r.status, head(r, "content-type"), head(r, "cache-control")], path).toEqual([200, "text/javascript; charset=utf-8", IMMUTABLE]);
+    }
+    for (const path of ["/assets/missing.js", "/assets/", "/assets/nested/x.css", "/app/assets/missing.js", "/app/assets/", "/app/assets/x/y.css"]) {
+      expect(await page(path), path).toEqual(missing);
+    }
+  });
+
+  it("names the type of fonts, images and text files", async () => {
+    for (const [path, type, cache] of [
+      ["/assets/bodoni-moda-latin-opsz-italic-abc123.woff2", "font/woff2", IMMUTABLE],
+      ["/assets/plex-mono-abc123.woff", "font/woff", IMMUTABLE],
+      ["/assets/seal-abc123.webp", "image/webp", IMMUTABLE],
+      ["/og.png", "image/png", "no-cache"],
+      ["/favicon.svg", "image/svg+xml", "no-cache"],
+      ["/robots.txt", "text/plain; charset=utf-8", "no-cache"],
+      ["/site.webmanifest", "application/manifest+json", "no-cache"],
+    ]) {
+      const r = await get(path);
+      expect([r.status, head(r, "content-type"), head(r, "cache-control")], path).toEqual([200, type, cache]);
+    }
+  });
+
+  it("never serves a file outside the build, and takes only GET and HEAD", async () => {
+    // Sent as written: fetch() would resolve the dot segments before sending.
+    const raw = (path) =>
+      new Promise((ok, fail) => {
+        rawGet(at + "/", { path }, (r) => {
+          let body = "";
+          r.on("data", (c) => (body += c));
+          r.on("end", () => ok([r.statusCode, body]));
+        }).on("error", fail);
+      });
+    for (const path of ["/../../etc/passwd", "/%2e%2e/%2e%2e/etc/passwd", "/..%5c..%5cetc%5cpasswd", "/%2e%2e%2f%2e%2e%2fetc%2fpasswd"]) {
+      expect(await raw(path), path).toEqual([200, LANDING]);
+    }
+    expect(await raw("/app/%2e%2e/%2e%2e/etc/passwd")).toEqual([200, LANDING]);
+    expect(await raw("/app/..%2fbrand.html")).toEqual([200, BRAND]);
+    expect(await raw("/%E0%A4%A")).toEqual([400, "Bad request"]);
     expect((await get("/", { method: "DELETE" })).status).toBe(405);
+    const h = await get("/app/", { method: "HEAD" });
+    expect([h.status, head(h, "content-type")]).toEqual([200, "text/html; charset=utf-8"]);
   });
 
   it("proxies /chain and keeps keyless Koios for local use", async () => {
@@ -96,43 +168,26 @@ describe("Node host (server.mjs)", () => {
  * Vercel's routing as the Build Output API describes it, for these routes:
  * the routes before `filesystem` (headers merge, `continue` goes on), then a
  * file if one exists (with the `hit` routes), else the routes after
- * `filesystem`.
+ * `filesystem`. This model is route() in hosting.mjs, which the Node host
+ * also runs; these tests pin the routes it is given.
  */
-function vercel(path, files) {
-  const phases = { before: [], filesystem: [], hit: [] };
-  let phase = "before";
-  for (const r of vercelRoutes()) {
-    if (r.handle) phase = r.handle;
-    else phases[phase].push(r);
-  }
-  const matches = (r, p) => new RegExp(`^${r.src}$`).test(p);
-  let headers = {};
-  const apply = (list, p) => {
-    for (const r of list) {
-      if (!matches(r, p)) continue;
-      headers = { ...headers, ...r.headers };
-      if (!r.continue) return r;
-    }
-    return null;
-  };
-  const done = (result) => ({ ...result, headers });
-  const routed = apply(phases.before, path);
-  if (routed?.dest) return done({ fn: routed.dest });
-  const file = (p) => {
-    apply(phases.hit, p);
-    return done({ status: 200, file: p });
-  };
-  if (files.includes(path)) return file(path);
-  const miss = apply(phases.filesystem, path);
-  if (miss?.status) return done({ status: miss.status });
-  return file(miss.dest);
-}
+const vercel = (path, files) => route(path, (p) => files.includes(p));
 
 describe("Vercel routes (scripts/vercel-output.mjs)", () => {
-  const files = ["/index.html", "/favicon.svg", "/assets/index-abc123.js"];
+  const files = [
+    "/index.html",
+    "/brand.html",
+    "/favicon.svg",
+    "/og.png",
+    "/assets/landing-abc123.js",
+    "/assets/font-abc123.woff2",
+    "/app/index.html",
+    "/app/favicon.svg",
+    "/app/assets/index-def456.js",
+  ];
 
   it("send the security headers with every response", () => {
-    for (const path of ["/", "/assets/index-abc123.js", "/assets/gone.js", "/chain/api/v0/genesis", "/protocol"]) {
+    for (const path of ["/", "/brand", "/app", "/app/", "/assets/landing-abc123.js", "/assets/gone.js", "/app/assets/gone.js", "/chain/api/v0/genesis", "/protocol"]) {
       expect(vercel(path, files).headers, path).toMatchObject(SECURITY_HEADERS);
     }
   });
@@ -141,16 +196,33 @@ describe("Vercel routes (scripts/vercel-output.mjs)", () => {
     expect(vercel("/chain/api/v0/genesis", files)).toMatchObject({ fn: "/proxy" });
     expect(vercel("/chain", files)).toMatchObject({ fn: "/proxy" });
     expect(vercel("/chainx", files)).toMatchObject({ file: "/index.html" });
+    expect(vercel("/app/chain/api/v0/genesis", files)).toMatchObject({ file: "/app/index.html" });
     expect(vercel("/koios/preprod/api/v1/tip", files)).toMatchObject({ file: "/index.html" });
     expect(JSON.stringify(vercelRoutes())).not.toContain("koios");
   });
 
-  it("cache only real assets for a year, answer 404 for a missing one and the page elsewhere", () => {
-    expect(vercel("/assets/index-abc123.js", files)).toMatchObject({ status: 200, headers: { "cache-control": IMMUTABLE } });
-    const gone = vercel("/assets/index-old999.js", files);
-    expect([gone.status, gone.headers["cache-control"]]).toEqual([404, "no-store"]);
-    const page = vercel("/portfolio", files);
-    expect([page.file, page.headers["cache-control"]]).toEqual(["/index.html", undefined]);
-    expect(vercel("/favicon.svg", files).headers["cache-control"]).toBeUndefined();
+  it("serve the landing page at the root, the brand sheet at /brand and the app under /app/", () => {
+    expect(vercel("/", files)).toMatchObject({ file: "/index.html" });
+    expect(vercel("/how-it-works", files)).toMatchObject({ file: "/index.html" });
+    expect(vercel("/brand", files)).toMatchObject({ file: "/brand.html" });
+    expect(vercel("/brand/", files)).toMatchObject({ file: "/brand.html" });
+    expect(vercel("/brandx", files)).toMatchObject({ file: "/index.html" });
+    const redirect = vercel("/app", files);
+    expect([redirect.status, redirect.headers.Location]).toEqual([308, "/app/"]);
+    for (const path of ["/app/", "/app/market/ab", "/app/deep/stale/link"]) expect(vercel(path, files), path).toMatchObject({ file: "/app/index.html" });
+    expect(vercel("/app/favicon.svg", files)).toMatchObject({ file: "/app/favicon.svg" });
+  });
+
+  it("cache only real assets in both trees for a year, and answer 404 for a missing one", () => {
+    for (const path of ["/assets/landing-abc123.js", "/assets/font-abc123.woff2", "/app/assets/index-def456.js"]) {
+      expect(vercel(path, files), path).toMatchObject({ file: path, headers: { "cache-control": IMMUTABLE } });
+    }
+    for (const path of ["/assets/index-old999.js", "/app/assets/index-old999.js", "/app/assets/"]) {
+      const gone = vercel(path, files);
+      expect([gone.status, gone.headers["cache-control"]], path).toEqual([404, "no-store"]);
+    }
+    for (const path of ["/portfolio", "/app/", "/brand", "/favicon.svg", "/og.png", "/app/favicon.svg"]) {
+      expect(vercel(path, files).headers["cache-control"], path).toBeUndefined();
+    }
   });
 });

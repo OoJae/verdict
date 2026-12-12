@@ -10,14 +10,16 @@
     "prepare-sdk": "node scripts/prepare-sdk.mjs",
     "predev": "node scripts/prepare-sdk.mjs",
     "dev": "vite",
+    "dev:landing": "vite -c vite.landing.config.ts",
     "prebuild": "node scripts/prepare-sdk.mjs",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build -c vite.landing.config.ts && vite build",
     "preview": "vite preview",
     "pretypecheck": "node scripts/prepare-sdk.mjs",
     "typecheck": "tsc -b",
     "pretest": "node scripts/prepare-sdk.mjs",
     "test": "vitest run",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "render-brand": "node scripts/render-brand.mjs"
   },
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
