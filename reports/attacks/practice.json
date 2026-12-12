@@ -1,0 +1,100 @@
+{
+  "suite": "practice",
+  "source": "off-chain/src/verdict/practice.test.ts",
+  "cases": [
+    {
+      "group": "practice ledger",
+      "test": "PM1: a transaction its signer did not sign never lands",
+      "rules": [
+        "PM1"
+      ],
+      "rejections": [
+        {
+          "note": "PM1: a faucet mint submitted without its payer's signature",
+          "rules": [
+            "PM1"
+          ],
+          "rejectedBy": [
+            "ledger · MissingKeyHashes"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "practice ledger",
+      "test": "PM2: the second of two transactions spending one UTxO never lands",
+      "rules": [
+        "PM2"
+      ],
+      "rejections": [
+        {
+          "note": "PM2: a transaction spending a UTxO another transaction already spent",
+          "rules": [
+            "PM2"
+          ],
+          "rejectedBy": [
+            "ledger · UtxoNotAvailable"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "practice ledger",
+      "test": "PM3: a transaction whose validity ended before the clock jumped never lands",
+      "rules": [
+        "PM3"
+      ],
+      "rejections": [
+        {
+          "note": "PM3: a mint submitted after the clock moved past its validity interval",
+          "rules": [
+            "PM3"
+          ],
+          "rejectedBy": [
+            "ledger · TransactionExpired"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "practice ledger",
+      "test": "PM4 (K2): a script refuses here what it refuses on the TxEmulator, by the same redeemer",
+      "rules": [
+        "K2",
+        "PM4"
+      ],
+      "rejections": [
+        {
+          "note": "PM4, K2: minting 10 YES with 9 NO, evaluated by the practice ledger",
+          "rules": [
+            "PM4",
+            "K2"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "practice ledger",
+      "test": "PM4 (K2): a signed transaction a script refuses never lands, and the ledger names the redeemer",
+      "rules": [
+        "K2",
+        "PM4"
+      ],
+      "rejections": [
+        {
+          "note": "PM4, K2: a signed mint of 10 YES with 9 NO, submitted to the practice ledger",
+          "rules": [
+            "PM4",
+            "K2"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    }
+  ]
+}

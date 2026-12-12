@@ -1,0 +1,427 @@
+{
+  "network": "preprod",
+  "evaluator": "Ogmios evaluateTransaction, through public Koios (keyless)",
+  "at": "2026-12-12T12:25:06.000Z",
+  "note": "Each attack was built against a live market and evaluated by the chain; nothing was signed or submitted. The attacker's fee and tUSD come from made-up UTxOs given to the evaluator. Each row says when it was evaluated.",
+  "results": [
+    {
+      "attack": "A9",
+      "id": "A9",
+      "rules": [
+        "K2"
+      ],
+      "title": "Mint 10 YES with 9 NO for the deposit of 10 sets",
+      "marketId": "2bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00",
+      "report": {
+        "suite": "must-reject",
+        "test": "minting 10 YES with 9 NO is rejected"
+      },
+      "recorded": [
+        "pool · withdraw (accountant)"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "reward:0",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "pool · withdraw (accountant)"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A3-K12",
+      "id": "A3",
+      "rules": [
+        "K12"
+      ],
+      "title": "Mint a set with no upper time bound, so the cutoff cannot be checked",
+      "marketId": "2bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00",
+      "report": {
+        "suite": "must-reject",
+        "test": "minting one slot after the cutoff, or with no upper bound, is rejected",
+        "note": "K12: a mint with no upper bound"
+      },
+      "recorded": [
+        "pool · withdraw (accountant)"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "reward:0",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "pool · withdraw (accountant)"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A3-K11",
+      "id": "A3",
+      "rules": [
+        "K11"
+      ],
+      "title": "Mint a set in a window that ends one slot after the cutoff",
+      "marketId": "2bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00",
+      "report": {
+        "suite": "must-reject",
+        "test": "minting one slot after the cutoff, or with no upper bound, is rejected",
+        "note": "K11: a mint whose window ends one slot after the cutoff"
+      },
+      "recorded": [
+        "pool · withdraw (accountant)"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "reward:0",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "pool · withdraw (accountant)"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A11-noop",
+      "id": "A11",
+      "rules": [
+        "K10x"
+      ],
+      "title": "Run the pool's accountant on the market and change nothing",
+      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "report": {
+        "suite": "must-reject",
+        "test": "a no-op accountant run, or spending one pool and recreating it, is rejected",
+        "note": "K10x: an accountant run that changes nothing"
+      },
+      "recorded": [
+        "pool · withdraw (accountant)"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "reward:0",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "pool · withdraw (accountant)"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A11-touch",
+      "id": "A11",
+      "rules": [
+        "K10x"
+      ],
+      "title": "Spend one of the market's pools and put it back as it was",
+      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "report": {
+        "suite": "must-reject",
+        "test": "a no-op accountant run, or spending one pool and recreating it, is rejected",
+        "note": "K10x: one pool spent and recreated as it was"
+      },
+      "recorded": [
+        "pool · withdraw (accountant)"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "reward:0",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "pool · withdraw (accountant)"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A23",
+      "id": "A23",
+      "rules": [
+        "K15"
+      ],
+      "title": "Spend a pool without the accountant and keep its collateral",
+      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "report": {
+        "suite": "must-reject",
+        "test": "a pool spend without the accountant withdrawal is rejected"
+      },
+      "recorded": [
+        "pool · spend"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "spend:1",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "pool · spend"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A15-short",
+      "id": "A15",
+      "rules": [
+        "K13"
+      ],
+      "title": "Sweep the market after its claim deadline, paying the protocol one base unit short",
+      "marketId": "d98893e1b6c901c825de1a97b798097ca498d83e9f8bc441ead6d9e709f69e55",
+      "report": {
+        "suite": "must-reject",
+        "test": "sweeping before D, short, untagged or single-output sweeps are rejected",
+        "note": "K13: the protocol's share paid one base unit short"
+      },
+      "recorded": [
+        "pool · withdraw (accountant)"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "reward:0",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "pool · withdraw (accountant)"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A15-untagged",
+      "id": "A15",
+      "rules": [
+        "K13"
+      ],
+      "title": "Sweep the market after its claim deadline, paying the protocol's share without its tag",
+      "marketId": "d98893e1b6c901c825de1a97b798097ca498d83e9f8bc441ead6d9e709f69e55",
+      "report": {
+        "suite": "must-reject",
+        "test": "sweeping before D, short, untagged or single-output sweeps are rejected",
+        "note": "K13: the protocol's share paid without its (market, role) tag"
+      },
+      "recorded": [
+        "pool · withdraw (accountant)"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "reward:0",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "pool · withdraw (accountant)"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A15-early",
+      "id": "A15",
+      "rules": [
+        "K13"
+      ],
+      "title": "Sweep the market's pools at its claim deadline, before it has passed",
+      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "report": {
+        "suite": "must-reject",
+        "test": "sweeping before D, short, untagged or single-output sweeps are rejected",
+        "note": "K13: a sweep before the claim deadline has passed"
+      },
+      "recorded": [
+        "pool · withdraw (accountant)"
+      ],
+      "skipped": "the claim deadline is beyond the chain's forecast horizon",
+      "refusedBy": [],
+      "matches": false,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A31-F3",
+      "id": "A31",
+      "rules": [
+        "F3"
+      ],
+      "title": "Take an ask from the market's book, paying one base unit below its price",
+      "marketId": "3893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e76412",
+      "report": {
+        "suite": "must-reject",
+        "test": "a fill paying one base unit below the price is rejected"
+      },
+      "recorded": [
+        "order · spend"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "spend:1",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "order · spend"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A31c-F5",
+      "id": "A31c",
+      "rules": [
+        "F5"
+      ],
+      "title": "Take an ask that expires, in a window with no end",
+      "marketId": "3893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e76412",
+      "report": {
+        "suite": "must-reject",
+        "test": "a fill whose window ends after valid_until, or has no end, is rejected; one ending by it lands",
+        "note": "F5: a fill with no upper bound"
+      },
+      "recorded": [
+        "order · spend"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "spend:1",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "order · spend"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "A31-F6",
+      "id": "A31",
+      "rules": [
+        "F6"
+      ],
+      "title": "Cancel someone else's order, signed by the attacker's key",
+      "marketId": "3893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e76412",
+      "report": {
+        "suite": "must-reject",
+        "test": "only the owner cancels"
+      },
+      "recorded": [
+        "order · spend"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "spend:1",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "order · spend"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "E1-C11",
+      "id": "E1",
+      "rules": [
+        "C11"
+      ],
+      "title": "Open a market naming a resolver key that did not consent",
+      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "report": {
+        "suite": "lifecycle",
+        "test": "E1: refuses a create the resolver key does not sign (C11)",
+        "note": "C11: a market created without its resolver key's consent"
+      },
+      "recorded": [
+        "outcome · mint"
+      ],
+      "verdict": "refused",
+      "failures": [
+        {
+          "redeemer": "mint:0",
+          "message": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+          "traces": []
+        }
+      ],
+      "refusedBy": [
+        "outcome · mint"
+      ],
+      "matches": true,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "DG2",
+      "id": "DG2",
+      "rules": [
+        "DG2"
+      ],
+      "title": "Dispute the proposed result with a bond one lovelace short",
+      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "report": {
+        "suite": "dispute",
+        "test": "disputing takes a full bond with its token, and only the challenger can get it back",
+        "note": "DG2: a bond one lovelace short"
+      },
+      "recorded": [
+        "dispute · withdraw"
+      ],
+      "skipped": "no result is proposed",
+      "refusedBy": [],
+      "matches": false,
+      "at": "2026-12-12T12:25:06.000Z"
+    },
+    {
+      "attack": "DG3",
+      "id": "DG3",
+      "rules": [
+        "DG3"
+      ],
+      "title": "Let the disputed proposal stand while the arbiter still has time to decide",
+      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "report": {
+        "suite": "dispute",
+        "test": "the arbiter stays silent: in the last third of the window anyone lets the proposal stand, and the bond goes back",
+        "note": "DG3: letting a proposal stand while the arbiter still has time"
+      },
+      "recorded": [
+        "dispute · withdraw"
+      ],
+      "skipped": "the market is not disputed",
+      "refusedBy": [],
+      "matches": false,
+      "at": "2026-12-12T12:25:06.000Z"
+    }
+  ]
+}
