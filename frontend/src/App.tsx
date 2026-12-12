@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DemoBanner, TryDemoLink } from "./components/DemoMode";
 import { NoticeProvider } from "./components/Notices";
 import { SettingsModal } from "./components/SettingsModal";
 import { WalletButton } from "./components/WalletButton";
@@ -125,17 +126,13 @@ function Shell() {
               <option value="light">Light</option>
               <option value="dark">Dark</option>
             </select>
+            <TryDemoLink />
             <WalletButton />
           </div>
         </div>
       </header>
 
-      {DATA_MODE === "mock" && (
-        <div className="banner info">
-          Demo data. Markets and positions are local fixtures and transactions are simulated; nothing is signed or sent to
-          {` ${NETWORK}`}.
-        </div>
-      )}
+      <DemoBanner />
       {DATA_MODE === "chain" && !deployment && (
         <div className="banner warn">
           Verdict is not deployed on {NETWORK} in this build, so there is nothing to read yet. Set VITE_DATA=mock to explore
