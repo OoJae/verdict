@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { DATA_MODE, NETWORK } from "../env";
 import { ADA_FAUCET_URL } from "../lib/faucet";
-import { formatAda, shortAddress } from "../lib/format";
+import { addressParts, formatAda } from "../lib/format";
 import { useWallet } from "../wallet/WalletContext";
 
 export function WalletButton() {
@@ -57,7 +57,7 @@ export function WalletButton() {
         {w.status === "connected" && (
           <>
             {w.walletIcon && <img src={w.walletIcon} alt="" className="wallet-icon" />}
-            <span className="wallet-label">{w.wrongNetwork ? "Wrong network" : shortAddress(w.address ?? "")}</span>
+            <span className="wallet-label">{w.wrongNetwork ? "Wrong network" : <AddressLabel address={w.address ?? ""} />}</span>
           </>
         )}
       </button>
@@ -126,5 +126,21 @@ export function WalletButton() {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The connected address, cut short. On a phone the head is hidden from
+ * sight (screen readers still read it): every address on the network starts
+ * the same way ("addr_test1q…"), so the tail is the part worth the room.
+ */
+function AddressLabel({ address }: { address: string }) {
+  const { head, tail } = addressParts(address);
+  if (!tail) return <>{head}</>;
+  return (
+    <>
+      <span className="wallet-head">{head}</span>
+      <span className="wallet-tail">…{tail}</span>
+    </>
   );
 }

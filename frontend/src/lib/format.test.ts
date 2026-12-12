@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { collateralSymbol, formatBps, formatCollateral, formatDuration, formatUnits, isFaucetAsset, parseCount, parseUnits } from "./format";
+import {
+  addressParts,
+  collateralSymbol,
+  formatBps,
+  formatCollateral,
+  formatDuration,
+  formatUnits,
+  isFaucetAsset,
+  parseCount,
+  parseUnits,
+  shortAddress,
+} from "./format";
 
 describe("format", () => {
   it("formatUnits", () => {
@@ -33,6 +44,14 @@ describe("format", () => {
     expect(parseCount("12")).toBe(12n);
     expect(parseCount("1.5")).toBeNull();
     expect(parseCount("")).toBeNull();
+  });
+
+  it("cuts an address to its two ends, the tail being the part that tells wallets apart", () => {
+    const a = "addr_test1qz2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3jcu5d8ps7zex2k2xt3uqxgjqnnj83ws8lhrn648jjxtwq2s7p3w6y";
+    expect(addressParts(a)).toEqual({ head: "addr_test1qz2f", tail: "2s7p3w6y" });
+    expect(shortAddress(a)).toBe("addr_test1qz2f…2s7p3w6y");
+    expect(addressParts("addr_test1short")).toEqual({ head: "addr_test1short", tail: "" });
+    expect(shortAddress("addr_test1short")).toBe("addr_test1short");
   });
 
   it("formatDuration and formatBps", () => {

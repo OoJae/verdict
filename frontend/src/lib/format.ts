@@ -112,7 +112,17 @@ export function shortHex(h: Hex, head = 8, tail = 6): string {
 }
 
 export function shortAddress(a: string): string {
-  return a.length > 24 ? `${a.slice(0, 14)}…${a.slice(-8)}` : a;
+  const { head, tail } = addressParts(a);
+  return tail ? `${head}…${tail}` : head;
+}
+
+/**
+ * The two ends `shortAddress` keeps: the head names only the network and the
+ * kind of address ("addr_test1qz…"), so a narrow screen shows the tail,
+ * which tells one wallet from another. `tail` is empty when nothing is cut.
+ */
+export function addressParts(a: string): { head: string; tail: string } {
+  return a.length > 24 ? { head: a.slice(0, 14), tail: a.slice(-8) } : { head: a, tail: "" };
 }
 
 export function credentialKind(c: Credential): string {

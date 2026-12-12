@@ -1243,6 +1243,21 @@ ul.plain li {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* Show the address's tail, which tells wallets apart; its head reads the
+     same for every wallet on the network. In a fixed-width font the tail
+     takes the same room whatever its letters, so it fits at 320 px. */
+  .wallet-head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .wallet-tail {
+    font-family: var(--mono);
+    font-size: 0.82rem;
+  }
   .theme-select {
     max-width: 4.6rem;
   }
