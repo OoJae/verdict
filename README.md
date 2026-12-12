@@ -80,7 +80,7 @@ ContractsLibrary's [conditional-token exploration](https://github.com/input-outp
 | Position fabrication (High) | Positions mint only against the market's authentic beacon, while it is Open and before the cutoff (K1, K11) | Settled |
 | Stuck funds when no resolution comes | Timeout pays half a unit per token; the residual is swept after the claim deadline. Pools snapshot the market's terms, so retiring the market can never lock a pool | Settled |
 | Composability: assert only your own UTxOs | Validators check their own UTxOs, with stated exceptions in four scripts: one market per accountant transaction; exactly one proposal per `bls_attestor` or `resolve_effect` transaction; and exactly one market, and one bond at a time, per `dispute` transaction (each keeps one authorization from serving two markets; spec §5 BA1, RE2a, DG1–DG3, DB2, and §7) | Mostly; exceptions stated |
-| Q-SCOPE-1: binary or categorical | Both. Markets are binary; a [range event](#range-events) splits one question into 2 to 8 ranges or options, one token each, and takes its result from linked binary markets, as the exploration suggests | Answered; not yet on preprod |
+| Q-SCOPE-1: binary or categorical | Both. Markets are binary; a [range event](#range-events) splits one question into 2 to 8 ranges or options, one token each, and takes its result from linked binary markets, as the exploration suggests | Answered |
 | Q-ORACLE-1: what makes the resolver honest and on time | Resolvers are pluggable credentials (a key with published evidence, a DAO poll, a 3-of-5 attestor group), with a public challenge window and a timeout. The `dispute` guardian lets anyone challenge a proposal by locking a bond, decided by an arbiter, with a forfeited bond going to the Cardano treasury. No bond or slashing on the resolver itself | Partly answered |
 | Q-DISPUTE-1: an optimistic resolution window | Yes: a proposal becomes final by time alone after the challenge window, unless vetoed; a vetoed market is decided by the guardian or lapses to Void | Settled |
 | Q-LIFECYCLE-1: cancelling a market with no positions | Not built. A market with no positions simply times out; its creator retires it after the claim deadline | Open |
@@ -250,7 +250,7 @@ Built and tested; not yet deployed on preprod.
 
 An event has no resolver of its own. It is created over binary markets that already exist and reads them as reference inputs, the way `when_verdict` reads one: one market per threshold ("is ADA/USD at or above 0.12?") for ranges, one per option for options. Ranges resolve to the range between the last Yes and the next No; options to the one option that resolved Yes. So every resolver Verdict has, and the open-dispute guardian, decides events unchanged. If the answers contradict each other (a Yes above a No, or two options Yes), or any linked market is Void or timed out, the event is Void. Polymarket handles multi-outcome questions by converting a NO of one outcome into a YES of every other; that mints a token without its partner and moves several markets at once, which Verdict's accountant refuses, so events keep their own vault instead. The [spec](spec/verdict.md#event-range-events) weighs the three designs.
 
-Rules EC1–EC11, EM1–EM2, EV1–EV5, ER1–ER5, EK1–EK9 and ES1–ES3 are in the [spec](spec/verdict.md#event-range-events). Tests: 104 Aiken tests, 11 property tests of the payout and result rules (P16–P21), and 16 tests on the TxEmulator ([`event.test.ts`](off-chain/src/verdict/event.test.ts)), 12 of them attack cases (A47–A58). SDK: [`event.ts`](off-chain/src/verdict/event.ts). From the command line, `just event-create --ada-usd 0.12,0.125,0.13 --attestor` creates the three threshold markets and then the event, one transaction each; `event-mint`, `event-burn`, `event-redeem` and `event-sweep` follow ([commands](docs/cli.md#range-events)). No keeper is needed: the linked markets' keepers resolve them, and the event reads their results.
+Rules EC1–EC11, EM1–EM2, EV1–EV5, ER1–ER5, EK1–EK9 and ES1–ES3 are in the [spec](spec/verdict.md#event-range-events). Tests: 111 Aiken tests and 16 scenarios on the TxEmulator ([`event.test.ts`](off-chain/src/verdict/event.test.ts)), 12 of them attack cases (A47–A58), plus 9 property tests and 2 example tests of the payout and result rules (P16–P21). SDK: [`event.ts`](off-chain/src/verdict/event.ts). From the command line, `just event-create --ada-usd 0.12,0.125,0.13 --attestor` creates the three threshold markets and then the event, one transaction each; `event-mint`, `event-burn`, `event-redeem` and `event-sweep` follow ([commands](docs/cli.md#range-events)). No keeper is needed: the linked markets' keepers resolve them, and the event reads their results.
 
 ## Security model
 
@@ -260,7 +260,7 @@ Rules EC1–EC11, EM1–EM2, EV1–EV5, ER1–ER5, EK1–EK9 and ES1–ES3 are i
 - **Roles.** Every resolver differs from the guardian, and neither may be the outcome script. Resolvers, the guardian and the creator are checked to be well-formed. A creator may name itself as resolver. Every resolver key co-signs market creation. The pool's own credential, which anyone can satisfy with a pure burn, can never hold a role in a market with positions (K16).
 - **Inherited trust.** The resolver is trusted, within the challenge window and the guardian's veto. A guardian majority can misdecide a disputed market: once any proposal exists, the guardian alone can veto it and arbitrate any outcome. Any `t` attestors of a group can sign any outcome; fewer than `t` learn nothing about the group's key. A real stablecoin issuer can freeze pool assets. On preprod one operator holds all guardian, committee and admin keys, all five attestor shares, and every VGOV stake position that votes in DAO polls. The full list is in [spec §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
 
-**Tests.** [`reports/attacks/`](reports/attacks) holds the 433 paired Aiken validator tests in eight modules (a valid base transaction accepted, single-field mutations rejected) and the 47 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push to main and every pull request, and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
+**Tests.** [`reports/attacks/`](reports/attacks) holds the 544 paired Aiken validator tests in nine modules (a valid base transaction accepted, single-field mutations rejected) and the 92 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push to main and every pull request, and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
 
 **Review.** The author reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition): [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the author's own review, not an audit; `dispute`, `when_verdict` and `event` came after it. No critical or high findings. Two medium, both fixed: a DAO poll not bound to its market's options or event time (RE4, on-chain) and a sweeper that trusted a planted pool datum (in the SDK). The RE4 fix covers markets created after it; older DAO markets keep the original build, which the app labels. Three low and nine informational: R-6 was fixed on-chain with RE2a and RE2b, and the rest are fixed in the SDK or stated in §7. CI reruns the review's 40 proof tests on every push to main and every pull request (`just review-proofs`).
 
@@ -279,7 +279,7 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Mint 5 sets into a new pool | 1,050 (6.4%) | 2.5% | 3.8% | 0.349 ADA |
 | Mint 3 sets, topping up the pool | 1,102 (6.7%) | 3.0% | 4.6% | 0.363 ADA |
 | Burn 2 complete sets | 1,066 (6.5%) | 2.1% | 3.4% | 0.342 ADA |
-| Propose an outcome (resolver key) | 911 (5.6%) | 0.9% | 1.3% | 0.301 ADA |
+| Propose an outcome (resolver key) | 911 (5.6%) | 0.9% | 1.3% | 0.300 ADA |
 | Guardian veto (2-of-3 native script) | 1,273 (7.8%) | 0.8% | 1.2% | 0.315 ADA |
 | Guardian decision | 1,267 (7.7%) | 0.8% | 1.2% | 0.315 ADA |
 | Redeem 6 YES and 6 NO after finality | 971 (5.9%) | 2.1% | 3.4% | 0.338 ADA |
@@ -287,7 +287,7 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Retire the market (creator) | 505 (3.1%) | 0.6% | 1.1% | 0.278 ADA |
 | **Order venue** | | | | |
 | Place a YES ask and a NO bid | 849 (5.2%) | 0.0% | 0.0% | 0.193 ADA |
-| Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 4.2% | 6.5% | 0.437 ADA |
+| Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 4.2% | 6.5% | 0.436 ADA |
 | Buy 3 YES from the ask (partial fill) | 894 (5.5%) | 1.0% | 1.6% | 0.248 ADA |
 | Cancel an order | 520 (3.2%) | 0.1% | 0.2% | 0.210 ADA |
 | **Resolution by an attestor group** | | | | |
@@ -296,16 +296,20 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Propose with the group's signature (3 of 5) | 3,024 (18.5%) | 12.4% | 2.2% | 0.486 ADA |
 | **Range events (4 ranges over 3 linked markets)** | | | | |
 | Create an event over 3 linked markets | 1,164 (7.1%) | 4.0% | 6.2% | 0.417 ADA |
-| Mint 5 sets (one token of each range per unit) | 1,374 (8.4%) | 2.3% | 4.0% | 0.392 ADA |
+| Mint 5 sets (one token of each range per unit) | 1,374 (8.4%) | 2.4% | 4.1% | 0.393 ADA |
 | Burn 2 complete sets (no market read) | 1,336 (8.2%) | 1.8% | 3.1% | 0.377 ADA |
 | Redeem the winning range (3 markets read) | 1,312 (8.0%) | 3.8% | 6.4% | 0.423 ADA |
 | Burn the losing ranges (3 markets read) | 1,247 (7.6%) | 3.9% | 6.6% | 0.423 ADA |
-| Sweep the event after the claim deadline | 795 (4.9%) | 1.6% | 2.5% | 0.345 ADA |
+| Sweep the event after the claim deadline | 795 (4.9%) | 1.6% | 2.5% | 0.346 ADA |
+| **Largest event (8 options over 8 linked markets)** | | | | |
+| Create an event over 8 linked markets | 1,514 (9.2%) | 9.9% | 15.9% | 0.573 ADA |
+| Mint 3 sets of 8 options | 1,816 (11.1%) | 3.3% | 5.9% | 0.437 ADA |
+| Redeem unequal amounts of all 8 options on Void (8 markets read) | 1,938 (11.8%) | 10.1% | 17.1% | 0.605 ADA |
 | **Scaling** | | | | |
-| Redeem an event of 3 ranges (2 markets read) | 1,208 (7.4%) | 2.9% | 4.9% | 0.397 ADA |
-| Redeem an event of 5 ranges (4 markets read) | 1,416 (8.6%) | 4.8% | 8.1% | 0.453 ADA |
-| Redeem an event of 8 ranges (7 markets read) | 1,728 (10.5%) | 8.4% | 14.0% | 0.553 ADA |
-| Merge 2 pools into one | 819 (5.0%) | 2.4% | 3.8% | 0.338 ADA |
+| Redeem an event of 3 ranges (2 markets read) | 1,208 (7.4%) | 2.8% | 4.8% | 0.396 ADA |
+| Redeem an event of 5 ranges (4 markets read) | 1,416 (8.6%) | 4.7% | 8.0% | 0.451 ADA |
+| Redeem an event of 8 ranges (7 markets read) | 1,728 (10.5%) | 8.4% | 14.0% | 0.552 ADA |
+| Merge 2 pools into one | 819 (5.0%) | 2.5% | 3.9% | 0.339 ADA |
 | Merge 4 pools into one | 923 (5.6%) | 3.6% | 5.5% | 0.368 ADA |
 | Merge 8 pools into one | 1,133 (6.9%) | 6.3% | 9.1% | 0.434 ADA |
 | Buy 2 YES across 1 ask | 828 (5.1%) | 1.0% | 1.6% | 0.244 ADA |

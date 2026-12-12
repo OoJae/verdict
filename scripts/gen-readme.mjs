@@ -218,7 +218,10 @@ function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, events:
     if (!isTx(g.txs?.register)) continue;
     rows.push(`| \`when_verdict\` instance (market \`${g.marketId.slice(0, 10)}…\`, ${g.side}; withdraw-0) | \`${g.hash}\` | ${addr(g.rewardAddress)} |`);
   }
-  if (ev && isTx(ev.txs?.ref)) rows.push(`| \`event\` (range events: event vaults, beacon and position policy) | \`${ev.hash}\` | ${addr(ev.address)} |`);
+  // Publishing the reference script is optional: an event created without it puts the script on preprod too.
+  if (ev && (isTx(ev.txs?.ref) || (ev.events ?? []).some((e) => isTx(e.tx)))) {
+    rows.push(`| \`event\` (range events: event vaults, beacon and position policy) | \`${ev.hash}\` | ${addr(ev.address)} |`);
+  }
   return rows.join("\n");
 }
 
@@ -262,10 +265,11 @@ function whenVerdictStatus(wv) {
 
 /** One line for the README: what of range events is on preprod, as recorded. */
 function eventsStatus(ev) {
-  if (!ev || !isTx(ev.txs?.ref)) return "Built and tested; not yet deployed on preprod.";
+  if (!ev) return "Built and tested; not yet deployed on preprod.";
+  const ref = isTx(ev.txs?.ref);
   const n = (ev.events ?? []).filter((e) => isTx(e.tx)).length;
-  if (n === 0) return "Built and tested. On preprod its reference script is published; no event has been created yet.";
-  return `Built and tested. On preprod its reference script is published and ${n === 1 ? "1 event has" : `${n} events have`} been created.`;
+  if (n === 0) return ref ? "Built and tested. On preprod its reference script is published; no event has been created yet." : "Built and tested; not yet deployed on preprod.";
+  return `Built and tested. On preprod ${n === 1 ? "1 event has" : `${n} events have`} been created${ref ? ", and its reference script is published" : ""}.`;
 }
 
 const minute = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
@@ -350,6 +354,7 @@ function countRules() {
     set("the end-to-end rejections", /\b\d+( transactions the end-to-end suites expect to fail)/g, rejections),
     set("the dispute tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`dispute\.test\.ts`\])/g, of("dispute")),
     set("the when_verdict tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`when-verdict\.test\.ts`\])/g, of("when_verdict")),
+    set("the event tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`event\.test\.ts`\])/g, of("event")),
     ...modules.map((m) => set(`the tests of ${m.name}`, new RegExp(`\\b\\d+( for \`${m.name}\`)`, "g"), m.n)),
   ];
 }
