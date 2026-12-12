@@ -562,6 +562,11 @@ export function plainRouteError(e: unknown, symbol: string, floorText?: string):
   return new Error(floorText ? `${text} (${floorText})` : text, { cause: e });
 }
 
+/** dao-poll and dao-vote: the lovelace `who`'s wallet added to its position so the datum, one lock longer, fits. */
+function lockTopUp(who: string, lovelace: bigint): string {
+  return `  ${who}'s wallet added ${lovelace} lovelace to its position: each lock makes the position's datum larger.`;
+}
+
 function printTx(label: string, txHash: string): void {
   console.log(`${label}`);
   console.log(`  tx: ${txHash}`);
@@ -810,7 +815,14 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         if (!settings) throw new Error("S_M is not on chain");
         action = mintSetParts(rt.ctx, { market: m, settings: settings.utxo, pools, k, now, ttlMs });
       } else {
-        action = burnSetParts(rt.ctx, { market: m, pools, k, now, ttlMs });
+        // burnSetParts states what the pools hold in base units; the CLI states amounts in the collateral.
+        try {
+          action = burnSetParts(rt.ctx, { market: m, pools, k, now, ttlMs });
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          const plain = plainAmounts(msg, assetLabel(m.datum.collateral));
+          throw plain === msg ? e : new Error(plain, { cause: e });
+        }
       }
       const built = await rt.send(who, action);
       printTx(`${command === "market-mint" ? "Minted" : "Burned"} ${k} set(s) of ${m.datum.marketId} as ${who}.`, built.txHash);
@@ -1035,6 +1047,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const r = await openPoll(rt, requireDao(rt.network), who, m.datum.marketId, start);
       const t = pollTimes(r.poll.datum);
       printTx(`Opened poll ${r.pollId} on ${m.datum.marketId} as ${who}.`, r.create);
+      if (r.topUp > 0n) console.log(lockTopUp(who, r.topUp));
       printTx(`Accepted it: voting until ${fmtTime(t.votingEnd)}, tally until ${fmtTime(t.tallyEnd)}.`, r.accept);
       if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now(), r.unable, who, r.voted));
       return;
@@ -1054,7 +1067,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         }
         const t = pollTimes(l.poll.datum);
         printTx(`${who} voted ${args[1]} on ${m.datum.marketId} in poll ${l.poll.id} (voting until ${fmtTime(t.votingEnd)}).`, l.txHash);
-        if (l.topUp > 0n) console.log(`  ${who}'s wallet added ${l.topUp} lovelace to its position: each lock makes the position's datum larger.`);
+        if (l.topUp > 0n) console.log(lockTopUp(who, l.topUp));
         if (atStakeVariant(l.poll.utxo, dao.proposal)) console.log(`  ${stakeVariantNote(l.poll.utxo.output.address)}`);
       });
       if (r.others.length > 0) console.log(otherPolls(r.others, await rt.now(), r.unable, who, r.voted));
@@ -1190,6 +1203,8 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const qty = positiveInt(args[3], "The quantity");
       const price = parsePrice(args[4]!);
       const minFill = typeof flags["min-fill"] === "string" ? positiveInt(flags["min-fill"], "--min-fill") : 1n;
+      // Checked here, in tokens: a bid's min fill goes to placeOrderParts in collateral, and its bound would read in base units.
+      if (minFill > qty) throw new Error(`--min-fill counts tokens and must be within 1..${qty} (the order's quantity); got ${minFill}`);
       const now = await rt.now();
       const md = m.datum;
       // A token pays out at most the unit: a bid at or above it can only lose.

@@ -219,7 +219,7 @@ export class DaoResolvers {
 
 /**
  * The DAO effects a market's resolver names and their version, trying the
- * current build first; null when the resolver is not this DAO's for the market.
+ * current build before the original; null when the resolver is not this DAO's for the market.
  */
 export function daoEffectsOf(
   r: SdkResolver,

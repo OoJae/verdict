@@ -102,7 +102,7 @@ async function main() {
   console.log("Testing Yaci devnet.");
 
   // 1. Latest block — served from genesis onward (unlike epoch/parameters
-  //    endpoints, which 404 until the first epoch completes), so it's the
+  //    endpoints, which 404 until epoch 0 completes), so it's the
   //    reliable liveness + correctness check on a fresh devnet. A well-formed
   //    response proves the Yaci Store indexer is serving the chain.
   const block = await getJson("blocks/latest");

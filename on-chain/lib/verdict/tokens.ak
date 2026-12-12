@@ -7,13 +7,13 @@ use aiken/primitive/bytearray
 use cardano/address.{Address, Credential, Inline, Pointer, Script, VerificationKey}
 use verdict/types.{PerOutcome, Resolver, Single}
 
-/// YES token name for market `m`: one tag byte (1) followed by the first 31
+/// YES token name for market `m`: one tag byte (1) followed by the leading 31
 /// bytes of the market id. Always 32 bytes for a 32-byte market id.
 pub fn yes_name(market_id: ByteArray) -> ByteArray {
   bytearray.push(bytearray.take(market_id, 31), 1)
 }
 
-/// NO token name for market `m`: tag byte 0 followed by the first 31 bytes.
+/// NO token name for market `m`: tag byte 0 followed by the leading 31 bytes.
 pub fn no_name(market_id: ByteArray) -> ByteArray {
   bytearray.push(bytearray.take(market_id, 31), 0)
 }

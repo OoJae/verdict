@@ -211,6 +211,8 @@ describe("scriptTokenUtxos", () => {
 
   it("throws for a fetcher that cannot list by payment credential", async () => {
     const bare = { fetchAddressUTxOs: async () => [] } as unknown as IFetcher;
-    await expect(scriptTokenUtxos(bare, HASH)).rejects.toThrow(/credentialReads/);
+    await expect(scriptTokenUtxos(bare, HASH)).rejects.toThrow(
+      /^This provider cannot list UTxOs by payment credential, so a poll or ballot at a script's address with any stake part would be missed\. Give it that read with credentialReads\(provider, kind\)\.$/,
+    );
   });
 });

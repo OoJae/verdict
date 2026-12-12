@@ -2,7 +2,7 @@
 #
 # Starts a throwaway devnet, waits until its Blockfrost-compatible API is
 # serving, runs the integration test against it, then ALWAYS tears it down —
-# the whole round-trip from a single `just test`, with no `just dev` first.
+# the whole round-trip from a single `just test`, with no `just dev` beforehand.
 #
 # Degrades gracefully when yaci-devkit is not installed, so CI without it (and
 # the per-tool build/test smoke gate) stays green: the integration test then
@@ -184,7 +184,7 @@ const probe = async () => {
       }
     }
     // A moving chain doesn't mean the faucet can submit yet: on slow machines
-    // its first top-ups fail with HTTP 500. Wait for one to succeed (it returns
+    // its early top-ups fail with HTTP 500. Wait for one to succeed (it returns
     // once the transaction is in a block).
     if (chainReady) {
       const res = await fetch(faucetUrl, {

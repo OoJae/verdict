@@ -13,7 +13,7 @@ import type {
 } from "./types";
 
 /**
- * Effective resolution, status first (phase.effective):
+ * Effective resolution, by status (phase.effective):
  * - Open: TimedOut once now > resolution_timeout, otherwise Pending.
  * - Proposed{o, f}: Final(o) once now >= f, otherwise Pending. A proposal
  *   still governs the market even when now is past the resolution timeout.
@@ -200,7 +200,7 @@ export function nextDeadline(
   }
 }
 
-/** Position token names (tokens.ak): tag byte then the first 31 bytes of the id. */
+/** Position token names (tokens.ak): tag byte then the id's leading 31 bytes. */
 export function yesName(marketId: Hex): Hex {
   return "01" + marketId.slice(0, 62).toLowerCase();
 }

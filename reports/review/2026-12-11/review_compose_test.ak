@@ -51,7 +51,7 @@ fn sweep_tag(role: SweepRole) -> Data {
 // a negative creator_share_bps makes protocol_cut > residual: the sweep is
 // only valid if the SUBMITTER pays the difference to the planted fee address.
 // The off-chain sweeper (verdict-cli market-sweep after Retire,
-// stage-demo snapshotPools) takes the first pool's datum as the snapshot and
+// stage-demo snapshotPools) takes the earliest pool's datum as the snapshot and
 // sweepSplit() reproduces the same arithmetic, so the operator's wallet funds it.
 // ===================================================================
 
@@ -319,7 +319,7 @@ test ctl_foreign_market_pool_input_rejected() fail {
   )
 }
 
-/// Market id truncation: an accountant redeemer naming only the first 31
+/// Market id truncation: an accountant redeemer naming only the leading 31
 /// bytes of m covers m's position names (pure burn), but ACCOUNT needs a
 /// beacon of that exact name, so it cannot touch m's pools.
 test ctl_truncated_market_id_cannot_account() fail {

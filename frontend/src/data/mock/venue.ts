@@ -139,7 +139,7 @@ export function viewOf(o: MockOrder, viewer?: string | null): OrderView {
 
 const lessThan = (a: { num: bigint; den: bigint }, b: { num: bigint; den: bigint }) => a.num * b.den < b.num * a.den;
 
-/** Best first: asks by lowest price, bids by highest; then by size (as the SDK's rankOrders). */
+/** Best at the top: asks by lowest price, bids by highest; then by size (as the SDK's rankOrders). */
 export function rank(orders: MockOrder[], kind: OrderKind): MockOrder[] {
   return [...orders].sort((a, b) => {
     const pa = bookPrice(a);
@@ -182,7 +182,7 @@ export interface MockFill {
 }
 
 /**
- * Take `qty` tokens from asks, best first (the SDK's takeFromAsks). An ask
+ * Take `qty` tokens from asks, best price down (the SDK's takeFromAsks). An ask
  * above `unit` per token is skipped: a token pays out at most `unit`, so
  * filling it is never a buy.
  */
@@ -203,7 +203,7 @@ export function takeFromAsks(asks: MockOrder[], qty: bigint, unit: bigint): { fi
   return { fills, got: qty - need, paid };
 }
 
-/** Sell `qty` tokens into bids, best first (the SDK's sellToBids). */
+/** Sell `qty` tokens into bids, best price down (the SDK's sellToBids). */
 export function sellToBids(bids: MockOrder[], qty: bigint): { fills: MockFill[]; sold: bigint; received: bigint } {
   const fills: MockFill[] = [];
   let left = qty;

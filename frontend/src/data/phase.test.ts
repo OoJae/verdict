@@ -218,7 +218,7 @@ describe("nextDeadline", () => {
 });
 
 describe("token names", () => {
-  it("tag byte then the first 31 bytes of the market id", () => {
+  it("tag byte then the market id's leading 31 bytes", () => {
     const m = "0123456789abcdef".repeat(4);
     expect(yesName(m)).toBe("01" + m.slice(0, 62));
     expect(noName(m)).toBe("00" + m.slice(0, 62));

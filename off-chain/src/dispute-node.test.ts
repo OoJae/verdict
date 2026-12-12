@@ -2,7 +2,8 @@
 // guardian and has the committee switch new markets to it (one step per run),
 // a holder disputes a wrong proposal, the arbiter overturns it, and one
 // disputeRound settles the bond back to the challenger; a dispute the
-// arbiter confirms forfeits the bond to the treasury.
+// arbiter confirms forfeits the bond to the treasury. deployDispute does not
+// propose over another pending proposal.
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +26,9 @@ import {
   listBonds,
   marketTimeline,
   type Outcome,
+  proposeConfigParts,
   proposeResolutionParts,
+  readCommittee,
   readConfig,
 } from "./verdict/index.js";
 
@@ -109,5 +112,28 @@ describe("open disputes from the CLI", () => {
     const events = await disputeRound(rt, d, { payer: "mm" });
     expect(Object.fromEntries(events.map((e) => [e.marketId, e.action]))).toEqual({ [wrong]: "settled (returned)", [right]: "settled (forfeited)" });
     expect(await listBonds(em, d)).toEqual([]);
+  }, 120_000);
+
+  it("does not propose the guardian while S_M holds another proposal, and says what to do", async () => {
+    await ready();
+    const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+    const provider = em as unknown as ChainProvider;
+    const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
+    const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+    em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+    const conn: Connection = { network: "devnet", provider, networkInput: "preprod", builder, wallets, now: async () => em.time, waitFor: async () => {} };
+    const { record } = await deployOn(conn);
+    const rt = await runtimeOn(conn, record);
+    const dir = mkdtempSync(join(tmpdir(), "dispute-"));
+
+    expect((await deployDispute(rt, { dir })).step).toBe("registered");
+    // The committee proposes another change before the guardian's.
+    const settings = (await readConfig(em, rt.scripts))!;
+    const sc = (await readCommittee(em, rt.scripts))!;
+    const next = { ...settings.datum.current, mintFeeBps: settings.datum.current.mintFeeBps + 1 };
+    await rt.send("deployer", proposeConfigParts(rt.ctx, { settings, next, scUtxo: sc.utxo, signers: [wallets.c1.pkh, wallets.c2.pkh], now: em.time }), ["c1", "c2"]);
+    await expect(deployDispute(rt, { dir })).rejects.toThrow(/^S_M has another proposal pending; apply or replace it before proposing another$/);
+    expect(Object.keys(loadDisputeRecord("devnet", dir)!.txs)).toEqual(["register"]);
+    expect((await readConfig(em, rt.scripts))!.datum.next).toEqual(next);
   }, 120_000);
 });

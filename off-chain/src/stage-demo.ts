@@ -368,6 +368,8 @@ export async function stageDemo(rt: VerdictRuntime, profile: StageProfile, deps:
       continue;
     }
     if (step === "done") {
+      // The last round can give up on a step without running one (a redeem past its claim deadline): save it too.
+      deps.save(rec);
       deps.log("All demo markets are staged.");
       return rec;
     }

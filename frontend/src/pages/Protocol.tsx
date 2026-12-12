@@ -338,7 +338,7 @@ export function ProtocolPage({ section }: { section?: "faucet" }) {
         </div>
       </div>
 
-      {/* The faucet column comes first in the page, so on a phone it is near the
+      {/* The faucet column leads the page source, so on a phone it is near the
           top; on a wide screen it sits on the right. */}
       <div className="detail-grid side-first">
         <div className="stack sticky">

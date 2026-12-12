@@ -118,7 +118,7 @@ const OPEN = demoMarketId("open");
 const isQuote = (o: RouteOption): o is RouteQuote => !("error" in o);
 
 describe("MockClient venue", () => {
-  it("serves both books of a trading market, best first, marking the viewer's orders", async () => {
+  it("serves both books of a trading market, best at the top, marking the viewer's orders", async () => {
     const c = client();
     const b = await c.orderBook(OPEN, me.address);
     expect(formatPrice(b.yes.ask!.price!)).toBe("0.64");

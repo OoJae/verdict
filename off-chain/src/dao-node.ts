@@ -277,7 +277,8 @@ export function choosePolls(
 
 /**
  * Open a poll on a DAO-resolved market from `who`'s position, then accept it.
- * `others`: the market's other polls; `voted`: those `who` has voted in.
+ * `others`: the market's other polls; `voted`: those `who` has voted in;
+ * `topUp`: the lovelace `who`'s wallet added to the position for its draft lock.
  *
  * A poll's options are the current build's effects (createPollParts), which
  * only a market created with them names. A market of the original build, or
@@ -289,7 +290,16 @@ export async function openPoll(
   who: Role,
   marketId: string,
   startInMs = POLL_START_MS,
-): Promise<{ pollId: string; create: string; accept: string; poll: PollUtxo; others: PollUtxo[]; unable: Unable; voted: ReadonlySet<string> }> {
+): Promise<{
+  pollId: string;
+  create: string;
+  accept: string;
+  poll: PollUtxo;
+  others: PollUtxo[];
+  unable: Unable;
+  voted: ReadonlySet<string>;
+  topUp: bigint;
+}> {
   const market = await getMarket(rt.provider, rt.ctx.scripts, marketId);
   if (!market) throw new Error(`Market ${marketId} is not on chain`);
   const version = daoVersionOf(rt.ctx, dao, market);
@@ -320,7 +330,7 @@ export async function openPoll(
   const others = polls.filter((p) => p.id !== poll.id);
   // Vote locks outlive the new draft lock, so the position read before it says where `who` voted.
   const voted = new Set(others.filter((p) => hasVotedIn(position, p)).map((p) => p.id));
-  return { pollId: create.pollId, create: c.txHash, accept: a.txHash, poll, others, unable, voted };
+  return { pollId: create.pollId, create: c.txHash, accept: a.txHash, poll, others, unable, voted, topUp: create.topUp };
 }
 
 export type CastVote = {

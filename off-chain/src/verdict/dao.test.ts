@@ -328,7 +328,9 @@ describe("DAO-resolved markets on the TxEmulator (L2)", () => {
     // The SDK does not open such a poll.
     expect(() =>
       createPollParts(w.ctx, w.dao, { marketId, resolveAfter: m0.datum.resolveAfter, position: pos, settings, now: w.now() }),
-    ).toThrow(/RE4/);
+    ).toThrow(
+      `: its scheduled draft end (start time plus draft length) must be no earlier than the market's resolve_after, ${new Date(m0.datum.resolveAfter).toISOString()} (RE4)`,
+    );
 
     // Held anyway, with the market's three options: drafted, voted No and
     // tallied before the event, then ended at it to propose No.
