@@ -6,5 +6,8 @@
     "hash": "f49fe6e90d69cfce02c3b0e5fe4487a2caa9755a4059bd1ed9e06cf0",
     "rewardAddress": "stake_test17r6flehfp45ulnszcwcwtljys73v42t4tfq9n0g7m8sxeuqx5clre"
   },
-  "runs": "https://github.com/OoJae/verdict/actions/workflows/keeper.yml"
+  "runs": "https://github.com/OoJae/verdict/actions/workflows/keeper.yml",
+  "markets": [
+    "4931902ddb17cd93605c227d7ba4b4a1fe9522499ac9fd5d7b2b680f71663937"
+  ]
 }
