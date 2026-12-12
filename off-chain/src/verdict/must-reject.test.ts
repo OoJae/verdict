@@ -328,7 +328,7 @@ describe("Must-reject pairs on the TxEmulator", () => {
     expect(ok.give).toBe(1_860_000n);
     const bad = swap(ok, orderNextLabel(o.utxo), [orderNext(o, 3n, ok.give - 1n)]);
     expect(orderSpend(await pair(w, taker, ok, bad), o)).toBe(true);
-    // The SDK refuses to build it in the first place.
+    // The SDK refuses to build it at all.
     expect(() => fillOrderParts(w.ctx, { order: o, take: 3n, give: ok.give - 1n, now: w.now() })).toThrow(/below the order's price/);
   });
 

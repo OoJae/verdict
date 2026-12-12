@@ -70,7 +70,7 @@ export function disputeFromRecord(rt: VerdictRuntime, rec: DisputeRecord): Dispu
 
 export function requireDispute(rt: VerdictRuntime, dir = DEPLOYMENTS_DIR): DisputeScripts {
   const rec = loadDisputeRecord(rt.network, dir);
-  if (!rec?.txs.register) throw new Error(`No dispute guardian on ${rt.network}: run dispute-deploy first`);
+  if (!rec?.txs.register) throw new Error(`No dispute guardian on ${rt.network}: run dispute-deploy before this`);
   return disputeFromRecord(rt, rec);
 }
 
@@ -123,7 +123,7 @@ export async function deployDispute(
     log(`The committee proposed the dispute guardian for new markets: ${built.txHash}`);
     return { record: rec, step: "proposed", nextApply: a.nextApply };
   }
-  if (!isWanted(next)) throw new Error("S_M has another proposal pending; apply or replace it first");
+  if (!isWanted(next)) throw new Error("S_M has another proposal pending; apply or replace it before proposing another");
   if (nextApply === null || now < nextApply) return { record: rec, step: "waiting", nextApply: nextApply ?? undefined };
   const built = await rt.send("deployer", applyConfigParts(rt.ctx, { settings, scUtxo: sc.utxo, signers, now }), ["c1", "c2"]);
   rec.txs.apply = built.txHash;

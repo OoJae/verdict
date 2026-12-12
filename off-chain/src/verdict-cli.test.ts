@@ -365,7 +365,9 @@ describe("collateral-allow (emulator)", () => {
     const p = proposeConfigParts(rt.ctx, { settings: s, next, scUtxo: sc.utxo, signers, now: em.time });
     await rt.send("deployer", p, ["c1", "c2"]);
     em.advanceTo({ time: p.nextApply + 61_000 });
-    await expect(run("collateral-allow", unitB)).rejects.toThrow(/another proposal pending \(it adds .* but changes more\)/);
+    await expect(run("collateral-allow", unitB)).rejects.toThrow(
+      /^S_M has another proposal pending \(it adds .* but changes more\); apply or replace that one before proposing another$/,
+    );
     expect((await config()).datum.current.mintFeeBps).toBe(cur.mintFeeBps);
     expect(await allows(unitB)).toBe(false);
     // The committee can still apply it deliberately.

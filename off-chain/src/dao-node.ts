@@ -100,7 +100,7 @@ export function daoFromRecord(rec: DaoRecord): DaoScripts {
 
 export function requireDao(network: string, dir = DEPLOYMENTS_DIR): DaoScripts {
   const rec = loadDaoRecord(network, dir);
-  if (!rec) throw new Error(`No DAO on ${network}: run dao-deploy first`);
+  if (!rec) throw new Error(`No DAO on ${network}: run dao-deploy before this`);
   return daoFromRecord(rec);
 }
 
@@ -400,7 +400,7 @@ async function marketsByPoll(rt: VerdictRuntime, dao: DaoScripts, polls: PollUtx
 }
 
 /**
- * One keeper round over every poll, the earliest deadline first: accept a
+ * One keeper round over every poll, earliest deadline to latest: accept a
  * draft, end voting, tally (in batches of `tallyBatch` votes), then end the
  * poll and propose its winner (or close it when it has none, or when its
  * market can no longer take a proposal). Each step is permissionless;

@@ -59,7 +59,7 @@ export function disputeScripts(ctx: VerdictContext, params: DisputeParams): Disp
   return { params, script: s.script, hash: s.hash, address: s.address, rewardAddress: s.rewardAddress };
 }
 
-/** Register the guardian's withdraw-0 credential, once, before its first use. */
+/** Register the guardian's withdraw-0 credential, once, before any use. */
 export function registerDisputeParts(d: DisputeScripts): Action {
   return { parts: [registerWithdrawalScript(d.script)], window: {} };
 }

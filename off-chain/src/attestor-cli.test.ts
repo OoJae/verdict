@@ -86,7 +86,7 @@ describe("attestor commands (emulator)", () => {
       return out.join("\n");
     };
 
-    await expect(run("market-create", "Q?", "--attestor")).rejects.toThrow(/run attest-deploy first/);
+    await expect(run("market-create", "Q?", "--attestor")).rejects.toThrow(/run attest-deploy before this/);
     expect(await run("attest-deploy")).toMatch(/group: 3 of 5, network tag "verdict-devnet"/);
     const path = join(dir, "devnet.attestor.json");
     expect(existsSync(path)).toBe(true);
@@ -247,10 +247,10 @@ describe("attestor keeper round (emulator)", () => {
     const sooner = await attestedMarket(rt, em, attestor.hash, { resolutionMs: 20 * 60_000 });
     em.advanceTo({ time: sooner.observeAt + 2 * 60_000 });
     const send = rt.send;
-    let first = true;
+    let refuse = true;
     rt.send = async (...a) => {
-      if (first) {
-        first = false;
+      if (refuse) {
+        refuse = false;
         throw new Error("Transaction refused: BabbageOutputTooSmallUTxO");
       }
       return send(...a);

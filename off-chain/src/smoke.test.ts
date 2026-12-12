@@ -129,11 +129,11 @@ describe("smoke --tx", () => {
     // The stranger's markets close later: one of its own, and one naming our creator (that needs no signature).
     await open(900_000, { byStranger: true });
     await open(1_200_000, { byStranger: true, creator: w.creator.address });
-    const first = await traded();
-    expect(first.ok).toBe(true);
-    expect(first.detail.startsWith(ours.slice(0, 10))).toBe(true);
+    const once = await traded();
+    expect(once.ok).toBe(true);
+    expect(once.detail.startsWith(ours.slice(0, 10))).toBe(true);
 
-    // The staged M-OPEN comes first, even when another of ours closes later. (A fresh market:
+    // The staged M-OPEN is picked over the rest, even when another of ours closes later. (A fresh market:
     // each is traded once here.)
     const staged = await open(650_000);
     await open(700_000);

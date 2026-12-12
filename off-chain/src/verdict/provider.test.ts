@@ -202,7 +202,7 @@ describe("strict address reads", () => {
     expect(utxos.every((u) => u.output.scriptRef === POLICY && u.output.scriptHash === POLICY)).toBe(true);
   });
 
-  it("Blockfrost: a 404 after the first page is an error, not the whole address", async () => {
+  it("Blockfrost: a 404 after page one is an error, not the whole address", async () => {
     const page1 = Array.from({ length: 100 }, (_, i) => bfRow(i));
     const p = strictAddressUtxos(scripted(blockfrost(), [{ data: page1, status: 200 }, { error: 404 }]).p, "blockfrost");
     await expect(p.fetchAddressUTxOs(ADDR)).rejects.toThrow(/404/);

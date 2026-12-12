@@ -446,7 +446,7 @@ function positiveInt(s: string | undefined, what: string): bigint {
   return BigInt(s);
 }
 
-/** "--signers 1,3,5" as attestor numbers; without the flag, the first `threshold`. */
+/** "--signers 1,3,5" as attestor numbers; without the flag, attestors 1 to `threshold`. */
 function signersOf(s: string | true | undefined, threshold: number): number[] {
   if (s === undefined || s === true) return Array.from({ length: threshold }, (_, i) => i + 1);
   if (!/^\d+(,\d+)*$/.test(s)) throw new Error(`--signers takes attestor numbers, like 1,3,5`);
@@ -692,7 +692,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const creator = as("creator");
       const resolver = roleOf(flags.resolver, "resolver");
       const settings = await readConfig(rt.provider, rt.scripts);
-      if (!settings) throw new Error("S_M is not on chain: deploy first");
+      if (!settings) throw new Error("S_M is not on chain: deploy before this");
       const now = await rt.now();
       const windows = {
         ttlMs,
@@ -883,7 +883,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const asset = collateralOf(rt, args[0]!);
       const label = `${assetLabel(asset)} (${assetUnit(asset)})`;
       const [settings, sc] = await Promise.all([readConfig(rt.provider, rt.scripts), readCommittee(rt.provider, rt.scripts)]);
-      if (!settings || !sc) throw new Error("S_M or S_C is not on chain: deploy first");
+      if (!settings || !sc) throw new Error("S_M or S_C is not on chain: deploy before this");
       const { current, next, nextApply } = settings.datum;
       const has = (c: MarketConfig) => c.allowedCollateral.some((x) => sameAssetClass(x, asset));
       if (has(current)) {
@@ -904,7 +904,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       // but changes anything else (a fee, the guardian, a pause) is not ours.
       if (!sameConfig(next, wanted) || nextApply === null) {
         throw new Error(
-          `S_M has another proposal pending${has(next) ? ` (it adds ${label} but changes more)` : ""}; apply or replace that one first`,
+          `S_M has another proposal pending${has(next) ? ` (it adds ${label} but changes more)` : ""}; apply or replace that one before proposing another`,
         );
       }
       if (now < nextApply) {

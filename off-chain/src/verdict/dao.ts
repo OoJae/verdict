@@ -122,7 +122,7 @@ const located = (script: PlutusScript, networkId: number): Located => ({
 });
 
 /**
- * Instantiate the DAO: Settings first (its policy parameterizes the three
+ * Instantiate the DAO: Settings before the rest (its policy parameterizes the three
  * validators), then stake, proposal and vote. The proposal hash is what each
  * market's resolve_effect instances are bound to.
  */
@@ -530,7 +530,7 @@ export function pollCreationParts(
     proposalScript: dao.proposal.script,
     stakeScript: dao.stake.script,
     stakeUtxo: p.position.utxo,
-    // The new draft lock goes first (the validator pushes it); its unlock
+    // The new draft lock goes at the head (the validator pushes it); its unlock
     // time is filled in from `validUntil`.
     stakeDatum: { ...p.position.datum, locks: [{ proposalId: pollId, unlockTime: 0, stake: p.position.stake }, ...p.position.datum.locks] },
     settingsUtxo: p.settings.utxo,

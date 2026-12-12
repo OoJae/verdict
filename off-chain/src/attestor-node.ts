@@ -123,7 +123,7 @@ export function attestorFromRecord(rt: VerdictRuntime, rec: AttestorRecord): Rec
 
 export function requireAttestor(rt: VerdictRuntime, dir = DEPLOYMENTS_DIR): RecordedAttestor {
   const rec = loadAttestorRecord(rt.network, dir);
-  if (!rec?.txs.register) throw new Error(`No attestor group on ${rt.network}: run attest-deploy first`);
+  if (!rec?.txs.register) throw new Error(`No attestor group on ${rt.network}: run attest-deploy before this`);
   return attestorFromRecord(rt, rec);
 }
 
@@ -237,7 +237,7 @@ export async function proposeAttested(
 
 /**
  * One attestor round: on every Open attested market whose resolution window
- * is open, the earliest timeout first, each of `signers` recomputes the
+ * is open, earliest timeout to latest, each of `signers` recomputes the
  * answer from the question's sources on its own and would sign only that. An
  * attestor whose sources did not answer abstains. When `threshold` of them
  * agree, their partials combine and the group proposes, with the evidence.

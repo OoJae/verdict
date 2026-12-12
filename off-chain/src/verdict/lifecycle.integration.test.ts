@@ -112,7 +112,7 @@ const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !==
 if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
   describe("Verdict on a Yaci devnet", () => {
     it("must run under CARDANO_INIT_REQUIRE_DEVNET (devnet is live)", () => {
-      throw new Error("Devnet is live but no bundled blueprint — build the on-chain component first.");
+      throw new Error("Devnet is live but no bundled blueprint — build the on-chain component before running this.");
     });
   });
 }

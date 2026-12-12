@@ -89,6 +89,7 @@ describe("DAO commands (emulator)", () => {
   it("deploy, stake, a DAO-resolved market, a poll, votes, and the keeper proposes the winner", async () => {
     const { em, rt, run } = await setup();
 
+    await expect(run("market-create", "Q?", "--dao")).rejects.toThrow(/^No DAO on devnet: run dao-deploy before this$/);
     expect(await run("dao-deploy", "--draft", "1m", "--voting", "3m", "--tally", "3m")).toMatch(/DAO record/);
     expect(existsSync(join(dir, "devnet.dao.json"))).toBe(true);
     const rec = JSON.parse(readFileSync(join(dir, "devnet.dao.json"), "utf-8"));
@@ -135,7 +136,7 @@ describe("DAO commands (emulator)", () => {
     const { em, rt, run } = await setup();
     await run("dao-deploy", "--draft", "1m", "--voting", "3m", "--tally", "3m");
     for (const who of ["creator", "alice", "bob", "mm"]) await run("dao-stake", "100", "--as", who);
-    for (const q of ["First?", "Second?"]) await run("market-create", q, "--dao", "--trading", "2m", "--resolution", "30m");
+    for (const q of ["One?", "Two?"]) await run("market-create", q, "--dao", "--trading", "2m", "--resolution", "30m");
     const markets = await listMarkets(em, rt.scripts);
     expect(markets).toHaveLength(2);
     em.advanceTo({ time: Math.max(...markets.map((m) => m.datum.resolveAfter)) + 1000 });
@@ -150,7 +151,7 @@ describe("DAO commands (emulator)", () => {
     expect(polls).toHaveLength(2);
     em.advanceTo({ time: Math.max(...polls.map((p) => pollTimes(p.datum).votingEnd)) + 1000 });
 
-    // The round's first transaction is refused: that poll is reported as an alert, the other ends its voting.
+    // The round's opening transaction is refused: that poll is reported as an alert, the other ends its voting.
     const send = rt.send;
     let refuse = 1;
     rt.send = async (...a) => {
