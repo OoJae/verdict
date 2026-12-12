@@ -386,6 +386,70 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
       },
     },
   },
+  {
+    title: "Range events",
+    commands: {
+      "event-deploy": {
+        lines: ["event-deploy"],
+        about:
+          "Publish the event script as a reference script in reference_vault, where its ADA stays locked for good, and write " +
+          "deployments/<network>.events.json. Optional: without it, each event transaction carries the script.",
+        args: 0,
+        as: { role: "deployer" },
+      },
+      events: {
+        lines: ["events"],
+        about: "Every live event: its outcomes, linked markets, collateral locked, phase and result.",
+        args: 0,
+        as: ONLY_READS,
+        readOnly: true,
+      },
+      "event-create": {
+        lines: [
+          "event-create --ada-usd <t1>,<t2>,... [--resolver role | --dao | --attestor] [--trading d] [--resolution d] [--claim d]",
+          'event-create --ranges <id>,<id>,... ["<question>" | --doc <question.json>] [--labels a,b,...]',
+          'event-create --options <id>,<id>,... ("<question>" | --doc <question.json>) [--labels a,b,...]',
+          "event-create ...  [--unit 2000000] [--collateral usdcx|<unit>]",
+        ],
+        about:
+          "Open a range event. --ada-usd creates one ADA/USD threshold market per threshold, all observed at the same minute, " +
+          "then an event over them with one outcome more than there are thresholds; trading defaults to 1h, since the markets are created before the event, " +
+          "one transaction each. --ranges links markets that exist, in ascending order of their thresholds; --options links one market per option " +
+          "and needs the event's question. The event's cutoff and claim deadline come from the linked markets. " +
+          "The event trusts the linked markets' resolvers: if their answers contradict each other, the event is Void. " +
+          "--unit is in base units: the default 2000000 is 2 tUSD. The creator pays the creation fee for each market and for the event.",
+        args: 1,
+        as: { role: "creator" },
+      },
+      "event-mint": {
+        lines: ["event-mint <eventId> <k>"],
+        about: "Mint k sets (one token of every outcome each) for k times the unit, plus the mint fee, until the event's cutoff.",
+        args: 2,
+        as: { role: "alice" },
+      },
+      "event-burn": {
+        lines: ["event-burn <eventId> <k>"],
+        about: "Burn k complete sets for k times the unit, until the claim deadline.",
+        args: 2,
+        as: { role: "alice" },
+      },
+      "event-redeem": {
+        lines: ["event-redeem <eventId>"],
+        about:
+          "Redeem every position the role holds once every linked market is final: each token of the winning outcome pays the unit, " +
+          "and on Void every token pays the unit over the number of outcomes, rounded down. Until then only complete sets are burnt; the rest waits.",
+        args: 1,
+        as: { role: "alice" },
+      },
+      "event-sweep": {
+        lines: ["event-sweep <eventId>"],
+        about:
+          "After the claim deadline, split what is left in the vault between the protocol and the creator, and return the vault's ADA to the creator. Anyone may sweep.",
+        args: 1,
+        as: { role: "mm" },
+      },
+    },
+  },
 ];
 
 export const USAGE: Record<string, CommandUsage> = Object.assign({}, ...USAGE_GROUPS.map((g) => g.commands));
@@ -471,9 +535,45 @@ export function checkArity(command: string, args: string[], flags: Record<string
     }
     return;
   }
+  if (command === "event-create") {
+    checkEventCreate(args, flags);
+    return;
+  }
   if (args.length <= u.args) return;
   const extra = args[u.args]!;
   throw new Error(`Unexpected argument ${extra}${guess(command, extra, flags)}\n${usageLine(command)}`);
+}
+
+/** The options of event-create that only --ada-usd uses: they shape the markets it creates. */
+const ADA_USD_ONLY = ["resolver", "dao", "attestor", "trading", "resolution", "claim"];
+
+/**
+ * event-create takes one of --ada-usd, --ranges or --options. --ada-usd
+ * writes the question and the labels from the thresholds, so it takes
+ * neither; the market options apply only to the markets it creates, so
+ * --ranges and --options, whose markets exist, refuse them rather than drop them.
+ */
+function checkEventCreate(args: string[], flags: Record<string, string | true>): void {
+  const modes = ["ada-usd", "ranges", "options"].filter((f) => flags[f] !== undefined);
+  if (modes.length !== 1) {
+    const which = modes.length === 0 ? "" : `, not ${modes.map((f) => `--${f}`).join(" and ")}`;
+    throw new Error(`event-create takes one of --ada-usd, --ranges or --options${which}\n${usageLine("event-create")}`);
+  }
+  const mode = modes[0]!;
+  if (mode === "ada-usd") {
+    const extra = args.length > 0 ? `"${args.join(" ")}"` : flags.doc !== undefined ? "--doc" : flags.labels !== undefined ? "--labels" : null;
+    if (extra !== null) throw new Error(`event-create --ada-usd writes the question and the labels from the thresholds: drop ${extra}`);
+    if (flags.dao !== undefined && flags.attestor !== undefined) throw new Error("A market has one resolver: --dao or --attestor, not both");
+    const named = flags.dao !== undefined ? "--dao" : flags.attestor !== undefined ? "--attestor" : null;
+    if (named !== null && flags.resolver !== undefined) throw new Error(`${named} names the markets' resolver: drop --resolver`);
+    return;
+  }
+  const own = ADA_USD_ONLY.find((f) => flags[f] !== undefined);
+  if (own !== undefined) {
+    throw new Error(`--${own} applies only with --ada-usd, which creates the markets; with --${mode} the linked markets' own resolvers and windows apply`);
+  }
+  if (args.length > 0 && flags.doc !== undefined) throw new Error(`event-create takes a question or --doc, not two: drop "${args.join(" ")}" or --doc`);
+  if (args.length > 1) throw new Error(`event-create takes the question as one argument: quote it, as in event-create --${mode} ... "${args.join(" ")}"`);
 }
 
 /** " (did you mean --x <extra>?)" for an extra argument that reads as an option's value; "" otherwise. */

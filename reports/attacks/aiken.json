@@ -772,6 +772,567 @@
       ]
     },
     {
+      "module": "tests/event_test",
+      "source": "on-chain/validators/tests/event_test.ak",
+      "tests": [
+        {
+          "title": "create_ranges_event",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "create_options_event",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec1_seed_not_spent_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec2_second_token_minted_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec2_beacon_named_as_the_seeds_market_id_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec2_beacon_minted_under_another_name_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec3_vault_with_a_stake_credential_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec3_vault_with_a_junk_token_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec3_vault_with_a_reference_script_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec3_vault_with_a_datum_hash_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_datum_naming_another_event_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_short_question_hash_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_a_single_outcome_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_nine_outcomes_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec4_eight_options_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec4_a_market_linked_twice_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec5_paused_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec5_lookalike_settings_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec6_collateral_not_allowed_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec6_unit_equal_to_min_unit_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec6_unit_below_min_unit_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec6_unit_equal_to_outcome_count_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec6_unit_below_outcome_count_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec7_mint_fee_other_than_the_config_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec7_creator_share_other_than_the_config_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec7_fee_address_other_than_the_config_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec8_cutoff_exactly_the_min_trading_window_away_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec8_cutoff_too_soon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec8_no_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_cutoff_after_the_markets_cutoff_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_cutoff_after_a_markets_cutoff_but_before_its_resolve_after_rejected",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ec9_claim_deadline_equal_to_a_markets_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ec9_claim_deadline_outliving_a_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_claim_window_too_short_rejected",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ec9_a_market_already_proposed_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_market_under_a_lookalike_policy_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_market_beacon_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_market_datum_naming_another_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec9_a_market_not_read_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec10_creator_is_the_event_script_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec10_malformed_creator_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec11_creation_fee_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec11_creation_fee_tagged_for_the_seeds_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ec11_untagged_creation_fee_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek4_mint_sets",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek4_mint_up_to_the_cutoff",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek4_mint_short_of_the_fee_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek4_mint_while_paused_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek5_mint_after_the_cutoff_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek1_mint_without_an_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek3_mint_missing_an_outcome_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek3_mint_one_outcome_more_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek2_mint_and_burn_together_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek4_sibling_collateral_paid_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "em1_pure_burn_without_the_vault",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "em2_mint_without_the_vault_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "em2_mint_against_a_planted_vault_without_the_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev1_planted_vault_without_the_beacon_cannot_be_spent",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek6_burn_sets_without_reading_settings",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek6_burn_sets_taking_more_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek6_burn_sets_up_to_the_claim_deadline",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek1_burn_after_the_claim_deadline_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek9_touch_without_minting_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek7_ranges_winner_pays_the_unit",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek7_ranges_top_and_bottom_ranges",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek7_winner_overpaid_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek7_loser_paid_rejected",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_mixed_burn_pays_only_the_winner",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_void_market_pays_a_quarter_each",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_timed_out_market_makes_the_event_void",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_ranges_out_of_order_answers_are_void",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_options_winner_pays_the_unit",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek7_options_two_yes_are_void",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "ek7_options_no_yes_is_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek7_void_rounds_down",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek7_winner_final_by_time",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ek8_redeem_while_a_market_can_still_be_vetoed_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek8_redeem_while_a_market_is_open_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek8_redeem_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek6_complete_sets_pay_whatever_the_result",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "er1_forged_market_at_redeem_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "er1_market_datum_naming_another_market_at_redeem_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "er1_a_market_missing_at_redeem_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ek7_redeem_reads_no_settings",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ev3_burning_another_events_positions_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev3_minting_an_outcome_beyond_n_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev2_two_events_vaults_in_one_transaction_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev2_one_burn_paid_by_two_vaults_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_stripping_lovelace_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_adding_lovelace",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "ev4_continuation_with_dust_token_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_with_a_stake_credential_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_changing_a_term_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_with_a_reference_script_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_without_the_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "ev4_continuation_at_another_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es_sweep_after_the_claim_deadline",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "es_sweep_burning_positions_too",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "es1_sweep_at_the_claim_deadline_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es1_sweep_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es2_sweep_keeping_the_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es2_sweep_minting_positions_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es2_sweep_burning_another_events_positions_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es2_sweep_paying_back_to_the_event_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_protocol_cut_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_protocol_cut_untagged_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_protocol_cut_tagged_for_another_event_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_creator_cut_to_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_creator_cut_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_vault_lovelace_kept_by_the_sweeper_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "es3_both_cuts_in_one_output_rejected",
+          "status": "pass",
+          "expects": "reject"
+        }
+      ]
+    },
+    {
       "module": "tests/order_test",
       "source": "on-chain/validators/tests/order_test.ak",
       "tests": [

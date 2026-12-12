@@ -275,6 +275,9 @@ function list(v: PlutusJson, what: string): PlutusJson[] {
   return l as PlutusJson[];
 }
 
+/** The shape checks every decoder here uses, for modules that decode their own types (event.ts). */
+export const plutusJson = { toJson, constr, int, num, bytes, list };
+
 export function decodeCredential(v: PlutusJson, what = "Credential"): Credential {
   const { index, fields } = constr(v, what, 1);
   const hash = bytes(fields[0]!, what);

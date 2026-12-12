@@ -1,7 +1,7 @@
 // Regenerates the generated blocks of README.md and the docs/ pages. Each block
 // is filled in whichever of these files contains its markers:
 //   deployments:begin/end          the preprod deployment, from deployments/preprod.json (README.md only)
-//   extensions:begin/end           the attestor, DAO, dispute, when_verdict and derived scripts, from their records
+//   extensions:begin/end           the attestor, DAO, dispute, when_verdict, derived and event scripts, from their records
 //   staged:begin/end               the staged demo markets, from deployments/preprod.stage.json
 //   dao:begin/end                  the DAO that resolves DAO markets, from deployments/preprod.dao.json
 //   attestor:begin/end             the attestor group, from deployments/preprod.attestor.json
@@ -12,6 +12,7 @@
 //   when-verdict-status:begin/end  one line: what of results as credentials is on preprod
 //   derived:begin/end              markets resolved by other markets, from deployments/preprod.derived.json
 //   derived-status:begin/end       one line: what of derived markets is on preprod
+//   events-status:begin/end        one line: what of range events is on preprod, from deployments/preprod.events.json
 //   budget:begin/end               transaction sizes and execution units, from reports/budget.json
 // The test counts written in README.md and docs/tests.md (validator tests in
 // all and per validator, test modules, end-to-end rejections) are set from
@@ -31,6 +32,7 @@ const disputePath = root + "deployments/preprod.dispute.json";
 const whenVerdictPath = root + "deployments/preprod.when-verdict.json";
 const disputeDemoPath = root + "deployments/preprod.dispute-demo.json";
 const derivedPath = root + "deployments/preprod.derived.json";
+const eventsPath = root + "deployments/preprod.events.json";
 const budgetPath = root + "reports/budget.json";
 const attacksDir = root + "reports/attacks/";
 
@@ -203,8 +205,8 @@ function disputeDemo(dd) {
   return rows.join("\n");
 }
 
-/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian, each when_verdict instance and each derived instance. */
-function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, derived: dv }) {
+/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian, each when_verdict instance, each derived instance and the event script. */
+function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, derived: dv, events: ev }) {
   const rows = [];
   rows.push("| Script | Hash / policy id | Address |", "|---|---|---|");
   if (a) rows.push(`| \`bls_attestor\` (L3: the ${a.threshold}-of-${a.size} attestor group's credential, withdraw-0) | \`${a.hash}\` | ${addr(a.rewardAddress)} |`);
@@ -225,6 +227,10 @@ function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, derived
   for (const [hash, ms] of instances) {
     const which = ms.map((m) => `\`${m.marketId.slice(0, 10)}…\``).join(", ");
     rows.push(`| \`derived\` instance (${formulaName(ms[0].formula)}; resolves ${which}; withdraw-0) | \`${hash}\` | ${addr(ms[0].rewardAddress)} |`);
+  }
+  // Publishing the reference script is optional: an event created without it puts the script on preprod too.
+  if (ev && (isTx(ev.txs?.ref) || (ev.events ?? []).some((e) => isTx(e.tx)))) {
+    rows.push(`| \`event\` (range events: event vaults, beacon and position policy) | \`${ev.hash}\` | ${addr(ev.address)} |`);
   }
   return rows.join("\n");
 }
@@ -298,6 +304,15 @@ function whenVerdictStatus(wv) {
     return `a ${ada(g.lovelace)} ContractsLibrary linear vesting grant to \`when_verdict(${labels.get(g.marketId) ?? g.marketId.slice(0, 10) + "…"}, ${g.side}, …)\`${end}`;
   });
   return `Built and tested. On preprod: ${each.join("; ")} ([transactions](docs/preprod-evidence.md#results-as-credentials)).`;
+}
+
+/** One line for the README: what of range events is on preprod, as recorded. */
+function eventsStatus(ev) {
+  if (!ev) return "Built and tested; not yet deployed on preprod.";
+  const ref = isTx(ev.txs?.ref);
+  const n = (ev.events ?? []).filter((e) => isTx(e.tx)).length;
+  if (n === 0) return ref ? "Built and tested. On preprod its reference script is published; no event has been created yet." : "Built and tested; not yet deployed on preprod.";
+  return `Built and tested. On preprod ${n === 1 ? "1 event has" : `${n} events have`} been created${ref ? ", and its reference script is published" : ""}.`;
 }
 
 const minute = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
@@ -382,6 +397,7 @@ function countRules() {
     set("the end-to-end rejections", /\b\d+( transactions the end-to-end suites expect to fail)/g, rejections),
     set("the dispute tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`dispute\.test\.ts`\])/g, of("dispute")),
     set("the when_verdict tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`when-verdict\.test\.ts`\])/g, of("when_verdict")),
+    set("the event tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`event\.test\.ts`\])/g, of("event")),
     ...modules.map((m) => set(`the tests of ${m.name}`, new RegExp(`\\b\\d+( for \`${m.name}\`)`, "g"), m.n)),
   ];
 }
@@ -403,13 +419,14 @@ const disputeRecord = existsSync(disputePath) ? readJson(disputePath) : null;
 const whenVerdictRecord = existsSync(whenVerdictPath) ? readJson(whenVerdictPath) : null;
 const disputeDemoRecord = existsSync(disputeDemoPath) ? readJson(disputeDemoPath) : null;
 const derivedRecord = existsSync(derivedPath) ? readJson(derivedPath) : null;
+const eventsRecord = existsSync(eventsPath) ? readJson(eventsPath) : null;
 
 /** Each block's body. A block is filled wherever its markers are; each must appear in at least one file. */
 const blocks = {
   deployments: () => (record ? table(record) : "_Not deployed yet._"),
   extensions: () =>
-    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord || derivedRecord
-      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord, derived: derivedRecord })
+    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord || derivedRecord || eventsRecord
+      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord, derived: derivedRecord, events: eventsRecord })
       : "_None deployed yet._",
   staged: () => (existsSync(stagePath) ? staged(readJson(stagePath)) : "_Not staged yet._"),
   dao: () => (daoRecord ? dao(daoRecord) : "_No DAO deployed yet._"),
@@ -423,6 +440,7 @@ const blocks = {
   "when-verdict-status": () => whenVerdictStatus(whenVerdictRecord),
   derived: () => (derivedRecord?.markets?.length ? derived(derivedRecord) : "_Not on preprod yet._"),
   "derived-status": () => derivedStatus(derivedRecord),
+  "events-status": () => eventsStatus(eventsRecord),
   budget: () => (existsSync(budgetPath) ? budget(readJson(budgetPath)) : "_Run `just budget` to measure._"),
 };
 

@@ -1,0 +1,555 @@
+{
+  "suite": "events",
+  "source": "off-chain/src/verdict/event.test.ts",
+  "cases": [
+    {
+      "group": "range events on the TxEmulator",
+      "test": "complete sets still burn while S_M is paused and the linked markets are pending, and a pure burn needs no vault",
+      "id": "A81",
+      "rules": [
+        "EK6",
+        "EM1",
+        "I7",
+        "I8",
+        "EK4"
+      ],
+      "rejections": [
+        {
+          "note": "EK4: minting while S_M is paused",
+          "rules": [
+            "EK4"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "a redeem that pays more than the result is refused: a losing range at the winner's unit, one base unit over a winner or a Void floor, or an option paid as the winner when two answered Yes",
+      "id": "A70",
+      "rules": [
+        "EK7",
+        "ER5",
+        "I20"
+      ],
+      "rejections": [
+        {
+          "note": "EK7: a losing range paid at the winner's unit",
+          "rules": [
+            "EK7"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EK7: one base unit over the winner's payout",
+          "rules": [
+            "EK7"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EK7, I20: one base unit over a Void event's floor",
+          "rules": [
+            "EK7",
+            "I20"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ER5, EK7: an option paid the unit when two options answered Yes",
+          "rules": [
+            "ER5",
+            "EK7"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "unpaired positions burnt while a linked market is pending are refused",
+      "id": "A71",
+      "rules": [
+        "EK8",
+        "ER2"
+      ],
+      "rejections": [
+        {
+          "note": "ER2: every linked market still Open, before its timeout",
+          "rules": [
+            "ER2"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EK8: inside the linked markets' challenge windows",
+          "rules": [
+            "EK8"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EK8: no lower bound, so no market reads as final",
+          "rules": [
+            "EK8"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "a redeem against a forged boundary market is refused: a look-alike beacon, a planted datum without the beacon, or no market at all",
+      "id": "A72",
+      "rules": [
+        "ER1"
+      ],
+      "rejections": [
+        {
+          "note": "ER1: a look-alike beacon under another policy",
+          "rules": [
+            "ER1"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ER1: a planted market datum without the beacon",
+          "rules": [
+            "ER1"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ER1: the highest threshold's market left out",
+          "rules": [
+            "ER1"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "two event vaults in one transaction, or another event's positions burnt against this vault, are refused",
+      "id": "A73",
+      "rules": [
+        "EV2",
+        "EV3",
+        "I22"
+      ],
+      "rejections": [
+        {
+          "note": "EV2, I22: one burn paid by two event vaults",
+          "rules": [
+            "EV2",
+            "I22"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EV3: the other event's winning positions burnt against this vault",
+          "rules": [
+            "EV3"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "an event in a collateral the config does not allow, or a look-alike of the collateral paid into the vault, is refused",
+      "id": "A74",
+      "rules": [
+        "EC6",
+        "EV4"
+      ],
+      "rejections": [
+        {
+          "note": "EC6: a look-alike of tUSD under another policy",
+          "rules": [
+            "EC6"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EC6: ADA as collateral",
+          "rules": [
+            "EC6"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EV4: look-alike collateral paid into the vault",
+          "rules": [
+            "EV4"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "a sweep at the claim deadline, keeping the beacon, minting, or paying a cut short, untagged, mistagged, elsewhere or without the vault's lovelace is refused",
+      "id": "A75",
+      "rules": [
+        "ES1",
+        "ES2",
+        "ES3"
+      ],
+      "rejections": [
+        {
+          "note": "ES1: at the claim deadline",
+          "rules": [
+            "ES1"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ES1: no lower bound",
+          "rules": [
+            "ES1"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ES2: the beacon kept",
+          "rules": [
+            "ES2"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ES2: an outcome minted while sweeping",
+          "rules": [
+            "ES2"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ES3: the protocol cut one short",
+          "rules": [
+            "ES3"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ES3: the protocol cut untagged",
+          "rules": [
+            "ES3"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ES3: the protocol cut tagged for another event",
+          "rules": [
+            "ES3"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ES3: the protocol cut paid to another address",
+          "rules": [
+            "ES3"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ES3: the vault's lovelace kept by the sweeper",
+          "rules": [
+            "ES3"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "ES3: the creator cut one short",
+          "rules": [
+            "ES3"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "dust and min-ADA tricks on the vault's continuation are refused",
+      "id": "A76",
+      "rules": [
+        "EV4"
+      ],
+      "rejections": [
+        {
+          "note": "EV4: 1 ADA of the vault's deposit taken",
+          "rules": [
+            "EV4"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EV4: a junk token in the continuation",
+          "rules": [
+            "EV4"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EV4: the continuation with a stake credential",
+          "rules": [
+            "EV4"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EV4: a reference script on the continuation",
+          "rules": [
+            "EV4"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EV4: a term changed",
+          "rules": [
+            "EV4"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "an unequal, mixed, late or underpaid mint is refused",
+      "id": "A77",
+      "rules": [
+        "EK2",
+        "EK3",
+        "EK4",
+        "EK5"
+      ],
+      "rejections": [
+        {
+          "note": "EK3: one outcome minted short",
+          "rules": [
+            "EK3"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EK2: one outcome burnt while the others are minted",
+          "rules": [
+            "EK2"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EK5: a window that ends after the cutoff",
+          "rules": [
+            "EK5"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        },
+        {
+          "note": "EK4: the unit paid without the fee",
+          "rules": [
+            "EK4"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "an event created without its seed, with a second token, or with a beacon named freely is refused",
+      "id": "A78",
+      "rules": [
+        "EC1",
+        "EC2",
+        "EC4"
+      ],
+      "rejections": [
+        {
+          "note": "EC1: the seed not spent",
+          "rules": [
+            "EC1"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EC2: a second token minted with the beacon",
+          "rules": [
+            "EC2"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EC2, EC4: the beacon named freely",
+          "rules": [
+            "EC2",
+            "EC4"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "an event over a market linked twice, a market not on chain, or markets whose windows do not fit is refused, including a cutoff after they stop trading",
+      "id": "A79",
+      "rules": [
+        "EC4",
+        "EC9"
+      ],
+      "rejections": [
+        {
+          "note": "EC4: a market linked twice",
+          "rules": [
+            "EC4"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EC9: a linked market that is not on chain",
+          "rules": [
+            "EC9"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EC9: a claim deadline past a linked market's own",
+          "rules": [
+            "EC9"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EC9: a cutoff after the linked markets can take proposals",
+          "rules": [
+            "EC9"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EC9: a cutoff after the linked markets stop trading, an hour before they take proposals",
+          "rules": [
+            "EC9"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "range events must reject",
+      "test": "positions minted without the vault, or through a UTxO planted at the event address, are refused",
+      "id": "A80",
+      "rules": [
+        "EM2",
+        "EV1",
+        "I21"
+      ],
+      "rejections": [
+        {
+          "note": "EM2: positions minted without the vault",
+          "rules": [
+            "EM2"
+          ],
+          "rejectedBy": [
+            "event · mint"
+          ]
+        },
+        {
+          "note": "EV1: a planted UTxO without the beacon used as the vault",
+          "rules": [
+            "EV1"
+          ],
+          "rejectedBy": [
+            "event · spend"
+          ]
+        }
+      ]
+    }
+  ]
+}

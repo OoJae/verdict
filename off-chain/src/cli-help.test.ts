@@ -22,6 +22,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// Each run loads the whole CLI afresh; three of them take longer than vitest's
+// default 5 s on a busy machine.
+const LOADS_CLI = 60_000;
+
 /** What `npx tsx src/cli.ts ...argv` prints, and its exit code if it exits. */
 async function cli(...argv: string[]) {
   const out: string[] = [];
@@ -50,7 +54,7 @@ it("help, --help and -h list every command", async () => {
     expect(exit).toBeUndefined();
   }
   expect(runtimes.asked).toBe(0);
-});
+}, LOADS_CLI);
 
 it("help <command> shows that command, and an unknown name points to help", async () => {
   const { out } = await cli("help", "buy");
@@ -60,4 +64,4 @@ it("help <command> shows that command, and an unknown name points to help", asyn
   expect(typo.err).toBe('Unknown command "byu". Run help for the list of commands.');
   expect(typo.exit).toBe(1);
   expect(runtimes.asked).toBe(0);
-});
+}, LOADS_CLI);

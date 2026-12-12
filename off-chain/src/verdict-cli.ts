@@ -3,7 +3,7 @@
 // CARDANO_NETWORK); those that submit act as a role of MNEMONIC (see
 // ROLE_ACCOUNTS in ./deploy-node.ts) chosen with `--as <role>`. The commands
 // that only read (markets, stats, smoke without --tx, orders, dao-polls,
-// bonds, grants, and the keepers' report-only modes) need no MNEMONIC.
+// bonds, grants, events, and the keepers' report-only modes) need no MNEMONIC.
 // `--ttl 2m` sets how long a transaction stays valid. An option's value
 // follows it or an `=` (`--max-price 0.6`, `--max-price=0.6`); an option a
 // command does not take, a value given to one that takes none
@@ -13,7 +13,7 @@
 // default role are in ./cli-usage.ts, which `help` and `<command> --help`
 // print. The checks made before building (the market's phase, the role's
 // key, the role's funds) are in ./cli-checks.ts. Open disputes and results
-// as credentials run in ./dispute-cli.ts.
+// as credentials run in ./dispute-cli.ts, range events in ./event-cli.ts.
 //
 // The hosted keeper (keeper, keeper-id, keeper-fund) runs in ./keeper-cli.ts
 // (docs/keeper.md); market-create --resolver keeper names its credential.
@@ -153,6 +153,7 @@ import {
 } from "./attestor-node.js";
 import { formatStats, ordersOnEveryBook, resolverKind, statsOf } from "./stats.js";
 import { DISPUTE_COMMANDS, runDisputeCommand } from "./dispute-cli.js";
+import { EVENT_COMMANDS, runEventCommand } from "./event-cli.js";
 import { disputeOrNull } from "./dispute-node.js";
 import { KEEPER_COMMANDS, runKeeperCommand, runKeeperFund } from "./keeper-cli.js";
 import { addKeeperMarket, hostedResolverFor, keeperPath } from "./keeper-node.js";
@@ -210,6 +211,7 @@ export const VERDICT_COMMANDS = [
   "derived-propose",
   ...DISPUTE_COMMANDS,
   ...KEEPER_COMMANDS,
+  ...EVENT_COMMANDS,
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -268,6 +270,13 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   keeper: ["dry-run", "max-tx", "max-ada", "min-balance", "others", "jobs", "summary", "lock"],
   "keeper-id": ["write"],
   "keeper-fund": [],
+  "event-deploy": [],
+  events: [],
+  "event-create": ["ada-usd", "ranges", "options", "doc", "labels", "trading", "resolution", "claim", "unit", "collateral", "resolver", "dao", "attestor"],
+  "event-mint": [],
+  "event-burn": [],
+  "event-redeem": [],
+  "event-sweep": [],
 };
 
 /** The options that take no value; every other option takes one. */
@@ -884,6 +893,11 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
 
   if ((DISPUTE_COMMANDS as readonly string[]).includes(command)) {
     await runDisputeCommand(rt, command, args, flags, { parseDuration, outcomeOf, roleOf });
+    return;
+  }
+
+  if ((EVENT_COMMANDS as readonly string[]).includes(command)) {
+    await runEventCommand(rt, command, args, flags, { parseDuration, roleOf, collateralOf, tusd: (r) => tusdClass(r.scripts), fmtPrice });
     return;
   }
 
