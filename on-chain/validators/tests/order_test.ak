@@ -442,6 +442,69 @@ test fill_rejects_negative_price() {
   !run(d, Fill { out_ix: 0 }, own_ref, tx)
 }
 
+test f3_fractional_price_rounds_for_the_owner() {
+  // 1/3 base unit per YES: 10 YES cost 3.33..., so 4 base units, never 3.
+  let d = OrderDatum { ..ask(None), price_num: 1, price_den: 3 }
+  run(d, Fill { out_ix: 0 }, own_ref, base(d, 4, None)) && !run(
+    d,
+    Fill { out_ix: 0 },
+    own_ref,
+    base(d, 3, None),
+  )
+}
+
+test f3_negative_denominator_rejected() {
+  // With a negative denominator the product test alone would let a filler
+  // take the remaining 4 YES and 4 base units of the earlier proceeds.
+  let d = OrderDatum {
+    ..ask(None),
+    price_num: 1,
+    price_den: -1,
+    min_fill: 1,
+    prev_input: Some(oref(tx_b, 3)),
+  }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(4, 3_720_000, min_ada))],
+    [order_output(chained(d, own_ref), order_value(0, 3_719_996, min_ada))],
+    None,
+  )
+  !run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
+
+test f3_reversed_fill_rejected() {
+  // An order whose min_fill is negative: a "fill" that puts 10 YES back and
+  // takes the 6.2 tUSD of proceeds out passes the price and min_fill tests,
+  // and only "something is taken" stops it.
+  let d = OrderDatum { ..ask(None), min_fill: -100, prev_input: Some(oref(tx_b, 3)) }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(0, 6_200_000, min_ada))],
+    [order_output(chained(d, own_ref), order_value(10, 0, min_ada))],
+    None,
+  )
+  !run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
+
+test f4_last_fill_below_min_fill_accepted() {
+  // 5 YES left of an order whose min_fill is 10: taking all of them is fine.
+  let d = OrderDatum { ..ask(None), prev_input: Some(oref(tx_b, 3)) }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(5, 3_100_000, min_ada))],
+    [order_output(chained(d, own_ref), order_value(0, 6_200_000, min_ada))],
+    None,
+  )
+  run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
+
+test f4_partial_fill_of_exactly_min_fill_accepted() {
+  let d = OrderDatum { ..ask(None), min_fill: 4 }
+  let tx = fill_tx(
+    [order_input(own_ref, d, order_value(10, 0, min_ada))],
+    [order_output(chained(d, own_ref), order_value(6, 2_480_000, min_ada))],
+    None,
+  )
+  run(d, Fill { out_ix: 0 }, own_ref, tx)
+}
+
 test fill_rejects_lovelace_offer() {
   let d = OrderDatum { ..ask(None), offer: AssetClass { policy: "", name: "" } }
   !run(d, Fill { out_ix: 0 }, own_ref, base(d, 6_200_000, None))

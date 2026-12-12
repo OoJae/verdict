@@ -374,6 +374,30 @@ test re4_draft_ending_before_the_event_rejected() {
   !run_yes(with_poll(poll_of(989, [yes_effect, no_effect, void_effect], [200, 0, 0])))
 }
 
+test re4_measured_from_the_event_not_the_cutoff() {
+  // The event is 100 ms after the cutoff here. A draft ending between the
+  // two would let ballots be cast before the event.
+  let md = MarketDatum { ..dao_market(types.Open), resolve_after: 1_100 }
+  let late = poll_of(1_040, [yes_effect, no_effect, void_effect], [200, 0, 0])
+  let ok = poll_of(1_090, [yes_effect, no_effect, void_effect], [200, 0, 0])
+  let tx =
+    fn(d) {
+      Transaction {
+        ..base(),
+        inputs: [poll_input(proposal_ref(), d), market_in(md)],
+        outputs: [
+          market_output(
+            MarketDatum {
+              ..md,
+              status: Proposed { outcome: Yes, finalize_after: 1_600 },
+            },
+          ),
+        ],
+      }
+    }
+  !run_yes(tx(late)) && run_yes(tx(ok))
+}
+
 test re4_poll_held_before_the_event_rejected() {
   // Drafted, voted and tallied long before the event, ended at it.
   !run_yes(with_poll(poll_of(0, [yes_effect, no_effect, void_effect], [200, 0, 0])))
@@ -511,6 +535,25 @@ test re2b_market_proposed_alongside_rejected() fail {
   let (b, rb) = mirror_market()
   let t = close_only(dao_market(Proposed { outcome: No, finalize_after: 1_600 }), 1_200)
   run_yes(Transaction { ..t, inputs: [b, ..t.inputs], redeemers: [rb, ..t.redeemers] })
+}
+
+test re2b_market_naming_all_three_effects_proposed_alongside_rejected() {
+  // A market whose PerOutcome resolver names this market's effects, proposed
+  // in the transaction that closes this market's stale poll (R-6).
+  let md =
+    MarketDatum {
+      ..dao_market(types.Open),
+      market_id: other_market,
+    }
+  let r: Data = ProposeResolution { outcome: Yes, out_ix: 1 }
+  let t = close_only(dao_market(Proposed { outcome: No, finalize_after: 1_600 }), 1_200)
+  !run_yes(
+    Transaction {
+      ..t,
+      inputs: [input(oref(tx_c, 0), market_output(md)), ..t.inputs],
+      redeemers: [Pair(Spend(oref(tx_c, 0)), r), ..t.redeemers],
+    },
+  )
 }
 
 test re2b_other_market_rejected() {

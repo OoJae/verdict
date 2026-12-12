@@ -263,6 +263,16 @@
           "expects": "reject"
         },
         {
+          "title": "dg_proposing_another_market_alongside_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg_retiring_another_market_alongside_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
           "title": "dg_market_with_another_guardian_rejected",
           "status": "pass",
           "expects": "reject"
@@ -622,6 +632,31 @@
           "title": "fill_rejects_negative_price",
           "status": "pass",
           "expects": "reject"
+        },
+        {
+          "title": "f3_fractional_price_rounds_for_the_owner",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "f3_negative_denominator_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "f3_reversed_fill_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "f4_last_fill_below_min_fill_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "f4_partial_fill_of_exactly_min_fill_accepted",
+          "status": "pass",
+          "expects": "accept"
         },
         {
           "title": "fill_rejects_lovelace_offer",
@@ -1623,6 +1658,11 @@
           "expects": "reject"
         },
         {
+          "title": "re4_measured_from_the_event_not_the_cutoff",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
           "title": "re4_poll_held_before_the_event_rejected",
           "status": "pass",
           "expects": "reject"
@@ -1684,6 +1724,11 @@
         },
         {
           "title": "re2b_market_proposed_alongside_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "re2b_market_naming_all_three_effects_proposed_alongside_rejected",
           "status": "pass",
           "expects": "reject"
         },
