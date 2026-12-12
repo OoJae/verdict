@@ -1,0 +1,163 @@
+{
+  "suite": "protect",
+  "source": "off-chain/src/verdict/protect.test.ts",
+  "cases": [
+    {
+      "group": "finding a market that covers a fall",
+      "test": "a market whose question only looks like the ADA/USD question is not offered",
+      "id": "A65",
+      "rules": [
+        "PC1"
+      ],
+      "rejections": [
+        {
+          "note": "PC1: a void rule that pays YES when a source is missing",
+          "rules": [
+            "PC1"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "PC1: one source instead of two",
+          "rules": [
+            "PC1"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "PC1: a reworded description",
+          "rules": [
+            "PC1"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "PC1: a document that does not hash to the market's question hash",
+          "rules": [
+            "PC1"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "PC1: no question document at all",
+          "rules": [
+            "PC1"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "PC1: terms the app warns about",
+          "rules": [
+            "PC1"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "finding a market that covers a fall",
+      "test": "a market paying in a token that is not a US dollar is not offered",
+      "id": "A66",
+      "rules": [
+        "PC2"
+      ],
+      "rejections": [
+        {
+          "note": "PC2: a token named tUSD under another policy",
+          "rules": [
+            "PC2"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "PC2: a market that pays in ADA",
+          "rules": [
+            "PC2"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "writing and buying cover on the TxEmulator",
+      "test": "a cheap ask selling another market's NO is refused, not bought as cover",
+      "id": "A67",
+      "rules": [
+        "PC3"
+      ],
+      "rejections": [
+        {
+          "note": "PC3: an ask on another market's NO, handed in with the book",
+          "rules": [
+            "PC3"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "writing and buying cover on the TxEmulator",
+      "test": "a writer cannot ask a premium of a unit or more, or nothing",
+      "id": "A68",
+      "rules": [
+        "PC4"
+      ],
+      "rejections": [
+        {
+          "note": "PC4: a premium of 1000000 for a unit of 1000000",
+          "rules": [
+            "PC4"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "PC4: a premium of 1000001 for a unit of 1000000",
+          "rules": [
+            "PC4"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "PC4: a premium of 0 for a unit of 1000000",
+          "rules": [
+            "PC4"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "PC4: a premium of -1 for a unit of 1000000",
+          "rules": [
+            "PC4"
+          ],
+          "rejectedBy": [
+            "price cover (SDK) · before signing"
+          ]
+        }
+      ]
+    }
+  ]
+}

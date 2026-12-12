@@ -1,0 +1,44 @@
+{
+  "suite": "tape",
+  "source": "off-chain/src/verdict/tape.test.ts",
+  "cases": [
+    {
+      "group": "what the tape leaves out",
+      "test": "a fill of an order priced in counterfeit collateral moves real NO at a made-up price",
+      "id": "A63",
+      "rules": [
+        "TP1"
+      ],
+      "rejections": [
+        {
+          "note": "TP1: real NO sold at 0.95 into a bid priced in counterfeit tUSD, left off the tape",
+          "rules": [
+            "TP1"
+          ],
+          "rejectedBy": [
+            "readTape (SDK) · on reading"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "what the tape leaves out",
+      "test": "a forged result, a UTxO paid to the outcome address saying the market is decided",
+      "id": "A64",
+      "rules": [
+        "TP2"
+      ],
+      "rejections": [
+        {
+          "note": "TP2: a market datum saying Decided No, paid to the outcome address without the beacon, left off the tape",
+          "rules": [
+            "TP2"
+          ],
+          "rejectedBy": [
+            "readTape (SDK) · on reading"
+          ]
+        }
+      ]
+    }
+  ]
+}

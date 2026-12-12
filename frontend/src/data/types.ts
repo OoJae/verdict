@@ -286,6 +286,113 @@ export interface BookSide {
   asks: OrderView[];
 }
 
+/** One event of a market's trade tape (spec §10). Field names follow the SDK's `TapeEvent`. */
+export interface TapeRow {
+  kind: "create" | "fill" | "mint" | "burn" | "redeem" | "propose" | "dispute" | "decide" | "final" | "timeout" | "retire";
+  /** Block time; for "final" and "timeout", the moment the market reached it. */
+  time: PosixMs;
+  /** Null for "final" and "timeout": time made them, not a transaction. */
+  txHash: TxHash | null;
+  /** fill: the token traded; redeem: the side burnt (absent when both were). */
+  side?: Side;
+  /** fill: "buy" when the taker bought `side` from an ask, "sell" when it sold into a bid. */
+  taker?: "buy" | "sell";
+  /** fill and redeem: tokens; mint and burn: complete sets. */
+  qty?: bigint;
+  /** fill: collateral base units per token of `side`. */
+  price?: bigint;
+  /** fill: the price as a percentage of the unit. */
+  pct?: number;
+  /** fill: the YES price it implies, as a percentage. */
+  yesPct?: number;
+  /** fill: collateral paid; mint: deposited (fee included); burn and redeem: paid out. */
+  collateral?: bigint;
+  /** propose, decide, final: the result; dispute: the result disputed. */
+  outcome?: Outcome;
+  /** fill: the order filled. */
+  order?: OutRef;
+}
+
+/** Where the next page of a tape starts; pass it back as it is. */
+export type TapeCursor = object;
+
+/** A page of a market's trade tape, newest to oldest. */
+export interface TapePageView {
+  rows: TapeRow[];
+  /** Null when there is nothing older. */
+  cursor: TapeCursor | null;
+  /** Requests this page made: provider lists, and transactions read. */
+  requests: { lists: number; txs: number };
+}
+
+// ------------------------------------------------------------------ price cover (spec §11)
+
+/** A market that covers a fall in ADA (SDK `findCover`), best at the top. */
+export interface CoverMatch {
+  marketId: Hex;
+  /** USD per ADA, as the question writes it. */
+  threshold: string;
+  /** When the price is read (POSIX ms). */
+  observeAt: PosixMs;
+  /** The threshold is the worry price, and it is read on the date asked (same UTC day). */
+  exact: boolean;
+  /** (threshold − worry) / worry in basis points: above zero, the cover pays in more cases than asked. */
+  thresholdGapBps: number;
+  /** observeAt − the date asked (ms). */
+  dateGapMs: number;
+  collateral: AssetClass;
+  unit: bigint;
+  /** Cover can be bought until then. */
+  cutoff: PosixMs;
+}
+
+/** One line of a payoff table, in collateral base units. */
+export interface CoverPayoffRow {
+  /** ADA/USD at the observation ("0.2700"), or "void": the market voids and each token pays half a unit. */
+  case: string;
+  /** The holding's value then; null for "void". */
+  holding: bigint | null;
+  /** What the cover pays. */
+  coverPays: bigint;
+  /** The holding plus the cover, less the premium; null for "void". */
+  withCover: bigint | null;
+}
+
+/** Price cover on one market, quoted from its live book. */
+export interface CoverQuote {
+  marketId: Hex;
+  /** NO tokens the cover is. */
+  qty: bigint;
+  /** What it pays if ADA ends below the threshold (qty · unit). */
+  payout: bigint;
+  /** What it costs now (the buy's net cost), or null when nothing can fill it. */
+  premium: bigint | null;
+  /** The premium as a share of the payout, in basis points. */
+  premiumBps: number | null;
+  /** The buy to send with `trade()`, capped at the quoted premium; null when nothing can fill it. */
+  buy: { marketId: Hex; action: "buy"; side: "No"; qty: bigint; limit: Price } | null;
+  /** The trade quote it came from (routes, fills). */
+  quote: TradeQuote;
+  /** The buyer's result at prices around the threshold, priced with this premium (zero when none). */
+  payoff: CoverPayoffRow[];
+  /** Why it cannot be bought, when `buy` is null. */
+  error: string | null;
+}
+
+/** What writing cover locks and earns, before it is signed. */
+export interface WriteCoverPreview {
+  /** Collateral the sets cost, the mint fee included. */
+  deposit: bigint;
+  /** Lovelace locked with the ask, returned when it is filled out or cancelled. */
+  lovelace: bigint;
+  /** When the ask expires (the cutoff at the latest). */
+  validUntil: PosixMs | null;
+  /** YES the writer keeps: one per set. */
+  keepsYes: bigint;
+  /** The writer's net per outcome if every ask fills, and if none does (then cancelled and burnt). */
+  payoff: { case: "above" | "below" | "void" | "unfilled"; writerNet: bigint }[];
+}
+
 export interface OrderBook {
   marketId: Hex;
   yes: BookSide;

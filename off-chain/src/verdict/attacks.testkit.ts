@@ -32,9 +32,11 @@ const SCRIPTS: [RegExp, string][] = [
   [/^effect:/, "resolve_effect"],
   [/^dao:proposal$/, "ContractsLibrary DAO proposal"],
   [/^checkIntent$/, "checkIntent (SDK)"],
+  [/^tape$/, "readTape (SDK)"],
+  [/^priceCover$/, "price cover (SDK)"],
 ];
 
-const PURPOSES: Record<string, string> = { SPEND: "spend", MINT: "mint", REWARD: "withdraw", CERT: "publish", VOTE: "vote", PROPOSE: "propose", CHECK: "before signing" };
+const PURPOSES: Record<string, string> = { SPEND: "spend", MINT: "mint", REWARD: "withdraw", CERT: "publish", VOTE: "vote", PROPOSE: "propose", CHECK: "before signing", READ: "on reading" };
 
 export function scriptOf(f: Failure): string {
   const label = f.label ?? "";

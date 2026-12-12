@@ -25,6 +25,7 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | Committee | M-of-N credential (`committee`) that governs the market config (S_M) | CF1–CF11 bounds, the Settings `apply_delay`, and the fact that live markets use snapshots |
 | Holders | Mint, burn, redeem, merge | Can always exit without admin, resolver or Settings cooperation (I7) |
 | Build server (off-chain, §9) | Builds an unsigned transaction for a caller's intent | Not trusted: the caller's `checkIntent` refuses anything beyond the intent before signing (CI1–CI7) |
+| Cover writer and cover buyer (off-chain roles, §11) | The writer mints sets and rests an ask for their NO; the buyer buys NO as price cover | Holders and order owners like any other: no new script, asset or power |
 
 ## 3. Scripts
 
@@ -405,6 +406,43 @@ A wallet or an agent that cannot build Verdict transactions states an *intent* a
 - `checkIntent` is as good as the caller's reads. A caller that resolves inputs or reads the market through the server's own provider trusts that provider.
 - Key addresses only: a wallet paid by a script cannot use it.
 
+## 10. Trade tape (off-chain reader)
+
+A market's history, read from the chain with no indexer: every order fill, mint, burn and redemption, and every proposal, dispute, decision and retirement, each with its time and transaction, and a fill with its price as a percentage of the unit. `readTape` in `off-chain/src/verdict/tape.ts`; the app's market page reads it through the data layer (`tape()`). Nothing new on chain.
+
+**Sources.** The provider's transaction list of each of the market's three tokens (its beacon, YES and NO: Blockfrost's `assets/{unit}/transactions`, Koios's `asset_txs`), newest to oldest, and each listed transaction's inputs and outputs with their inline datums. A transaction can sit on two or three lists; it is read once. Finality that time reaches, with no transaction, comes from the market's own datum: a proposal whose challenge window passed (`final` at `finalize_after`), a dispute nobody decided (`final` Void at `decide_by`), an Open market past its resolution timeout (`timeout`).
+
+**Rules.** An event is on the tape only if it holds:
+
+- **TP1** Fills. A fill is the spend of an order input that is in the market's book (OB1: one side this market's exact YES or NO, the other its exact collateral), with its continuation (F1) among the outputs. The tokens and collateral that moved are the difference between the two; the price is the order's own (`price_num / price_den`), as collateral per token. An ask filled is a taker's buy of that side, a bid filled a taker's sell. A fill whose order trades a look-alike token or another collateral is not on the tape, whatever real tokens it moved.
+- **TP2** Results. A proposal, dispute, decision or retirement is read only from the transaction that spends the market's beacon UTxO (the beacon under the outcome policy, at the outcome address), from the status its continuation carries. A market datum paid to the outcome address without the beacon says nothing.
+- **TP3** Supply. Mints, burns and redemptions are the transaction's mint of this market's YES and NO under the pool policy: equal amounts minted are a mint of sets, equal amounts burnt with collateral leaving the pools a burn, the rest a redemption. Collateral counted is the change of this market's canonical pools only.
+- **TP4** Budget. A page reads at most 3 lists of 20 entries and 12 transactions, and older pages only when asked for, with the previous page's cursor. Transactions are kept for the session (the app keeps the last 500), lists for 20 seconds. The app's `tape()` reads a second page at once when the one before holds no event, so one call reads at most 6 lists and 24 transactions; on Blockfrost each transaction is one request, on Koios a `tx_info` request carries several.
+
+**Limits.**
+- A trade between two wallets of one owner is a real fill, and is on the tape.
+- A wallet transfer of a market's tokens is on the provider's lists but is not an event: a page can read 12 transactions and show nothing, and the next page goes on from there.
+- The tape is as good as the provider's answers. A provider that leaves a transaction out of a list leaves it off the tape; one that invents a transaction can put an event on it. The app reads through the deployment's provider.
+
+## 11. Price cover (off-chain)
+
+An ADA holder worried that ADA ends below a price on a date buys NO on a market asking "Will ADA/USD be at or above X USD at T?" (`adaUsdQuestion`). Each NO pays one unit of collateral if ADA ends below X, nothing at or above X, and half a unit if the market voids. What it costs now is the *premium*. Nobody promises the payout: it is the collateral the pools hold for every NO (I1), locked when the sets were minted. `off-chain/src/verdict/protect.ts`; the data layer's `findCover`, `quoteCover`, `previewWriteCover` and `writeCover`. Nothing new on chain: the buyer's transaction is the one-signature buy of §5's venue (`buyParts`, side NO), the writer's a mint of sets (K1, K2) and one order placement in one transaction.
+
+**Rules.**
+
+- **PC1** Only a market whose question document hashes to its question hash, reads as exactly the ADA/USD threshold question (`adaUsdTerms`: the title, description, sources and void rule as written, a threshold of at most 12 decimals), and has no serious warning from the app's checks of its terms is offered as cover.
+- **PC2** Only a market that still trades (Open, before its cutoff) and whose collateral is a US dollar token the deployment names (its tUSD, Circle's USDCx) is offered. Markets are ranked: same threshold and same UTC day ahead, then the nearest observation time, then the nearest threshold, within 3 days and 10% of what was asked.
+- **PC3** Cover is bought from the market's own book (OB1) or by the mint route (mint sets, sell the YES into YES bids), whichever costs less, for whole tokens: a payout rounds up to `ceil(payout / unit)` NO. The quote's cap (`maxPrice`) refuses the buy if the book moved above the premium shown. An order of another market handed in with the book refuses the quote.
+- **PC4** The writer's transaction mints `k` sets (paying `k·unit` plus the mint fee) and places one ask of all `k` NO at premium `p` per token, owned by the writer's key, expiring at the market's cutoff at the latest; the writer keeps the `k` YES. `0 < p < unit`: at a premium of a unit or more a buyer would pay more than the cover can pay.
+
+**Payoffs.** For a holding of `h` lovelace and `q` NO bought for premium `P`, at ADA/USD price `x` the holding is worth `h·x`; the cover pays `q·unit` below the threshold and nothing at or above it; void pays `q·unit/2`. The writer of `k` sets at premium `p`, all filled: `k·p − fee` at or above the threshold, `k·p − k·unit − fee` below it, `k·p − k·unit/2 − fee` if void; unfilled and then cancelled and burnt, `−fee`.
+
+**Limits.**
+- The cover pays a fixed amount, not the holding's loss: a fall far below the threshold pays the same as one just below it.
+- A market observes one minute. ADA can fall below X and recover before T, and the cover pays nothing.
+- The resolution is the market's own: its resolver, guardian and void rule (§7). An unresolved market times out and pays half a unit per token.
+- Collateral is counted as US dollars 1:1. tUSD is a test token; USDCx is Circle's.
+
 ## Appendix A. Attack catalogue
 
 Test names and the attack report (`reports/attacks/`) use the ids below. A validator test named `a16_…`, or an end-to-end case named `A16 (…)`, builds attack A16. A test named after a rule (`k13_…`, `pr3_…`, `ba2_…`) checks that rule. Each attack is a mutation of an honest transaction, which the same test shows is accepted. A row marked *control* is an accepted transaction: it shows that an exit or a mode the attack targets still works. The Rule column names the invariant or case-table row each attack breaks; every id there is defined above. `frontend/src/data/attacks.test.ts` fails if a test or report cites an id this appendix or the spec does not define.
@@ -471,8 +509,14 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A60 | A build server adds a signer, metadata, a reference script, or a datum on the caller's change | CI2, CI5 |
 | A61 | A build server makes the transaction valid for days, or never expire, to hold it as an option | CI2 |
 | A62 | A transaction checked against another market, or another address, than the intent's | CI1 |
+| A63 | A fill of an order priced in counterfeit collateral, which moves real NO at a made-up price, shown as a trade | TP1 |
+| A64 | A forged result: a market datum saying Decided, paid to the outcome address without the beacon | TP2 |
+| A65 | A market whose question only looks like the ADA/USD question (a reworded void rule or description, one source, an unverified document, terms the app warns about) offered as cover | PC1 |
+| A66 | A market paying in a token named like tUSD under another policy, or in ADA, offered as cover | PC2 |
+| A67 | A cheap ask selling another market's NO, handed in with the book to be bought as cover | PC3 |
+| A68 | A writer asks a premium of a unit or more for each NO, or nothing | PC4 |
 
-A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A62. A47–A62 are refused before signing by the SDK's `checkIntent` (§9), not by a validator: the report names it as the script that refused them.
+A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A68. A47–A62 are refused before signing by the SDK's `checkIntent` (§9), A63–A64 left off by its `readTape` (§10), and A65–A68 refused by its price cover functions (§11), not by a validator: the report names the SDK function as the script that refused them.
 
 **Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` named `p<n>_…` check properties of the pure accountant and phase functions, most with random inputs:
 

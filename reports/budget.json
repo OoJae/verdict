@@ -312,6 +312,44 @@
       ]
     },
     {
+      "group": "Price cover",
+      "name": "Write cover: mint 10 sets and ask for their NO",
+      "size": 1297,
+      "fee": 356227,
+      "mem": 628910,
+      "steps": 233629849,
+      "redeemers": [
+        {
+          "tag": "MINT",
+          "label": "positions",
+          "mem": 20065,
+          "steps": 6818954
+        },
+        {
+          "tag": "REWARD",
+          "label": "accountant",
+          "mem": 608845,
+          "steps": 226810895
+        }
+      ]
+    },
+    {
+      "group": "Price cover",
+      "name": "Buy cover: 3 NO from the writer's ask",
+      "size": 894,
+      "fee": 247882,
+      "mem": 286624,
+      "steps": 102308356,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "order:4d2422469ec1c0db238b9cd914b03d6ff80649a3e515d24a59081d57107cf22c#1",
+          "mem": 286624,
+          "steps": 102308356
+        }
+      ]
+    },
+    {
       "group": "Resolution by an attestor group",
       "name": "Register the group's credential",
       "size": 2428,

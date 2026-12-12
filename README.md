@@ -237,6 +237,14 @@ Built and tested. On preprod: a 10 tADA ContractsLibrary linear vesting grant to
 
 Spec: [`when_verdict`](spec/verdict.md#when_verdict-results-as-credentials). Tests: 17 Aiken tests and 3 scenarios on the TxEmulator ([`when-verdict.test.ts`](off-chain/src/verdict/when-verdict.test.ts)). SDK: [`when-verdict.ts`](off-chain/src/verdict/when-verdict.ts).
 
+## Built on the venue: an API, a trade tape and price cover
+
+Three off-chain features on top of the venue. None adds a script or changes one.
+
+- **Build for me.** `POST /api/build` on the hosted app takes an intent (buy, sell, mint, burn, redeem, place or cancel an order) and returns an unsigned transaction with a plain summary, for a wallet or an agent that cannot build Verdict transactions. The server is not trusted: the caller runs the SDK's `checkIntent(tx, intent, address)` on its own reads before signing, and it refuses anything beyond the intent (rules CI1–CI7, [spec §9](spec/verdict.md#9-build-for-me-off-chain-service)). Endpoint, fields and limits: [docs/api.md](docs/api.md). SDK: [`intent.ts`](off-chain/src/verdict/intent.ts).
+- **Trade tape.** A market's history from the chain with no indexer: every fill with its price as a percentage, every mint, burn and redemption, every proposal, dispute and decision, and finality reached by time. It reads the provider's transaction lists of the market's beacon, YES and NO, at most 3 lists and 12 transactions a page, and only fills of orders in the market's book count (TP1–TP4, [spec §10](spec/verdict.md#10-trade-tape-off-chain-reader)). SDK: [`tape.ts`](off-chain/src/verdict/tape.ts); the app's data layer: `tape()`.
+- **Price cover.** An ADA holder worried about a price on a date finds the market that asks "Will ADA/USD be at or above X at T?", and buys NO with one signature, quoted from the live book, with a payoff table. A writer mints sets and rests an ask for their NO at a chosen premium in one transaction, keeping the YES. Only verified ADA/USD questions in a US dollar collateral are offered (PC1–PC4, [spec §11](spec/verdict.md#11-price-cover-off-chain)). SDK: [`protect.ts`](off-chain/src/verdict/protect.ts).
+
 ## Security model
 
 - **Solvency.** Until the claim deadline, the pools for a market hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee; burns and redemptions may remove at most what they pay out.
@@ -245,7 +253,7 @@ Spec: [`when_verdict`](spec/verdict.md#when_verdict-results-as-credentials). Tes
 - **Roles.** Every resolver differs from the guardian, and neither may be the outcome script. Resolvers, the guardian and the creator are checked to be well-formed. A creator may name itself as resolver. Every resolver key co-signs market creation. The pool's own credential, which anyone can satisfy with a pure burn, can never hold a role in a market with positions (K16).
 - **Inherited trust.** The resolver is trusted, within the challenge window and the guardian's veto. A guardian majority can misdecide a disputed market: once any proposal exists, the guardian alone can veto it and arbitrate any outcome. Any `t` attestors of a group can sign any outcome; fewer than `t` learn nothing about the group's key. A real stablecoin issuer can freeze pool assets. On preprod one operator holds all guardian, committee and admin keys and all five attestor shares. The full list is in [spec §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
 
-**Tests.** [`reports/attacks/`](reports/attacks) holds the 433 paired Aiken validator tests in eight modules (a valid base transaction accepted, single-field mutations rejected) and the 47 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
+**Tests.** [`reports/attacks/`](reports/attacks) holds the 433 paired Aiken validator tests in eight modules (a valid base transaction accepted, single-field mutations rejected) and the 47 transactions the end-to-end suites expect a validator to reject, each with its attack, the spec rule it breaks and the script that rejected it. It also holds the 50 refusals of the SDK's off-chain checks: 35 by `checkIntent` before signing, 2 by the trade tape and 13 by price cover. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
 
 **Review.** The author reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition): [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the author's own review, not an audit; `dispute` and `when_verdict` came after it. No critical or high findings. Two medium, both fixed: a DAO poll not bound to its market's options or event time (RE4, on-chain) and a sweeper that trusted a planted pool datum (in the SDK). Three low and nine informational, each fixed in the SDK or stated in §7. CI reruns the review's 40 proof tests on every push (`just review-proofs`).
 
@@ -273,6 +281,9 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 4.2% | 6.4% | 0.436 ADA |
 | Buy 3 YES from the ask (partial fill) | 894 (5.5%) | 1.0% | 1.6% | 0.248 ADA |
 | Cancel an order | 520 (3.2%) | 0.1% | 0.2% | 0.210 ADA |
+| **Price cover** | | | | |
+| Write cover: mint 10 sets and ask for their NO | 1,297 (7.9%) | 2.3% | 3.6% | 0.356 ADA |
+| Buy cover: 3 NO from the writer's ask | 894 (5.5%) | 1.0% | 1.6% | 0.248 ADA |
 | **Resolution by an attestor group** | | | | |
 | Register the group's credential | 2,428 (14.8%) | 0.8% | 0.1% | 0.269 ADA |
 | Create an attestor-resolved market (creator signs alone) | 1,045 (6.4%) | 1.9% | 2.8% | 0.328 ADA |
@@ -349,12 +360,12 @@ on-chain/validators/
 on-chain/lib/verdict/  pure modules: types, tokens, phase, config, accountant, venue, attest, dispute
 off-chain/src/verdict/ the SDK (browser-safe) and the TxEmulator suites
 off-chain/src/         command line, deployment records, keepers, stage-demo, smoke test
-frontend/              Vite + React app (CIP-30 via Mesh BrowserWallet)
+frontend/              Vite + React app (CIP-30 via Mesh BrowserWallet); frontend/src/api: the /api/build function
 devnet/                Yaci DevKit devnet for the integration tests
 spec/verdict.md        protocol specification: rules, case table, invariants, limitations
 deployments/           preprod records; the generated tables are built from them
 reports/               attack report, transaction budgets, the 2026-12-11 review and its proofs
-docs/                  preprod evidence, command line, tests
+docs/                  preprod evidence, command line, tests, the build API
 scripts/               table and report generators, the review-proof runner
 ```
 

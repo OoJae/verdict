@@ -59,6 +59,7 @@ import { checkDaoRecord, type LoadedDao } from "./dao";
 import { questionIndex, sha256Hex } from "./questions";
 import { hasVenue, recordScripts, scriptsFor } from "./scripts";
 import type { StageMarket } from "../stage";
+import type { QuestionDoc } from "../types";
 import { ownerOf, quoteFromError } from "./venue";
 
 const h28 = (c: string) => c.repeat(56);
@@ -118,10 +119,10 @@ const CONFIG: MarketConfig = {
   minClaimWindow: 900_000,
 };
 
-async function marketDatum(id: string): Promise<MarketDatum> {
+async function marketDatum(id: string, question: string = QUESTION): Promise<MarketDatum> {
   return {
     marketId: id,
-    questionHash: await sha256Hex(QUESTION),
+    questionHash: await sha256Hex(question),
     collateral: { policy: h28("4"), name: "74555344" },
     unit: 1_000_000n,
     cutoff: 1_800_000_000_000,
@@ -154,11 +155,11 @@ function utxo(address: string, amount: Record<string, bigint>, datum?: string): 
 async function world(
   deployment: DeploymentRecord = RECORD,
   extra: (idA: string) => UTxO[] = () => [],
-  opts: { failSupply?: boolean; stage?: () => StageMarket[] } = {},
+  opts: { failSupply?: boolean; stage?: () => StageMarket[]; questionA?: QuestionDoc } = {},
 ) {
   const idA = h32("a");
   const idB = h32("b");
-  const mdA = await marketDatum(idA);
+  const mdA = await marketDatum(idA, opts.questionA ? questionText(opts.questionA) : QUESTION);
   const mdB = { ...(await marketDatum(idB)), questionHash: h32("0"), cutoff: 1_700_000_000_000 };
   const poolA = cbor(poolDatumToData(canonical(mdA)));
   const utxos: UTxO[] = [
@@ -210,7 +211,7 @@ async function world(
     provider,
     network: "preprod",
     deployment,
-    questions: () => questionIndex([QUESTION]),
+    questions: () => questionIndex(opts.questionA ? [QUESTION, opts.questionA] : [QUESTION]),
     stage: opts.stage,
   });
   return { client, idA, idB, utxos };
@@ -1553,5 +1554,41 @@ describe("questions from a market's creation, and from a provider still indexing
     const again = new Map((await swapped.client.listMarkets()).map((m) => [m.datum.marketId, m]));
     expect(again.get(x)!.questionError).toBe("upstream trouble (HTTP 500)");
     expect(again.get(y)!.questionError).toBeNull();
+  });
+});
+
+describe("price cover", () => {
+  const cutoff = 1_800_000_000_000;
+  const question = adaUsdQuestion("0.5000", cutoff);
+  const stage = (): StageMarket[] => [
+    { label: "M-OPEN", target: "open", marketId: h32("a"), threshold: null, questionHash: null, observeAt: null, observation: null, proposed: null, decided: null, txs: {}, bond: null },
+  ];
+  const coverWorld = () => world(VENUE_RECORD, book, { stage, questionA: question });
+
+  // Quoting and writing build transaction parts, which need compiled scripts: the SDK's
+  // suite (off-chain/src/verdict/protect.test.ts) runs them on the TxEmulator, and
+  // ../cover.test.ts runs the data layer's half on the demo client.
+  it("finds the market asking about ADA at 0.50 on that date, and only that one", async () => {
+    const { client, idA } = await coverWorld();
+    const found = await client.findCover({ holding: 1_000n * 1_000_000n, worry: "0.50", date: cutoff });
+    // B's question is unknown: never offered.
+    expect(found).toEqual([
+      { marketId: idA, threshold: "0.5000", observeAt: cutoff, exact: true, thresholdGapBps: 0, dateGapMs: 0, collateral: TUSD_CLASS, unit: 1_000_000n, cutoff },
+    ]);
+    expect(await client.findCover({ holding: 1_000n * 1_000_000n, worry: "0.50", date: cutoff + 10 * 86_400_000 })).toEqual([]);
+  });
+
+  it("refuses to write cover at a premium of a unit or more, or on a market that is not the ADA/USD question, before building anything", async () => {
+    const { client, idA } = await coverWorld();
+    await expect(client.previewWriteCover({ marketId: idA, sets: 2n, premium: 1_000_000n })).rejects.toThrow(/below the unit/);
+    await expect(client.previewWriteCover({ marketId: idA, sets: 0n, premium: 400_000n })).rejects.toThrow(/positive number of sets/);
+    const plain = await world(VENUE_RECORD, book, { stage });
+    await expect(plain.client.previewWriteCover({ marketId: idA, sets: 2n, premium: 400_000n })).rejects.toThrow(/cannot cover a price/);
+    await expect(plain.client.quoteCover(idA, { holding: 1_000_000_000n, worry: "0.50", date: cutoff })).rejects.toThrow(/cannot cover a price/);
+  });
+
+  it("offers nothing on a market whose question is not the ADA/USD question", async () => {
+    const { client } = await world(VENUE_RECORD, book, { stage });
+    expect(await client.findCover({ holding: 1_000_000_000n, worry: "0.50", date: cutoff })).toEqual([]);
   });
 });
