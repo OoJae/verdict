@@ -1,11 +1,12 @@
 // The YES and NO books of a market: best bid and ask, spread, and a depth
 // ladder per side (asks above, bids below, best prices at the middle).
 
-import type { BookSide, OrderBook, Side, VenueStatus } from "../data/types";
+import type { AssetClass, BookSide, OrderBook, Side, VenueStatus } from "../data/types";
 import { depthOf, formatPrice, sideLabel, spreadOf, type DepthRow } from "../data/venue";
 import { formatCount, formatDateTime, shortHex } from "../lib/format";
+import { bookPriceNote, formatImplied } from "../lib/price";
 
-function Ladder({ side, s, symbol }: { side: Side; s: BookSide; symbol: string }) {
+function Ladder({ side, s, symbol, unit }: { side: Side; s: BookSide; symbol: string; unit: bigint }) {
   const { asks, bids } = depthOf(s);
   const max = [...asks, ...bids].reduce((m, r) => (r.cumulative > m ? r.cumulative : m), 0n);
   const width = (r: DepthRow) => (max > 0n ? Number((r.cumulative * 1000n) / max) / 10 : 0);
@@ -22,7 +23,7 @@ function Ladder({ side, s, symbol }: { side: Side; s: BookSide; symbol: string }
     return (
       <tr key={`${o.ref.txHash}#${o.ref.outputIndex}`} className={`ladder-${kind}`} title={title}>
         <td className="mono px" style={{ ["--w" as string]: `${width(r)}%` }}>
-          {formatPrice(r.price)}
+          {formatPrice(r.price)} <span className="pct">{formatImplied(r.price, unit)}</span>
         </td>
         <td className="num mono">{formatCount(r.size)}</td>
         <td className="num mono muted">{formatCount(r.cumulative)}</td>
@@ -41,11 +42,15 @@ function Ladder({ side, s, symbol }: { side: Side; s: BookSide; symbol: string }
       <div className="row gap book-best">
         <div>
           <div className="muted small">Best bid</div>
-          <div className="mono ok">{s.bid?.price ? `${formatPrice(s.bid.price)} × ${formatCount(s.bid.size)}` : "—"}</div>
+          <div className="mono ok">
+            {s.bid?.price ? `${formatPrice(s.bid.price)} × ${formatCount(s.bid.size)} (${formatImplied(s.bid.price, unit)})` : "—"}
+          </div>
         </div>
         <div>
           <div className="muted small">Best ask</div>
-          <div className="mono err">{s.ask?.price ? `${formatPrice(s.ask.price)} × ${formatCount(s.ask.size)}` : "—"}</div>
+          <div className="mono err">
+            {s.ask?.price ? `${formatPrice(s.ask.price)} × ${formatCount(s.ask.size)} (${formatImplied(s.ask.price, unit)})` : "—"}
+          </div>
         </div>
       </div>
       <table className="table ladder">
@@ -54,7 +59,9 @@ function Ladder({ side, s, symbol }: { side: Side; s: BookSide; symbol: string }
             <th>Price</th>
             <th className="num">Size</th>
             <th className="num">Total</th>
-            <th />
+            <th className="num">
+              <span className="sr-only">Owner</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -78,6 +85,8 @@ export function OrderBookCard({
   loading,
   trading,
   symbol,
+  unit,
+  collateral,
 }: {
   venue: VenueStatus;
   book: OrderBook | undefined;
@@ -87,6 +96,9 @@ export function OrderBookCard({
   trading: boolean;
   /** What the market's collateral is called. */
   symbol: string;
+  /** What a complete set pays: a price divided by it is the implied probability. */
+  unit: bigint;
+  collateral?: AssetClass;
 }) {
   if (!venue.deployed) {
     return (
@@ -99,17 +111,15 @@ export function OrderBookCard({
   }
   return (
     <div className="card">
-      <div className="row between wrap">
-        <h2>Order book</h2>
-        <span className="small muted">Prices in {symbol} per token; with a 1 {symbol} unit, the price is the probability.</span>
-      </div>
+      <h2>Order book</h2>
+      <p className="small muted book-note">{bookPriceNote(unit, collateral)}</p>
       {error && <p className="err small">{error}</p>}
       {loading && !book && <p className="muted small">Loading the book…</p>}
       {book && (
         <>
           <div className="book-grid">
-            <Ladder side="Yes" s={book.yes} symbol={symbol} />
-            <Ladder side="No" s={book.no} symbol={symbol} />
+            <Ladder side="Yes" s={book.yes} symbol={symbol} unit={unit} />
+            <Ladder side="No" s={book.no} symbol={symbol} unit={unit} />
           </div>
           {!trading && (
             <p className="muted small">

@@ -7,10 +7,12 @@
   --border: #e2e5ea;
   --text: #14171c;
   --muted: #5d6573;
+  /* tabs whose action is unavailable now: dimmer than muted, still 4.5:1 */
+  --dim: #6b7280;
   --accent: #4f46e5;
   --accent-fg: #ffffff;
   --accent-soft: #eef0ff;
-  --ok: #0f8a5f;
+  --ok: #0b7a53;
   --warn: #a15c00;
   --err: #c2263b;
   --ok-soft: #e5f6ee;
@@ -22,13 +24,13 @@
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
   /* phase colours */
-  --ph-trading: #0f8a5f;
+  --ph-trading: #0b7a53;
   --ph-closed: #6b7280;
   --ph-challenge: #b45309;
   --ph-dispute: #c2263b;
   --ph-final: #4f46e5;
   --ph-timedout: #7c3aed;
-  --ph-expired: #8b93a1;
+  --ph-expired: #646c7a;
 
   color-scheme: light;
 }
@@ -41,6 +43,7 @@
     --border: #2a303b;
     --text: #e7eaf0;
     --muted: #9aa3b2;
+    --dim: #858e9e;
     --accent: #8b85ff;
     --accent-fg: #0e1116;
     --accent-soft: #23234a;
@@ -58,7 +61,7 @@
     --ph-dispute: #ff6b7f;
     --ph-final: #8b85ff;
     --ph-timedout: #b794ff;
-    --ph-expired: #6b7380;
+    --ph-expired: #8c95a4;
     color-scheme: dark;
   }
 }
@@ -70,6 +73,7 @@
   --border: #2a303b;
   --text: #e7eaf0;
   --muted: #9aa3b2;
+  --dim: #858e9e;
   --accent: #8b85ff;
   --accent-fg: #0e1116;
   --accent-soft: #23234a;
@@ -87,7 +91,7 @@
   --ph-dispute: #ff6b7f;
   --ph-final: #8b85ff;
   --ph-timedout: #b794ff;
-  --ph-expired: #6b7380;
+  --ph-expired: #8c95a4;
   color-scheme: dark;
 }
 
@@ -110,6 +114,14 @@ a {
 }
 a:hover {
   text-decoration: underline;
+}
+/* Links inside running text are underlined, not told apart by colour alone. */
+p a:not(.btn),
+.banner a,
+.notice-detail a,
+.menu-section a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 h1 {
@@ -315,9 +327,51 @@ p {
   position: sticky;
   top: 76px;
 }
+/* The market page: the book (while trading) and the rest in the left column,
+   the position and trade panels on the right across both rows. */
+.detail-grid.ordered {
+  grid-template-rows: auto 1fr;
+  row-gap: 0;
+}
+.detail-grid.ordered > .lead {
+  grid-column: 1;
+  grid-row: 1;
+  margin-bottom: 1rem;
+}
+.detail-grid.ordered > .side-col {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.detail-grid.ordered > .rest {
+  grid-column: 1;
+  grid-row: 2;
+}
+/* The Protocol page: its side column (the faucet) is first in the source. */
+.detail-grid.side-first > :first-child {
+  grid-column: 2;
+  grid-row: 1;
+}
+.detail-grid.side-first > :last-child {
+  grid-column: 1;
+  grid-row: 1;
+}
 @media (max-width: 900px) {
   .detail-grid {
     grid-template-columns: 1fr;
+  }
+  /* One column, in source order: book, position and trade, then the rest. */
+  .detail-grid.ordered {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .detail-grid.ordered > .lead {
+    margin-bottom: 0;
+  }
+  .detail-grid.side-first > :first-child,
+  .detail-grid.side-first > :last-child {
+    grid-column: auto;
+    grid-row: auto;
   }
   .sticky {
     position: static;
@@ -544,7 +598,7 @@ select:focus,
   font-weight: 600;
 }
 .tab.dim {
-  opacity: 0.55;
+  color: var(--dim);
 }
 .tab-body {
   padding-top: 0.5rem;
@@ -582,6 +636,7 @@ select:focus,
 }
 .phase-expired {
   color: var(--ph-expired);
+  border-style: dashed;
 }
 .tag {
   font-size: 0.72rem;
@@ -615,6 +670,11 @@ select:focus,
 .market-main {
   flex: 1;
   min-width: 0;
+}
+h2.market-title {
+  font-size: 1rem;
+  margin: 0.4rem 0 0;
+  font-weight: 600;
 }
 .market-stats {
   display: grid;
@@ -720,6 +780,8 @@ select:focus,
 /* tables */
 .table-wrap {
   overflow-x: auto;
+  /* contains the visually hidden header labels, which are positioned */
+  position: relative;
 }
 .table {
   width: 100%;
@@ -727,6 +789,7 @@ select:focus,
   font-size: 0.9rem;
 }
 .table th {
+  position: relative;
   text-align: left;
   font-weight: 500;
   color: var(--muted);
@@ -908,18 +971,8 @@ select:focus,
   color: var(--muted);
 }
 
-/* sticky side column: scrolls on its own when taller than the viewport */
-.side-col {
-  max-height: calc(100vh - 92px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-@media (max-width: 900px) {
-  .side-col {
-    max-height: none;
-    overflow: visible;
-  }
-}
+/* The market page's side column never scrolls in a box of its own: the page
+   measures it and sets its sticky offset (see stickyTop in lib/page.ts). */
 .section-gap {
   margin-top: 1rem;
 }
@@ -1128,13 +1181,115 @@ ul.plain li {
   overflow-wrap: anywhere;
 }
 
-/* phones: the five sections fit on one row */
-@media (max-width: 480px) {
+/* phones: a two-row header, brand and controls above, the five sections
+   below on one row */
+@media (max-width: 600px) {
+  .header-inner {
+    padding: 0.35rem 0.75rem;
+    gap: 0.25rem 0.5rem;
+  }
+  .brand {
+    order: 1;
+  }
+  .header-right {
+    order: 2;
+    width: auto;
+    margin-left: auto;
+    gap: 0.35rem;
+  }
   .nav {
+    order: 3;
+    width: 100%;
     gap: 0;
+    justify-content: space-between;
   }
   .nav a {
-    padding: 0.4rem 0.45rem;
+    padding: 0.3rem 0.45rem;
     font-size: 0.9rem;
   }
+  .pill-detail {
+    display: none;
+  }
+  .pill {
+    padding: 0.3rem 0.55rem;
+  }
+  .header-right .btn {
+    padding: 0.35rem 0.6rem;
+  }
+  .main {
+    padding: 1rem 0.75rem 2.5rem;
+  }
+  .page-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+@media (max-width: 380px) {
+  .brand-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* accessibility helpers */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -3rem;
+  z-index: 40;
+  padding: 0.4rem 0.75rem;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.skip-link:focus {
+  top: 0.5rem;
+}
+/* Headings get focus on navigation (for screen readers); no ring for that. */
+h1[tabindex="-1"]:focus,
+h2[tabindex="-1"]:focus,
+.modal:focus {
+  outline: none;
+}
+a:focus-visible,
+.link-btn:focus-visible,
+.icon-btn:focus-visible,
+.pill:focus-visible,
+.menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* a page or the app that failed to render */
+.err-screen {
+  max-width: 640px;
+  margin: 2rem auto;
+}
+.err-screen h1 {
+  margin-top: 0;
+}
+
+/* order book */
+.book-note {
+  margin: -0.4rem 0 0.75rem;
+}
+.ladder .pct {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.85em;
 }

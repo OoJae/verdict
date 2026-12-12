@@ -7,9 +7,34 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="description" content="Verdict: binary event markets settled as conditional tokens on Cardano." />
     <title>Verdict</title>
+    <!-- The loading screen below, shown until the app's script has loaded and React replaces it. -->
+    <style>
+      .boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.6rem;background:#f6f7f9;color:#14171c;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+      .boot-name{font-size:1.25rem;font-weight:700;display:flex;align-items:center;gap:.5rem}
+      .boot-bg{fill:#4f46e5}.boot-fg{stroke:#fff}
+      .boot-note{color:#5d6573;font-size:.9rem}
+      .boot-bar{width:160px;height:3px;border-radius:2px;background:#e2e5ea;overflow:hidden}
+      .boot-bar span{display:block;width:40%;height:100%;background:#4f46e5;animation:boot 1.2s ease-in-out infinite}
+      @keyframes boot{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+      @media (prefers-reduced-motion:reduce){.boot-bar span{animation:none;width:100%;opacity:.5}}
+      @media (prefers-color-scheme:dark){.boot{background:#0e1116;color:#e7eaf0}.boot-bg{fill:#8b85ff}.boot-fg{stroke:#0e1116}.boot-note{color:#9aa3b2}.boot-bar{background:#2a303b}.boot-bar span{background:#8b85ff}}
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot" role="status">
+        <div class="boot-name">
+          <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="7" class="boot-bg" />
+            <path d="M9 10l7 13 7-13" fill="none" class="boot-fg" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          Verdict
+        </div>
+        <div class="boot-bar" aria-hidden="true"><span></span></div>
+        <div class="boot-note">Loading the app…</div>
+        <noscript><div class="boot-note">Verdict needs JavaScript to run.</div></noscript>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

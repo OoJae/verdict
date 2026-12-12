@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { NETWORK } from "../env";
+import { ADA_FAUCET_URL } from "../lib/faucet";
 import { formatAda, shortAddress } from "../lib/format";
 import { useWallet } from "../wallet/WalletContext";
 
@@ -7,14 +8,31 @@ export function WalletButton() {
   const w = useWallet();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
 
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    // Focus leaving the menu (Tab past its last item) closes it.
+    const onFocus = (e: FocusEvent) => {
+      if (ref.current && e.target instanceof Node && !ref.current.contains(e.target)) setOpen(false);
+    };
     document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("focusin", onFocus);
+    };
   }, [open]);
 
   const toggle = () => {
@@ -22,9 +40,18 @@ export function WalletButton() {
     setOpen((o) => !o);
   };
 
+  const noAda = w.status === "connected" && !w.wrongNetwork && w.lovelace === 0n && NETWORK !== "mainnet";
+
   return (
     <div className="wallet" ref={ref}>
-      <button type="button" className={`btn ${w.status === "connected" ? (w.wrongNetwork ? "danger" : "") : "primary"}`} onClick={toggle}>
+      <button
+        ref={button}
+        type="button"
+        className={`btn ${w.status === "connected" ? (w.wrongNetwork ? "danger" : "") : "primary"}`}
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={toggle}
+      >
         {w.status === "connecting" && "Connecting…"}
         {w.status === "disconnected" && "Connect wallet"}
         {w.status === "connected" && (
@@ -35,7 +62,7 @@ export function WalletButton() {
         )}
       </button>
       {open && (
-        <div className="menu">
+        <div className="menu" id={menuId} role="region" aria-label="Wallet">
           {w.status === "connected" ? (
             <>
               <div className="menu-section">
@@ -46,6 +73,15 @@ export function WalletButton() {
               {w.wrongNetwork && (
                 <div className="menu-section err small">
                   The wallet is on {w.networkId === 1 ? "mainnet" : `network id ${w.networkId}`}. Switch it to {NETWORK} and reconnect.
+                </div>
+              )}
+              {noAda && (
+                <div className="menu-section warn small">
+                  This wallet has no ADA, which pays the network fee of every transaction.{" "}
+                  <a href={ADA_FAUCET_URL} target="_blank" rel="noreferrer">
+                    Get test ADA from the Cardano testnet faucet
+                  </a>
+                  , then refresh.
                 </div>
               )}
               {w.hasCollateral === false && !w.wrongNetwork && (

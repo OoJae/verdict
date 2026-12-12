@@ -25,7 +25,7 @@ export function Timeline({ m, now, createdAt }: { m: MarketDatum; now: number; c
     label: s.type === "Open" ? "Times out without a proposal" : "Resolution timeout",
     at: m.resolutionTimeout,
   });
-  steps.push({ label: "Claim deadline; pools swept after", at: m.claimDeadline });
+  steps.push({ label: "Claim deadline; what is left can be swept after", at: m.claimDeadline });
 
   // Chronological; an undated arbitration sits just after resolution opens.
   const key = (x: Step) => x.at ?? m.resolveAfter + 1;

@@ -8,7 +8,7 @@ const HINT: Record<Phase, string> = {
   Dispute: "Vetoed by the guardian; awaiting arbitration",
   Final: "Resolved; redemptions open",
   TimedOut: "No proposal in time; every token pays half",
-  Expired: "Claim deadline passed; pools swept",
+  Expired: "Claim deadline passed; claims are closed, and what is left can be swept",
 };
 
 export function PhaseBadge({ phase, effective }: { phase: Phase; effective?: Effective }) {

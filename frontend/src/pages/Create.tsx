@@ -14,6 +14,7 @@ import { type CreatedMarket, VerdictError } from "../data/client";
 import { NETWORK } from "../env";
 import { formatAda, formatBps, formatCollateral, formatWindow, shortHex, txUrl } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
+import { rememberPending } from "../lib/pending";
 import { href } from "../lib/router";
 import { friendlyWalletError } from "../wallet/errors";
 import { useActor } from "../wallet/useActor";
@@ -83,6 +84,8 @@ export function CreatePage() {
     setBusy(true);
     try {
       const r = await client.createMarket(actor.ctx, { threshold: typed, tradingMs, resolutionMs });
+      // Its page waits for the block instead of saying the market does not exist.
+      if (client.mode === "chain") rememberPending(r.marketId, r.txHash);
       setCreated(r);
       notify({ kind: "success", title: "Market created", txHash: r.txHash, simulated: client.mode === "mock" });
       invalidate();
@@ -137,7 +140,8 @@ export function CreatePage() {
                 <a href={txUrl(NETWORK, created.txHash)} target="_blank" rel="noreferrer" className="mono">
                   {shortHex(created.txHash)}
                 </a>
-                . It appears in the list once the transaction is in a block, usually within a minute.
+                . It appears in the list once the transaction is in a block, usually within a minute; its page waits
+                for that.
               </>
             ) : (
               <> (simulated).</>

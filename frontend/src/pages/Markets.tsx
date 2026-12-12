@@ -36,7 +36,7 @@ export function MarketsPage() {
           <h1>Markets</h1>
           <p className="muted">
             Binary markets settled as conditional tokens. Lock one unit of collateral to mint 1 YES + 1 NO; a complete set
-            always burns back for one unit.
+            always burns back for one unit until the claim deadline.
           </p>
         </div>
         <a className="btn primary" href={href.create}>
@@ -44,14 +44,20 @@ export function MarketsPage() {
         </a>
       </div>
 
-      <div className="chips" role="tablist">
-        <button type="button" className={`chip ${filter === "All" ? "active" : ""}`} onClick={() => setFilter("All")}>
+      <div className="chips" role="group" aria-label="Show markets by phase">
+        <button
+          type="button"
+          aria-pressed={filter === "All"}
+          className={`chip ${filter === "All" ? "active" : ""}`}
+          onClick={() => setFilter("All")}
+        >
           All <span className="count">{rows.length}</span>
         </button>
         {PHASES.map((p) => (
           <button
             key={p}
             type="button"
+            aria-pressed={filter === p}
             className={`chip ${filter === p ? "active" : ""}`}
             onClick={() => setFilter(p)}
             disabled={!counts.get(p)}
@@ -85,7 +91,7 @@ export function MarketsPage() {
                   )}
                   {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted small">Closed for claims</span>}
                 </div>
-                <h3>{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h3>
+                <h2 className="market-title">{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h2>
               </div>
               <div className="market-stats">
                 <div>
@@ -98,7 +104,7 @@ export function MarketsPage() {
                       <span className="mono">{formatPercent(m.impliedYes)}</span>
                     </div>
                   ) : (
-                    <div className="muted" title="Needs a price from an external venue">—</div>
+                    <div className="muted" title="No open YES order in the order book">—</div>
                   )}
                 </div>
                 <div>
@@ -115,8 +121,8 @@ export function MarketsPage() {
         })}
       </div>
       <p className="muted small">
-        Implied probability is indicative and comes from an external venue when one is available; Verdict itself has no
-        pricing.
+        Implied YES is indicative: the middle of the best YES bid and ask in Verdict's own order book, divided by the
+        market's unit. It needs at least one open YES order, so it shows while a market trades.
       </p>
     </section>
   );

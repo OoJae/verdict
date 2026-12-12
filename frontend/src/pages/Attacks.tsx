@@ -101,12 +101,23 @@ export function AttacksPage() {
               Built with the SDK and evaluated by the TxEmulator's ledger rules and Plutus evaluator. "Rejected by" names the
               script whose evaluation failed and its purpose.
             </p>
-            <div className="chips" role="tablist">
-              <button type="button" className={`chip ${suite === "All" ? "active" : ""}`} onClick={() => setSuite("All")}>
+            <div className="chips" role="group" aria-label="Show attacks by suite">
+              <button
+                type="button"
+                aria-pressed={suite === "All"}
+                className={`chip ${suite === "All" ? "active" : ""}`}
+                onClick={() => setSuite("All")}
+              >
                 All <span className="count">{report.rejections.length}</span>
               </button>
               {report.suites.map((s) => (
-                <button key={s} type="button" className={`chip ${suite === s ? "active" : ""}`} onClick={() => setSuite(s)}>
+                <button
+                  key={s}
+                  type="button"
+                  aria-pressed={suite === s}
+                  className={`chip ${suite === s ? "active" : ""}`}
+                  onClick={() => setSuite(s)}
+                >
                   {SUITE_LABEL[s] ?? s} <span className="count">{report.rejections.filter((r) => r.suite === s).length}</span>
                 </button>
               ))}
