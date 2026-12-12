@@ -1,0 +1,152 @@
+# Command line
+
+The off-chain package has a command line for the Verdict transactions and for the keepers. It builds every transaction with the SDK's part builders, the same ones the TxEmulator suites and the app use. This page covers the commands in [`verdict-cli.ts`](../off-chain/src/verdict-cli.ts), which the entry point [`cli.ts`](../off-chain/src/cli.ts) runs.
+
+## Setup
+
+Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](../off-chain/.env.example). Use a throwaway test wallet. Every chain command needs the mnemonic, even one that only reads. With no provider set, the commands use keyless Koios, which is rate limited.
+
+`npm start` in `off-chain/` needs no mnemonic: it prints the bundled blueprint, the environment and the deployment record, and submits nothing.
+
+Then run the commands from `off-chain/`. Each takes:
+- `--network devnet|preview|preprod`. The default is devnet when the root `.env` has `INDEXER_URL`, else `CARDANO_NETWORK` (preprod in this repository).
+- `--as <role>`. Each role (deployer, refs, a1–a3, g1–g3, c1–c3, resolver, mm, creator, alice, bob) is an account index of the one mnemonic. With your own mnemonic, "deployer" is your own account 0, not the deployment's deployer.
+
+## Who can run what
+
+- **Anyone**: any wallet, with your own mnemonic. Read-only commands, and holder actions: minting, burning, redeeming, trading, and acting on markets you created yourself.
+- **Deployment operator only**: needs keys of the deployment itself: the deployer, the committee (c1–c3), the guardian (g1–g3), the S_C admin (a1–a3) or the attestor group's shares, which are dealt from the deployer key. On preprod one operator holds all of them.
+
+### Deployment and governance
+
+| Command | What it does | Who |
+|---|---|---|
+| `just deploy [--vault]` | Deploy Verdict, or resume a deploy, and write `deployments/<network>.json`. Refuses a public network while `INDEXER_URL` is set. `--vault` publishes the reference scripts to `reference_vault` | Deployment operator only |
+| `just collateral-allow usdcx\|<unit>` | The committee (c1 + c2) adds an asset to the market config's collateral list. One run proposes it; a rerun after the delay applies it | Deployment operator only |
+| `just stage-demo` | Stage the demo markets (one per lifecycle phase, plus a pause episode) and record them in `deployments/<network>.stage.json`. A keeper: it waits for each deadline and resumes when rerun | Deployment operator only |
+| `just smoke [--tx] [--site <url>]` | Check the deployment against the chain: reference scripts, market config, committee, DAO, markets and pools, the order venue. `--tx` also mints a set and burns it; `--site` also checks a hosted copy of the app | Anyone |
+
+### Markets
+
+| Command | What it does | Who |
+|---|---|---|
+| `just markets` | List markets and their phase | Anyone |
+| `just stats [--json]` | Markets by phase and resolver, collateral locked, live orders | Anyone |
+| `just faucet [amount] [--to role\|addr]` | Mint tUSD test collateral (base units, 6 decimals). The tUSD policy lets anyone mint up to a per-transaction limit | Anyone |
+| `just market-create "<question>" [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]` | Open a market. The creator and the resolver key are accounts of your mnemonic, and both sign. `--doc <file.json>` takes a question document, `--ada-usd <threshold>` the standard ADA/USD question, `--collateral usdcx\|<unit>` an allowed asset other than tUSD | Anyone |
+| `just market-create ... --dao` | The market's resolver is the DAO (no resolver key signs) | Anyone |
+| `just market-create ... --attestor` | The market's resolver is the attestor group (no resolver key signs) | Anyone |
+| `just market-mint <id> <k>` | Mint `k` complete sets | Anyone |
+| `just market-burn <id> <k>` | Burn `k` complete sets for `k × unit` | Anyone |
+| `just market-propose <id> yes\|no\|void` | The resolver proposes. Works only on a market whose resolver is a key of your mnemonic | Anyone |
+| `just market-veto <id>` | The guardian (g1 + g2) vetoes a proposal, on a market whose guardian is `G_ns` | Deployment operator only |
+| `just market-arbitrate <id> yes\|no\|void` | The guardian (g1 + g2) decides a disputed market whose guardian is `G_ns` | Deployment operator only |
+| `just market-redeem <id>` | Redeem every position the role holds once the outcome is final | Anyone |
+| `just market-merge <id>` | Merge the market's pools into one | Anyone |
+| `just market-sweep <id>` | After the claim deadline, split the residual between the protocol's fee address and the creator | Anyone |
+| `just market-retire <id>` | After the claim deadline, the creator burns the beacon. Works only on a market whose creator is an account of your mnemonic | Anyone |
+
+`market-veto`, `market-arbitrate` and `guardian-watch --veto` sign as `G_ns`, so they work only on markets whose guardian is `G_ns`. On preprod those are the markets created before the committee made `dispute` the guardian of new markets.
+
+### Resolution as a service
+
+Both keepers read the question documents in `deployments/<network>.questions.json` (and questions rebuilt from creation messages) and fetch the sources each question names. One round by default; `--every 1m` keeps watching.
+
+| Command | What it does | Who |
+|---|---|---|
+| `just resolver-run [--dry-run] [--every 1m]` | The resolver proposes the answer on every open market its key serves. Works only on markets whose resolver is a key of your mnemonic | Anyone |
+| `just guardian-watch [--every 1m]` | Check every live proposal against the guardian's own answer and report; submits nothing | Anyone |
+| `just guardian-watch --veto [--arbitrate]` | The same, and the guardian (g1 + g2) vetoes a proposal that differs from its answer; `--arbitrate` decides disputed markets. Only on markets whose guardian is `G_ns` | Deployment operator only |
+
+### The L1 venue
+
+Prices are in the market's collateral per token (6 decimals). For a market whose unit is 1 tUSD, that is the probability.
+
+| Command | What it does | Who |
+|---|---|---|
+| `just orders <id>` | The YES and NO order books | Anyone |
+| `just order-place <id> yes\|no ask\|bid <qty> <price> [--min-fill n] [--until 1h]` | Place a limit order (default `--as mm`) | Anyone |
+| `just order-cancel <txHash#ix>` | The owner cancels, taking back what is left and the proceeds | Anyone |
+| `just buy <id> yes\|no <qty> [--max-price p]` | Buy by the cheaper route: the asks, or minting sets and selling the other side into its bids, in one transaction | Anyone |
+| `just sell <id> yes\|no <qty> [--min-price p]` | Sell by the better route: the bids, or buying the other side and burning sets, in one transaction | Anyone |
+| `just mm-quote <id> [--mid 0.5] [--spread 0.04] [--size 10]` | Quote YES and NO bids and asks in one transaction, minting any missing sets | Anyone |
+
+### DAO-resolved markets (L2)
+
+Record: `deployments/<network>.dao.json`.
+
+| Command | What it does | Who |
+|---|---|---|
+| `just dao-deploy [--execute 150] [--draft 2m] [--voting 6m] [--tally 6m]` | Launch the DAO: VGOV is staked, `A_ns` governs its thresholds and phase lengths | Deployment operator only |
+| `just dao-stake <amount>` | Open a stake position. The deployer's key mints the VGOV in the same transaction | Deployment operator only |
+| `just dao-poll <id> [--start 4m]` | Open and accept a poll on a DAO-resolved market (default `--as creator`). Needs a stake position | Anyone |
+| `just dao-vote <id> yes\|no\|void` | Vote the role's whole stake. Needs a stake position | Anyone |
+| `just dao-polls` | Every poll, its phase and tally | Anyone |
+| `just dao-advance [--every 1m]` | Move every poll along: accept, end voting, tally, then end the poll and propose its winner (or close it). Each step is permissionless; the role pays the fees | Anyone |
+
+`dao-poll` and `dao-vote` need no deployment key, but they need a VGOV stake position, and on preprod only the deployer's key mints VGOV. In practice only the operator's roles hold positions there.
+
+### Attestor-resolved markets (L3)
+
+Record: `deployments/<network>.attestor.json`. Attestors are numbered 1 to n. The shares are dealt from the deployer key's signature over a fixed label, so every command that signs needs the deployer key.
+
+| Command | What it does | Who |
+|---|---|---|
+| `just attest-deploy [--threshold 3] [--size 5]` | Deal the group and register its credential | Deployment operator only |
+| `just attest-sign <id> yes\|no\|void [--signers 1,3,5]` | Each attestor's partial signature and the combined one | Deployment operator only |
+| `just attest-propose <id> yes\|no\|void [--signers 1,3,5]` | Propose with the group's signature | Deployment operator only |
+| `just attestor-run --dry-run [--every 1m]` | Each attestor recomputes the answer from the sources, and the command reports what `t` of them would propose; submits nothing | Anyone |
+| `just attestor-run [--signers 1,2,3,4,5] [--every 1m]` | The same, and when `t` agree, their partial signatures combine and the group proposes | Deployment operator only |
+
+
+## Example commands on preprod
+
+The guardian (`guardian-watch --veto`), committee (`collateral-allow`), `dao-stake` and `attest-sign` lines need the operator's mnemonic, and `dao-poll` and `dao-vote` need a VGOV stake position (see [DAO-resolved markets](#dao-resolved-markets-l2)).
+
+```bash
+just markets                                    # list markets and their phase
+just stats                                      # markets by phase and resolver, collateral locked, live orders (--json)
+just smoke --tx                                 # compare the deployment with its records, then mint and burn a set
+just faucet 100000000 --to alice                # tUSD (6 decimals)
+just market-create "Will ADA/USD close above 1.00 on 2026-12-31?" --trading 1h --resolution 1h --claim 2h
+just market-mint <market-id> 5 --as alice
+just market-propose <market-id> yes --as resolver
+just market-redeem <market-id> --as alice
+
+just mm-quote <market-id> --mid 0.6 --spread 0.04 --size 10   # market maker: YES and NO bids and asks
+just orders <market-id>                                       # the YES and NO books
+just buy <market-id> yes 2 --max-price 0.65 --as alice        # cheaper of the asks and mint-and-sell-NO
+just sell <market-id> yes 1 --as alice
+
+just resolver-run --dry-run                     # what the resolver would propose, from the question's sources
+just guardian-watch --veto --arbitrate --every 1m
+
+just dao-stake 100 --as alice                   # a VGOV stake position (the deployer's key mints the VGOV)
+just market-create --doc question.json --dao    # the market's resolver is the DAO
+just dao-poll <market-id> --as creator          # open and accept a poll on it
+just dao-vote <market-id> yes --as alice
+just dao-advance --every 1m                     # end voting, tally, then end the poll + propose its winner
+
+just market-create --ada-usd 0.13 --attestor    # the market's resolver is the 3-of-5 attestor group
+just attest-sign <market-id> yes --signers 1,3,5   # each attestor's partial signature and the combined one
+just attestor-run --dry-run                     # each attestor's own answer; t that agree propose (finds questions of
+                                                # markets opened elsewhere in their transactions' CIP-20 messages)
+
+just collateral-allow usdcx                     # the committee allows a stablecoin: propose, then rerun to apply
+just market-create --ada-usd 0.13 --attestor --collateral usdcx   # a market that settles in it
+```
+
+## Repository tasks
+
+Run from the repository root. They need no chain keys, except `smoke-preprod`, which reads `off-chain/.env.local`.
+
+| Command | What it does |
+|---|---|
+| `just build` | Build on-chain (writes `blueprint/plutus.json`), then off-chain and the frontend |
+| `just test` | Aiken tests, off-chain unit and emulator tests, frontend tests, devnet integration. With `CARDANO_INIT_REQUIRE_DEVNET=1` it fails instead of skipping when no devnet can start |
+| `just frontend` | The app's dev server, on http://localhost:5173 |
+| `just budget` | Measure each transaction's size and execution units on the TxEmulator, then refresh the budget table in the README |
+| `just attack-report` | Regenerate `reports/attacks/`: every validator test and every rejection the end-to-end suites assert |
+| `just review-proofs` | Rerun the 2026-12-11 review's proof tests against the current validators |
+| `just smoke-preprod [--tx]` | Check the generated tables in the README and `docs/`, then run `smoke` against preprod and the hosted app (needs `off-chain/.env.local`) |
+| `just clean` | Remove build artifacts and `blueprint/plutus.json` |

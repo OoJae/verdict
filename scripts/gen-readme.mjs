@@ -1,19 +1,33 @@
-// Regenerates the generated blocks of README.md:
-//   deployments:begin/end  the preprod deployment, from deployments/preprod.json
-//   staged:begin/end       the staged demo markets, from deployments/preprod.stage.json
-//   dao:begin/end          the DAO that resolves DAO markets, from deployments/preprod.dao.json
-//   attestor:begin/end     the attestor group, from deployments/preprod.attestor.json
-//   budget:begin/end       transaction sizes and execution units, from reports/budget.json
-// `node scripts/gen-readme.mjs --check` fails if the README is out of date.
+// Regenerates the generated blocks of README.md and the docs/ pages. Each block
+// is filled in whichever of these files contains its markers:
+//   deployments:begin/end          the preprod deployment, from deployments/preprod.json (README.md only)
+//   extensions:begin/end           the attestor, DAO, dispute and when_verdict scripts, from their records
+//   staged:begin/end               the staged demo markets, from deployments/preprod.stage.json
+//   dao:begin/end                  the DAO that resolves DAO markets, from deployments/preprod.dao.json
+//   attestor:begin/end             the attestor group, from deployments/preprod.attestor.json
+//   dispute:begin/end              the open-disputes guardian, from deployments/preprod.dispute.json, and the
+//                                  staged disputes, from deployments/preprod.dispute-demo.json
+//   dispute-status:begin/end       one line: what of open disputes is on preprod
+//   when-verdict:begin/end         grants gated on a market's result, from deployments/preprod.when-verdict.json
+//   when-verdict-status:begin/end  one line: what of results as credentials is on preprod
+//   budget:begin/end               transaction sizes and execution units, from reports/budget.json
+// `node scripts/gen-readme.mjs --check` fails if any of these files is out of date.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 const root = new URL("..", import.meta.url).pathname;
-const readmePath = root + "README.md";
+const readmePath = "README.md";
+/** Every file that may hold generated blocks, relative to the repository root. */
+const targets = [readmePath, "docs/preprod-evidence.md", "docs/budgets.md"];
 const recordPath = root + "deployments/preprod.json";
 const stagePath = root + "deployments/preprod.stage.json";
 const daoPath = root + "deployments/preprod.dao.json";
 const attestorPath = root + "deployments/preprod.attestor.json";
+const disputePath = root + "deployments/preprod.dispute.json";
+const whenVerdictPath = root + "deployments/preprod.when-verdict.json";
+const disputeDemoPath = root + "deployments/preprod.dispute-demo.json";
 const budgetPath = root + "reports/budget.json";
+
+const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 
 const tx = (h) => `[\`${h.slice(0, 10)}…\`](https://preprod.cardanoscan.io/transaction/${h})`;
 const addr = (a) => `[\`${a}\`](https://preprod.cardanoscan.io/address/${a})`;
@@ -140,6 +154,126 @@ function attestor(a) {
   return rows.join("\n");
 }
 
+/** Lovelace (a decimal string) as tADA, exactly: every amount this prints is from a preprod record. */
+function ada(lovelace) {
+  const n = BigInt(lovelace);
+  const whole = n / 1_000_000n;
+  const frac = (n % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return `${whole.toLocaleString("en-US")}${frac ? "." + frac : ""} tADA`;
+}
+
+/** The open-disputes guardian: its script, bond and the transactions that made it the guardian of new markets. */
+function dispute(d, record) {
+  const rows = [];
+  rows.push("| Item | Value |", "|---|---|");
+  rows.push(`| \`dispute\` script hash (guardian credential and bond token policy) | \`${d.hash}\` |`);
+  rows.push(`| Bond address | ${addr(d.address)} |`);
+  if (d.rewardAddress) rows.push(`| Reward address (withdraw-0) | ${addr(d.rewardAddress)} |`);
+  const gNs = record?.hashes?.gNs;
+  const arbiter = d.arbiter.kind === "script" && d.arbiter.hash === gNs
+    ? `the guardian native script \`G_ns\` (\`${d.arbiter.hash}\`)`
+    : `${d.arbiter.kind} \`${d.arbiter.hash}\``;
+  rows.push(`| Arbiter | ${arbiter} |`);
+  rows.push(`| Bond | ${ada(d.bond)} |`);
+  const steps = [
+    ["register", "Credential registration"],
+    ["propose", "The committee proposes it as the guardian of new markets"],
+    ["apply", "The committee applies it"],
+  ];
+  for (const [k, label] of steps) if (isTx(d.txs?.[k])) rows.push(`| ${label} | ${tx(d.txs[k])} |`);
+  return rows.join("\n");
+}
+
+/** The staged disputes run on preprod: each market's question, what was proposed and decided, and the bond's fate. */
+function disputeDemo(dd) {
+  const rows = [dd.note, ""];
+  rows.push("| Market | Question | Observed | Proposed | Decided | Challenger's bond | Transactions |", "|---|---|---|---|---|---|---|");
+  const steps = ["create", "propose", "dispute", "decide", "settle"];
+  for (const m of dd.markets) {
+    const txs = steps.filter((k) => isTx(m.txs?.[k])).map((k) => link(k, m.txs[k])).join(" · ");
+    rows.push(`| ${m.label} \`${m.marketId.slice(0, 10)}…\` | ${m.question} | ${m.observed} | ${m.proposed} | ${m.decided} | ${m.challenger}: ${m.bond} | ${txs} |`);
+  }
+  return rows.join("\n");
+}
+
+/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian and each when_verdict instance. */
+function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv }) {
+  const rows = [];
+  rows.push("| Script | Hash / policy id | Address |", "|---|---|---|");
+  if (a) rows.push(`| \`bls_attestor\` (L3: the ${a.threshold}-of-${a.size} attestor group's credential, withdraw-0) | \`${a.hash}\` | ${addr(a.rewardAddress)} |`);
+  if (d) {
+    rows.push(`| ContractsLibrary DAO \`proposal\` (L2: polls; every DAO market's effects are bound to it) | \`${d.hashes.proposal}\` | ${addr(d.addresses.proposal)} |`);
+    rows.push(`| ContractsLibrary DAO \`stake\` | \`${d.hashes.stake}\` | ${addr(d.addresses.stake)} |`);
+    rows.push(`| ContractsLibrary DAO \`vote\` | \`${d.hashes.vote}\` | ${addr(d.addresses.vote)} |`);
+    rows.push(`| ContractsLibrary DAO Settings (governed by \`A_ns\`) | \`${d.hashes.settings}\` | ${addr(d.addresses.settings)} |`);
+  }
+  if (dp && isTx(dp.txs?.register)) rows.push(`| \`dispute\` (open disputes: guardian credential and bond token policy; the bond address) | \`${dp.hash}\` | ${addr(dp.address)} |`);
+  for (const g of wv?.grants ?? []) {
+    if (!isTx(g.txs?.register)) continue;
+    rows.push(`| \`when_verdict\` instance (market \`${g.marketId.slice(0, 10)}…\`, ${g.side}; withdraw-0) | \`${g.hash}\` | ${addr(g.rewardAddress)} |`);
+  }
+  return rows.join("\n");
+}
+
+/** One line for the README: what of open disputes is on preprod, as recorded. */
+function disputeStatus(d) {
+  const link = "[record](docs/preprod-evidence.md#open-disputes)";
+  if (!d || !isTx(d.txs?.register)) return "Built and tested; not yet deployed on preprod.";
+  if (isTx(d.txs?.apply)) {
+    const demo = disputeDemoRecord?.markets ?? [];
+    const returned = demo.filter((m) => m.bond.startsWith("returned")).length;
+    const forfeited = demo.filter((m) => m.bond.startsWith("forfeited")).length;
+    const live = demo.length
+      ? ` Staged disputes ran there end to end: ${returned} overturned, with the bond returned, and ${forfeited} confirmed, with the bond donated to the Cardano treasury.`
+      : "";
+    return `Built and tested. On preprod the committee has made \`dispute\` the guardian of new markets, with a ${ada(d.bond)} bond (${link}); markets created before keep the guardian they were created with.${live}`;
+  }
+  if (isTx(d.txs?.propose)) return `Built and tested. On preprod its credential is registered and the committee has proposed it as the guardian of new markets, not yet applied (${link}).`;
+  return `Built and tested. On preprod its credential is registered (${link}); the committee has not yet made it the guardian of any market.`;
+}
+
+/** Market ids to the staged labels (M-FINAL, …), for readable rows. */
+function stagedLabels() {
+  if (!existsSync(stagePath)) return new Map();
+  return new Map(readJson(stagePath).markets.filter((m) => m.marketId).map((m) => [m.marketId, m.label]));
+}
+
+const fate = (g) => (isTx(g.txs?.claim) ? "claimed" : isTx(g.txs?.recover) ? "recovered by the locker" : "locked");
+
+/** One line for the README: what of results as credentials is on preprod, as recorded. */
+function whenVerdictStatus(wv) {
+  const grants = (wv?.grants ?? []).filter((g) => isTx(g.txs?.lock));
+  if (grants.length === 0) return "Built and tested; not yet on preprod.";
+  const labels = stagedLabels();
+  const each = grants.map((g) => {
+    const m = labels.get(g.marketId) ?? `\`${g.marketId.slice(0, 10)}…\``;
+    const end = isTx(g.txs?.claim) ? `, claimed after ${m} resolved ${g.side}` : isTx(g.txs?.recover) ? ", recovered by the locker" : ", still locked";
+    return `a ${ada(g.lovelace)} ContractsLibrary linear vesting grant to \`when_verdict(${labels.get(g.marketId) ?? g.marketId.slice(0, 10) + "…"}, ${g.side}, …)\`${end}`;
+  });
+  return `Built and tested. On preprod: ${each.join("; ")} ([transactions](docs/preprod-evidence.md#results-as-credentials)).`;
+}
+
+const minute = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+
+/** Each recorded grant whose beneficiary is a when_verdict credential, with its transactions. */
+function whenVerdict(wv) {
+  const labels = stagedLabels();
+  const rows = [];
+  rows.push("| Market | Side | Holder (`then`) | Grant | Vesting (UTC) | `when_verdict` instance | Transactions |", "|---|---|---|---|---|---|---|");
+  for (const g of wv.grants ?? []) {
+    const label = labels.get(g.marketId);
+    const market = `${label ? `**${label}** ` : ""}\`${g.marketId.slice(0, 10)}…\``;
+    const holder = `${g.then.kind} \`${g.then.hash.slice(0, 10)}…\``;
+    const vesting = `${minute(g.startTime)} to ${minute(g.endTime)}; the locker may recover after ${minute(g.recoveryTime)}`;
+    const txs = [["register", "register"], ["lock", "lock"], ["claim", "claim"], ["recover", "recover"]]
+      .filter(([k]) => isTx(g.txs?.[k]))
+      .map(([k, l]) => link(l, g.txs[k]))
+      .join(" · ");
+    rows.push(`| ${market} | ${g.side} | ${holder} | ${ada(g.lovelace)}, ${fate(g)} | ${vesting} | \`${g.hash.slice(0, 10)}…\` | ${txs} |`);
+  }
+  return rows.join("\n");
+}
+
 const pct = (x, of) => `${((100 * x) / of).toFixed(1)}%`;
 const thousands = (n) => n.toLocaleString("en-US");
 
@@ -165,56 +299,66 @@ function budget(b) {
 }
 
 /** Replace the block between `<!-- name:begin -->` and `<!-- name:end -->`, if present. */
-function fill(text, name, body, required) {
+function fill(text, name, body) {
   const begin = `<!-- ${name}:begin -->`;
   const end = `<!-- ${name}:end -->`;
   const i = text.indexOf(begin);
   const j = text.indexOf(end);
-  if (i < 0 || j < i) {
-    if (required) throw new Error(`README.md is missing the ${name} markers`);
-    return text;
-  }
-  return text.slice(0, i + begin.length) + "\n" + body + "\n" + text.slice(j);
+  if (i < 0 || j < i) return { text, found: false };
+  return { text: text.slice(0, i + begin.length) + "\n" + body + "\n" + text.slice(j), found: true };
 }
 
-const readme = readFileSync(readmePath, "utf8");
-let next = fill(
-  readme,
-  "deployments",
-  existsSync(recordPath) ? table(JSON.parse(readFileSync(recordPath, "utf8"))) : "_Not deployed yet._",
-  true,
-);
-next = fill(
-  next,
-  "staged",
-  existsSync(stagePath) ? staged(JSON.parse(readFileSync(stagePath, "utf8"))) : "_Not staged yet._",
-  false,
-);
-next = fill(
-  next,
-  "dao",
-  existsSync(daoPath) ? dao(JSON.parse(readFileSync(daoPath, "utf8"))) : "_No DAO deployed yet._",
-  false,
-);
-next = fill(
-  next,
-  "attestor",
-  existsSync(attestorPath) ? attestor(JSON.parse(readFileSync(attestorPath, "utf8"))) : "_No attestor group deployed yet._",
-  false,
-);
-next = fill(
-  next,
-  "budget",
-  existsSync(budgetPath) ? budget(JSON.parse(readFileSync(budgetPath, "utf8"))) : "_Run `just budget` to measure._",
-  false,
-);
+const record = existsSync(recordPath) ? readJson(recordPath) : null;
+const daoRecord = existsSync(daoPath) ? readJson(daoPath) : null;
+const attestorRecord = existsSync(attestorPath) ? readJson(attestorPath) : null;
+const disputeRecord = existsSync(disputePath) ? readJson(disputePath) : null;
+const whenVerdictRecord = existsSync(whenVerdictPath) ? readJson(whenVerdictPath) : null;
+const disputeDemoRecord = existsSync(disputeDemoPath) ? readJson(disputeDemoPath) : null;
+
+/** Each block's body. A block is filled wherever its markers are; each must appear in at least one file. */
+const blocks = {
+  deployments: () => (record ? table(record) : "_Not deployed yet._"),
+  extensions: () =>
+    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord
+      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord })
+      : "_None deployed yet._",
+  staged: () => (existsSync(stagePath) ? staged(readJson(stagePath)) : "_Not staged yet._"),
+  dao: () => (daoRecord ? dao(daoRecord) : "_No DAO deployed yet._"),
+  attestor: () => (attestorRecord ? attestor(attestorRecord) : "_No attestor group deployed yet._"),
+  dispute: () =>
+    disputeRecord
+      ? dispute(disputeRecord, record) + (disputeDemoRecord?.markets?.length ? "\n\n" + disputeDemo(disputeDemoRecord) : "")
+      : "_Not deployed on preprod yet._",
+  "dispute-status": () => disputeStatus(disputeRecord),
+  "when-verdict": () => (whenVerdictRecord?.grants?.length ? whenVerdict(whenVerdictRecord) : "_Not on preprod yet._"),
+  "when-verdict-status": () => whenVerdictStatus(whenVerdictRecord),
+  budget: () => (existsSync(budgetPath) ? budget(readJson(budgetPath)) : "_Run `just budget` to measure._"),
+};
+
+const files = targets.filter((f) => existsSync(root + f));
+const seen = new Set();
+const results = files.map((file) => {
+  const before = readFileSync(root + file, "utf8");
+  let text = before;
+  for (const [name, body] of Object.entries(blocks)) {
+    const r = fill(text, name, body());
+    text = r.text;
+    if (r.found) seen.add(name);
+    else if (name === "deployments" && file === readmePath) throw new Error("README.md is missing the deployments markers");
+  }
+  return { file, before, text };
+});
+const missing = Object.keys(blocks).filter((name) => !seen.has(name));
+if (missing.length > 0) throw new Error(`No file has the markers of: ${missing.join(", ")} (looked in ${files.join(", ")})`);
+
 if (process.argv.includes("--check")) {
-  if (next !== readme) {
-    console.error("README.md generated tables are out of date: run `node scripts/gen-readme.mjs`");
+  const stale = results.filter((r) => r.text !== r.before).map((r) => r.file);
+  if (stale.length > 0) {
+    console.error(`Generated tables are out of date in ${stale.join(", ")}: run \`node scripts/gen-readme.mjs\``);
     process.exit(1);
   }
-  console.log("README.md generated tables match deployments/");
+  console.log(`Generated tables match deployments/ and reports/ in ${files.join(", ")}`);
 } else {
-  writeFileSync(readmePath, next);
-  console.log("README.md generated tables updated");
+  for (const r of results) if (r.text !== r.before) writeFileSync(root + r.file, r.text);
+  console.log(`Generated tables updated in ${files.join(", ")}`);
 }
