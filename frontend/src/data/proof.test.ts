@@ -20,13 +20,15 @@ function ids(cell: string): string[] {
 describe("solvency proof", () => {
   it("reads every query and every control", () => {
     expect(proof.theorems.map((q) => q.id)).toEqual([
-      "I1.0", "I1.1", "I1.2", "I1.3", "I1.4", "I1.5", "I1.6", "I6.1", "I6.2", "I6.3", "I7.1", "I7.2", "I7.3",
-      "L1", "P4", "P7", "P8", "P12", "T1", "U1", "U2", "U3",
+      "I1.0", "I1.1", "I1.2", "I1.3", "I1.4", "I1.5", "I1.6", "I4.1", "I6.1", "I6.2", "I6.3", "I7.1", "I7.2", "I7.3",
+      "I12.1", "L1", "P4", "P7", "P8", "P12", "T1", "U1", "U2", "U3",
     ]);
     expect(proof.witnesses.map((q) => q.id)).toEqual(["N1", "N2"]);
     expect(proof.witnesses.flatMap((q) => q.expect).length).toBe(14);
-    expect(proof.controls.length).toBe(19);
+    expect(proof.controls.length).toBe(22);
     expect(proof.controls[0]).toMatchObject({ id: "X1", refutes: ["I1.6"] });
+    // The pool output's datum check (AC3, attack A69) is one the solvency step rests on.
+    expect(proof.controls.find((c) => c.id === "X20")).toMatchObject({ mirrors: "pool.ak:206, 52", refutes: ["I1.6", "I4.1"] });
     for (const q of [...proof.theorems, ...proof.witnesses]) {
       expect(q.claim.length, q.id).toBeGreaterThan(20);
       expect(q.mirrors.length, q.id).toBeGreaterThan(0);
