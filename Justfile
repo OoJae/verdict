@@ -78,12 +78,30 @@ attack-report: build-on-chain
     @PATH="$HOME/.aiken/bin:$PATH" node scripts/gen-aiken-report.mjs
     @just -f off-chain/Justfile attack-report
 
+# The app's practice mode opens deployments/practice/preprod.json.
+# Snapshot the live preprod deployment for practice mode (public Koios, keyless)
+practice-snapshot *args:
+    @just -f off-chain/Justfile practice-snapshot {{args}}
+
+# Writes reports/live-attacks/; `--proof` repeats some attacks, byte for
+# byte, on the practice ledger and on the chain. Nothing is submitted.
+# Put the attack report's attacks to live preprod markets and record what refused each
+live-attacks *args:
+    @just -f off-chain/Justfile live-attacks {{args}}
+
 # Rerun the 2026-12-11 review's proof tests against the current validators:
 # the four proofs of findings fixed on-chain must be refused, every other
 # proof must behave as the review recorded (reports/review/2026-12-11.md).
 review-proofs: build-on-chain
     @echo '{{BOLD + CYAN}}▶ reports · review proofs{{NORMAL}}'
     @PATH="$HOME/.aiken/bin:$PATH" node scripts/review-proofs.mjs
+
+# Check the SMT model of the accountant's arithmetic with z3 (formal/): every
+# theorem must hold, every deliberately broken copy of the model must fail,
+# and the vectors the Aiken tests replay must match the model. Needs z3.
+prove:
+    @echo '{{BOLD + CYAN}}▶ formal · solvency model · z3{{NORMAL}}'
+    @node formal/prove.mjs
 
 # Measure each transaction type's size, fee and execution units, then refresh the README table
 budget: build-on-chain

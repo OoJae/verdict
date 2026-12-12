@@ -1,0 +1,321 @@
+// Practice mode: the whole app on a private copy of preprod held in this tab.
+//
+// A session opens a practice ledger (verdict-off-chain's PracticeLedger, on
+// Scalus) from the committed snapshot of the live deployment, gives the user a
+// throwaway wallet with test ADA and tUSD that exist only there, and runs an
+// ordinary ChainClient on it, so every screen works unchanged: transactions
+// are built by the same SDK, and the ledger checks them with the same compiled
+// validators, by real Plutus evaluation. The clock moves only when asked to:
+// to the moment a market's trading closes, its result may be proposed, it is
+// final, or its claim deadline passes.
+//
+// Nothing here reaches a network. Loaded lazily (see ./index.ts): Scalus's
+// ledger and the snapshot stay out of the main bundle until practice starts.
+
+import { message } from "@meshsdk/core";
+import {
+  adaUsdQuestion,
+  adaUsdTimeline,
+  createMarketParts,
+  creationLines,
+  type DeploymentRecord,
+  getMarket,
+  isCanonicalPool,
+  listPools,
+  type MarketUtxo,
+  type Outcome,
+  parseSnapshot,
+  type PracticeCheck,
+  PracticeLedger,
+  type PracticeSnapshot,
+  PracticeWallet,
+  proposeResolutionParts,
+  questionText,
+  readConfig,
+  scriptsFromRecord,
+  snapshotGaps,
+  standFrom,
+  sweepParts,
+  tusdClass,
+} from "verdict-off-chain";
+
+import { type LoadedAttestor, loadAttestor } from "../chain/attestor";
+import { ChainClient, CLAIM_MS, PRACTICE_WALLET_ONLY } from "../chain/ChainClient";
+import { type LoadedDispute, loadDispute } from "../chain/dispute";
+import { questionIndex, sha256Hex } from "../chain/questions";
+import { type ActionContext, type CreatedMarket, type CreateMarketRequest, VerdictError } from "../client";
+import { parseStage, type StageMarket } from "../stage";
+import type { Hex, PosixMs, TxHash } from "../types";
+
+/** The records a session is built from (deployments/*.json, as committed). */
+export interface PracticeRecords {
+  deployment: DeploymentRecord;
+  dispute?: unknown;
+  attestor?: unknown;
+  questions?: unknown;
+  stage?: unknown;
+}
+
+export interface PracticeOptions {
+  /** The snapshot (deployments/practice/<network>.json), parsed or raw. */
+  snapshot: unknown;
+  records: PracticeRecords;
+  /** Test ADA the wallet starts with, in lovelace (default 10 000 ADA). */
+  ada?: bigint;
+  /** tUSD the wallet gets from the faucet at the start, in base units (default 1 000 tUSD). */
+  tusd?: bigint;
+  /** The wallet's key, 32 bytes hex (default: a fresh one). */
+  key?: string;
+  /** Called after every transaction the ledger applies. */
+  onSettled?: (txHash: TxHash) => void;
+}
+
+/**
+ * The moments of a market's life the clock can jump to (ms). A moment still
+ * ahead is its time; one that has come and still holds is now (jumping to it
+ * leaves the clock where it is); null when it does not apply to the market's
+ * status or has passed for good.
+ */
+export interface PracticeMoments {
+  /** Trading closes: the millisecond after the cutoff. */
+  tradingCloses: PosixMs | null;
+  /** A result may be proposed (resolve_after). */
+  proposal: PosixMs | null;
+  /**
+   * The result is final: a proposal's finalize_after; for a disputed market,
+   * the moment anyone may let the proposal stand (the last third of the window).
+   */
+  final: PosixMs | null;
+  /** The claim deadline has passed: unclaimed collateral can be swept. */
+  claimDeadline: PosixMs | null;
+}
+
+export type PracticeMoment = keyof PracticeMoments;
+
+export const DEFAULT_ADA = 10_000_000_000n;
+export const DEFAULT_TUSD = 1_000_000_000n;
+
+/** A wallet of the session and the action context that acts with it. */
+export interface PracticeAccount {
+  wallet: PracticeWallet;
+  ctx: ActionContext;
+}
+
+export class PracticeSession {
+  private readonly made: PracticeAccount[];
+
+  private constructor(
+    readonly ledger: PracticeLedger,
+    readonly client: ChainClient,
+    /** The wallet the session starts with. */
+    readonly account: PracticeAccount,
+    readonly snapshot: PracticeSnapshot,
+    readonly deployment: DeploymentRecord,
+    private readonly options: PracticeOptions,
+  ) {
+    this.made = [account];
+  }
+
+  /** Every wallet of the session, oldest to newest: the accounts the app can act as. */
+  get accounts(): readonly PracticeAccount[] {
+    return this.made;
+  }
+
+  /** Open the ledger, fund a fresh wallet, and mint its tUSD through the real faucet. */
+  static async start(options: PracticeOptions): Promise<PracticeSession> {
+    const snapshot = parseSnapshot(options.snapshot);
+    const deployment = options.records.deployment;
+    if (deployment.network !== snapshot.network) {
+      throw new VerdictError(`The practice snapshot is of ${snapshot.network}, the deployment record of ${deployment.network}.`);
+    }
+    const gaps = snapshotGaps(snapshot, deployment);
+    if (gaps.length > 0) throw new VerdictError(`The practice snapshot lacks ${gaps.join(", ")}. Run \`just practice-snapshot\`.`);
+    const ledger = await PracticeLedger.open(snapshot);
+    const network = snapshot.network;
+    const outcome = deployment.hashes.outcome;
+    let dispute: LoadedDispute | null | undefined;
+    let attestor: LoadedAttestor | null | undefined;
+    const r = options.records;
+    const client = new ChainClient({
+      provider: ledger,
+      network,
+      deployment,
+      mode: "practice",
+      now: () => ledger.now(),
+      evaluator: ledger,
+      questions: () => questionIndex(r.questions ?? []),
+      stage: (): StageMarket[] => parseStage(r.stage),
+      dao: () => null,
+      attestor: () => (attestor ??= r.attestor ? loadAttestor(r.attestor, network, outcome) : null),
+      dispute: () => (dispute ??= r.dispute ? loadDispute(r.dispute, network, outcome) : null),
+      onSettled: options.onSettled,
+      // Only the session's own wallets sign: never a connected wallet.
+      acceptsWallet: (w) => w instanceof PracticeWallet,
+    });
+    const session = new PracticeSession(ledger, client, await PracticeSession.account(ledger, options.ada ?? DEFAULT_ADA, options.key), snapshot, deployment, options);
+    const tusd = options.tusd ?? DEFAULT_TUSD;
+    if (tusd > 0n) await client.faucet(session.account.ctx, { amount: tusd });
+    return session;
+  }
+
+  private static async account(ledger: PracticeLedger, ada: bigint, key?: string): Promise<PracticeAccount> {
+    const wallet = await PracticeWallet.create(ledger, key);
+    if (ada > 0n) ledger.fund(wallet.address, ada);
+    return { wallet, ctx: { address: wallet.address, wallet } };
+  }
+
+  /** The records the session was built from. */
+  get records(): PracticeRecords {
+    return this.options.records;
+  }
+
+  /** Another throwaway wallet on the same ledger (a counterparty for the book), with test ADA and tUSD. */
+  async newAccount(opts: { ada?: bigint; tusd?: bigint } = {}): Promise<PracticeAccount> {
+    const a = await PracticeSession.account(this.ledger, opts.ada ?? DEFAULT_ADA);
+    const tusd = opts.tusd ?? DEFAULT_TUSD;
+    if (tusd > 0n) await this.client.faucet(a.ctx, { amount: tusd });
+    this.made.push(a);
+    return a;
+  }
+
+  /** A fresh session from the same snapshot and records: everything done here is gone. */
+  reset(): Promise<PracticeSession> {
+    return PracticeSession.start({ ...this.options, snapshot: this.snapshot, key: undefined });
+  }
+
+  // ------------------------------------------------------------- the clock
+
+  now(): PosixMs {
+    return this.ledger.now();
+  }
+
+  private async marketUtxo(marketId: Hex): Promise<MarketUtxo> {
+    const m = await getMarket(this.ledger, scriptsFromRecord(this.deployment), marketId);
+    if (!m) throw new VerdictError(`Market ${marketId.slice(0, 8)}… is not in this practice ledger.`);
+    return m;
+  }
+
+  /** The moments of a market the clock can still jump to. */
+  async moments(marketId: Hex): Promise<PracticeMoments> {
+    const d = (await this.marketUtxo(marketId)).datum;
+    const now = this.now();
+    // `from` ahead: its time. Reached and before `until` (exclusive): now. Otherwise null.
+    const due = (from: number | null, until = Infinity): number | null => {
+      if (from === null) return null;
+      if (from > now) return from;
+      return now < until ? now : null;
+    };
+    const open = d.status.kind === "Open";
+    const closes = d.claimDeadline + 1;
+    let final: number | null = null;
+    if (d.status.kind === "Proposed") final = due(d.status.finalizeAfter, closes);
+    else if (d.status.kind === "Disputed") final = due(standFrom(d), d.status.decideBy);
+    return {
+      tradingCloses: open ? due(d.cutoff + 1, closes) : null,
+      proposal: open ? due(d.resolveAfter, d.resolutionTimeout) : null,
+      final,
+      claimDeadline: due(closes),
+    };
+  }
+
+  /**
+   * Move the clock forward: to a time (ms), or to a moment of a market. The
+   * clock never goes back; a moment that has passed for good throws.
+   */
+  async jumpTo(target: PosixMs | PracticeMoment, marketId?: Hex): Promise<PosixMs> {
+    let t: number;
+    if (typeof target === "number") t = target;
+    else {
+      if (!marketId) throw new VerdictError("Name the market whose moment to jump to.");
+      const at = (await this.moments(marketId))[target];
+      if (at === null) throw new VerdictError(`${MOMENT_LABEL[target]} does not apply to that market now.`);
+      t = at;
+    }
+    if (t < this.now()) throw new VerdictError("The practice clock only moves forward.");
+    this.ledger.jumpTo(t);
+    return this.now();
+  }
+
+  // ------------------------------------------------- steps the app leaves to the CLI
+
+  /**
+   * Open an ADA/USD market whose resolver is the acting wallet's own key, so
+   * the whole life of a market can be practiced: the wallet proposes the
+   * result itself. The terms are those of `createMarket` on the chain.
+   */
+  async createMarket(ctx: ActionContext, req: CreateMarketRequest): Promise<CreatedMarket> {
+    const threshold = req.threshold.trim();
+    if (!/^[0-9]{1,6}(\.[0-9]{1,6})?$/.test(threshold) || Number(threshold) <= 0) {
+      throw new VerdictError("Enter the threshold in USD per ADA, like 0.4500.");
+    }
+    const wallet = this.walletOf(ctx);
+    let marketId = "";
+    const txHash = await this.client.runAction(ctx, ["outcome"], async (v, now) => {
+      const settings = await readConfig(this.ledger, v.scripts);
+      if (!settings) throw new VerdictError("The market settings (S_M) UTxO is not in the practice ledger.");
+      const timeline = adaUsdTimeline(settings.datum.current, now, { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs, claimMs: CLAIM_MS });
+      const question = adaUsdQuestion(threshold, timeline.cutoff);
+      const questionHash = await sha256Hex(questionText(question));
+      // Any of the wallet's UTxOs names the market; an ADA-only one keeps the change simple.
+      const own = await wallet.getUtxos();
+      const seed = own.find((u) => u.output.amount.length === 1) ?? own[0];
+      if (!seed) throw new VerdictError("The practice wallet has no UTxO to seed the market with.");
+      const made = createMarketParts(v, {
+        seed,
+        settings,
+        terms: {
+          questionHash,
+          collateral: tusdClass(v.scripts),
+          unit: settings.datum.current.minUnit > 2_000_000n ? settings.datum.current.minUnit : 2_000_000n,
+          ...timeline,
+          resolver: { kind: "single", credential: { kind: "key", hash: wallet.pkh } },
+          creator: ctx.address,
+        },
+        now,
+      });
+      marketId = made.marketId;
+      const lines = creationLines({ marketId, questionHash, terms: { threshold, observeAt: timeline.cutoff } });
+      return { ...made, parts: [...made.parts, message({ text: lines })] };
+    });
+    return { txHash, marketId };
+  }
+
+  /** Propose a market's result as its resolver (the acting wallet's key). */
+  async propose(ctx: ActionContext, marketId: Hex, outcome: Outcome): Promise<TxHash> {
+    const wallet = this.walletOf(ctx);
+    const m = await this.marketUtxo(marketId);
+    const r = m.datum.resolver;
+    if (r.kind !== "single" || r.credential.kind !== "key" || r.credential.hash !== wallet.pkh) {
+      throw new VerdictError("Only the market's resolver can propose its result, and this wallet is not it.");
+    }
+    return this.client.runAction(ctx, ["outcome"], (v, now) =>
+      proposeResolutionParts(v, { market: m, outcome, auth: { kind: "key", keyHash: wallet.pkh }, now }),
+    );
+  }
+
+  /** Sweep what is left in a market's pools after its claim deadline, to the protocol and the creator. */
+  async sweep(ctx: ActionContext, marketId: Hex): Promise<TxHash> {
+    const scripts = scriptsFromRecord(this.deployment);
+    const m = await getMarket(this.ledger, scripts, marketId);
+    const pools = (await listPools(this.ledger, scripts, marketId)).filter((p) => !m || isCanonicalPool(p, m.datum, scripts));
+    if (pools.length === 0) throw new VerdictError("This market has nothing left to sweep.");
+    return this.client.runAction(ctx, ["pool"], (v, now) => sweepParts(v, { pools, now }));
+  }
+
+  /** A dry run of a signed transaction on a copy of the ledger. */
+  check(txHex: string): PracticeCheck {
+    return this.ledger.check(txHex);
+  }
+
+  private walletOf(ctx: ActionContext): PracticeWallet {
+    if (!(ctx.wallet instanceof PracticeWallet)) throw new VerdictError(PRACTICE_WALLET_ONLY);
+    return ctx.wallet;
+  }
+}
+
+export const MOMENT_LABEL: Record<PracticeMoment, string> = {
+  tradingCloses: "Trading closes",
+  proposal: "Proposal",
+  final: "Final",
+  claimDeadline: "Claim deadline",
+};

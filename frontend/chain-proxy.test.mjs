@@ -100,6 +100,25 @@ describe("chain proxy", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it("forwards a script evaluation (the live attack checks) and never a GET of it", async () => {
+    expect(route("POST", "/chain/api/v0/utils/txs/evaluate", ENV)).toMatchObject({ url: `${BASE}/utils/txs/evaluate` });
+    expect(route("POST", "/chain/api/v0/utils/txs/evaluate/utxos", ENV)).toMatchObject({ url: `${BASE}/utils/txs/evaluate/utxos` });
+    for (const method of ["GET", "DELETE"]) {
+      const r = route(method, "/chain/api/v0/utils/txs/evaluate/utxos", ENV);
+      expect(r === null || r.status === 404, method).toBe(true);
+    }
+    const seen = [];
+    const post = await serve(async (url, init) => {
+      seen.push([url, init.method, init.body?.toString()]);
+      return new Response(JSON.stringify({ type: "jsonwsp/response", result: { EvaluationFailure: { ScriptFailures: {} } } }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const body = JSON.stringify({ cbor: "84a4", additionalUtxoSet: [] });
+    const r = await post("/chain/api/v0/utils/txs/evaluate/utxos", { method: "POST", body, headers: { "content-type": "application/json" } });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ result: { EvaluationFailure: {} } });
+    expect(seen).toEqual([[`${BASE}/utils/txs/evaluate/utxos`, "POST", body]]);
+  });
+
   it("passes a Koios read that lists many assets in one body through unchanged", async () => {
     const seen = [];
     const get = await serve(async (url, init) => {

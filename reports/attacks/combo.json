@@ -1,0 +1,316 @@
+{
+  "suite": "combo",
+  "source": "off-chain/src/verdict/combo.test.ts",
+  "cases": [
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "taking a quote after its take_until is rejected",
+      "id": "A82",
+      "rules": [
+        "CB3"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "CB3"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "taking a quote with a forged leg, or with a leg left out, is rejected",
+      "id": "A83",
+      "rules": [
+        "CB4"
+      ],
+      "rejections": [
+        {
+          "note": "CB4: a look-alike market without its beacon stands in for a leg",
+          "rules": [
+            "CB4"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        },
+        {
+          "note": "CB4: only one of the two legs is read",
+          "rules": [
+            "CB4"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "taking a quote whose take_until runs past a leg's cutoff is rejected",
+      "id": "A94",
+      "rules": [
+        "CB4"
+      ],
+      "rejections": [
+        {
+          "note": "CB4: take_until after the legs' cutoff",
+          "rules": [
+            "CB4"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        },
+        {
+          "note": "CB4: a take after the legs' cutoff",
+          "rules": [
+            "CB4"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "a take that rewrites the maker, the stakes or the taker's stake in the ticket is rejected",
+      "id": "A84",
+      "rules": [
+        "CB5"
+      ],
+      "rejections": [
+        {
+          "note": "CB5: the ticket names the taker as maker",
+          "rules": [
+            "CB5"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        },
+        {
+          "note": "CB5: the ticket swaps the stakes",
+          "rules": [
+            "CB5"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        },
+        {
+          "note": "CB5: the ticket is short of the taker's stake",
+          "rules": [
+            "CB5"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "two quotes taken into one ticket are rejected",
+      "id": "A85",
+      "rules": [
+        "CB5",
+        "I11"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "CB5",
+            "I11"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "taking a quote whose settle_by leaves less than the settle window after a leg is final is rejected",
+      "id": "A86",
+      "rules": [
+        "CB4"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "CB4"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "cancelling a ticket after it was taken is rejected",
+      "id": "A87",
+      "rules": [
+        "CB6"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "CB6"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "settling before the legs are final is rejected",
+      "id": "A88",
+      "rules": [
+        "CB8",
+        "CB9"
+      ],
+      "rejections": [
+        {
+          "note": "CB9: both legs in their challenge windows",
+          "rules": [
+            "CB9"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        },
+        {
+          "note": "CB8: no lower bound",
+          "rules": [
+            "CB8"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "paying the pot to the wrong side is rejected",
+      "id": "A89",
+      "rules": [
+        "CB9",
+        "CB10"
+      ],
+      "rejections": [
+        {
+          "note": "CB9: a leg missed, the pot paid to the taker",
+          "rules": [
+            "CB9"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        },
+        {
+          "note": "CB9: a leg missed, both stakes refunded",
+          "rules": [
+            "CB9"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "settling on a forged leg result is rejected",
+      "id": "A90",
+      "rules": [
+        "CB8"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "CB8"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "two tickets settled with one pair of payments are rejected",
+      "id": "A91",
+      "rules": [
+        "CB10",
+        "I11"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "CB10",
+            "I11"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "paying the winnings to another address than the ticket's is rejected",
+      "id": "A92",
+      "rules": [
+        "CB10"
+      ],
+      "rejections": [
+        {
+          "rules": [
+            "CB10"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "combo tickets on the TxEmulator",
+      "test": "refunding before settle_by, or settling after it, is rejected",
+      "id": "A93",
+      "rules": [
+        "CB7",
+        "CB11"
+      ],
+      "rejections": [
+        {
+          "note": "CB11: a refund before settle_by",
+          "rules": [
+            "CB11"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        },
+        {
+          "note": "CB7: a settlement whose window runs past settle_by",
+          "rules": [
+            "CB7"
+          ],
+          "rejectedBy": [
+            "combo · spend"
+          ]
+        }
+      ]
+    }
+  ]
+}

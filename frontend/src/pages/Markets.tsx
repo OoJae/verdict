@@ -1,5 +1,7 @@
 import { useMemo, useState, type CSSProperties, type MouseEvent } from "react";
 import { Countdown } from "../components/Countdown";
+import { TryDemoLink } from "../components/DemoMode";
+import { LoadState } from "../components/LoadState";
 import { WarningTags } from "../components/MarketWarnings";
 import { PhaseBadge } from "../components/PhaseBadge";
 import { SeamBar } from "../components/SeamBar";
@@ -39,13 +41,85 @@ function openRow(e: MouseEvent<HTMLAnchorElement>, id: string, title: string | n
   if (own) own.style.viewTransitionName = QUESTION_TRANSITION;
 }
 
-export function MarketsPage() {
+/**
+ * One market in the list. The whole row is the link; it is named by the
+ * question alone and described by the phase line, so a screen reader does not
+ * read every figure on the row as the link's name. `index` staggers the
+ * seam opening of the first rows.
+ */
+export function MarketRow({ m, info, now, index = 0 }: { m: Market; info: ReturnType<typeof phaseOf>; now: number; index?: number }) {
+  const nd = nextDeadline(m.datum, now);
+  const id = m.datum.marketId;
+  const title = m.question?.title ?? null;
+  const titleId = `market-title-${id}`;
+  const status = `market-status-${id}`;
+  const priced = m.impliedYes !== null && (info.phase === "Trading" || info.phase === "Closed");
+  return (
+    <a
+      className="market-row"
+      href={href.market(id)}
+      aria-labelledby={titleId}
+      aria-describedby={status}
+      onClick={(e) => openRow(e, id, title)}
+      style={{ "--row": Math.min(index, STAGGER_ROWS) } as CSSProperties}
+    >
+      <div className="mr-ref" aria-hidden="true">
+        <PhaseBadge phase={info.phase} effective={info.effective} />
+        <span className="mr-id" title={id}>
+          {id.slice(0, 8)}
+        </span>
+      </div>
+      <div className="mr-main">
+        <h2
+          className="market-title"
+          id={titleId}
+          style={isLastMarket(id) ? { viewTransitionName: QUESTION_TRANSITION } : undefined}
+        >
+          {title ?? `Market ${id.slice(0, 12)}…`}
+        </h2>
+        <div className="mr-meta" id={status}>
+          <span className="sr-only">{info.phase === "TimedOut" ? "Timed out" : info.phase}. </span>
+          {m.dao && (
+            <span className="tag" title="Resolved by a DAO poll of stakers">
+              DAO
+            </span>
+          )}
+          {m.attestor && (
+            <span className="tag" title={`Resolved by an attestor group: ${m.attestor.threshold} of ${m.attestor.size}`}>
+              Attestors
+            </span>
+          )}
+          <WarningTags m={m} />
+          {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted">Closed for claims</span>}
+        </div>
+      </div>
+      <div className="mr-stat mr-yes">
+        <span className="label">Implied YES</span>
+        <SeamBar yes={priced ? m.impliedYes : null} />
+      </div>
+      <div className="mr-stat mr-sets">
+        <span className="label">Open sets</span>
+        {m.supply ? (
+          <div className="mono mr-num">{formatCount(m.supply.yes < m.supply.no ? m.supply.yes : m.supply.no)}</div>
+        ) : (
+          <div className="muted mr-num" title="The supply could not be read">unknown</div>
+        )}
+      </div>
+      <div className="mr-stat mr-coll">
+        <span className="label">Collateral</span>
+        <div className="mono mr-num">{formatCollateral(poolTotal(m), m.datum.collateral)}</div>
+      </div>
+    </a>
+  );
+}
+
+export function MarketsPage({ phase }: { phase?: Phase }) {
   const { client, version } = useClient();
   const now = useNow(1000);
   const fresh = useQuery(() => client.listMarkets(), [client, version]);
   if (fresh.data) lastList = { client, data: fresh.data };
   const q = fresh.data || lastList?.client !== client ? fresh : { ...fresh, data: lastList.data };
-  const [filter, setFilter] = useState<Phase | "All">("All");
+  const [filter, setFilter] = useState<Phase | "All">(phase ?? "All");
   const [showUnverified, setShowUnverified] = useState(false);
 
   // Markets that fail a serious check (../data/checks.ts) are left out unless asked for.
@@ -79,9 +153,12 @@ export function MarketsPage() {
             always burns back for one unit until the claim deadline.
           </p>
         </div>
-        <a className="btn primary" href={href.create}>
-          Create a market
-        </a>
+        <div className="row gap wrap">
+          <a className="btn primary" href={href.create}>
+            Create a market
+          </a>
+          <TryDemoLink place="page" />
+        </div>
       </div>
 
       <div className="filters">
@@ -115,8 +192,11 @@ export function MarketsPage() {
         )}
       </div>
 
-      {q.error && <div className="card err">{q.error}</div>}
-      {q.loading && !q.data && <p className="empty">Loading markets…</p>}
+      {q.data === undefined ? (
+        <LoadState q={q} label="Loading markets…" />
+      ) : (
+        q.error && <div className="card err">Could not refresh the markets ({q.error}); showing the last read.</div>
+      )}
       {q.data && shown.length === 0 && <p className="empty">No markets in this phase.</p>}
 
       {shown.length > 0 && (
@@ -129,67 +209,11 @@ export function MarketsPage() {
             <span className="label">Collateral</span>
           </div>
           <ul className="docket market-list">
-            {shown.map(({ m, info }, i) => {
-              const nd = nextDeadline(m.datum, now);
-              const id = m.datum.marketId;
-              const title = m.question?.title ?? null;
-              const priced = m.impliedYes !== null && (info.phase === "Trading" || info.phase === "Closed");
-              return (
-                <li key={id}>
-                  <a
-                    className="market-row"
-                    href={href.market(id)}
-                    onClick={(e) => openRow(e, id, title)}
-                    style={{ "--row": Math.min(i, STAGGER_ROWS) } as CSSProperties}
-                  >
-                    <div className="mr-ref">
-                      <PhaseBadge phase={info.phase} effective={info.effective} />
-                      <span className="mr-id" title={id}>
-                        {id.slice(0, 8)}
-                      </span>
-                    </div>
-                    <div className="mr-main">
-                      <h2
-                        className="market-title"
-                        style={isLastMarket(id) ? { viewTransitionName: QUESTION_TRANSITION } : undefined}
-                      >
-                        {title ?? `Market ${id.slice(0, 12)}…`}
-                      </h2>
-                      <div className="mr-meta">
-                        {m.dao && (
-                          <span className="tag" title="Resolved by a DAO poll of stakers">
-                            DAO
-                          </span>
-                        )}
-                        {m.attestor && (
-                          <span className="tag" title={`Resolved by an attestor group: ${m.attestor.threshold} of ${m.attestor.size}`}>
-                            Attestors
-                          </span>
-                        )}
-                        <WarningTags m={m} />
-                        {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted">Closed for claims</span>}
-                      </div>
-                    </div>
-                    <div className="mr-stat mr-yes">
-                      <span className="label">Implied YES</span>
-                      <SeamBar yes={priced ? m.impliedYes : null} />
-                    </div>
-                    <div className="mr-stat mr-sets">
-                      <span className="label">Open sets</span>
-                      {m.supply ? (
-                        <div className="mono mr-num">{formatCount(m.supply.yes < m.supply.no ? m.supply.yes : m.supply.no)}</div>
-                      ) : (
-                        <div className="muted mr-num" title="The supply could not be read">unknown</div>
-                      )}
-                    </div>
-                    <div className="mr-stat mr-coll">
-                      <span className="label">Collateral</span>
-                      <div className="mono mr-num">{formatCollateral(poolTotal(m), m.datum.collateral)}</div>
-                    </div>
-                  </a>
-                </li>
-              );
-            })}
+            {shown.map(({ m, info }, i) => (
+              <li key={m.datum.marketId}>
+                <MarketRow m={m} info={info} now={now} index={i} />
+              </li>
+            ))}
           </ul>
         </>
       )}

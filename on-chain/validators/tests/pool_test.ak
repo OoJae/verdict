@@ -546,6 +546,84 @@ test a11_deposit_into_new_pool_rejected() {
   )
 }
 
+// ------------------------------------------------------------------ A69
+//
+// Anyone can pay a UTxO to the pool address with any datum, and SWEEP takes
+// the claim deadline and the payees from the pools' own datum. So the market's
+// collateral must never reach a pool output that carries another PoolDatum:
+// AC3 requires the output's datum to be canonical(md) (pool.ak:52, 206).
+
+/// A PoolDatum for the fixture market that a sweep pays out at once, all of
+/// it to the attacker: claim deadline 0, the attacker as creator and fee address.
+fn planted_pool_datum() -> PoolDatum {
+  PoolDatum {
+    ..snapshot(open_market()),
+    claim_deadline: 0,
+    creator: key_addr(attacker_key),
+    fee_address: key_addr(attacker_key),
+  }
+}
+
+fn planted_pool_output(q: Int) -> Output {
+  output(pool_addr(), tusd_value(q), planted_pool_datum())
+}
+
+// Base: k10_merge_two_pools. The merge keeps every unit (delta 0), so only
+// the output's datum is wrong.
+test a69_merge_into_planted_pool_output_rejected() fail {
+  run(
+    Transaction {
+      ..merge_tx([unit, 2 * unit], 3 * unit),
+      outputs: [planted_pool_output(3 * unit)],
+    },
+  )
+}
+
+// Base: k1_mint_fresh_pool. The minter's deposit would back the new set from
+// a pool the minter can sweep back at once.
+test a69_mint_into_planted_pool_output_rejected() fail {
+  run(with_output(planted_pool_output(unit + fee1)))
+}
+
+// Base: k4_burn_set_without_settings_or_lower_bound. One field off is enough:
+// the rest of the collateral would go to a pool whose claim deadline is one
+// millisecond early.
+test a69_burn_leaving_rest_in_early_deadline_pool_rejected() fail {
+  let md = open_market()
+  let early: PoolDatum = PoolDatum {
+    ..snapshot(md),
+    claim_deadline: md.claim_deadline - 1,
+  }
+  run(
+    Transaction {
+      ..k4_tx(md, 2 * unit + fee1),
+      outputs: [output(pool_addr(), tusd_value(2 * unit + fee1), early)],
+    },
+  )
+}
+
+// The threat the three rejections above block is real: a pool carrying the
+// planted datum is swept to the attacker by anyone, at any time after 0.
+test a69_planted_pool_sweeps_to_attacker_at_once() {
+  let p = vtest.input(oref(tx_a, 0), planted_pool_output(3 * unit))
+  run(
+    pool_tx(
+      [p],
+      [],
+      [
+        output(
+          key_addr(attacker_key),
+          tusd_value(2_100_000),
+          sweep_tag(Protocol),
+        ),
+        output(key_addr(attacker_key), tusd_value(900_000), sweep_tag(Creator)),
+      ],
+      assets.zero,
+      interval.after(1),
+    ),
+  )
+}
+
 // =========================================================== K13 sweep
 
 fn sweep_tag(role: SweepRole) -> Data {

@@ -1,0 +1,11 @@
+{
+  "note": "sha256 of every Aiken file formal/model.smt2 cites. `just prove` fails when one changes: compare the model's citations with the new code, then run node formal/prove.mjs --write.",
+  "files": {
+    "on-chain/lib/verdict/accountant.ak": "cdaf00d6b08d433097add3477c96a366fc60516b2c8cc66630b77744c6f6bac9",
+    "on-chain/lib/verdict/config.ak": "6501c00da59f8dd3973e3729973293a8cc5f297c9525c8876f9a79999a2582ef",
+    "on-chain/lib/verdict/phase.ak": "9c842bf618ddf4e4035a285301e638a70aaa3f57ecf4ff99454284e0d29aff89",
+    "on-chain/lib/verdict/types.ak": "08a3d6051a684054c1de28d275a214195badacb5d5bf9fcf7ebc30efb6d0ef19",
+    "on-chain/validators/outcome.ak": "b825c38a1c17153bc25ddc0c2b61b511b4063c02a7fe9d02f38cceaa5e74ab79",
+    "on-chain/validators/pool.ak": "952e4a09f941db608b1f6643f6fe413ff2f84cfecb3ab7c53e8699fc95e1dd12"
+  }
+}

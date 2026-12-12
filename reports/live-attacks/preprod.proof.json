@@ -1,0 +1,598 @@
+{
+  "network": "preprod",
+  "snapshot": {
+    "block": 5520167,
+    "time": "2026-12-12T10:34:15.000Z"
+  },
+  "at": "2026-12-12T14:58:45.000Z",
+  "evaluator": "Ogmios evaluateTransaction, through public Koios (keyless)",
+  "note": "Each attack and its honest twin were built on the practice ledger and evaluated, unchanged, by the practice ledger and by the chain. Nothing was signed or submitted.",
+  "cases": [
+    {
+      "attack": "A9",
+      "id": "A9",
+      "title": "Mint 10 YES with 9 NO for the deposit of 10 sets",
+      "marketId": "2bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00",
+      "recorded": [
+        "pool · withdraw (accountant)"
+      ],
+      "changed": [
+        "positions"
+      ],
+      "txHash": "7c9178d71abbb91cbbb5aed169acb6925a4f99d3a8d09710c7d7cbe6e6f973b4",
+      "tx": "84ab00d9010281825820a77ac4e200000000000000000000000000000000000000000000000000000000010182a300581d707abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a4001821a001e2fb2a1581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441a009959d0028201d81858d2d8799f58202bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00d8799f581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c4474555344ff1b000001a498e1d000d8799fd8799f581c7d24009fc5665a398a8cfe6b18151a0aea1703df692db31b54ffbcfcffd87a80ffd8799fd8799f581c39f057f312d5b2512ff84967380f3a118ef3eb1ce10f166a280fa840ffd8799fd8799fd8799f581c0c432a2b4e1bdef4d64924e8fd5296181d47d03d277f20ac80c7cd38ffffffff190bb8ff82581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7821b0000000129c8d992a2581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a25820002bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da095820012bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da0a581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441b0000001747dd8e30021a001ee8bc031a086daafd05a1581df07abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a400009a1581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a25820002bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da095820012bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da0a0b58200409062d246d989ebb33eb3bbaec888e6e56b54612943cf1d31e6df47067ca5d0dd9010281825820a77ac4e200000000000000000000000000000000000000000000000000000000001082581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a71b0000000129d794e6111a002e5d1a12d90102838258203c1266f1c903e2a68e06ba72410b575f70eaf507a7a2d9379d7f273ff2935fdd0082582089bd7c0a29e49a159eb7f689ff658085a582c73ca06452613bf69625207cc14f00825820e506977f8a3fd4fc82b3fff488df438272a91ab3cfafa91665901316165a52f200a105a282010082d87980821a008583b01b000000012a05f20082030082d8799f9f58202bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00ffff821a008583b01b000000012a05f200f5f6",
+      "additional": [
+        {
+          "input": {
+            "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+            "outputIndex": 0
+          },
+          "output": {
+            "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+            "amount": [
+              {
+                "unit": "lovelace",
+                "quantity": "5000000000"
+              }
+            ]
+          }
+        },
+        {
+          "input": {
+            "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+            "outputIndex": 1
+          },
+          "output": {
+            "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+            "amount": [
+              {
+                "unit": "lovelace",
+                "quantity": "5000000000"
+              },
+              {
+                "unit": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c74555344",
+                "quantity": "100000000000"
+              }
+            ]
+          }
+        }
+      ],
+      "redeemers": [
+        {
+          "tag": "MINT",
+          "index": 0,
+          "label": "positions"
+        },
+        {
+          "tag": "REWARD",
+          "index": 0,
+          "label": "accountant"
+        }
+      ],
+      "practice": {
+        "verdict": {
+          "kind": "refused",
+          "failures": [
+            {
+              "tag": "REWARD",
+              "index": 0,
+              "message": "Reward[0] failed: Error evaluated\nscript: 7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40\nspent budget: { mem: 433056, steps: 152009987 }",
+              "logs": []
+            }
+          ]
+        },
+        "refusedBy": [
+          "pool · withdraw (accountant)"
+        ]
+      },
+      "chain": {
+        "answer": {
+          "jsonrpc": "2.0",
+          "method": "evaluateTransaction",
+          "error": {
+            "code": 3010,
+            "message": "Some scripts of the transactions terminated with error(s).",
+            "data": [
+              {
+                "validator": {
+                  "index": 0,
+                  "purpose": "withdraw"
+                },
+                "error": {
+                  "code": 3012,
+                  "message": "Some of the scripts failed to evaluate to a positive outcome. The field 'data.validationError' informs about the nature of the error, and 'data.traces' lists all the execution traces collected during the script execution.",
+                  "data": {
+                    "validationError": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+                    "traces": []
+                  }
+                }
+              }
+            ]
+          },
+          "id": null
+        },
+        "verdict": "refused",
+        "refusedBy": [
+          "pool · withdraw (accountant)"
+        ]
+      },
+      "control": {
+        "txHash": "538992a1503d5706e461750ce09cbe57af6a0926375dc1ad5a735798e6116750",
+        "tx": "84ab00d9010281825820a77ac4e200000000000000000000000000000000000000000000000000000000010182a300581d707abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a4001821a001e2fb2a1581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441a009959d0028201d81858d2d8799f58202bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00d8799f581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c4474555344ff1b000001a498e1d000d8799fd8799f581c7d24009fc5665a398a8cfe6b18151a0aea1703df692db31b54ffbcfcffd87a80ffd8799fd8799f581c39f057f312d5b2512ff84967380f3a118ef3eb1ce10f166a280fa840ffd8799fd8799fd8799f581c0c432a2b4e1bdef4d64924e8fd5296181d47d03d277f20ac80c7cd38ffffffff190bb8ff82581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7821b0000000129c8d992a2581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a25820002bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da0a5820012bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da0a581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441b0000001747dd8e30021a001ee8bc031a086daafd05a1581df07abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a400009a1581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a25820002bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da0a5820012bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da0a0b58200409062d246d989ebb33eb3bbaec888e6e56b54612943cf1d31e6df47067ca5d0dd9010281825820a77ac4e200000000000000000000000000000000000000000000000000000000001082581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a71b0000000129d794e6111a002e5d1a12d90102838258203c1266f1c903e2a68e06ba72410b575f70eaf507a7a2d9379d7f273ff2935fdd0082582089bd7c0a29e49a159eb7f689ff658085a582c73ca06452613bf69625207cc14f00825820e506977f8a3fd4fc82b3fff488df438272a91ab3cfafa91665901316165a52f200a105a282010082d87980821a008583b01b000000012a05f20082030082d8799f9f58202bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00ffff821a008583b01b000000012a05f200f5f6",
+        "additional": [
+          {
+            "input": {
+              "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+              "outputIndex": 0
+            },
+            "output": {
+              "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "5000000000"
+                }
+              ]
+            }
+          },
+          {
+            "input": {
+              "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+              "outputIndex": 1
+            },
+            "output": {
+              "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "5000000000"
+                },
+                {
+                  "unit": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c74555344",
+                  "quantity": "100000000000"
+                }
+              ]
+            }
+          }
+        ],
+        "redeemers": [
+          {
+            "tag": "MINT",
+            "index": 0,
+            "label": "positions"
+          },
+          {
+            "tag": "REWARD",
+            "index": 0,
+            "label": "accountant"
+          }
+        ],
+        "practice": {
+          "verdict": {
+            "kind": "accepted"
+          },
+          "refusedBy": []
+        },
+        "chain": {
+          "answer": {
+            "jsonrpc": "2.0",
+            "method": "evaluateTransaction",
+            "result": [
+              {
+                "validator": {
+                  "index": 0,
+                  "purpose": "mint"
+                },
+                "budget": {
+                  "memory": 20065,
+                  "cpu": 6818954
+                }
+              },
+              {
+                "validator": {
+                  "index": 0,
+                  "purpose": "withdraw"
+                },
+                "budget": {
+                  "memory": 611740,
+                  "cpu": 225716134
+                }
+              }
+            ],
+            "id": null
+          },
+          "verdict": "accepted",
+          "refusedBy": []
+        }
+      }
+    },
+    {
+      "attack": "A23",
+      "id": "A23",
+      "title": "Spend a pool without the accountant and keep its collateral",
+      "marketId": "2bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00",
+      "recorded": [
+        "pool · spend"
+      ],
+      "changed": [
+        "accountant",
+        "pool",
+        "positions"
+      ],
+      "txHash": "9d1755ece9622e42742d3a5a866a995c0664cc82df3e9b63f6e960be4b174f7b",
+      "tx": "84a900d90102828258208a608e35326f295f1bf3c6277f3cd99592d281e4a554b5caac30f4700520163400825820a77ac4e20000000000000000000000000000000000000000000000000000000000018182581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7821b000000012a0599e6a1581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441a00d6c478021a001e87cc031a086daafd0b58206f4cee1f4fd35fa83b740a42deb6f899af6ce55a308d32adfe244056ffddecec0dd9010281825820a77ac4e200000000000000000000000000000000000000000000000000000000001082581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a71b0000000129d8264e111a002dcbb212d90102838258203c1266f1c903e2a68e06ba72410b575f70eaf507a7a2d9379d7f273ff2935fdd0082582089bd7c0a29e49a159eb7f689ff658085a582c73ca06452613bf69625207cc14f00825820e506977f8a3fd4fc82b3fff488df438272a91ab3cfafa91665901316165a52f200a105a182000082d87980821a010b07601b00000002540be400f5f6",
+      "additional": [
+        {
+          "input": {
+            "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+            "outputIndex": 0
+          },
+          "output": {
+            "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+            "amount": [
+              {
+                "unit": "lovelace",
+                "quantity": "5000000000"
+              }
+            ]
+          }
+        },
+        {
+          "input": {
+            "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+            "outputIndex": 1
+          },
+          "output": {
+            "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+            "amount": [
+              {
+                "unit": "lovelace",
+                "quantity": "5000000000"
+              },
+              {
+                "unit": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c74555344",
+                "quantity": "100000000000"
+              }
+            ]
+          }
+        }
+      ],
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "index": 0,
+          "label": "poolIn"
+        }
+      ],
+      "practice": {
+        "verdict": {
+          "kind": "refused",
+          "failures": [
+            {
+              "tag": "SPEND",
+              "index": 0,
+              "message": "Spend[0] failed: Error evaluated\nscript: 7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40\nspent budget: { mem: 36063, steps: 12179592 }",
+              "logs": []
+            }
+          ]
+        },
+        "refusedBy": [
+          "pool · spend"
+        ]
+      },
+      "chain": {
+        "answer": {
+          "jsonrpc": "2.0",
+          "method": "evaluateTransaction",
+          "error": {
+            "code": 3010,
+            "message": "Some scripts of the transactions terminated with error(s).",
+            "data": [
+              {
+                "validator": {
+                  "index": 0,
+                  "purpose": "spend"
+                },
+                "error": {
+                  "code": 3012,
+                  "message": "Some of the scripts failed to evaluate to a positive outcome. The field 'data.validationError' informs about the nature of the error, and 'data.traces' lists all the execution traces collected during the script execution.",
+                  "data": {
+                    "validationError": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+                    "traces": []
+                  }
+                }
+              }
+            ]
+          },
+          "id": null
+        },
+        "verdict": "refused",
+        "refusedBy": [
+          "pool · spend"
+        ]
+      },
+      "control": {
+        "txHash": "b6704aa72b894002a443f82b3aa3fb2494d561fb60b9daa62559556e3c9ca11b",
+        "tx": "84ab00d90102828258208a608e35326f295f1bf3c6277f3cd99592d281e4a554b5caac30f4700520163400825820a77ac4e200000000000000000000000000000000000000000000000000000000010182a300581d707abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a4001821a001e2fb2a1581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441a00e61a40028201d81858d2d8799f58202bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00d8799f581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c4474555344ff1b000001a498e1d000d8799fd8799f581c7d24009fc5665a398a8cfe6b18151a0aea1703df692db31b54ffbcfcffd87a80ffd8799fd8799f581c39f057f312d5b2512ff84967380f3a118ef3eb1ce10f166a280fa840ffd8799fd8799fd8799f581c0c432a2b4e1bdef4d64924e8fd5296181d47d03d277f20ac80c7cd38ffffffff190bb8ff82581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7821b0000000129e7015ca2581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a25820002bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da015820012bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da01581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441b0000001748679238021a001ef0a4031a086daafd05a1581df07abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a400009a1581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a25820002bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da015820012bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da010b58204713dd96fbd47293d33e777a036132179b83a4e30cedbcf2c01b33a19e4eba530dd9010281825820a77ac4e200000000000000000000000000000000000000000000000000000000001082581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a71b0000000129d7890a111a002e68f612d90102838258203c1266f1c903e2a68e06ba72410b575f70eaf507a7a2d9379d7f273ff2935fdd0082582089bd7c0a29e49a159eb7f689ff658085a582c73ca06452613bf69625207cc14f00825820e506977f8a3fd4fc82b3fff488df438272a91ab3cfafa91665901316165a52f200a105a382000082d87980821a005902751ac6aea15582010082d87980821a005902751ac6aea15582030082d8799f9f58202bfdfc02d9ac1a996098fcd2ad066784b618a0c0c12384fd156806865595da00ffff821a005902751ac6aea155f5f6",
+        "additional": [
+          {
+            "input": {
+              "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+              "outputIndex": 0
+            },
+            "output": {
+              "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "5000000000"
+                }
+              ]
+            }
+          },
+          {
+            "input": {
+              "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+              "outputIndex": 1
+            },
+            "output": {
+              "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "5000000000"
+                },
+                {
+                  "unit": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c74555344",
+                  "quantity": "100000000000"
+                }
+              ]
+            }
+          }
+        ],
+        "redeemers": [
+          {
+            "tag": "SPEND",
+            "index": 0,
+            "label": "poolIn"
+          },
+          {
+            "tag": "MINT",
+            "index": 0,
+            "label": "positions"
+          },
+          {
+            "tag": "REWARD",
+            "index": 0,
+            "label": "accountant"
+          }
+        ],
+        "practice": {
+          "verdict": {
+            "kind": "accepted"
+          },
+          "refusedBy": []
+        },
+        "chain": {
+          "answer": {
+            "jsonrpc": "2.0",
+            "method": "evaluateTransaction",
+            "result": [
+              {
+                "validator": {
+                  "index": 0,
+                  "purpose": "spend"
+                },
+                "budget": {
+                  "memory": 37629,
+                  "cpu": 13946182
+                }
+              },
+              {
+                "validator": {
+                  "index": 0,
+                  "purpose": "mint"
+                },
+                "budget": {
+                  "memory": 20065,
+                  "cpu": 6818954
+                }
+              },
+              {
+                "validator": {
+                  "index": 0,
+                  "purpose": "withdraw"
+                },
+                "budget": {
+                  "memory": 720906,
+                  "cpu": 264161433
+                }
+              }
+            ],
+            "id": null
+          },
+          "verdict": "accepted",
+          "refusedBy": []
+        }
+      }
+    },
+    {
+      "attack": "A31-F3",
+      "id": "A31",
+      "title": "Take an ask from the market's book, paying one base unit below its price",
+      "marketId": "3893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e76412",
+      "recorded": [
+        "order · spend"
+      ],
+      "changed": [
+        "orderNext"
+      ],
+      "txHash": "dac3c61ea8e4f52a7bfdcd1212ad70e43707e09f4244d7a1b4ae0cf85a90a7f7",
+      "tx": "84a900d90102828258208eb1d829b503826abbc501eadf8a8c515200acddb6c4e70c68747c64d512579e00825820a77ac4e200000000000000000000000000000000000000000000000000000000010182a300581d70214383f237b79f5ae60b8e7f34cc4bd2b420ee90acf11efe86ce6d8f01821a0022ca36a2581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a15820013893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e76404581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441a0031703f028201d81858d0d8799fd8799f581c47efdae450a5243833a635b04ca3e5caf8ec5846b7faa6de5095e753ffd8799f581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a405820013893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e764ffd8799f581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c4474555344ff1a00083d600101d8799f1b000001a2817de040ffd8799fd8799f58208eb1d829b503826abbc501eadf8a8c515200acddb6c4e70c68747c64d512579e00ffffff82581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7821b0000000129e81ba3a2581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a15820013893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e76401581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441b00000017486eaaa1021a001dd65d031a086daafd0b5820b8511206dac10715ccb044a27a2dbf5fec8f9b3cbaf2604bcc8b7fe5e7f0d6830dd9010281825820a77ac4e200000000000000000000000000000000000000000000000000000000001082581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a71b0000000129d93074111a002cc18c12d9010281825820d7ca3dc9e33b6463c70598faee7279d46d530a9272609c44b6b4a7971eaeabd300a105a182000082d8799f00ff821a010b07601b00000002540be400f5f6",
+      "additional": [
+        {
+          "input": {
+            "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+            "outputIndex": 0
+          },
+          "output": {
+            "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+            "amount": [
+              {
+                "unit": "lovelace",
+                "quantity": "5000000000"
+              }
+            ]
+          }
+        },
+        {
+          "input": {
+            "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+            "outputIndex": 1
+          },
+          "output": {
+            "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+            "amount": [
+              {
+                "unit": "lovelace",
+                "quantity": "5000000000"
+              },
+              {
+                "unit": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c74555344",
+                "quantity": "100000000000"
+              }
+            ]
+          }
+        }
+      ],
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "index": 0,
+          "label": "order:8eb1d829b503826abbc501eadf8a8c515200acddb6c4e70c68747c64d512579e#0"
+        }
+      ],
+      "practice": {
+        "verdict": {
+          "kind": "refused",
+          "failures": [
+            {
+              "tag": "SPEND",
+              "index": 0,
+              "message": "Spend[0] failed: Error evaluated\nscript: 214383f237b79f5ae60b8e7f34cc4bd2b420ee90acf11efe86ce6d8f\nspent budget: { mem: 299900, steps: 106210629 }",
+              "logs": []
+            }
+          ]
+        },
+        "refusedBy": [
+          "order · spend"
+        ]
+      },
+      "chain": {
+        "answer": {
+          "jsonrpc": "2.0",
+          "method": "evaluateTransaction",
+          "error": {
+            "code": 3010,
+            "message": "Some scripts of the transactions terminated with error(s).",
+            "data": [
+              {
+                "validator": {
+                  "index": 0,
+                  "purpose": "spend"
+                },
+                "error": {
+                  "code": 3012,
+                  "message": "Some of the scripts failed to evaluate to a positive outcome. The field 'data.validationError' informs about the nature of the error, and 'data.traces' lists all the execution traces collected during the script execution.",
+                  "data": {
+                    "validationError": "An error has occurred:\nThe machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.\nCaused by: (error)",
+                    "traces": []
+                  }
+                }
+              }
+            ]
+          },
+          "id": null
+        },
+        "verdict": "refused",
+        "refusedBy": [
+          "order · spend"
+        ]
+      },
+      "control": {
+        "txHash": "77687c668e86de3f72b28229ae7b210b09b03d45005f6916c0ca504f5e4f26cd",
+        "tx": "84a900d90102828258208eb1d829b503826abbc501eadf8a8c515200acddb6c4e70c68747c64d512579e00825820a77ac4e200000000000000000000000000000000000000000000000000000000010182a300581d70214383f237b79f5ae60b8e7f34cc4bd2b420ee90acf11efe86ce6d8f01821a0022ca36a2581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a15820013893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e76404581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441a00317040028201d81858d0d8799fd8799f581c47efdae450a5243833a635b04ca3e5caf8ec5846b7faa6de5095e753ffd8799f581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a405820013893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e764ffd8799f581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c4474555344ff1a00083d600101d8799f1b000001a2817de040ffd8799fd8799f58208eb1d829b503826abbc501eadf8a8c515200acddb6c4e70c68747c64d512579e00ffffff82581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7821b0000000129e81ba3a2581c7abfe4c43345d2630c4511f494297047998c3774a76ed64bbf8e5a40a15820013893060c04e73962ac5640fc026038e1e989767ba0c1c43bc79df46212e76401581c7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70ca144745553441b00000017486eaaa0021a001dd65d031a086daafd0b5820b8511206dac10715ccb044a27a2dbf5fec8f9b3cbaf2604bcc8b7fe5e7f0d6830dd9010281825820a77ac4e200000000000000000000000000000000000000000000000000000000001082581d60a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a71b0000000129d93074111a002cc18c12d9010281825820d7ca3dc9e33b6463c70598faee7279d46d530a9272609c44b6b4a7971eaeabd300a105a182000082d8799f00ff821a010b07601b00000002540be400f5f6",
+        "additional": [
+          {
+            "input": {
+              "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+              "outputIndex": 0
+            },
+            "output": {
+              "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "5000000000"
+                }
+              ]
+            }
+          },
+          {
+            "input": {
+              "txHash": "a77ac4e200000000000000000000000000000000000000000000000000000000",
+              "outputIndex": 1
+            },
+            "output": {
+              "address": "addr_test1vzn60fa857n60fa857n60fa857n60fa857n60fa857n60fcxsff4f",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "5000000000"
+                },
+                {
+                  "unit": "7bb291faf6a207de90df3b1eee07873d22e0000c11ab747d8b50e70c74555344",
+                  "quantity": "100000000000"
+                }
+              ]
+            }
+          }
+        ],
+        "redeemers": [
+          {
+            "tag": "SPEND",
+            "index": 0,
+            "label": "order:8eb1d829b503826abbc501eadf8a8c515200acddb6c4e70c68747c64d512579e#0"
+          }
+        ],
+        "practice": {
+          "verdict": {
+            "kind": "accepted"
+          },
+          "refusedBy": []
+        },
+        "chain": {
+          "answer": {
+            "jsonrpc": "2.0",
+            "method": "evaluateTransaction",
+            "result": [
+              {
+                "validator": {
+                  "index": 0,
+                  "purpose": "spend"
+                },
+                "budget": {
+                  "memory": 311468,
+                  "cpu": 110695576
+                }
+              }
+            ],
+            "id": null
+          },
+          "verdict": "accepted",
+          "refusedBy": []
+        }
+      }
+    }
+  ]
+}

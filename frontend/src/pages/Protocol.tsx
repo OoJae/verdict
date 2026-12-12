@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
+import { LoadState } from "../components/LoadState";
 import { useNotices } from "../components/Notices";
 import { UnitInput } from "../components/UnitInput";
 import { useClient } from "../data/ClientContext";
 import { VerdictError } from "../data/client";
-import type { AssetClass, Credential, MarketConfig } from "../data/types";
-import { deployment, deploymentSourceLabel, faucetMax, hashRows } from "../deployments";
+import { guardianLabel, guardianOf, type KnownGuardians } from "../data/guardian";
+import type { AssetClass, Credential, DisputeInfo, MarketConfig } from "../data/types";
+import { deployment, deploymentSourceLabel, faucetMax, guardianMultisig, hashRows } from "../deployments";
 import { DATA_MODE, NETWORK } from "../env";
+import { explorerTx } from "../lib/explorer";
 import { ADA_FAUCET_URL } from "../lib/faucet";
 import {
   formatAda,
@@ -31,20 +34,34 @@ type Field = { label: string; get: (c: MarketConfig) => string };
 const cred = (c: Credential) => `${c.type === "Script" ? "Script" : "Key"} ${shortHex(c.hash)}`;
 const asset = (a: AssetClass) => `${collateralSymbol(a)} (${shortHex(a.policy, 6, 4)})`;
 
-const FIELDS: Field[] = [
-  { label: "Paused", get: (c) => (c.paused ? "Yes" : "No") },
-  { label: "Allowed collateral", get: (c) => c.allowedCollateral.map(asset).join(", ") },
-  { label: "Minimum unit", get: (c) => formatUnits(c.minUnit) },
-  { label: "Creation fee", get: (c) => formatAda(c.creationFeeLovelace) },
-  { label: "Mint fee", get: (c) => formatBps(c.mintFeeBps) },
-  { label: "Creator share", get: (c) => formatBps(c.creatorShareBps) },
-  { label: "Challenge window", get: (c) => formatWindow(c.challengeWindow) },
-  { label: "Min trading window", get: (c) => formatWindow(c.minTradingWindow) },
-  { label: "Min resolution window", get: (c) => formatWindow(c.minResolutionWindow) },
-  { label: "Min claim window", get: (c) => formatWindow(c.minClaimWindow) },
-  { label: "Guardian", get: (c) => cred(c.guardian) },
-  { label: "Fee address", get: (c) => shortAddress(c.feeAddress) },
-];
+/** The smallest unit a market may lock, in each allowed collateral (they share 6 decimals). */
+export function minUnitText(c: Pick<MarketConfig, "minUnit" | "allowedCollateral">): string {
+  if (c.allowedCollateral.length === 0) return formatUnits(c.minUnit);
+  return c.allowedCollateral.map((a) => formatCollateral(c.minUnit, a)).join(" or ");
+}
+
+/** The guardian, named when this build knows it: the multisig that vetoes, or the dispute script and its bond. */
+export function guardianText(c: Credential, known: KnownGuardians): string {
+  const g = guardianOf(c, known);
+  return g.kind === "unknown" ? cred(c) : `${guardianLabel(g)} · ${cred(c)}`;
+}
+
+export function configFields(known: KnownGuardians): Field[] {
+  return [
+    { label: "Paused", get: (c) => (c.paused ? "Yes" : "No") },
+    { label: "Allowed collateral", get: (c) => c.allowedCollateral.map(asset).join(", ") },
+    { label: "Minimum unit", get: minUnitText },
+    { label: "Creation fee", get: (c) => formatAda(c.creationFeeLovelace) },
+    { label: "Mint fee", get: (c) => formatBps(c.mintFeeBps) },
+    { label: "Creator share", get: (c) => formatBps(c.creatorShareBps) },
+    { label: "Challenge window", get: (c) => formatWindow(c.challengeWindow) },
+    { label: "Min trading window", get: (c) => formatWindow(c.minTradingWindow) },
+    { label: "Min resolution window", get: (c) => formatWindow(c.minResolutionWindow) },
+    { label: "Min claim window", get: (c) => formatWindow(c.minClaimWindow) },
+    { label: "Guardian", get: (c) => guardianText(c.guardian, known) },
+    { label: "Fee address", get: (c) => shortAddress(c.feeAddress) },
+  ];
+}
 
 /** The DAO that resolves DAO markets (L2), when this build has one. */
 function DaoSection() {
@@ -92,14 +109,14 @@ function DaoSection() {
         Resolves DAO markets. Such a market's resolver is three resolve_effect scripts (Yes, No, Void); a poll lists them
         as its options and {tok} stakers vote. Ending the poll after its tally proposes the winner on the market, and the
         guardian's challenge window follows as for any market. The effects accept only a poll that lists all three, in that
-        order, and whose draft is set to end at or after the market's event time (markets created before the 11 Dec 2026
-        review name an original build without that check, and are labelled).
+        order, and whose draft is set to end at or after the market's event time (markets created before that check was
+        added name an original build without it, and are labelled).
       </p>
       <dl className="kv">
         <div>
           <dt>Stake token</dt>
           <dd>
-            {tok} <Copy value={dao.stakeToken.unit} display={shortHex(dao.stakeToken.unit, 10, 8)} />
+            {tok} <Copy value={dao.stakeToken.unit} display={shortHex(dao.stakeToken.unit, 10, 8)} label={`${tok} token unit`} />
           </dd>
         </div>
         <div>
@@ -122,7 +139,7 @@ function DaoSection() {
           <div>
             <dt>Launched in</dt>
             <dd>
-              <Copy value={dao.launchTx} display={shortHex(dao.launchTx, 8, 6)} />
+              <Copy value={dao.launchTx} display={shortHex(dao.launchTx, 8, 6)} label="DAO launch transaction" href={explorerTx(dao.launchTx)} />
             </dd>
           </div>
         )}
@@ -154,10 +171,10 @@ function DaoSection() {
                 <td>{v.label}</td>
                 <td className="num">
                   <div>
-                    <Copy value={v.hash} display={shortHex(v.hash, 10, 8)} />
+                    <Copy value={v.hash} display={shortHex(v.hash, 10, 8)} label={`${v.label} hash`} />
                   </div>
                   <div>
-                    <Copy value={v.address} display={shortAddress(v.address)} />
+                    <Copy value={v.address} display={shortAddress(v.address)} label={`${v.label} address`} />
                   </div>
                 </td>
               </tr>
@@ -165,7 +182,7 @@ function DaoSection() {
             <tr>
               <td>DAO settings NFT</td>
               <td className="num">
-                <Copy value={dao.settingsNftUnit} display={shortHex(dao.settingsNftUnit, 10, 8)} />
+                <Copy value={dao.settingsNftUnit} display={shortHex(dao.settingsNftUnit, 10, 8)} label="DAO settings NFT" />
               </td>
             </tr>
           </tbody>
@@ -221,7 +238,7 @@ function AttestorSection() {
         <div>
           <dt>Group key (G2)</dt>
           <dd>
-            <Copy value={g.groupKey} display={shortHex(g.groupKey, 10, 8)} />
+            <Copy value={g.groupKey} display={shortHex(g.groupKey, 10, 8)} label="attestor group key" />
           </dd>
         </div>
         <div>
@@ -231,20 +248,20 @@ function AttestorSection() {
         <div>
           <dt>Credential</dt>
           <dd>
-            <Copy value={g.hash} display={shortHex(g.hash, 10, 8)} />
+            <Copy value={g.hash} display={shortHex(g.hash, 10, 8)} label="attestor group credential" />
           </dd>
         </div>
         <div>
           <dt>Reward address</dt>
           <dd>
-            <Copy value={g.rewardAddress} display={shortAddress(g.rewardAddress)} />
+            <Copy value={g.rewardAddress} display={shortAddress(g.rewardAddress)} label="attestor group reward address" />
           </dd>
         </div>
         {g.registerTx && (
           <div>
             <dt>Registered in</dt>
             <dd>
-              <Copy value={g.registerTx} display={shortHex(g.registerTx, 8, 6)} />
+              <Copy value={g.registerTx} display={shortHex(g.registerTx, 8, 6)} label="attestor registration transaction" href={explorerTx(g.registerTx)} />
             </dd>
           </div>
         )}
@@ -319,13 +336,47 @@ function Faucet({ focus }: { focus: boolean }) {
   );
 }
 
+/** The dispute script this build knows: the guardian credential with which anyone can dispute a proposal. */
+function DisputeRows({ d }: { d: DisputeInfo }) {
+  const rows: [string, React.ReactNode][] = [
+    ["Dispute script (guardian credential, bond policy)", <Copy key="h" value={d.hash} display={shortHex(d.hash, 10, 8)} label="dispute script hash" />],
+    ["Bond address", <Copy key="a" value={d.address} display={shortAddress(d.address)} label="dispute bond address" />],
+    ["Bond", formatAda(d.bond)],
+    ["Arbiter", d.arbiterLabel ?? cred(d.arbiter)],
+  ];
+  if (d.registerTx) {
+    rows.push([
+      "Registered in",
+      <Copy key="r" value={d.registerTx} display={shortHex(d.registerTx, 8, 6)} label="dispute registration transaction" href={explorerTx(d.registerTx)} />,
+    ]);
+  }
+  return (
+    <div className="hash-group">
+      <h3>Open disputes</h3>
+      <table className="table">
+        <tbody>
+          {rows.map(([k, v]) => (
+            <tr key={k}>
+              <td>{k}</td>
+              <td className="num">{v}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">From {d.source}.</p>
+    </div>
+  );
+}
+
 export function ProtocolPage({ section }: { section?: "faucet" }) {
   const { client, version } = useClient();
   const now = useNow(1000);
   const q = useQuery(() => client.readConfig(), [client, version]);
+  const dispute = useQuery(() => client.disputeInfo(), [client]);
   const rows = hashRows();
   const groups = [...new Set(rows.map((r) => r.group))];
   const cfg = q.data;
+  const fields = configFields({ multisig: guardianMultisig(), dispute: dispute.data ?? null });
 
   return (
     <section>
@@ -372,8 +423,8 @@ export function ProtocolPage({ section }: { section?: "faucet" }) {
                 </span>
               )}
             </div>
-            {q.error && <p className="err">{q.error}</p>}
-            {!cfg && !q.error && <p className="muted">Loading…</p>}
+            {!cfg && <LoadState q={q} label="Reading the configuration…" inline />}
+            {cfg && q.error && <p className="err small">Could not refresh the configuration ({q.error}); showing the last read.</p>}
             {cfg && (
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Protocol configuration">
                 <table className="table">
@@ -385,7 +436,7 @@ export function ProtocolPage({ section }: { section?: "faucet" }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {FIELDS.map((f) => {
+                    {fields.map((f) => {
                       const cur = f.get(cfg.current);
                       const nxt = cfg.next ? f.get(cfg.next) : null;
                       return (
@@ -419,7 +470,13 @@ export function ProtocolPage({ section }: { section?: "faucet" }) {
                 From {deploymentSourceLabel()}
                 {typeof deployment.txs?.["launch-sm"] === "string" && (
                   <>
-                    {" "}· settings launched in <Copy value={deployment.txs["launch-sm"]} display={shortHex(deployment.txs["launch-sm"], 8, 6)} />
+                    {" "}· settings launched in{" "}
+                    <Copy
+                      value={deployment.txs["launch-sm"]}
+                      display={shortHex(deployment.txs["launch-sm"], 8, 6)}
+                      label="settings launch transaction"
+                      href={explorerTx(deployment.txs["launch-sm"])}
+                    />
                   </>
                 )}
               </p>
@@ -440,7 +497,12 @@ export function ProtocolPage({ section }: { section?: "faucet" }) {
                         <tr key={r.key}>
                           <td>{r.label}</td>
                           <td className="num">
-                            <Copy value={r.value} display={r.value ? shortHex(r.value, 10, 8) : undefined} />
+                            <Copy
+                              value={r.value}
+                              display={r.value ? shortHex(r.value, 10, 8) : undefined}
+                              label={r.label}
+                              href={r.group === "Reference scripts" ? explorerTx(r.value.split("#")[0]) : undefined}
+                            />
                           </td>
                         </tr>
                       ))}
@@ -448,6 +510,7 @@ export function ProtocolPage({ section }: { section?: "faucet" }) {
                 </table>
               </div>
             ))}
+            {deployment && dispute.data && <DisputeRows d={dispute.data} />}
           </div>
 
           <DaoSection />

@@ -7,6 +7,8 @@
 // - Token and collateral quantities are bigint in base units.
 // - Addresses are bech32 strings (the datum's Address decoded off-chain).
 
+import type { Formula } from "verdict-off-chain";
+
 export type Hex = string;
 export type PosixMs = number;
 export type TxHash = Hex;
@@ -153,6 +155,10 @@ export interface Market {
   dispute?: MarketDispute | null;
   /** True when this build's stage record names the market: one the deployment's operator staged. */
   staged?: boolean;
+  /** Resolution by other markets: set when the resolver is the `derived` instance of a formula this app found (../derived.ts), else unset or null. */
+  derived?: MarketDerived | null;
+  /** True when a single key resolves the market and it is the deployment operator's (the staged markets' resolver key). */
+  operatorResolver?: boolean;
   /**
    * Why the question could not be looked up, when reading the market's
    * transaction failed (it is tried again on the next read). Unset or null
@@ -161,6 +167,29 @@ export interface Market {
   questionError?: string | null;
   /** What this app's checks found wrong with the market's terms (../checks.ts). */
   warnings?: MarketWarning[];
+}
+
+/** A leg of a derived market, as read with it (`derivedView` in ../derived.ts takes these). */
+export interface DerivedLeg {
+  marketId: Hex;
+  cutoff: PosixMs;
+  resolutionTimeout: PosixMs;
+  status: Status;
+  /** Its question's title, when known. */
+  title: string | null;
+}
+
+/** A market resolved by other markets: its formula, whose `derived` instance is the market's resolver. */
+export interface MarketDerived {
+  formula: Formula;
+  /** The instance's script hash (the market's resolver). */
+  hash: Hex;
+  /**
+   * The legs found among this deployment's markets, in the formula's order;
+   * a leg not found (retired, or no market here) is left out. Null when the
+   * markets could not be read.
+   */
+  legs: DerivedLeg[] | null;
 }
 
 /**
@@ -179,6 +208,8 @@ export interface MarketWarning {
     | "observe-not-at-cutoff"
     | "resolver-key"
     | "resolver-unknown"
+    | "derived-leg-closes-first"
+    | "derived-leg-missing"
     | "timeout-far";
   /** A few words for the market list. */
   tag: string;

@@ -5,7 +5,7 @@ const HINT: Record<Phase, string> = {
   Trading: "Mint sets, burn sets",
   Closed: "Waiting for a resolution proposal",
   Challenge: "Outcome proposed; challenge window open",
-  Dispute: "Vetoed by the guardian; awaiting arbitration",
+  Dispute: "Proposal challenged; waiting for a decision",
   Final: "Resolved; redemptions open",
   TimedOut: "No proposal in time; every token pays half",
   Expired: "Claim deadline passed; claims are closed, and what is left can be swept",

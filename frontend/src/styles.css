@@ -2211,6 +2211,11 @@ html.route-transition::view-transition-new(market-question) {
 }
 
 /* The hop from the landing page into the app. */
+/* "Try the demo" in the Markets page head, for phones only (see the 640 px rules). */
+.demo-link-page {
+  display: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   @view-transition {
     navigation: auto;
@@ -2425,6 +2430,17 @@ html.route-transition::view-transition-new(market-question) {
 }
 
 @media (max-width: 640px) {
+  /* Without a wallet the button's label is the page's main action: it keeps
+     its full width, and "Try the demo" moves from the menu to the Markets page head. */
+  .header-end > .wallet:not(.connected) {
+    flex-shrink: 0;
+  }
+  .header-tools .demo-link-header {
+    display: none;
+  }
+  .demo-link-page {
+    display: inline-flex;
+  }
   :root {
     --header-h: 60px;
   }

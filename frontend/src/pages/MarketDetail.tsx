@@ -9,6 +9,7 @@ import { QuestionPanel } from "../components/QuestionPanel";
 import { TradePanel } from "../components/TradePanel";
 import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
+import { LoadState } from "../components/LoadState";
 import { PhaseBadge } from "../components/PhaseBadge";
 import { SeamBar } from "../components/SeamBar";
 import { Timeline } from "../components/Timeline";
@@ -33,14 +34,64 @@ import {
 import { useNow, useQuery } from "../lib/hooks";
 import { noPoolsNote } from "../lib/market";
 import { useDocumentTitle, useStickyTop } from "../lib/page";
+import { explorerTx } from "../lib/explorer";
 import { forgetPending, pendingMarket } from "../lib/pending";
 import { href, pageTitle, QUESTION_TRANSITION, rememberedTitle } from "../lib/router";
 import { useActor } from "../wallet/useActor";
 
-function Cred({ c }: { c: Credential }) {
+/** The market id, and a link to the transaction that holds the market's UTxO now. */
+export function MarketIdLine({ m }: { m: Market }) {
+  const tx = explorerTx(m.beaconRef?.txHash);
+  return (
+    <>
+      <span className="label">Market</span> <Copy value={m.datum.marketId} display={shortHex(m.datum.marketId, 10, 8)} label="market id" />
+      {tx && (
+        <>
+          {" · "}
+          <a href={tx} target="_blank" rel="noreferrer">
+            market UTxO on the explorer
+          </a>
+        </>
+      )}
+    </>
+  );
+}
+
+/** The pool's UTxOs, each linked to the transaction that made it. */
+export function PoolTable({ m }: { m: Market }) {
+  return (
+    <table className="table">
+      <thead>
+        <tr><th>UTxO</th><th className="num">Collateral</th></tr>
+      </thead>
+      <tbody>
+        {m.pools.map((p) => {
+          const ref = `${shortHex(p.ref.txHash)}#${p.ref.outputIndex}`;
+          const tx = explorerTx(p.ref.txHash);
+          return (
+            <tr key={`${p.ref.txHash}#${p.ref.outputIndex}`}>
+              <td className="mono">
+                {tx ? (
+                  <a href={tx} target="_blank" rel="noreferrer">
+                    {ref}
+                  </a>
+                ) : (
+                  ref
+                )}
+              </td>
+              <td className="num mono">{formatCollateral(p.collateral, m.datum.collateral)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function Cred({ c, label }: { c: Credential; label?: string }) {
   return (
     <span>
-      <span className="tag">{credentialKind(c)}</span> <Copy value={c.hash} display={shortHex(c.hash)} />
+      <span className="tag">{credentialKind(c)}</span> <Copy value={c.hash} display={shortHex(c.hash)} label={label} />
     </span>
   );
 }
@@ -48,9 +99,9 @@ function Cred({ c }: { c: Credential }) {
 function PerOutcome({ r, tight }: { r: Extract<Resolver, { type: "PerOutcome" }>; tight?: boolean }) {
   return (
     <div className={tight ? "stack tight" : "stack"}>
-      <div>Yes: <Cred c={r.yes} /></div>
-      <div>No: <Cred c={r.no} /></div>
-      <div>Void: <Cred c={r.void} /></div>
+      <div>Yes: <Cred c={r.yes} label="Yes resolver hash" /></div>
+      <div>No: <Cred c={r.no} label="No resolver hash" /></div>
+      <div>Void: <Cred c={r.void} label="Void resolver hash" /></div>
     </div>
   );
 }
@@ -63,12 +114,12 @@ function ResolverView({ m, dao }: { m: Market; dao: DaoInfo | null }) {
         <div>Attestor group: any {groupLabel(m.attestor)} attestors sign</div>
         <details className="hashes">
           <summary className="muted small">Group credential</summary>
-          <Cred c={r.type === "Single" ? r.credential : { type: "Script", hash: m.attestor.hash }} />
+          <Cred c={r.type === "Single" ? r.credential : { type: "Script", hash: m.attestor.hash }} label="resolver hash" />
         </details>
       </div>
     );
   }
-  if (r.type === "Single") return <Cred c={r.credential} />;
+  if (r.type === "Single") return <Cred c={r.credential} label="resolver hash" />;
   if (!m.dao) return <PerOutcome r={r} />;
   return (
     <div className="stack tight">
@@ -87,7 +138,7 @@ function Terms({ m }: { m: Market }) {
   const d = m.datum;
   const rows: [string, React.ReactNode][] = [
     ["Unit", formatCollateral(d.unit, d.collateral)],
-    ["Collateral asset", <Copy key="c" value={d.collateral.policy + d.collateral.name} display={`${shortHex(d.collateral.policy)}.${collateralSymbol(d.collateral)}`} />],
+    ["Collateral asset", <Copy key="c" value={d.collateral.policy + d.collateral.name} display={`${shortHex(d.collateral.policy)}.${collateralSymbol(d.collateral)}`} label="collateral asset id" />],
     ["Mint fee", formatBps(d.mintFeeBps)],
     ["Creator share of residual", formatBps(d.creatorShareBps)],
     ["Cutoff", formatDateTime(d.cutoff)],
@@ -95,8 +146,8 @@ function Terms({ m }: { m: Market }) {
     ["Resolution timeout", formatDateTime(d.resolutionTimeout)],
     ["Challenge window", formatWindow(d.challengeWindow)],
     ["Claim deadline", formatDateTime(d.claimDeadline)],
-    ["Creator", <Copy key="cr" value={d.creator} display={shortAddress(d.creator)} />],
-    ["Fee address", <Copy key="fa" value={d.feeAddress} display={shortAddress(d.feeAddress)} />],
+    ["Creator", <Copy key="cr" value={d.creator} display={shortAddress(d.creator)} label="creator address" />],
+    ["Fee address", <Copy key="fa" value={d.feeAddress} display={shortAddress(d.feeAddress)} label="fee address" />],
   ];
   return (
     <dl className="kv ledger">
@@ -160,9 +211,8 @@ export function MarketDetailPage({ id }: { id: string }) {
   const daoQ = useQuery(() => (isDao ? client.daoInfo() : Promise.resolve(null)), [client, version, isDao]);
 
   if (mq.data === undefined) {
-    if (mq.error) return <div className="card err">{mq.error}</div>;
     // Opened from the list: its question shows at once, while the rest of the market is read.
-    const known = rememberedTitle(id);
+    const known = mq.error ? null : rememberedTitle(id);
     return (
       <section>
         <a href={href.markets} className="back">← Markets</a>
@@ -176,8 +226,9 @@ export function MarketDetailPage({ id }: { id: string }) {
             </div>
           </div>
         ) : (
-          <p className="muted">Loading market…</p>
+          <h1>{mq.error ? "The market could not be read" : "Loading market…"}</h1>
         )}
+        <LoadState q={mq} label="Reading the market from the chain…" />
       </section>
     );
   }
@@ -209,7 +260,15 @@ export function MarketDetailPage({ id }: { id: string }) {
       </section>
     );
   }
-  if (!m && mq.error) return <div className="card err">{mq.error}</div>;
+  if (!m && mq.error) {
+    return (
+      <section>
+        <a href={href.markets} className="back">← Markets</a>
+        <h1>The market could not be read</h1>
+        <LoadState q={mq} label="" />
+      </section>
+    );
+  }
   if (!m) {
     return (
       <section>
@@ -263,7 +322,7 @@ export function MarketDetailPage({ id }: { id: string }) {
             <PhaseBadge phase={info.phase} effective={info.effective} />
             {nd && <Countdown at={nd.at} now={now} label={nd.label} />}
             <span className="copy">
-              <span className="label">Market</span> <Copy value={d.marketId} display={shortHex(d.marketId, 10, 8)} />
+              <MarketIdLine m={m} />
             </span>
           </div>
           <CaseTitle>{m.question?.title ?? "Untitled market"}</CaseTitle>
@@ -321,7 +380,7 @@ export function MarketDetailPage({ id }: { id: string }) {
               </div>
               <div>
                 <dt>Guardian{m.labels.guardian ? ` · ${m.labels.guardian}` : ""}</dt>
-                <dd><Cred c={d.guardian} /></dd>
+                <dd><Cred c={d.guardian} label="guardian hash" /></dd>
               </div>
             </dl>
             <p className="muted small">
@@ -335,7 +394,7 @@ export function MarketDetailPage({ id }: { id: string }) {
                 : "The proposal becomes final after the challenge window unless the guardian vetoes; a vetoed market is Disputed until the guardian arbitrates, or Void if it does not decide in time."}{" "}
               With no proposal by the timeout, every token pays half a unit.
             </p>
-            <Timeline m={d} now={now} createdAt={m.createdAt} />
+            <Timeline m={d} now={now} createdAt={m.createdAt} disputes={!!m.dispute} />
           </div>
 
           <div className="card">
@@ -352,19 +411,7 @@ export function MarketDetailPage({ id }: { id: string }) {
               <div className="figure"><div className="label">Pool UTxOs</div><div className="mono">{m.pools.length}</div></div>
             </div>
             {m.pools.length > 0 ? (
-              <table className="table">
-                <thead>
-                  <tr><th>UTxO</th><th className="num">Collateral</th></tr>
-                </thead>
-                <tbody>
-                  {m.pools.map((p) => (
-                    <tr key={`${p.ref.txHash}#${p.ref.outputIndex}`}>
-                      <td className="mono">{shortHex(p.ref.txHash)}#{p.ref.outputIndex}</td>
-                      <td className="num mono">{formatCollateral(p.collateral, m.datum.collateral)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <PoolTable m={m} />
             ) : (
               <p className="muted small">{noPoolsNote(info.phase, m.supply)}</p>
             )}

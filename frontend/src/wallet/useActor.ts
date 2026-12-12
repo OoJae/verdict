@@ -1,41 +1,16 @@
-// Who performs an action: the connected wallet, or, with demo data and no
-// wallet, a local demo account.
+// Who performs an action: practice mode's acting wallet while practice is on,
+// else the connected wallet, or, with demo data and no wallet, a local demo
+// account (see ./actor.ts).
 
+import { useClient } from "../data/ClientContext";
 import { DATA_MODE, NETWORK } from "../env";
-import type { ActionContext } from "../data/client";
+import { type Actor, actorFor } from "./actor";
 import { useWallet } from "./WalletContext";
 
-export const DEMO_ADDRESS = "addr_test1_demo_account";
-
-export interface Actor {
-  ctx: ActionContext | null;
-  /** Why actions are unavailable, when `ctx` is null. */
-  blocked: string | null;
-  /** Non-blocking caveat to show next to action buttons. */
-  note: string | null;
-  isDemoAccount: boolean;
-}
+export { type Actor, DEMO_ADDRESS, PRACTICE_NOTE } from "./actor";
 
 export function useActor(): Actor {
   const w = useWallet();
-  if (w.status === "connected" && w.address) {
-    if (w.wrongNetwork) {
-      return { ctx: null, blocked: `Switch your wallet to ${NETWORK}.`, note: null, isDemoAccount: false };
-    }
-    return {
-      ctx: { address: w.address, wallet: w.wallet },
-      blocked: null,
-      note: DATA_MODE === "mock" ? "Demo data: transactions are simulated and nothing is signed." : null,
-      isDemoAccount: false,
-    };
-  }
-  if (DATA_MODE === "mock") {
-    return {
-      ctx: { address: DEMO_ADDRESS, wallet: null },
-      blocked: null,
-      note: "Demo account (no wallet connected). Transactions are simulated.",
-      isDemoAccount: true,
-    };
-  }
-  return { ctx: null, blocked: "Connect a wallet to continue.", note: null, isDemoAccount: false };
+  const { practiceAccount } = useClient();
+  return actorFor({ status: w.status, address: w.address, wallet: w.wallet, wrongNetwork: w.wrongNetwork }, practiceAccount, DATA_MODE, NETWORK);
 }

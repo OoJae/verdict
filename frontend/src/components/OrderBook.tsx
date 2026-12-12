@@ -3,7 +3,7 @@
 // sit on the accent's wash and asks on a neutral one: red means an error here.
 
 import type { AssetClass, BookSide, OrderBook, Side, VenueStatus } from "../data/types";
-import { depthOf, formatPrice, sideLabel, spreadOf, type DepthRow } from "../data/venue";
+import { depthOf, formatPrice, sideLabel, sizeAt, spreadOf, type DepthRow } from "../data/venue";
 import { formatCount, formatDateTime, shortHex } from "../lib/format";
 import { bookPriceNote, formatImplied } from "../lib/price";
 
@@ -44,13 +44,13 @@ function Ladder({ side, s, symbol, unit }: { side: Side; s: BookSide; symbol: st
         <div>
           <div className="label">Best bid</div>
           <div className="mono bid">
-            {s.bid?.price ? `${formatPrice(s.bid.price)} × ${formatCount(s.bid.size)} (${formatImplied(s.bid.price, unit)})` : "—"}
+            {s.bid?.price ? `${formatPrice(s.bid.price)} × ${formatCount(sizeAt(s.bids, s.bid.price))} (${formatImplied(s.bid.price, unit)})` : "—"}
           </div>
         </div>
         <div>
           <div className="label">Best ask</div>
           <div className="mono ask">
-            {s.ask?.price ? `${formatPrice(s.ask.price)} × ${formatCount(s.ask.size)} (${formatImplied(s.ask.price, unit)})` : "—"}
+            {s.ask?.price ? `${formatPrice(s.ask.price)} × ${formatCount(sizeAt(s.asks, s.ask.price))} (${formatImplied(s.ask.price, unit)})` : "—"}
           </div>
         </div>
       </div>

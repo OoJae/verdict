@@ -15,6 +15,7 @@ import { defaultLimitPrice, formatImplied } from "../lib/price";
 import { routeNotice } from "../lib/quote";
 import { useActor } from "../wallet/useActor";
 import { LowBalance, NETWORK_FEE_ROW, Quote } from "./ActionPanel";
+import { LoadState } from "./LoadState";
 import { RadioChips, Tabs } from "./Tabs";
 import { UnitInput } from "./UnitInput";
 import { useRunner } from "./useRunner";
@@ -116,8 +117,8 @@ function MarketTrade({
           onChange={(e) => setQtyIn(e.target.value)}
         />
       </label>
-      {q.error && <p className="err small">{q.error}</p>}
-      {valid && !summary && !q.error && <p className="muted small">Quoting…</p>}
+      {valid && !summary && <LoadState q={q} label="Quoting…" inline />}
+      {summary && q.error && <p className="err small">{q.error}</p>}
       {rows.length > 0 && <Quote rows={rows} />}
       {notice && <p className="warn small">{notice.warning}</p>}
       {notice && notice.reasons.length > 0 && (
@@ -141,7 +142,7 @@ function MarketTrade({
       <button
         type="button"
         className="btn primary block"
-        disabled={!!blocked || !valid || !summary?.limit || short || busy}
+        disabled={!!blocked || !valid || !summary?.limit || short || poor || busy}
         onClick={() =>
           actor.ctx &&
           summary?.limit &&
