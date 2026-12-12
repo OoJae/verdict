@@ -33,7 +33,7 @@ type AikenFile = {
   modules: { module: string; source: string; tests: { title: string; status: string; expects: Expects; kind?: string }[] }[];
 };
 
-const SUITE_ORDER = ["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "practice"];
+const SUITE_ORDER = ["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "derived", "events", "combo", "practice"];
 
 /** "Minting 10 YES…" from "minting 10 YES…"; the note's "RULE: " prefix dropped. */
 function attackText(c: E2eCase, note?: string): string {

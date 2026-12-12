@@ -42,9 +42,9 @@
       "group": "Market lifecycle",
       "name": "Mint 5 sets into a new pool",
       "size": 1050,
-      "fee": 348077,
-      "mem": 662824,
-      "steps": 244186127,
+      "fee": 348794,
+      "mem": 670539,
+      "steps": 247950077,
       "redeemers": [
         {
           "tag": "MINT",
@@ -55,8 +55,8 @@
         {
           "tag": "REWARD",
           "label": "accountant",
-          "mem": 642759,
-          "steps": 237367173
+          "mem": 650474,
+          "steps": 241131123
         }
       ]
     },
@@ -64,9 +64,9 @@
       "group": "Market lifecycle",
       "name": "Mint 3 sets, topping up the pool",
       "size": 1102,
-      "fee": 361882,
-      "mem": 801073,
-      "steps": 293286067,
+      "fee": 362599,
+      "mem": 808788,
+      "steps": 297050017,
       "redeemers": [
         {
           "tag": "SPEND",
@@ -83,8 +83,8 @@
         {
           "tag": "REWARD",
           "label": "accountant",
-          "mem": 743379,
-          "steps": 272520931
+          "mem": 751094,
+          "steps": 276284881
         }
       ]
     },
@@ -92,9 +92,9 @@
       "group": "Market lifecycle",
       "name": "Burn 2 complete sets",
       "size": 1066,
-      "fee": 340928,
-      "mem": 578715,
-      "steps": 202568816,
+      "fee": 341644,
+      "mem": 586430,
+      "steps": 206332766,
       "redeemers": [
         {
           "tag": "SPEND",
@@ -111,8 +111,8 @@
         {
           "tag": "REWARD",
           "label": "accountant",
-          "mem": 521021,
-          "steps": 181803680
+          "mem": 528736,
+          "steps": 185567630
         }
       ]
     },
@@ -249,21 +249,21 @@
       "group": "Order venue",
       "name": "Buy 4 YES: mint 4 sets and sell the NO into the bid",
       "size": 1485,
-      "fee": 435551,
-      "mem": 1124574,
-      "steps": 416737783,
+      "fee": 436051,
+      "mem": 1132365,
+      "steps": 417436818,
       "redeemers": [
         {
           "tag": "SPEND",
-          "label": "order:07ba6da99708b7fca8013e6705313c1d678e9b8db1efbe4bb1bd559b5c0f6011#1",
-          "mem": 278568,
-          "steps": 100768641
+          "label": "poolIn",
+          "mem": 37629,
+          "steps": 13946182
         },
         {
           "tag": "SPEND",
-          "label": "poolIn",
-          "mem": 46017,
-          "steps": 19197136
+          "label": "order:dd9a9357cecd2cbfe8b7a667fa39ac011ba30d380f5582b3ae81fedde7c55077#1",
+          "mem": 282462,
+          "steps": 103346118
         },
         {
           "tag": "MINT",
@@ -274,8 +274,8 @@
         {
           "tag": "REWARD",
           "label": "accountant",
-          "mem": 779924,
-          "steps": 289953052
+          "mem": 792209,
+          "steps": 293325564
         }
       ]
     },
@@ -283,15 +283,15 @@
       "group": "Order venue",
       "name": "Buy 3 YES from the ask (partial fill)",
       "size": 894,
-      "fee": 247974,
-      "mem": 287748,
-      "steps": 102678161,
+      "fee": 248384,
+      "mem": 291642,
+      "steps": 105255638,
       "redeemers": [
         {
           "tag": "SPEND",
-          "label": "order:07ba6da99708b7fca8013e6705313c1d678e9b8db1efbe4bb1bd559b5c0f6011#0",
-          "mem": 287748,
-          "steps": 102678161
+          "label": "order:dd9a9357cecd2cbfe8b7a667fa39ac011ba30d380f5582b3ae81fedde7c55077#0",
+          "mem": 291642,
+          "steps": 105255638
         }
       ]
     },
@@ -305,7 +305,7 @@
       "redeemers": [
         {
           "tag": "SPEND",
-          "label": "order:7837d8643fbade2529e2233d2e9cd06d45ec7ba55732d2367ae5994d4f8ea051#0",
+          "label": "order:97af289ff3fb6aa14a27a5815056bbb667a9a814d0d1c3c487e4855e619108f6#0",
           "mem": 29447,
           "steps": 9464160
         }
@@ -347,15 +347,15 @@
       "group": "Resolution by an attestor group",
       "name": "Propose with the group's signature (3 of 5)",
       "size": 3024,
-      "fee": 486008,
-      "mem": 391410,
-      "steps": 1244051261,
+      "fee": 485597,
+      "mem": 387516,
+      "steps": 1241473784,
       "redeemers": [
         {
           "tag": "SPEND",
           "label": "market",
-          "mem": 228087,
-          "steps": 91296443
+          "mem": 224193,
+          "steps": 88718966
         },
         {
           "tag": "REWARD",
@@ -366,18 +366,457 @@
       ]
     },
     {
+      "group": "Resolution by other markets (derived)",
+      "name": "Create a market resolved by 2 others (registers its credential)",
+      "size": 4668,
+      "fee": 488677,
+      "mem": 496373,
+      "steps": 193799584,
+      "redeemers": [
+        {
+          "tag": "MINT",
+          "label": "beacon",
+          "mem": 481290,
+          "steps": 189666538
+        },
+        {
+          "tag": "CERT",
+          "label": null,
+          "mem": 15083,
+          "steps": 4133046
+        }
+      ]
+    },
+    {
+      "group": "Resolution by other markets (derived)",
+      "name": "Propose from 2 legs (anyone)",
+      "size": 4263,
+      "fee": 496277,
+      "mem": 809347,
+      "steps": 295892442,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "market",
+          "mem": 228087,
+          "steps": 91296443
+        },
+        {
+          "tag": "REWARD",
+          "label": "derived",
+          "mem": 581260,
+          "steps": 204595999
+        }
+      ]
+    },
+    {
+      "group": "Resolution by other markets (derived)",
+      "name": "Propose from 8 legs (the most a combo takes)",
+      "size": 4726,
+      "fee": 675287,
+      "mem": 2725642,
+      "steps": 962581431,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "market",
+          "mem": 228087,
+          "steps": 91296443
+        },
+        {
+          "tag": "REWARD",
+          "label": "derived",
+          "mem": 2497555,
+          "steps": 871284988
+        }
+      ]
+    },
+    {
+      "group": "Range events (4 ranges over 3 linked markets)",
+      "name": "Create an event over 3 linked markets",
+      "size": 1164,
+      "fee": 416923,
+      "mem": 1089680,
+      "steps": 400918034,
+      "redeemers": [
+        {
+          "tag": "MINT",
+          "label": "eventBeacon",
+          "mem": 1089680,
+          "steps": 400918034
+        }
+      ]
+    },
+    {
+      "group": "Range events (4 ranges over 3 linked markets)",
+      "name": "Mint 5 sets (one token of each range per unit)",
+      "size": 1374,
+      "fee": 392780,
+      "mem": 715269,
+      "steps": 237536375,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 633048,
+          "steps": 212045460
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 82221,
+          "steps": 25490915
+        }
+      ]
+    },
+    {
+      "group": "Range events (4 ranges over 3 linked markets)",
+      "name": "Burn 2 complete sets (no market read)",
+      "size": 1336,
+      "fee": 376972,
+      "mem": 548012,
+      "steps": 175327709,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 490010,
+          "steps": 159753708
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 58002,
+          "steps": 15574001
+        }
+      ]
+    },
+    {
+      "group": "Range events (4 ranges over 3 linked markets)",
+      "name": "Redeem the winning range (3 markets read)",
+      "size": 1312,
+      "fee": 422931,
+      "mem": 1111457,
+      "steps": 376491557,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 1064441,
+          "steps": 364343202
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 47016,
+          "steps": 12148355
+        }
+      ]
+    },
+    {
+      "group": "Range events (4 ranges over 3 linked markets)",
+      "name": "Burn the losing ranges (3 markets read)",
+      "size": 1247,
+      "fee": 423325,
+      "mem": 1152575,
+      "steps": 388722072,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 1098235,
+          "steps": 374289953
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 54340,
+          "steps": 14432119
+        }
+      ]
+    },
+    {
+      "group": "Range events (4 ranges over 3 linked markets)",
+      "name": "Sweep the event after the claim deadline",
+      "size": 795,
+      "fee": 345838,
+      "mem": 441555,
+      "steps": 158865476,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 394539,
+          "steps": 146717121
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 47016,
+          "steps": 12148355
+        }
+      ]
+    },
+    {
+      "group": "Largest event (8 options over 8 linked markets)",
+      "name": "Create an event over 8 linked markets",
+      "size": 1514,
+      "fee": 577633,
+      "mem": 2841700,
+      "steps": 1014213490,
+      "redeemers": [
+        {
+          "tag": "MINT",
+          "label": "eventBeacon",
+          "mem": 2841700,
+          "steps": 1014213490
+        }
+      ]
+    },
+    {
+      "group": "Largest event (8 options over 8 linked markets)",
+      "name": "Mint 3 sets of 8 options",
+      "size": 1816,
+      "fee": 436126,
+      "mem": 1020824,
+      "steps": 324460835,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 946018,
+          "steps": 302685870
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 74806,
+          "steps": 21774965
+        }
+      ]
+    },
+    {
+      "group": "Largest event (8 options over 8 linked markets)",
+      "name": "Redeem unequal amounts of all 8 options on Void (8 markets read)",
+      "size": 1938,
+      "fee": 608736,
+      "mem": 3030629,
+      "steps": 1035654153,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 2957979,
+          "steps": 1015512624
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 72650,
+          "steps": 20141529
+        }
+      ]
+    },
+    {
+      "group": "Scaling",
+      "name": "Redeem an event of 3 ranges (2 markets read)",
+      "size": 1208,
+      "fee": 397529,
+      "mem": 857822,
+      "steps": 290619619,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 810806,
+          "steps": 278471264
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 47016,
+          "steps": 12148355
+        }
+      ]
+    },
+    {
+      "group": "Scaling",
+      "name": "Redeem an event of 5 ranges (4 markets read)",
+      "size": 1416,
+      "fee": 453591,
+      "mem": 1424932,
+      "steps": 487408485,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 1377916,
+          "steps": 475260130
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 47016,
+          "steps": 12148355
+        }
+      ]
+    },
+    {
+      "group": "Scaling",
+      "name": "Redeem an event of 8 ranges (7 markets read)",
+      "size": 1728,
+      "fee": 553451,
+      "mem": 2468739,
+      "steps": 846685302,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "eventVault",
+          "mem": 2421723,
+          "steps": 834536947
+        },
+        {
+          "tag": "MINT",
+          "label": "eventPositions",
+          "mem": 47016,
+          "steps": 12148355
+        }
+      ]
+    },
+    {
+      "group": "Combo tickets",
+      "name": "Quote 3 legs (maker's stake locked)",
+      "size": 577,
+      "fee": 180769,
+      "mem": 0,
+      "steps": 0,
+      "redeemers": []
+    },
+    {
+      "group": "Combo tickets",
+      "name": "Take a 3-leg quote (reads 3 markets)",
+      "size": 1037,
+      "fee": 340160,
+      "mem": 819393,
+      "steps": 295577194,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "combo:d83b6b3670514a4f6cf3b5e8be3171ce1ba2e00025ce2beed0b04f933681a8ef#0",
+          "mem": 819393,
+          "steps": 295577194
+        }
+      ]
+    },
+    {
+      "group": "Combo tickets",
+      "name": "Cancel a quote (maker)",
+      "size": 454,
+      "fee": 249469,
+      "mem": 43863,
+      "steps": 14155026,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "combo:3e16662b08be85fc00a6056e9a34ab65896d142ce6655f0f08a51df3f8dfcaa5#0",
+          "mem": 43863,
+          "steps": 14155026
+        }
+      ]
+    },
+    {
+      "group": "Combo tickets",
+      "name": "Settle: every leg hit (reads 3 markets)",
+      "size": 764,
+      "fee": 323247,
+      "mem": 762479,
+      "steps": 273156798,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "combo:83dd507252121e9bb96f82a05f5e537f8c6f9dc22e0e5cb0d212a91d7c944dfa#0",
+          "mem": 762479,
+          "steps": 273156798
+        }
+      ]
+    },
+    {
+      "group": "Combo tickets",
+      "name": "Settle early on a miss (reads 1 market)",
+      "size": 692,
+      "fee": 294357,
+      "mem": 454374,
+      "steps": 162971224,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "combo:83dd507252121e9bb96f82a05f5e537f8c6f9dc22e0e5cb0d212a91d7c944dfa#0",
+          "mem": 454374,
+          "steps": 162971224
+        }
+      ]
+    },
+    {
+      "group": "Combo tickets",
+      "name": "Refund after settle_by (reads no market)",
+      "size": 699,
+      "fee": 272517,
+      "mem": 191398,
+      "steps": 66235334,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "combo:d2b3f23c22a08e33956dbeec2a20dd9ca79a8f875f1ce266ba68675b5418e4f8#0",
+          "mem": 191398,
+          "steps": 66235334
+        }
+      ]
+    },
+    {
+      "group": "Scaling",
+      "name": "Take an 8-leg combo quote (reads 8 markets)",
+      "size": 1422,
+      "fee": 488111,
+      "mem": 2399918,
+      "steps": 847798393,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "combo:4d854cd8728f7f74c463c59ba532567ce7e47e85b326f138262f48434c2e83cf#0",
+          "mem": 2399918,
+          "steps": 847798393
+        }
+      ]
+    },
+    {
+      "group": "Scaling",
+      "name": "Settle an 8-leg combo ticket, every leg hit (reads 8 markets)",
+      "size": 944,
+      "fee": 456638,
+      "mem": 2264980,
+      "steps": 810972249,
+      "redeemers": [
+        {
+          "tag": "SPEND",
+          "label": "combo:6f4a665376c4ad445632e2fa22be07c4f57ece90fd56355370e0f94cf50f0b19#0",
+          "mem": 2264980,
+          "steps": 810972249
+        }
+      ]
+    },
+    {
       "group": "Scaling",
       "name": "Merge 2 pools into one",
       "size": 819,
-      "fee": 339320,
-      "mem": 681930,
-      "steps": 248410730,
+      "fee": 339035,
+      "mem": 678409,
+      "steps": 247272257,
       "redeemers": [
         {
           "tag": "SPEND",
           "label": "poolIn",
-          "mem": 37629,
-          "steps": 13946182
+          "mem": 41823,
+          "steps": 16571659
         },
         {
           "tag": "SPEND",
@@ -388,8 +827,8 @@
         {
           "tag": "REWARD",
           "label": "accountant",
-          "mem": 598284,
-          "steps": 215267412
+          "mem": 590569,
+          "steps": 211503462
         }
       ]
     },
@@ -501,15 +940,15 @@
       "group": "Scaling",
       "name": "Buy 2 YES across 1 ask",
       "size": 828,
-      "fee": 244153,
-      "mem": 275500,
-      "steps": 99763004,
+      "fee": 243742,
+      "mem": 271606,
+      "steps": 97185527,
       "redeemers": [
         {
           "tag": "SPEND",
-          "label": "order:90d18402eb6320c1b15a76bc370703841371c335664ba84bb5811c5ba04a060a#0",
-          "mem": 275500,
-          "steps": 99763004
+          "label": "order:0f9897f1dae9d02658db84370a1db5586ba1934cbe3604d9574bf4d09787742b#0",
+          "mem": 271606,
+          "steps": 97185527
         }
       ]
     },
@@ -523,19 +962,19 @@
       "redeemers": [
         {
           "tag": "SPEND",
-          "label": "order:16a96f1a29de5128ef606f5f1ddea550c9595c582adcb31d9cfa8e2835c3a0f9#0",
+          "label": "order:eb908dca2769fe10769aeca5b0bf9679e7ba9eb4e8d24e2487eb3462a53db6b8#0",
           "mem": 275500,
           "steps": 99763004
         },
         {
           "tag": "SPEND",
-          "label": "order:16a96f1a29de5128ef606f5f1ddea550c9595c582adcb31d9cfa8e2835c3a0f9#1",
+          "label": "order:eb908dca2769fe10769aeca5b0bf9679e7ba9eb4e8d24e2487eb3462a53db6b8#1",
           "mem": 282462,
           "steps": 103264728
         },
         {
           "tag": "SPEND",
-          "label": "order:16a96f1a29de5128ef606f5f1ddea550c9595c582adcb31d9cfa8e2835c3a0f9#2",
+          "label": "order:eb908dca2769fe10769aeca5b0bf9679e7ba9eb4e8d24e2487eb3462a53db6b8#2",
           "mem": 289424,
           "steps": 106766452
         }
@@ -551,31 +990,31 @@
       "redeemers": [
         {
           "tag": "SPEND",
-          "label": "order:fbf793eaf9e0ae80376906112b554da9441e2c5e3d8a076e521c6aacf5eab2dc#0",
+          "label": "order:8fd299ee98b42a711beab43eb022d78c11c768249aa095b1f70e64d404467094#0",
           "mem": 275500,
           "steps": 99763004
         },
         {
           "tag": "SPEND",
-          "label": "order:fbf793eaf9e0ae80376906112b554da9441e2c5e3d8a076e521c6aacf5eab2dc#1",
+          "label": "order:8fd299ee98b42a711beab43eb022d78c11c768249aa095b1f70e64d404467094#1",
           "mem": 282462,
           "steps": 103264728
         },
         {
           "tag": "SPEND",
-          "label": "order:fbf793eaf9e0ae80376906112b554da9441e2c5e3d8a076e521c6aacf5eab2dc#2",
+          "label": "order:8fd299ee98b42a711beab43eb022d78c11c768249aa095b1f70e64d404467094#2",
           "mem": 289424,
           "steps": 106766452
         },
         {
           "tag": "SPEND",
-          "label": "order:fbf793eaf9e0ae80376906112b554da9441e2c5e3d8a076e521c6aacf5eab2dc#3",
+          "label": "order:8fd299ee98b42a711beab43eb022d78c11c768249aa095b1f70e64d404467094#3",
           "mem": 296386,
           "steps": 110268176
         },
         {
           "tag": "SPEND",
-          "label": "order:fbf793eaf9e0ae80376906112b554da9441e2c5e3d8a076e521c6aacf5eab2dc#4",
+          "label": "order:8fd299ee98b42a711beab43eb022d78c11c768249aa095b1f70e64d404467094#4",
           "mem": 303348,
           "steps": 113769900
         }

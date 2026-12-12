@@ -84,7 +84,8 @@ export default defineConfig({
     proxy: koiosProxy,
     // The SDK sources, the deployment record, the blueprint and the attack
     // report live next to this package in the repository. The spec and the
-    // kernel's tests are read only by a test (data/attacks.test.ts).
+    // kernel's tests are read only by a test (data/attacks.test.ts), and the
+    // solvency proof's queries only by data/proof.test.ts.
     fs: {
       allow: [
         searchForWorkspaceRoot(process.cwd()),
@@ -94,6 +95,7 @@ export default defineConfig({
         repo("reports"),
         repo("spec"),
         repo("on-chain/lib"),
+        repo("formal"),
       ],
     },
   },
@@ -148,5 +150,7 @@ export default defineConfig({
     // Some tests rebuild scripts or replay a ledger for a few seconds; on a
     // busy machine that passes vitest's 5 s default.
     testTimeout: 30_000,
+    // The stylesheet's text, for the test of the phone header's rules (src/styles.test.ts).
+    css: { include: [/src\/styles\.css/] },
   },
 });

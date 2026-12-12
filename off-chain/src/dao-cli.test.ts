@@ -257,6 +257,16 @@ describe("DAO commands (emulator)", () => {
       const dry: VerdictRuntime = { ...listed, send: async () => ({ txHash: "dry" }) as unknown as Awaited<ReturnType<VerdictRuntime["send"]>> };
       expect((await daoRound(dry, dao, "resolver")).map((e) => [e.pollId, e.action])).toEqual(answer);
     }
+    // The hosted keeper's dry run names the same steps as "would …" and submits nothing.
+    const none: VerdictRuntime = {
+      ...rt,
+      send: async () => {
+        throw new Error("a dry run submits nothing");
+      },
+    };
+    expect((await daoRound(none, dao, "resolver", { dryRun: true })).map((e) => [e.pollId, e.action, e.txHash ?? null])).toEqual(
+      answer.map(([p, a]) => [p, `would ${a}`, null]),
+    );
     // Then for real, listed backwards.
     const backwards = listedIn(rt, dao, [p1, p3, p2]);
     expect((await listPolls(backwards.provider, dao)).map((p) => p.id)).toEqual([p1, p3, p2]);
@@ -282,6 +292,12 @@ const at = (id: string, startTime: number, kind: "Draft" | "Voting") =>
 
 /** A poll id as the commands list it. */
 const short = (id: string) => `${id.slice(0, 16)}…`;
+
+/** An ADA amount the CLI printed ("0.12345") as lovelace. */
+const lovelaceOf = (ada: string) => {
+  const [whole, frac = ""] = ada.split(".");
+  return BigInt(whole!) * 1_000_000n + BigInt(frac.padEnd(6, "0"));
+};
 
 /** `rt` reading through a provider that lists the DAO's polls in the order of `ids`. */
 function listedIn(rt: VerdictRuntime, dao: DaoScripts, ids: string[]): VerdictRuntime {
@@ -710,8 +726,8 @@ describe("more follow-ups of the DAO review (emulator)", () => {
     expect((await positionOf("bob")).utxo.output.amount.find((a) => a.unit === "lovelace")!.quantity).toBe("2000000");
     const all = await run("dao-vote", id, "yes", "--as", "bob", "--poll", "all");
     expect(all.match(/bob voted yes on/g)).toHaveLength(3);
-    const added = /bob's wallet added (\d+) lovelace to its position: each lock makes the position's datum larger/g;
-    const topUps = [...all.matchAll(added)].map((x) => BigInt(x[1]!));
+    const added = /bob's wallet added (\d+(?:\.\d+)?) ADA to its position: each lock makes the position's datum larger/g;
+    const topUps = [...all.matchAll(added)].map((x) => lovelaceOf(x[1]!));
     expect(topUps).toHaveLength(1);
     const bob = await positionOf("bob");
     expect(bob.datum.locks.map((l) => l.proposalId).sort()).toEqual(polls.map((p) => p.id).sort());
@@ -807,14 +823,14 @@ describe("dao-poll's own lock (emulator)", () => {
 
     // The poll it opens puts a third lock on it.
     const out = await run("dao-poll", id, "--as", "bob", "--start", "30s");
-    const added = /^ {2}bob's wallet added (\d+) lovelace to its position: each lock makes the position's datum larger\.$/m.exec(out);
+    const added = /^ {2}bob's wallet added (\d+(?:\.\d+)?) ADA to its position: each lock makes the position's datum larger\.$/m.exec(out);
     expect(added).not.toBeNull();
     expect(out.split("\n").slice(0, 4).join("\n")).toMatch(
-      new RegExp(`^Opened poll [0-9a-f]{64} on ${id} as bob\\.\\n  tx: [0-9a-f]{64}\\n  bob's wallet added \\d+ lovelace[^\\n]+\\nAccepted it: `),
+      new RegExp(`^Opened poll [0-9a-f]{64} on ${id} as bob\\.\\n  tx: [0-9a-f]{64}\\n  bob's wallet added [\\d.]+ ADA[^\\n]+\\nAccepted it: `),
     );
     const after = await positionOf("bob");
     expect(after.datum.locks).toHaveLength(3);
-    expect(BigInt(after.utxo.output.amount.find((a) => a.unit === "lovelace")!.quantity)).toBe(2_000_000n + BigInt(added![1]!));
+    expect(BigInt(after.utxo.output.amount.find((a) => a.unit === "lovelace")!.quantity)).toBe(2_000_000n + lovelaceOf(added![1]!));
     expect(pollsForMarket(rt.ctx, dao, id, await listPolls(em, dao))).toHaveLength(3);
   }, 180_000);
 });

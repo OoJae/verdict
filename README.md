@@ -4,7 +4,7 @@
 
 > **Status:** not audited. ContractsLibrary is a 0.x preview and is not audited either. Verdict runs on preprod and on a local devnet only. `tUSD` is a test token.
 
-**Evidence:** [preprod transactions](docs/preprod-evidence.md) · [command line](docs/cli.md) · [tests](docs/tests.md) · [specification](spec/verdict.md) · [attack report](reports/attacks) · [the author's review](reports/review/2026-12-11.md)
+**Evidence:** [preprod transactions](docs/preprod-evidence.md) · [command line](docs/cli.md) · [tests](docs/tests.md) · [specification](spec/verdict.md) · [attack report](reports/attacks) · [solvency proof](formal/README.md) · the author's reviews of [11 December](reports/review/2026-12-11.md) and [12 December](reports/review/2026-12-12.md)
 
 ## Team
 
@@ -36,7 +36,7 @@ CreateMarket ──▶ Trading ──cutoff──▶ Closed ──Propose(resolv
 - one staged market in each phase of the lifecycle, and exits while the protocol was paused;
 - markets resolved through to the winners' redemption by a resolver key with keepers, by a ContractsLibrary DAO poll (L2), and by a 3-of-5 attestor group signing with shares of one BLS12-381 key (L3), including a market opened through the app's Create page code.
 
-**Added last:** [open disputes](#open-disputes), which let any holder veto a proposal by locking a bond, on markets whose guardian is `dispute`; and [results as credentials](#results-as-credentials), which turn a market's final result into a `Credential` that other contracts can require. Both are built and tested; their sections say what of each is on preprod.
+**Added last:** [open disputes](#open-disputes), which let anyone veto a proposal by locking a bond, on markets whose guardian is `dispute`; [results as credentials](#results-as-credentials), which turn a market's final result into a `Credential` that other contracts can require; and [range events](#range-events), which split one question into up to eight ranges or options, settled by linked binary markets. All three are built and tested; their sections say what of each is on preprod. After them, [combo tickets](#combo-tickets): a maker's quote on several markets at once that anyone can take whole, settled by the legs' results with no claim step; built and tested on the TxEmulator, not on preprod yet.
 
 Verdict implements the conditional-token design that ContractsLibrary explored and planned to build (issues #7 and #26; the library team's `26-implement-conditional-token-settlement-prediction-market` branch holds validators whose bodies return `True`). It uses the library's Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities; [How ContractsLibrary is used](#how-contractslibrary-is-used) lists where.
 
@@ -46,6 +46,8 @@ Verdict implements the conditional-token design that ContractsLibrary explored a
 |---|---|
 | unit | The collateral one complete set locks, fixed per market. Always even, so half a unit is exact |
 | complete set | 1 YES + 1 NO of one market. It burns back for one unit until the claim deadline |
+| pure burn | Destroying your own YES or NO tokens with no collateral moving; anyone may, at any time (K17) |
+| canonical pool | A pool UTxO at the exact pool address whose datum is the market's own snapshot (AC2, AC3) |
 | `Credential` | A key hash or a script hash. A script credential authorizes when its script passes |
 | withdraw-0 | A withdrawal of 0 ADA from a script's reward address, so the script runs once for the whole transaction. The accountant and Verdict's script credentials work this way |
 | beacon | The one-shot token that marks a market's UTxO. Its name is the market id |
@@ -56,7 +58,7 @@ Verdict implements the conditional-token design that ContractsLibrary explored a
 | challenge window | The time after a proposal in which the guardian can veto it (15 minutes in the preprod config) |
 | cutoff, resolution timeout, claim deadline | Trading ends at the cutoff. With no proposal by the resolution timeout, the market times out. After the claim deadline, the pools are swept and the creator may retire the market |
 | Void | The outcome in which every token pays half a unit |
-| keeper | An off-chain process that submits a transaction when one is due: the resolver, the guardian watch, the DAO and attestor keepers, the staging run |
+| keeper | An off-chain process that submits a transaction when one is due: the resolver, the guardian watch, the DAO and attestor keepers, bond settling, the staging run |
 | S_M | `verdict_settings`: the market config (collateral list, fees, windows, guardian) in ContractsLibrary's reference Settings, governed by the committee |
 | S_C | The ContractsLibrary Settings instance that holds the committee's members, governed by `A_ns` |
 | committee | The M-of-N script credential (2-of-3 on preprod) that governs S_M |
@@ -64,7 +66,7 @@ Verdict implements the conditional-token design that ContractsLibrary explored a
 | `A_ns`, `aNs` | The S_C admin native script (2-of-3 on preprod), which also governs the DAO's Settings, and its reward address |
 | L1, L2, L3 | The project's labels for three extensions of the core protocol, in build order: the order venue, DAO-resolved markets, attestor-resolved markets. Not Cardano's layers |
 | tUSD, VGOV | The preprod test collateral, which anyone can mint; the DAO's stake token, minted by the deployer's key |
-| CIP-30, CIP-20 | The browser wallet API; transaction messages (label 674), which carry market terms and resolution evidence |
+| CIP-30, CIP-20, CIP-8 | The browser wallet API; transaction messages (label 674), which carry market terms and resolution evidence; signed messages (a wallet's signData), from which the CLI deals the attestor shares |
 | TxEmulator | Mesh's in-memory ledger, which runs the real validators. Most end-to-end tests use it |
 | K1, RE4, DG1, … | Rule ids in [`spec/verdict.md`](spec/verdict.md) |
 
@@ -77,9 +79,9 @@ ContractsLibrary's [conditional-token exploration](https://github.com/input-outp
 | Double satisfaction on the payout path (High) | Every fee and sweep output carries a `(market, role)` tag; an order's continuation names the input it continues (`prev_input`); a returned dispute bond names its bond | Settled, with must-reject tests |
 | Position fabrication (High) | Positions mint only against the market's authentic beacon, while it is Open and before the cutoff (K1, K11) | Settled |
 | Stuck funds when no resolution comes | Timeout pays half a unit per token; the residual is swept after the claim deadline. Pools snapshot the market's terms, so retiring the market can never lock a pool | Settled |
-| Composability: assert only your own UTxOs | Validators check their own UTxOs, with three stated exceptions: one market per accountant transaction, and exactly one proposal per attestor or DAO-effect transaction (each closes a double-satisfaction route; spec §7) | Mostly; exceptions stated |
-| Q-SCOPE-1: binary or categorical | Binary. Multi-outcome questions would be linked binary markets, as the exploration suggests | Open |
-| Q-ORACLE-1: what makes the resolver honest and on time | Resolvers are pluggable credentials (a key with published evidence, a DAO poll, a 3-of-5 attestor group), with a public challenge window and a timeout. The `dispute` guardian lets any holder challenge a proposal by locking a bond, decided by an arbiter, with a forfeited bond going to the Cardano treasury. No bond or slashing on the resolver itself | Partly answered |
+| Composability: assert only your own UTxOs | Validators check their own UTxOs, with stated exceptions in four scripts: one market per accountant transaction; exactly one proposal per `bls_attestor` or `resolve_effect` transaction; and exactly one market, and one bond at a time, per `dispute` transaction (each keeps one authorization from serving two markets; spec §5 BA1, RE2a, DG1–DG3, DB2, and §7) | Mostly; exceptions stated |
+| Q-SCOPE-1: binary or categorical | Both. Markets are binary; a [range event](#range-events) splits one question into 2 to 8 ranges or options, one token each, and takes its result from linked binary markets, as the exploration suggests | Answered |
+| Q-ORACLE-1: what makes the resolver honest and on time | Resolvers are pluggable credentials (a key with published evidence, a DAO poll, a 3-of-5 attestor group), with a public challenge window and a timeout. The `dispute` guardian lets anyone challenge a proposal by locking a bond, decided by an arbiter, with a forfeited bond going to the Cardano treasury. No bond or slashing on the resolver itself | Partly answered |
 | Q-DISPUTE-1: an optimistic resolution window | Yes: a proposal becomes final by time alone after the challenge window, unless vetoed; a vetoed market is decided by the guardian or lapses to Void | Settled |
 | Q-LIFECYCLE-1: cancelling a market with no positions | Not built. A market with no positions simply times out; its creator retires it after the claim deadline | Open |
 | Q-FEES-1: fees, and the resolver's incentive | A mint fee and a creation fee, and a creator/protocol split of the residual, all governed within on-chain bounds. Resolvers are not paid by the protocol | Fees settled; resolver pay open |
@@ -93,6 +95,7 @@ Requirements: [just](https://just.systems), Node 22 or later, [Aiken](https://ai
 ```bash
 just build   # on-chain (writes blueprint/plutus.json), then off-chain and the frontend
 just test    # Aiken tests, off-chain unit + emulator tests, frontend tests, devnet integration
+just prove   # z3 checks the solvency model (needs z3: apt install z3, brew install z3)
 ```
 
 With `CARDANO_INIT_REQUIRE_DEVNET=1`, `just test` fails instead of skipping when no devnet can start; CI runs it that way. On its initial run the devnet downloads Yaci DevKit's components, about 1.5 GB (see [`FRICTION.md`](FRICTION.md)).
@@ -104,11 +107,11 @@ cp frontend/.env.example frontend/.env   # optional: put a provider URL or key h
 just frontend                            # http://localhost:5173
 ```
 
-The app works without a key through a local Koios proxy, but keyless Koios allows about 5,000 requests a day from one IP address. The app batches and shares its reads, refreshes every 20 s, backs off when the provider fails and stops reading while its tab is hidden, but a long session can still reach that limit. For a long session, paste a Demeter Blockfrost-compatible URL (`https://<key>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`), a Blockfrost preprod project id or a Koios token into **Settings** in the app, or set `VITE_BLOCKFROST_URL`, `VITE_BLOCKFROST_PROJECT_ID` or `VITE_KOIOS_TOKEN` in `frontend/.env`. Then connect a CIP-30 wallet (Lace, Eternl, …) on preprod with collateral set, take tUSD from the faucet on the Protocol page, and mint, burn and redeem. The **Create** page opens your own ADA/USD market, resolved by the attestor group, in one transaction signed by you alone. The hosted copy is the same build behind a same-origin proxy ([`chain-proxy.mjs`](frontend/chain-proxy.mjs)) that forwards only the endpoints the app uses and keeps the provider key on the server. The host may share identical reads between visitors for 3 seconds, and scripts, which never change, for a day. [`vercel-output.mjs`](frontend/scripts/vercel-output.mjs) packs it for Vercel, and `npm start` in `frontend/` serves it anywhere Node runs.
+The app works without a key through a local Koios proxy, but keyless Koios allows about 5,000 requests a day from one IP address. The app batches and shares its reads, refreshes every 20 s, backs off when the provider fails and stops reading while its tab is hidden, but a long session can still reach that limit. For a long session, paste a Demeter Blockfrost-compatible URL (`https://<key>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`), a Blockfrost preprod project id or a Koios token into **Settings** in the app, or set `VITE_BLOCKFROST_URL`, `VITE_BLOCKFROST_PROJECT_ID` or `VITE_KOIOS_TOKEN` in `frontend/.env`. Then connect a CIP-30 wallet (Lace, Eternl, …) on preprod, take tUSD from the faucet on the Protocol page, and mint, burn and redeem. The wallet needs no collateral setting: when it has none, the app puts up one of its UTxOs as collateral. The **Create** page opens your own ADA/USD market, resolved by the attestor group, in one transaction signed by you alone. The hosted copy is the same build behind a same-origin proxy ([`chain-proxy.mjs`](frontend/chain-proxy.mjs)) that forwards only the endpoints the app uses and keeps the provider key on the server. The host may share identical reads between visitors for 3 seconds, and scripts, which never change, for a day. [`vercel-output.mjs`](frontend/scripts/vercel-output.mjs) packs it for Vercel, and `npm start` in `frontend/` serves it anywhere Node runs.
 
 ### Command line (preprod)
 
-Put `MNEMONIC` (a throwaway test wallet) and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local` (see [`off-chain/.env.example`](off-chain/.env.example)). Then `just markets`, run in `off-chain/`, lists every preprod market and its phase. The commands that only read (`markets`, `stats`, `orders`, `dao-polls`, and `smoke` without `--tx`) run without `MNEMONIC`. [docs/cli.md](docs/cli.md) lists the commands and marks which ones need the deployment operator's keys.
+Put `MNEMONIC` (a throwaway test wallet) and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local` (see [`off-chain/.env.example`](off-chain/.env.example)). Then `just markets`, run in `off-chain/`, lists every preprod market and its phase. The commands that only read (`markets`, `stats`, `orders`, `dao-polls`, `bonds`, `grants`, `smoke` without `--tx`, `guardian-watch` without `--veto` or `--arbitrate`, and `attestor-run` and `bond-settle` with `--dry-run`) run without `MNEMONIC`. `just help` lists every command; [docs/cli.md](docs/cli.md) lists them too, with each one's default role, and marks which ones need the deployment operator's keys.
 
 ## Preprod deployment
 
@@ -187,9 +190,10 @@ Preprod parameters:
 | Creation fee | 2 tADA |
 | Challenge window | 15 min |
 | Settings `apply_delay` | 5 min |
-| Window floors | 5 min challenge, 15 min claim, 5 min trading/resolution |
+| Minimum claim window | 7 days, set when the committee made `dispute` the guardian of new markets on 12 December (15 min before) |
+| Window floors (fixed at deployment) | 5 min challenge, 15 min claim, 5 min trading/resolution |
 
-On preprod, all guardian, committee and admin keys are held by one operator. The M-of-N structure is real; the independence of the signers is not.
+On preprod, all guardian, committee and admin keys are held by one operator, and so is every VGOV stake position that votes in DAO polls. The M-of-N structure is real; the independence of the signers is not.
 
 Every reference script sits at `reference_vault`, a script that always fails, so no key (ours included) can remove or replace one.
 
@@ -205,11 +209,15 @@ A market's `question_hash` is the SHA-256 of its question: plain text, or a docu
 
 ### Resolution as a service
 
-A resolver key with keepers ([`watch.ts`](off-chain/src/keepers/watch.ts)). The preprod markets resolved this way ask whether ADA/USD is at or above a threshold at a given minute, answered from the Kraken and Coinbase 1-minute closes, with a stated void rule ([`resolution.ts`](off-chain/src/verdict/resolution.ts)). `just resolver-run` proposes once the observation time has passed and attaches its evidence as a CIP-20 message. `just guardian-watch` fetches the sources itself; on markets whose guardian is `G_ns`, `--veto` vetoes a proposal that differs and `--arbitrate` decides a disputed market. Neither keeper trusts the other. In the app, **Check the resolution** re-fetches both sources in the browser and compares them with the proposal and its evidence. Kraken serves 1-minute candles for only about 12 hours, so for older markets the check compares the Coinbase close and the stated evidence. Procedure: [spec §8](spec/verdict.md#8-resolution-as-a-service-off-chain-procedure). On preprod: the [staged markets](docs/preprod-evidence.md#staged-markets-on-preprod) and [the keepers, live](docs/preprod-evidence.md#the-venue-and-the-keepers-live).
+A resolver key with keepers ([`watch.ts`](off-chain/src/keepers/watch.ts)). The preprod markets resolved this way ask whether ADA/USD is at or above a threshold at a given minute, answered from the Kraken and Coinbase 1-minute closes, with a stated void rule ([`resolution.ts`](off-chain/src/verdict/resolution.ts)). `just resolver-run` proposes once the observation time has passed and attaches its evidence as a CIP-20 message. `just guardian-watch` fetches the sources itself; with `--veto` it vetoes a proposal that differs and with `--arbitrate` it decides a disputed market, on markets whose guardian is `G_ns` and, as their arbiter, on markets whose guardian is the `dispute` script. Neither keeper trusts the other. In the app, **Check the resolution** re-fetches both sources in the browser and compares them with the proposal and its evidence. Kraken serves 1-minute candles for only about 12 hours, so for older markets the check compares the Coinbase close and the stated evidence. Procedure: [spec §8](spec/verdict.md#8-resolution-as-a-service-off-chain-procedure). On preprod: the [staged markets](docs/preprod-evidence.md#staged-markets-on-preprod) and [the keepers, live](docs/preprod-evidence.md#the-venue-and-the-keepers-live).
+
+### The hosted keeper
+
+A [scheduled workflow](.github/workflows/keeper.yml) runs `just keeper` every 10 minutes: one bounded pass, then exit. It signs with its own key, held in the `KEEPER_MNEMONIC` secret. That key holds no protocol role, and the deployment's mnemonic never goes on the host. A pass takes the steps anyone may take (letting a dispute stand, settling bonds, moving DAO polls along, sweeping after the claim deadline). It also proposes on ADA/USD markets created with `--resolver keeper`, whose resolver is a native script of the keeper's key. Each such proposal faces the same challenge window, guardian and disputes as any other. Each pass is capped in transactions and tADA spent, serves the operator's recorded markets ahead of strangers', and lists every action with its transaction in the run's summary. Without the secret, each run does nothing. What its key can and cannot do, how to run or rotate it, and what happens if it stops: [docs/keeper.md](docs/keeper.md).
 
 ### Resolution by a DAO poll
 
-A poll of a ContractsLibrary DAO, used unchanged, can resolve a market with no resolver key. Verdict adds [`resolve_effect`](on-chain/validators/resolve_effect.ak) (L2). The market's resolver is three instances of it, each bound to this DAO, this market and one side, and a poll on the market lists the three as its options. After the tally window, one transaction ends the poll, runs the winning instance as a withdraw-0, and proposes that side on the market. `resolve_effect` requires that the transaction ends exactly one poll, which declared it the winner (RE1), and proposes exactly this market, on its side (RE2a). The poll must also be this market's (RE4): its options are the market's three effects in order, and its draft ends no earlier than the event. So that a poll can always close, the transaction may instead propose nothing once the market can no longer take a proposal (RE2b). A poll can therefore only ever propose its winning side on its own market, and only once stakers have had the whole voting stage after the event.
+A poll of a ContractsLibrary DAO, used unchanged, can resolve a market with no resolver key. Verdict adds [`resolve_effect`](on-chain/validators/resolve_effect.ak) (L2). The market's resolver is three instances of it, each bound to this DAO, this market and one side, and a poll on the market lists the three as its options. After the tally window, one transaction ends the poll, runs the winning instance as a withdraw-0, and proposes that side on the market. `resolve_effect` requires that the transaction ends exactly one poll, which declared it the winner (RE1), and proposes exactly this market, on its side (RE2a). The poll must also be this market's (RE4): its options are the market's three effects in order, and its draft ends no earlier than the event. So that a poll can close once its market can no longer take a proposal, the transaction may instead propose nothing (RE2b); a poll whose market was retired cannot end (spec §7). A poll can therefore only ever propose its winning side on its own market, and only once stakers have had the whole voting stage after the event.
 
 RE4 and the single-market rule came out of the [2026-12-11 review](reports/review/2026-12-11.md) (R-1, R-6). Markets created before it name the original build (`b6549f52…`) and keep its rules; the app labels them. On preprod, M-DAO (original build) and M-DAO2 (with RE4) were each resolved by a poll and redeemed: [transactions](docs/preprod-evidence.md#resolution-by-a-dao-poll).
 
@@ -217,15 +225,27 @@ RE4 and the single-market rule came out of the [2026-12-11 review](reports/revie
 
 A group of `n` attestors, any `t` of whom must agree, can resolve a market through [`bls_attestor`](on-chain/validators/bls_attestor.ak) (L3), a withdraw-0 credential. Each attestor signs the market's id and outcome with its Shamir share of one BLS12-381 key, and any `t` partial signatures combine off-chain into the group's signature. The validator checks that the transaction proposes exactly one market and that the signature is the group's over that market and outcome, for this deployment and network: one pairing, about 1.15 billion CPU steps, whatever `t` and `n` are. The keeper, `just attestor-run`, has each attestor fetch the sources and compute the answer itself; when `t` agree, their partial signatures combine and the group proposes. When no `t` agree, nothing is proposed, and if that lasts past the resolution timeout, the market times out. The app's market page checks the signature in the browser, and anyone can open such a market from the **Create** page, signing alone. On preprod one operator deals the shares. Two markets on preprod have been resolved by the 3-of-5 group, one of them opened through the Create page's code: [transactions](docs/preprod-evidence.md#resolution-by-an-attestor-group).
 
+### Resolution by other markets
+
+<!-- derived-status:begin -->
+Built and tested; not yet on preprod.
+<!-- derived-status:end -->
+
+[`derived`](on-chain/validators/derived.ak)`(outcome_policy, formula)` is a resolver credential whose only input is other markets' final results. Once the markets its formula names (its legs) decide a market that names it as resolver, anyone may propose that market, and only with the outcome the legs give (DV1–DV4). A formula is a combo or a conditional. A combo has up to 8 legs, each on Yes or No: it is No as soon as one leg ends on the other side, Yes when every leg ends on its side, and Void when all have ended, none on the other side, and one ended Void. A range such as "ADA/USD at or above 0.11 and below 0.13" is a combo of the 0.11 threshold market on Yes and the 0.13 one on No. A conditional, "if A ends Yes, as B ends; otherwise Void", takes B's outcome only when A ends on its side. A leg that times out counts as Void. Legs are read exactly as `when_verdict` reads a market: a reference input at the outcome address holding the market's beacon, final at the transaction's lower bound. A copied datum, a market of another deployment and a proposal still in its challenge window give no result. The derived proposal then has its own challenge window and guardian, like any other.
+
+`just market-create` with `--combo <id>:yes,<id>:yes`, `--range <low>,<high>` or `--given <id> --then <id>` creates one. It writes the question from the legs, registers the instance in the same transaction, and puts the formula in the creation's CIP-20 message, so a keeper anywhere can rebuild the formula and check it against the market's resolver. Trading closes at the earliest leg's cutoff, or sooner, so the market never trades once a leg's answer may be known. `just resolver-run` proposes every derived market whose legs decide it, and `just derived-propose <id>` proposes one; any wallet can pay. `just guardian-watch` checks a derived proposal against the legs too, and as arbiter confirms one that was disputed, so the bond goes to the treasury. A derived market inherits its legs' trust: a leg resolved wrongly resolves it wrongly too.
+
+Spec: [`derived`](spec/verdict.md#derived-markets-resolved-by-other-markets). Tests: 55 Aiken tests, one of them a property (an outcome the formula has given never changes as more legs end), 13 scenarios on the TxEmulator ([`derived.test.ts`](off-chain/src/verdict/derived.test.ts)) and the commands on the TxEmulator ([`derived-cli.test.ts`](off-chain/src/derived-cli.test.ts)). SDK: [`derived.ts`](off-chain/src/verdict/derived.ts).
+
 ## Open disputes
 
 <!-- dispute-status:begin -->
 Built and tested. On preprod the committee has made `dispute` the guardian of new markets, with a 50 tADA bond ([record](docs/preprod-evidence.md#open-disputes)); markets created before keep the guardian they were created with. Staged disputes ran there end to end: 1 overturned, with the bond returned, and 1 confirmed, with the bond donated to the Cardano treasury.
 <!-- dispute-status:end -->
 
-[`dispute`](on-chain/validators/dispute.ak) is a guardian credential that lets any holder veto a proposal by locking a bond in ADA. An arbiter, the credential that would otherwise be the guardian, then decides. Overturned: the whole bond goes back to the challenger. Confirmed: the bond, less a 2 ADA tip for whoever settles it, is donated to the Cardano treasury, so nobody in the protocol earns from turning a dispute down. Silent: in the last third of the decision window anyone can let the proposal stand, and the bond goes back; if nobody does, the market lapses to Void and the bond is donated, so disputing cannot turn a loss into a Void for free. After the market's claim deadline any bond goes back to its challenger.
+[`dispute`](on-chain/validators/dispute.ak) is a guardian credential that lets anyone veto a proposal by locking a bond in ADA. An arbiter, the credential that would otherwise be the guardian, then decides. Overturned: the whole bond goes back to the challenger. Confirmed: the bond, less a 2 ADA tip for whoever settles it, is donated to the Cardano treasury, so nobody in the protocol earns from turning a dispute down. Silent: in the last third of the decision window anyone can let the proposal stand, and the bond goes back; if nobody does, the market lapses to Void and the bond is donated, so disputing cannot turn a loss into a Void for free. After the market's claim deadline any bond goes back to its challenger.
 
-Nothing in `outcome` or `pool` knows about bonds: the market moves through the usual Veto and Arbitrate steps. A committee config change makes `dispute` the guardian of new markets, with no other script rebuilt. The arbiter is trusted as a guardian is. The bond is fixed per instance, so a large holder may find it cheap. Rules DG1–DG4 and DB1–DB5 are in the [spec](spec/verdict.md#dispute-open-disputes). Tests: 69 Aiken tests and 7 scenarios on the TxEmulator ([`dispute.test.ts`](off-chain/src/verdict/dispute.test.ts)). SDK: [`dispute.ts`](off-chain/src/verdict/dispute.ts).
+Nothing in `outcome` or `pool` knows about bonds: the market moves through the usual Veto and Arbitrate steps. A committee config change makes `dispute` the guardian of new markets, with no other script rebuilt. The arbiter is trusted as a guardian is. The bond is fixed per instance, so a large holder may find it cheap. Rules DG1–DG4 and DB1–DB5 are in the [spec](spec/verdict.md#dispute-open-disputes). Tests: 69 Aiken tests and 7 scenarios on the TxEmulator ([`dispute.test.ts`](off-chain/src/verdict/dispute.test.ts)). SDK: [`dispute.ts`](off-chain/src/verdict/dispute.ts). On a market whose guardian is `dispute`, the app's market page shows the bond and offers Dispute, Let stand and Settle ([`DisputePanel.tsx`](frontend/src/components/DisputePanel.tsx)).
 
 ## Results as credentials
 
@@ -237,6 +257,29 @@ Built and tested. On preprod: a 10 tADA ContractsLibrary linear vesting grant to
 
 Spec: [`when_verdict`](spec/verdict.md#when_verdict-results-as-credentials). Tests: 17 Aiken tests and 3 scenarios on the TxEmulator ([`when-verdict.test.ts`](off-chain/src/verdict/when-verdict.test.ts)). SDK: [`when-verdict.ts`](off-chain/src/verdict/when-verdict.ts).
 
+## Range events
+
+<!-- events-status:begin -->
+Built and tested; not yet deployed on preprod.
+<!-- events-status:end -->
+
+[`event`](on-chain/validators/event.ak) splits one question into 2 to 8 outcomes: ranges, such as where ADA/USD will be at a given minute (below 0.12, 0.12 to below 0.125, 0.125 to below 0.13, or 0.13 and above), or options of which exactly one should come true. One unit of collateral mints one token of every outcome, and a complete set burns back for the unit at any time until the claim deadline. Once the event has a result, each token of the winning outcome pays the whole unit and the others pay nothing. A Void event pays a floor of 1/N of the unit per token, so rounding never pays out more than was locked. Each event's collateral sits in one vault, marked by the event's beacon; mint fees and unclaimed collateral are swept after the claim deadline and split between the protocol and the creator, as for markets.
+
+An event has no resolver of its own. It is created over binary markets that already exist and reads them as reference inputs, the way `when_verdict` reads one: one market per threshold ("is ADA/USD at or above 0.12?") for ranges, one per option for options. Ranges resolve to the range between the last Yes and the next No; options to the one option that resolved Yes. So every resolver Verdict has, and the open-dispute guardian, decides events unchanged. If the answers contradict each other (a Yes above a No, or two options Yes), or any linked market is Void or timed out, the event is Void. Polymarket handles multi-outcome questions by converting a NO of one outcome into a YES of every other; that mints a token without its partner and moves several markets at once, which Verdict's accountant refuses, so events keep their own vault instead. The [spec](spec/verdict.md#event-range-events) weighs the three designs.
+
+Rules EC1–EC11, EM1–EM2, EV1–EV5, ER1–ER5, EK1–EK9 and ES1–ES3 are in the [spec](spec/verdict.md#event-range-events). Tests: 111 Aiken tests and 16 scenarios on the TxEmulator ([`event.test.ts`](off-chain/src/verdict/event.test.ts)), 12 of them attack cases (A70–A81), plus 9 property tests and 2 example tests of the payout and result rules (P16–P21). SDK: [`event.ts`](off-chain/src/verdict/event.ts). From the command line, `just event-create --ada-usd 0.12,0.125,0.13 --attestor` creates the three threshold markets and then the event, one transaction each; `event-mint`, `event-burn`, `event-redeem` and `event-sweep` follow ([commands](docs/cli.md#range-events)). No keeper is needed: the linked markets' keepers resolve them, and the event reads their results.
+
+## Combo tickets
+
+<!-- combo-status:begin -->
+Built and tested on the TxEmulator; not on preprod yet.
+<!-- combo-status:end -->
+
+[`combo`](on-chain/validators/combo.ak) settles a two-party contract on several Verdict results at once. A maker quotes "every one of these legs ends on its side", say three markets, with 50 tUSD of its own against 10 from whoever takes it, and the maker's stake is locked with the quote. Anyone takes the whole quote with one signature, locking the 10 tUSD: the quote becomes a ticket that holds the 60 tUSD pot. When the legs are final, anyone submits the settlement, which pays both parties at the addresses in the ticket, so nobody claims. Every leg hit: the taker gets the pot. A leg missed: the maker gets the pot, as soon as that one leg is final. A Void or timed-out leg refunds both stakes, or, if the quote says `DropLeg`, is left out while the other legs decide. A ticket nobody settles by its `settle_by` goes back to both parties.
+
+Each leg is read by reference, the way `when_verdict` reads a market, so nothing in `outcome` or `pool` changes. The take checks that every leg is still trading until the quote stops being takeable, so nobody takes a quote once a leg's answer can be known, and that every leg's result will be final, and still readable, at least `settle_window` before `settle_by`, so every ticket has at least that long, with all its legs final, for anyone to settle it before the refund opens. The ticket names its quote and every settlement output names its ticket and party, so two quotes cannot become one ticket and one payment cannot settle two tickets. There are no partial takes and no fee. Nothing on chain marks a ticket, so anyone can pay a ticket-shaped output to the address; the `combo-settle` keeper therefore settles only the tickets that name its own role, unless told `--all`, and never adds lovelace to a payout. Unlike a derived market, a combo has no tokens, no pool and no resolution step of its own: it is a fixed contract between two parties, fully collateralized from the moment it exists. Rules CB1–CB11, the case table and the limitations are in the [spec](spec/verdict.md#combo-combo-tickets).
+
+Tests: 106 Aiken tests and 9 properties of the settlement rule, plus a test of the terms on their own ([`combo_test.ak`](on-chain/validators/tests/combo_test.ak), [`combo_props.ak`](on-chain/lib/verdict/combo_props.ak)), 7 scenarios, 2 suites of SDK checks and 13 must-reject cases (A82–A94) on the TxEmulator ([`combo.test.ts`](off-chain/src/verdict/combo.test.ts)), the keeper against tickets no take made ([`combo-keeper.test.ts`](off-chain/src/combo-keeper.test.ts)), and the CLI on the emulator ([`combo-cli.test.ts`](off-chain/src/combo-cli.test.ts)). SDK: [`combo.ts`](off-chain/src/verdict/combo.ts). Commands: `just combo-deploy`, `combos`, `combo-quote`, `combo-take`, `combo-cancel` and `combo-settle`, the keeper that settles the decided tickets naming its role, or anyone's with `--all` ([docs/cli.md](docs/cli.md#combo-tickets)).
 ## Practice mode and live attack checks
 
 Practice mode runs the app on a private copy of preprod held in the browser tab. It opens a snapshot of the live deployment ([`deployments/practice/preprod.json`](deployments/practice/preprod.json), written by `just practice-snapshot` from public Koios) and gives a throwaway wallet test ADA and tUSD that exist only there. Its clock moves only when asked: to the moment a market's trading closes, a result may be proposed, the result is final, or the claim deadline passes. The same SDK builds every transaction, and the same compiled validators check it by Plutus evaluation (Scalus). Nothing reaches a network, and a connected wallet is never asked to sign: practice signs only with its own throwaway wallets. Rules PM1–PM7 are in [spec §9](spec/verdict.md#9-practice-mode-and-live-attack-checks-off-chain). The engine is in [`frontend/src/data/practice/`](frontend/src/data/practice) and [`practice.ts`](off-chain/src/verdict/practice.ts). Its screens are not built yet.
@@ -245,19 +288,23 @@ The live attack checks build attacks from the attack report against live preprod
 
 ## Security model
 
-- **Solvency.** Until the claim deadline, the pools for a market hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee; burns and redemptions may remove at most what they pay out.
+- **Solvency.** Until the claim deadline, the pools for a market hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee; burns and redemptions may remove at most what they pay out. z3 proves this for all integers on a model of the code (see **Proof** below).
 - **Exits.** Burning complete sets and redeeming never depend on the admin, the resolver or Settings.
 - **Authenticity.** Positions mint only against an authentic market beacon. Collateral is counted by its exact asset class, and pool outputs must be clean: the exact address, the canonical datum, no reference script, and only lovelace plus the exact collateral (AC3). Fee and sweep outputs carry `(market, role)` tags, so one output cannot satisfy two obligations.
 - **Roles.** Every resolver differs from the guardian, and neither may be the outcome script. Resolvers, the guardian and the creator are checked to be well-formed. A creator may name itself as resolver. Every resolver key co-signs market creation. The pool's own credential, which anyone can satisfy with a pure burn, can never hold a role in a market with positions (K16).
-- **Inherited trust.** The resolver is trusted, within the challenge window and the guardian's veto. A guardian majority can misdecide a disputed market: once any proposal exists, the guardian alone can veto it and arbitrate any outcome. Any `t` attestors of a group can sign any outcome; fewer than `t` learn nothing about the group's key. A real stablecoin issuer can freeze pool assets. On preprod one operator holds all guardian, committee and admin keys and all five attestor shares. The full list is in [spec §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
+- **Inherited trust.** The resolver is trusted, within the challenge window and the guardian's veto. A guardian majority can misdecide a disputed market: once any proposal exists, the guardian alone can veto it and arbitrate any outcome. Any `t` attestors of a group can sign any outcome; fewer than `t` learn nothing about the group's key. A real stablecoin issuer can freeze pool assets. On preprod one operator holds all guardian, committee and admin keys, all five attestor shares, and every VGOV stake position that votes in DAO polls. The full list is in [spec §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
 
-**Tests.** [`reports/attacks/`](reports/attacks) holds the 433 paired Aiken validator tests in eight modules (a valid base transaction accepted, single-field mutations rejected) and the 53 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
+**Tests.** [`reports/attacks/`](reports/attacks) holds the 709 paired Aiken validator tests in eleven modules (a valid base transaction accepted, single-field mutations rejected) and the 128 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push to main and every pull request, and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
 
-**Review.** The author reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition): [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the author's own review, not an audit; `dispute` and `when_verdict` came after it. No critical or high findings. Two medium, both fixed: a DAO poll not bound to its market's options or event time (RE4, on-chain) and a sweeper that trusted a planted pool datum (in the SDK). Three low and nine informational, each fixed in the SDK or stated in §7. CI reruns the review's 40 proof tests on every push (`just review-proofs`).
+**Proof.** [`formal/`](formal/README.md) restates in SMT-LIB the code that moves numbers: the accountant's case table, the fee and payout rules, the pool's three modes and the status arcs with their time guards, each definition citing the Aiken lines it mirrors. z3 proves, over unbounded integers, that the solvency invariant holds by induction across every step (mint, set burn, redemption under each outcome, merge, pure burn, sweep, proposal, veto, decision, time passing), that a final result never changes, that positions are created only by a paid mint before the cutoff, that holders can always exit before the claim deadline, and that Void pays exactly half a unit per token. 22 deliberately broken copies of the model, each dropping one rule (a mint one base unit short, burns that skip the pairing check, a late veto, a timeout read before a live proposal, a pool output with a planted datum), must each give a counterexample, and do. The model's pure functions (the case table, fee, payout, effective resolution and sweep split) are checked against the code on 775 inputs that `aiken check` replays through the validators' own functions; the withdraw modes and status arcs are matched by line citations, and `just prove` fails when a cited Aiken file changes. It is a model of the arithmetic, not of Plutus: script evaluation, encoding, signatures and who may act are left to the tests. It found no counterexample in the shipped validators. CI runs `just prove` on every push to main and every pull request.
+
+**Review.** The author reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition): [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the author's own review, not an audit; `dispute`, `when_verdict` and `event` came after it. No critical or high findings. Two medium, both fixed: a DAO poll not bound to its market's options or event time (RE4, on-chain) and a sweeper that trusted a planted pool datum (in the SDK). The RE4 fix covers markets created after it; older DAO markets keep the original build, which the app labels. Three low and nine informational: R-6 was fixed on-chain with RE2a and RE2b, and the rest are fixed in the SDK or stated in §7. CI reruns the review's 40 proof tests on every push to main and every pull request (`just review-proofs`).
+
+A second review on 2026-12-12 attacked the order venue, the resolver scripts and the keepers: [`reports/review/2026-12-12.md`](reports/review/2026-12-12.md). `dispute`, `when_verdict` and `event` were outside its scope. No critical or high findings. Two medium, both fixed off-chain: a DAO poll at a stake-variant address that the tools did not list, and a keeper tally that a split stake could stall. Each finding was fixed in the SDK, the CLI or the keepers, or stated in the spec, and no validator changed. Its mutation run found seven conditions no test covered; each has a test now.
 
 ## Transaction budgets
 
-Each kind of transaction, measured on the TxEmulator against the real validators by [`budget.test.ts`](off-chain/src/verdict/budget.test.ts), as a share of preprod's per-transaction limits (16,384 bytes, 10 billion steps, 17.5 million memory units). `just test` fails if a transaction uses more than 80% of any limit. The figures are from one run of `just budget` and move by a few percent between runs, because the test keys, and so the order of inputs, are random.
+Each kind of transaction, measured on the TxEmulator against the real validators by [`budget.test.ts`](off-chain/src/verdict/budget.test.ts), as a share of the per-transaction limits in the TxEmulator's preprod parameters (16,384 bytes, 10 billion steps, 17.5 million memory units). `just test` fails if a transaction uses more than 80% of any limit. The figures are from one run of `just budget` and move by a few percent between runs, because the test keys, and so the order of inputs, are random.
 
 <!-- budget:begin -->
 | Transaction | Size (of 16,384 B) | CPU steps (of 10B) | Memory (of 17.5M) | Fee |
@@ -265,9 +312,9 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | **Market lifecycle** | | | | |
 | tUSD faucet (preprod test asset) | 462 (2.8%) | 0.1% | 0.1% | 0.181 ADA |
 | Create a market (resolver key consents) | 1,181 (7.2%) | 1.9% | 2.8% | 0.335 ADA |
-| Mint 5 sets into a new pool | 1,050 (6.4%) | 2.4% | 3.8% | 0.348 ADA |
-| Mint 3 sets, topping up the pool | 1,102 (6.7%) | 2.9% | 4.6% | 0.362 ADA |
-| Burn 2 complete sets | 1,066 (6.5%) | 2.0% | 3.3% | 0.341 ADA |
+| Mint 5 sets into a new pool | 1,050 (6.4%) | 2.5% | 3.8% | 0.349 ADA |
+| Mint 3 sets, topping up the pool | 1,102 (6.7%) | 3.0% | 4.6% | 0.363 ADA |
+| Burn 2 complete sets | 1,066 (6.5%) | 2.1% | 3.4% | 0.342 ADA |
 | Propose an outcome (resolver key) | 911 (5.6%) | 0.9% | 1.3% | 0.300 ADA |
 | Guardian veto (2-of-3 native script) | 1,273 (7.8%) | 0.8% | 1.2% | 0.315 ADA |
 | Guardian decision | 1,267 (7.7%) | 0.8% | 1.2% | 0.315 ADA |
@@ -276,14 +323,42 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Retire the market (creator) | 505 (3.1%) | 0.6% | 1.1% | 0.278 ADA |
 | **Order venue** | | | | |
 | Place a YES ask and a NO bid | 849 (5.2%) | 0.0% | 0.0% | 0.193 ADA |
-| Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 4.2% | 6.4% | 0.436 ADA |
-| Buy 3 YES from the ask (partial fill) | 894 (5.5%) | 1.0% | 1.6% | 0.248 ADA |
+| Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 4.2% | 6.5% | 0.436 ADA |
+| Buy 3 YES from the ask (partial fill) | 894 (5.5%) | 1.1% | 1.7% | 0.248 ADA |
 | Cancel an order | 520 (3.2%) | 0.1% | 0.2% | 0.210 ADA |
 | **Resolution by an attestor group** | | | | |
 | Register the group's credential | 2,428 (14.8%) | 0.8% | 0.1% | 0.269 ADA |
 | Create an attestor-resolved market (creator signs alone) | 1,045 (6.4%) | 1.9% | 2.8% | 0.328 ADA |
 | Propose with the group's signature (3 of 5) | 3,024 (18.5%) | 12.4% | 2.2% | 0.486 ADA |
+| **Resolution by other markets (derived)** | | | | |
+| Create a market resolved by 2 others (registers its credential) | 4,668 (28.5%) | 1.9% | 2.8% | 0.489 ADA |
+| Propose from 2 legs (anyone) | 4,263 (26.0%) | 3.0% | 4.6% | 0.496 ADA |
+| Propose from 8 legs (the most a combo takes) | 4,726 (28.8%) | 9.6% | 15.6% | 0.675 ADA |
+| **Range events (4 ranges over 3 linked markets)** | | | | |
+| Create an event over 3 linked markets | 1,164 (7.1%) | 4.0% | 6.2% | 0.417 ADA |
+| Mint 5 sets (one token of each range per unit) | 1,374 (8.4%) | 2.4% | 4.1% | 0.393 ADA |
+| Burn 2 complete sets (no market read) | 1,336 (8.2%) | 1.8% | 3.1% | 0.377 ADA |
+| Redeem the winning range (3 markets read) | 1,312 (8.0%) | 3.8% | 6.4% | 0.423 ADA |
+| Burn the losing ranges (3 markets read) | 1,247 (7.6%) | 3.9% | 6.6% | 0.423 ADA |
+| Sweep the event after the claim deadline | 795 (4.9%) | 1.6% | 2.5% | 0.346 ADA |
+| **Largest event (8 options over 8 linked markets)** | | | | |
+| Create an event over 8 linked markets | 1,514 (9.2%) | 10.1% | 16.2% | 0.578 ADA |
+| Mint 3 sets of 8 options | 1,816 (11.1%) | 3.2% | 5.8% | 0.436 ADA |
+| Redeem unequal amounts of all 8 options on Void (8 markets read) | 1,938 (11.8%) | 10.4% | 17.3% | 0.609 ADA |
 | **Scaling** | | | | |
+| Redeem an event of 3 ranges (2 markets read) | 1,208 (7.4%) | 2.9% | 4.9% | 0.398 ADA |
+| Redeem an event of 5 ranges (4 markets read) | 1,416 (8.6%) | 4.9% | 8.1% | 0.454 ADA |
+| Redeem an event of 8 ranges (7 markets read) | 1,728 (10.5%) | 8.5% | 14.1% | 0.553 ADA |
+| **Combo tickets** | | | | |
+| Quote 3 legs (maker's stake locked) | 577 (3.5%) | 0.0% | 0.0% | 0.181 ADA |
+| Take a 3-leg quote (reads 3 markets) | 1,037 (6.3%) | 3.0% | 4.7% | 0.340 ADA |
+| Cancel a quote (maker) | 454 (2.8%) | 0.1% | 0.3% | 0.249 ADA |
+| Settle: every leg hit (reads 3 markets) | 764 (4.7%) | 2.7% | 4.4% | 0.323 ADA |
+| Settle early on a miss (reads 1 market) | 692 (4.2%) | 1.6% | 2.6% | 0.294 ADA |
+| Refund after settle_by (reads no market) | 699 (4.3%) | 0.7% | 1.1% | 0.273 ADA |
+| **Scaling** | | | | |
+| Take an 8-leg combo quote (reads 8 markets) | 1,422 (8.7%) | 8.5% | 13.7% | 0.488 ADA |
+| Settle an 8-leg combo ticket, every leg hit (reads 8 markets) | 944 (5.8%) | 8.1% | 12.9% | 0.457 ADA |
 | Merge 2 pools into one | 819 (5.0%) | 2.5% | 3.9% | 0.339 ADA |
 | Merge 4 pools into one | 923 (5.6%) | 3.6% | 5.5% | 0.368 ADA |
 | Merge 8 pools into one | 1,133 (6.9%) | 6.3% | 9.1% | 0.434 ADA |
@@ -297,16 +372,19 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Library piece | Where |
 |---|---|
 | `settings/reference.reference_spend` / `reference_mint` | The body of `verdict_settings`, with Verdict's config-bounds predicate. Out-of-bounds configs are rejected at Launch, Propose and Apply |
-| `settings/utils.get_settings_datum` | Read only by CreateMarket and position mints, never by exits |
+| `settings/utils.get_settings_datum` | Read only by CreateMarket, CreateEvent and position mints, never by exits |
 | Library `settings` validator (from `@contracts-library/meshjs`) | S_C, holding the committee's `WalletConfig` |
 | `smart_wallet/checks.signed_m_of_n` | The `committee` credential |
-| `authorization.is_authorized` | Propose, Veto, Arbitrate and Retire. Credentials include native scripts. Also the `dispute` arbiter and `when_verdict`'s `then` |
-| `withdraw_zero.accept_registration` | `publish` of `pool`, `committee`, `resolve_effect`, `bls_attestor`, `dispute` and `when_verdict` |
+| `authorization.is_authorized` | Propose, Veto, Arbitrate and Retire. Credentials include native scripts. Also the `dispute` arbiter, `when_verdict`'s `then`, `order`'s Cancel and a combo maker's cancel |
+| `withdraw_zero.accept_registration` | `publish` of `pool`, `committee`, `resolve_effect`, `bls_attestor`, `dispute`, `when_verdict` and `derived` |
 | `dao/proposal/effect.am_i_the_winner`, `dao/utils.spend_redeemer` | `resolve_effect`: the poll ended with this script as its winner, and the market was spent with `ProposeResolution` of its side. `bls_attestor` and `dispute` use `spend_redeemer` to find the one market a transaction acts on |
 | The library's DAO validators (`stake`, `proposal`, `vote`) and their parts (`createStakePositionParts`, `createProposalParts`, `acceptDraftParts`, `voteParts`, `endVotingStageParts`, `tallyParts`, `endProposalParts`) | DAO-resolved markets, unchanged; [`off-chain/src/verdict/dao.ts`](off-chain/src/verdict/dao.ts) composes `endProposalParts` with the market's `ProposeResolution` |
 | The library's linear vesting (`lockParts`, `claimParts`, `cancelParts`) | The `when_verdict` example: a grant whose beneficiary is a market's result |
-| `dao/utils.token_name_from_ref` | Market ids (one-shot beacon names) |
+| `dao/utils.token_name_from_ref` | Market ids (one-shot beacon names), and event ids, hashed with a domain prefix so an event and a market never share one |
 | `launchParts`, `proposeParts`, `applyParts`, `settingsScript`, codecs and timing helpers (`@contracts-library/meshjs`) | Deploy and governance |
+| `registerWithdrawalScript`, `depositParts` (`@contracts-library/meshjs`) | Registering every withdraw-0 credential; pruning a stake position's expired locks before a vote |
+
+Pinned: `input-output-hk/contracts-library-aiken` v0.2.0 (`on-chain/aiken.toml`, `on-chain/aiken.lock`) and `@contracts-library/meshjs` 0.2.0 (`off-chain/package.json`, `frontend/package.json`). The scaffold pinned the Aiken package at v0.1.0 ([`FRICTION.md`](FRICTION.md), H9).
 
 ## How cardano-init is used
 
@@ -332,9 +410,9 @@ Burning complete sets and redeeming never pay a fee. At the preprod settings the
 **Who pays:**
 - Applications that need a payout conditional on an event: parametric cover, grants released on a milestone, hedges on a price or a protocol event. They hold YES and NO as ordinary native tokens and use Verdict's resolvers instead of writing their own escrow and oracle code.
 - Market creators, who earn the creator share of their markets' fees, so opening and promoting a market pays.
-- Resolution as a service: an attestor group or a DAO poll can be offered to other applications, which require its `Credential` the way a market does. Pricing that service is an off-chain agreement; the validators do not enforce it.
+- Resolution as a service: an application that needs an event decided can open a Verdict market resolved by the attestor group or a DAO poll, and wait on its result with `when_verdict`. The group's and the effects' own credentials pass only in a transaction that proposes one Verdict market (BA1, RE2a), or, for an effect, one that proposes nothing once its market can no longer take a proposal (RE2b), so another contract requires the result, not the resolver. Pricing that service is an off-chain agreement; the validators do not enforce it.
 
-**Context** (DefiLlama, Dec 11, 2026): prediction-market protocols hold about $305M across all chains, and the one listed on Cardano holds under $1K. Cardano DeFi holds $37.6M and Cardano stablecoins $55.6M. Stablecoin collateral such as USDCx is an entry in the governed collateral allow-list, not a code change.
+**Context** (DefiLlama, Dec 11, 2026): the protocols in DefiLlama's Prediction Market category hold about $305M across all chains, and the one listed on Cardano holds under $1K. [Cardano DeFi](https://defillama.com/chain/Cardano) holds $37.6M and [Cardano stablecoins](https://defillama.com/stablecoins/Cardano) $55.6M. Stablecoin collateral such as USDCx is an entry in the governed collateral allow-list, not a code change.
 
 ## Repository layout
 
@@ -349,18 +427,22 @@ on-chain/validators/
   order.ak             L1 venue: ratio-fill limit orders tagged with prev_input
   resolve_effect.ak    L2: a DAO poll's winning option proposes its side on one market
   bls_attestor.ak      L3: a t-of-n attestor group's BLS signature proposes one market's outcome
-  dispute.ak           open disputes: a guardian any holder can trigger with a bond
+  dispute.ak           open disputes: a guardian anyone can trigger with a bond
   when_verdict.ak      a market's final result as a Credential
+  derived.ak           a market resolved by other markets' final results (combo, range, conditional)
+  event.ak             range events: one vault, N outcome tokens, a result read from linked markets
+  combo.ak             combo tickets: a two-party contract settled by several markets' results
   tests/               paired validator tests
-on-chain/lib/verdict/  pure modules: types, tokens, phase, config, accountant, venue, attest, dispute
+on-chain/lib/verdict/  pure modules: types, tokens, phase, config, accountant, venue, attest, dispute, derive, events, combo
 off-chain/src/verdict/ the SDK (browser-safe) and the TxEmulator suites
 off-chain/src/         command line, deployment records, keepers, stage-demo, smoke test
 frontend/              Vite + React app (CIP-30 via Mesh BrowserWallet)
 devnet/                Yaci DevKit devnet for the integration tests
 spec/verdict.md        protocol specification: rules, case table, invariants, limitations
+formal/                SMT model of the accountant's arithmetic and its z3 proofs (just prove)
 deployments/           preprod records (the generated tables are built from them) and practice mode's snapshot
-reports/               attack report, live attack checks, transaction budgets, the 2026-12-11 review and its proofs
-docs/                  preprod evidence, command line, tests
+reports/               attack report, live attack checks, transaction budgets, the 2026-12-11 review and its proofs, the 2026-12-12 review
+docs/                  preprod evidence, command line, tests, the hosted keeper
 scripts/               table and report generators, the review-proof runner
 ```
 

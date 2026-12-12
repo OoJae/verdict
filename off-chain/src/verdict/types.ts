@@ -148,3 +148,39 @@ export type Bond = {
   proposed: Outcome;
   claimDeadline: number;
 };
+
+/** One leg of a combo: market `marketId` must end on `side`. */
+export type ComboLeg = { marketId: string; side: Exclude<Outcome, "Void"> };
+
+/** What a Void leg does to a combo none of whose legs missed (`combo.OnVoid`). */
+export type OnVoid = "RefundAll" | "DropLeg";
+
+/**
+ * `combo.ComboDatum`: a quote (`taken` null) or a ticket. The maker wins the
+ * pot unless every leg ends on its side; the taker wins it if they all do.
+ * Each party leaves `deposit` lovelace, which always goes back to it.
+ */
+export type ComboDatum = {
+  maker: PlutusAddress;
+  legs: ComboLeg[];
+  onVoid: OnVoid;
+  /** The asset both stakes are in: a native asset, never lovelace. */
+  stake: AssetClass;
+  makerStake: bigint;
+  takerStake: bigint;
+  deposit: bigint;
+  /** Last POSIX time (ms) a take may be valid until. */
+  takeUntil: number;
+  /** Until then the legs decide; after it, both stakes go back. */
+  settleBy: number;
+  taken: { taker: PlutusAddress; quote: OutRef } | null;
+};
+
+/** `combo.ComboSpend`. */
+export type ComboSpend =
+  | { kind: "Take"; outIx: number; taker: PlutusAddress }
+  | { kind: "Cancel" }
+  | { kind: "Settle"; makerIx: number; takerIx: number }
+  | { kind: "Expire"; makerIx: number; takerIx: number };
+
+export type ComboParty = "Maker" | "Taker";

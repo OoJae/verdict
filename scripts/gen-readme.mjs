@@ -1,7 +1,7 @@
 // Regenerates the generated blocks of README.md and the docs/ pages. Each block
 // is filled in whichever of these files contains its markers:
 //   deployments:begin/end          the preprod deployment, from deployments/preprod.json (README.md only)
-//   extensions:begin/end           the attestor, DAO, dispute and when_verdict scripts, from their records
+//   extensions:begin/end           the attestor, DAO, dispute, when_verdict, derived, event and combo scripts, from their records
 //   staged:begin/end               the staged demo markets, from deployments/preprod.stage.json
 //   dao:begin/end                  the DAO that resolves DAO markets, from deployments/preprod.dao.json
 //   attestor:begin/end             the attestor group, from deployments/preprod.attestor.json
@@ -10,14 +10,21 @@
 //   dispute-status:begin/end       one line: what of open disputes is on preprod
 //   when-verdict:begin/end         grants gated on a market's result, from deployments/preprod.when-verdict.json
 //   when-verdict-status:begin/end  one line: what of results as credentials is on preprod
+//   derived:begin/end              markets resolved by other markets, from deployments/preprod.derived.json
+//   derived-status:begin/end       one line: what of derived markets is on preprod
+//   events-status:begin/end        one line: what of range events is on preprod, from deployments/preprod.events.json
+//   combo-status:begin/end         one line: what of combo tickets is on preprod, from deployments/preprod.combo.json
 //   budget:begin/end               transaction sizes and execution units, from reports/budget.json
+// The test counts written in README.md and docs/tests.md (validator tests in
+// all and per validator, test modules, end-to-end rejections) are set from
+// reports/attacks/ the same way, so they cannot drift from the report CI checks.
 // `node scripts/gen-readme.mjs --check` fails if any of these files is out of date.
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 
 const root = new URL("..", import.meta.url).pathname;
 const readmePath = "README.md";
 /** Every file that may hold generated blocks, relative to the repository root. */
-const targets = [readmePath, "docs/preprod-evidence.md", "docs/budgets.md"];
+const targets = [readmePath, "docs/preprod-evidence.md", "docs/budgets.md", "docs/tests.md"];
 const recordPath = root + "deployments/preprod.json";
 const stagePath = root + "deployments/preprod.stage.json";
 const daoPath = root + "deployments/preprod.dao.json";
@@ -25,7 +32,11 @@ const attestorPath = root + "deployments/preprod.attestor.json";
 const disputePath = root + "deployments/preprod.dispute.json";
 const whenVerdictPath = root + "deployments/preprod.when-verdict.json";
 const disputeDemoPath = root + "deployments/preprod.dispute-demo.json";
+const derivedPath = root + "deployments/preprod.derived.json";
+const eventsPath = root + "deployments/preprod.events.json";
+const comboPath = root + "deployments/preprod.combo.json";
 const budgetPath = root + "reports/budget.json";
+const attacksDir = root + "reports/attacks/";
 
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 
@@ -196,8 +207,8 @@ function disputeDemo(dd) {
   return rows.join("\n");
 }
 
-/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian and each when_verdict instance. */
-function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv }) {
+/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian, each when_verdict instance, each derived instance, the event script and the combo instance. */
+function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, derived: dv, events: ev, combo: cb }) {
   const rows = [];
   rows.push("| Script | Hash / policy id | Address |", "|---|---|---|");
   if (a) rows.push(`| \`bls_attestor\` (L3: the ${a.threshold}-of-${a.size} attestor group's credential, withdraw-0) | \`${a.hash}\` | ${addr(a.rewardAddress)} |`);
@@ -212,7 +223,65 @@ function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv }) {
     if (!isTx(g.txs?.register)) continue;
     rows.push(`| \`when_verdict\` instance (market \`${g.marketId.slice(0, 10)}…\`, ${g.side}; withdraw-0) | \`${g.hash}\` | ${addr(g.rewardAddress)} |`);
   }
+  // One row per instance: markets with the same formula share it.
+  const instances = new Map();
+  for (const m of dv?.markets ?? []) if (isTx(m.txs?.create)) instances.set(m.hash, [...(instances.get(m.hash) ?? []), m]);
+  for (const [hash, ms] of instances) {
+    const which = ms.map((m) => `\`${m.marketId.slice(0, 10)}…\``).join(", ");
+    rows.push(`| \`derived\` instance (${formulaName(ms[0].formula)}; resolves ${which}; withdraw-0) | \`${hash}\` | ${addr(ms[0].rewardAddress)} |`);
+  }
+  // Publishing the reference script is optional: an event created without it puts the script on preprod too.
+  if (ev && (isTx(ev.txs?.ref) || (ev.events ?? []).some((e) => isTx(e.tx)))) {
+    rows.push(`| \`event\` (range events: event vaults, beacon and position policy) | \`${ev.hash}\` | ${addr(ev.address)} |`);
+  }
+  if (cb) rows.push(`| \`combo\` (combo tickets: quotes and tickets sit at its address; settle window ${span(cb.settleWindow)}) | \`${cb.hash}\` | ${addr(cb.address)} |`);
   return rows.join("\n");
+}
+
+/** "a combo of 2 legs", "a conditional". */
+function formulaName(f) {
+  return f.kind === "allOf" ? `a combo of ${f.legs.length} leg${f.legs.length === 1 ? "" : "s"}` : "a conditional";
+}
+
+/** "yes `a1b2c3d4e5…`" for each leg, the way the formula reads. */
+function formulaText(f) {
+  const id = (m) => `\`${m.slice(0, 10)}…\``;
+  if (f.kind === "allOf") return f.legs.map((l) => `${id(l.marketId)} ${l.side}`).join(" and ");
+  return `if ${id(f.condition.marketId)} ${f.condition.side}, as ${id(f.market)}; otherwise Void`;
+}
+
+/** One line for the README: what of derived markets is on preprod, as recorded. */
+function derivedStatus(dv) {
+  const ms = (dv?.markets ?? []).filter((m) => isTx(m.txs?.create));
+  if (ms.length === 0) return "Built and tested; not yet on preprod.";
+  const proposed = ms.filter((m) => isTx(m.txs?.propose)).length;
+  return `Built and tested. On preprod: ${ms.length} derived market${ms.length === 1 ? "" : "s"}, ${proposed} proposed from ${proposed === 1 ? "its" : "their"} legs ([transactions](docs/preprod-evidence.md#resolution-by-other-markets)).`;
+}
+
+/** Each recorded derived market: its formula, its instance and its transactions. */
+function derived(dv) {
+  const rows = ["| Market | Formula | `derived` instance | Transactions |", "|---|---|---|---|"];
+  for (const m of dv.markets ?? []) {
+    const txs = [["create", "create"], ["propose", "propose"]]
+      .filter(([k]) => isTx(m.txs?.[k]))
+      .map(([k, l]) => link(l, m.txs[k]))
+      .join(" · ");
+    rows.push(`| \`${m.marketId.slice(0, 10)}…\` | ${formulaText(m.formula)} | \`${m.hash.slice(0, 10)}…\` | ${txs} |`);
+  }
+  return rows.join("\n");
+}
+
+/** A duration in ms as days, hours or minutes. */
+function span(ms) {
+  const [n, unit] = ms % 86_400_000 === 0 ? [ms / 86_400_000, "day"] : ms % 3_600_000 === 0 ? [ms / 3_600_000, "hour"] : [Math.round(ms / 60_000), "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** One line for the README: what of combo tickets is on preprod, as recorded. */
+function comboStatus(cb) {
+  if (!cb) return "Built and tested on the TxEmulator; not on preprod yet.";
+  const ref = cb.ref ? `, and its script is published as a reference script (${tx(cb.ref.txHash)})` : "";
+  return `Built and tested. On preprod the combo instance \`${cb.hash.slice(0, 10)}…\` is recorded with a settle window of ${span(cb.settleWindow)}; quotes and tickets sit at ${addr(cb.address)}${ref}.`;
 }
 
 /** One line for the README: what of open disputes is on preprod, as recorded. */
@@ -251,6 +320,15 @@ function whenVerdictStatus(wv) {
     return `a ${ada(g.lovelace)} ContractsLibrary linear vesting grant to \`when_verdict(${labels.get(g.marketId) ?? g.marketId.slice(0, 10) + "…"}, ${g.side}, …)\`${end}`;
   });
   return `Built and tested. On preprod: ${each.join("; ")} ([transactions](docs/preprod-evidence.md#results-as-credentials)).`;
+}
+
+/** One line for the README: what of range events is on preprod, as recorded. */
+function eventsStatus(ev) {
+  if (!ev) return "Built and tested; not yet deployed on preprod.";
+  const ref = isTx(ev.txs?.ref);
+  const n = (ev.events ?? []).filter((e) => isTx(e.tx)).length;
+  if (n === 0) return ref ? "Built and tested. On preprod its reference script is published; no event has been created yet." : "Built and tested; not yet deployed on preprod.";
+  return `Built and tested. On preprod ${n === 1 ? "1 event has" : `${n} events have`} been created${ref ? ", and its reference script is published" : ""}.`;
 }
 
 const minute = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
@@ -298,6 +376,49 @@ function budget(b) {
   return rows.join("\n");
 }
 
+const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+
+/** The validator each Aiken test module is named after in docs/tests.md, where the two differ. */
+const MODULE_NAMES = { settings: "verdict_settings" };
+
+/**
+ * The counts the prose states, from the attack report: each rule rewrites the
+ * number in front of its phrase. Every rule must match somewhere, so a phrase
+ * reworded without its rule is an error, as missing markers are.
+ */
+function countRules() {
+  const aiken = readJson(attacksDir + "aiken.json");
+  const modules = aiken.modules.map((m) => {
+    const base = m.module.replace(/^tests\//, "").replace(/_test$/, "");
+    return { name: MODULE_NAMES[base] ?? base, n: m.tests.length };
+  });
+  const total = modules.reduce((a, m) => a + m.n, 0);
+  const rejections = readdirSync(attacksDir)
+    .filter((f) => f.endsWith(".json") && f !== "aiken.json")
+    .reduce((a, f) => a + readJson(attacksDir + f).cases.reduce((k, c) => k + c.rejections.length, 0), 0);
+  const of = (name) => {
+    const m = modules.find((x) => x.name === name);
+    if (!m) throw new Error(`reports/attacks/aiken.json has no test module for ${name}`);
+    return m.n;
+  };
+  const set = (what, re, n) => ({ what, re, to: (_, rest) => `${n}${rest}` });
+  return [
+    {
+      what: "the validator tests and their modules",
+      re: /\b\d+( paired Aiken validator tests in )\w+( modules)/g,
+      to: (_, a, b) => `${total}${a}${WORDS[modules.length] ?? modules.length}${b}`,
+    },
+    set("the validator tests", /\b\d+( paired tests, listed in )/g, total),
+    set("the validator tests from aiken check", /\b\d+( validator tests from `aiken check`)/g, total),
+    set("the end-to-end rejections", /\b\d+( transactions the end-to-end suites expect to fail)/g, rejections),
+    set("the dispute tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`dispute\.test\.ts`\])/g, of("dispute")),
+    set("the when_verdict tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`when-verdict\.test\.ts`\])/g, of("when_verdict")),
+    set("the event tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`event\.test\.ts`\])/g, of("event")),
+    set("the combo tests", /\b\d+( Aiken tests and \d+ properties of the settlement rule)/g, of("combo")),
+    ...modules.map((m) => set(`the tests of ${m.name}`, new RegExp(`\\b\\d+( for \`${m.name}\`)`, "g"), m.n)),
+  ];
+}
+
 /** Replace the block between `<!-- name:begin -->` and `<!-- name:end -->`, if present. */
 function fill(text, name, body) {
   const begin = `<!-- ${name}:begin -->`;
@@ -314,13 +435,16 @@ const attestorRecord = existsSync(attestorPath) ? readJson(attestorPath) : null;
 const disputeRecord = existsSync(disputePath) ? readJson(disputePath) : null;
 const whenVerdictRecord = existsSync(whenVerdictPath) ? readJson(whenVerdictPath) : null;
 const disputeDemoRecord = existsSync(disputeDemoPath) ? readJson(disputeDemoPath) : null;
+const derivedRecord = existsSync(derivedPath) ? readJson(derivedPath) : null;
+const eventsRecord = existsSync(eventsPath) ? readJson(eventsPath) : null;
+const comboRecord = existsSync(comboPath) ? readJson(comboPath) : null;
 
 /** Each block's body. A block is filled wherever its markers are; each must appear in at least one file. */
 const blocks = {
   deployments: () => (record ? table(record) : "_Not deployed yet._"),
   extensions: () =>
-    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord
-      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord })
+    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord || derivedRecord || eventsRecord || comboRecord
+      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord, derived: derivedRecord, events: eventsRecord, combo: comboRecord })
       : "_None deployed yet._",
   staged: () => (existsSync(stagePath) ? staged(readJson(stagePath)) : "_Not staged yet._"),
   dao: () => (daoRecord ? dao(daoRecord) : "_No DAO deployed yet._"),
@@ -332,11 +456,17 @@ const blocks = {
   "dispute-status": () => disputeStatus(disputeRecord),
   "when-verdict": () => (whenVerdictRecord?.grants?.length ? whenVerdict(whenVerdictRecord) : "_Not on preprod yet._"),
   "when-verdict-status": () => whenVerdictStatus(whenVerdictRecord),
+  derived: () => (derivedRecord?.markets?.length ? derived(derivedRecord) : "_Not on preprod yet._"),
+  "derived-status": () => derivedStatus(derivedRecord),
+  "events-status": () => eventsStatus(eventsRecord),
+  "combo-status": () => comboStatus(comboRecord),
   budget: () => (existsSync(budgetPath) ? budget(readJson(budgetPath)) : "_Run `just budget` to measure._"),
 };
 
 const files = targets.filter((f) => existsSync(root + f));
 const seen = new Set();
+const rules = countRules();
+const counted = new Set();
 const results = files.map((file) => {
   const before = readFileSync(root + file, "utf8");
   let text = before;
@@ -346,10 +476,17 @@ const results = files.map((file) => {
     if (r.found) seen.add(name);
     else if (name === "deployments" && file === readmePath) throw new Error("README.md is missing the deployments markers");
   }
+  for (const r of rules) {
+    if (r.re.test(text)) counted.add(r.what);
+    r.re.lastIndex = 0;
+    text = text.replace(r.re, r.to);
+  }
   return { file, before, text };
 });
 const missing = Object.keys(blocks).filter((name) => !seen.has(name));
 if (missing.length > 0) throw new Error(`No file has the markers of: ${missing.join(", ")} (looked in ${files.join(", ")})`);
+const uncounted = rules.filter((r) => !counted.has(r.what)).map((r) => r.what);
+if (uncounted.length > 0) throw new Error(`No file states the count of: ${uncounted.join("; ")} (looked in ${files.join(", ")})`);
 
 if (process.argv.includes("--check")) {
   const stale = results.filter((r) => r.text !== r.before).map((r) => r.file);

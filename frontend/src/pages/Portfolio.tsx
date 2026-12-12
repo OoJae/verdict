@@ -13,6 +13,17 @@ import { href } from "../lib/router";
 import { useActor } from "../wallet/useActor";
 import { friendlyWalletError } from "../wallet/errors";
 
+/** The empty state. The link sits in a paragraph, where links are underlined, and opens the trading markets. */
+export function NoPositions() {
+  return (
+    <div className="card muted">
+      <p style={{ margin: 0 }}>
+        No positions yet. Mint a set on a <a href={href.marketsIn("Trading")}>trading market</a>.
+      </p>
+    </div>
+  );
+}
+
 export function PortfolioPage() {
   const { client, version, invalidate } = useClient();
   const { notify } = useNotices();
@@ -105,9 +116,7 @@ export function PortfolioPage() {
       ))}
       {!rows && readErrors.length === 0 && <div className="card muted">Loading positions…</div>}
       {rows && rows.length === 0 && (
-        <div className="card muted">
-          No positions yet. Mint a set on a <a href={href.markets}>trading market</a>.
-        </div>
+        <NoPositions />
       )}
 
       {rows && rows.length > 0 && (

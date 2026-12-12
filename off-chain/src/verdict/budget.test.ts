@@ -8,12 +8,38 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { BuiltTx } from "@meshsdk/core";
+import { type BuiltTx, output } from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { combinePartials, dealSharing, partialSign } from "./attest.js";
 import { attestationFor, attestedProposeParts, attestorScripts, createAttestedMarketParts, registerAttestorParts } from "./attestor.js";
+import { comboFormula, createDerivedMarketParts, derivedProposeParts, derivedQuestion, derivedScripts, derivedTimeline, formulaMarketIds } from "./derived.js";
+import {
+  cancelComboParts,
+  type ComboScripts,
+  comboScripts,
+  type ComboUtxo,
+  expireComboParts,
+  listCombos,
+  quoteComboParts,
+  readLegs,
+  settleComboParts,
+  takeComboParts,
+} from "./combo.js";
 import { setupWorld, type World } from "./emulator.testkit.js";
+import {
+  createEventParts,
+  eventBurnParts,
+  type EventKind,
+  eventMintParts,
+  eventRedeemParts,
+  eventScripts,
+  type EventScripts,
+  eventSweepParts,
+  getEvent,
+  linkedMarkets,
+  publishEventRefParts,
+} from "./event.js";
 import {
   arbitrateParts,
   burnSetParts,
@@ -31,6 +57,7 @@ import {
   sweepParts,
   vetoParts,
 } from "./parts.js";
+import { questionText } from "./question.js";
 import { listOrders } from "./readers.js";
 import {
   createMarket,
@@ -241,6 +268,200 @@ describe("transaction budgets on the TxEmulator", () => {
     expect(pairing.steps).toBeLessThan(limits.steps / 8);
   });
 
+  it("a derived market: created with its credential, proposed from its legs", async () => {
+    const w = await base.fork();
+    const last = tap(w);
+    const g = "Resolution by other markets (derived)";
+    const legs: string[] = [];
+    for (let i = 0; i < 8; i++) legs.push((await createMarket(w)).marketId);
+    const create = async (n: number) => {
+      const f = comboFormula(legs.slice(0, n).map((marketId) => ({ marketId, side: "Yes" as const })));
+      const d = derivedScripts(w.ctx, f);
+      const settings = await w.config();
+      const legUtxos = await Promise.all(formulaMarketIds(f).map((id) => market(w, id)));
+      const created = createDerivedMarketParts(w.ctx, d, {
+        seed: walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!,
+        settings,
+        terms: {
+          questionHash: questionHash(questionText(derivedQuestion(f, [], d.hash))),
+          collateral: w.tusd,
+          unit: UNIT,
+          ...derivedTimeline(settings.datum.current, w.now(), legUtxos.map((l) => l.datum), { ttlMs: TTL }),
+          resolver: { kind: "single", credential: { kind: "script", hash: d.hash } },
+          creator: w.creator.address,
+        },
+        now: w.now(),
+        ttlMs: TTL,
+        legs: legUtxos,
+      });
+      await w.send(w.creator, created);
+      return { d, marketId: created.marketId };
+    };
+    const two = await create(2);
+    record(g, "Create a market resolved by 2 others (registers its credential)", last());
+    const eight = await create(8);
+    w.advanceTo((await market(w, legs[0]!)).datum.resolveAfter);
+    let final = 0;
+    for (const id of legs) {
+      const p = proposeResolutionParts(w.ctx, { market: await market(w, id), outcome: "Yes", auth: { kind: "key", keyHash: w.resolver.pkh }, now: w.now(), ttlMs: TTL });
+      await w.send(w.resolver, p);
+      final = Math.max(final, p.finalizeAfter);
+    }
+    w.advanceTo(final + 1000);
+    const propose = async (x: typeof two) =>
+      w.send(
+        w.traders[1]!,
+        derivedProposeParts(w.ctx, x.d, { market: await market(w, x.marketId), legs: await Promise.all(legs.map((id) => market(w, id))), now: w.now(), ttlMs: TTL }),
+      );
+    await propose(two);
+    record(g, "Propose from 2 legs (anyone)", last());
+    await propose(eight);
+    record(g, "Propose from 8 legs (the most a combo takes)", last());
+  });
+
+  /** The event script as a reference script, an event of `kind` over `n` fresh markets, and a helper that resolves them. */
+  async function eventWorld(kind: EventKind, n: number) {
+    const w = await base.fork();
+    const last = tap(w);
+    await faucet(w, w.traders[0]!, 1_000_000_000n);
+    const published = await w.send(w.deployer, publishEventRefParts(eventScripts(w.ctx), w.scripts.referenceVault.address));
+    const [ref] = await w.em.fetchUTxOs(published.txHash, published.outputs.findIndex((o) => o.label === "ref:event"));
+    const ev: EventScripts = eventScripts(w.ctx, ref!);
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) ids.push((await createMarket(w)).marketId);
+    const made = createEventParts(w.ctx, ev, {
+      seed: walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!,
+      settings: await w.config(),
+      terms: { kind, markets: await Promise.all(ids.map((id) => market(w, id))), questionHash: questionHash(`event-${n}`), collateral: w.tusd, unit: UNIT, creator: w.creator.address },
+      now: w.now(),
+      ttlMs: TTL,
+    });
+    await w.send(w.creator, made);
+    const vault = async () => (await getEvent(w.em, ev, made.eventId))!;
+    const resolveAll = async (answers: ("Yes" | "No")[]) => {
+      w.advanceTo((await market(w, ids[0]!)).datum.resolveAfter + 1000);
+      let fin = 0;
+      for (const [i, outcome] of answers.entries()) {
+        const p = proposeResolutionParts(w.ctx, { market: await market(w, ids[i]!), outcome, auth: { kind: "key", keyHash: w.resolver.pkh }, now: w.now(), ttlMs: TTL });
+        await w.send(w.resolver, p);
+        fin = Math.max(fin, p.finalizeAfter);
+      }
+      w.advanceTo(fin + 1000);
+    };
+    return { w, last, ev, ids, vault, resolveAll };
+  }
+
+  it("range events: each step fits one transaction with room to spare", async () => {
+    const { w, last, ev, ids, vault, resolveAll } = await eventWorld("Ranges", 3);
+    const t = w.traders[0]!;
+    const g = "Range events (4 ranges over 3 linked markets)";
+    record(g, "Create an event over 3 linked markets", last());
+    await w.send(t, eventMintParts(w.ctx, ev, { event: await vault(), settings: (await w.config()).utxo, k: 5n, now: w.now(), ttlMs: TTL }));
+    record(g, "Mint 5 sets (one token of each range per unit)", last());
+    await w.send(t, eventBurnParts(w.ctx, ev, { event: await vault(), k: 2n, now: w.now(), ttlMs: TTL }));
+    record(g, "Burn 2 complete sets (no market read)", last());
+    await resolveAll(["Yes", "Yes", "No"]);
+    let e = await vault();
+    const markets = await linkedMarkets(w.em, w.scripts, e.datum);
+    await w.send(t, eventRedeemParts(w.ctx, ev, { event: e, markets, burn: [0n, 0n, 3n, 0n], now: w.now(), ttlMs: TTL }));
+    record(g, "Redeem the winning range (3 markets read)", last());
+    e = await vault();
+    await w.send(t, eventRedeemParts(w.ctx, ev, { event: e, markets, burn: [3n, 3n, 0n, 3n], now: w.now(), ttlMs: TTL }));
+    record(g, "Burn the losing ranges (3 markets read)", last());
+    e = await vault();
+    w.advanceTo(e.datum.claimDeadline + 2000);
+    await w.send(t, eventSweepParts(w.ctx, ev, { event: e, now: w.now() }));
+    record(g, "Sweep the event after the claim deadline", last());
+    expect(ids).toHaveLength(3);
+  });
+
+  it("the largest event: 8 options over 8 linked markets, Void, every outcome burnt", async () => {
+    const { w, last, ev, vault, resolveAll } = await eventWorld("Options", 8);
+    const t = w.traders[0]!;
+    const g = "Largest event (8 options over 8 linked markets)";
+    record(g, "Create an event over 8 linked markets", last());
+    await w.send(t, eventMintParts(w.ctx, ev, { event: await vault(), settings: (await w.config()).utxo, k: 3n, now: w.now(), ttlMs: TTL }));
+    record(g, "Mint 3 sets of 8 options", last());
+    // No option answers Yes: the event is Void, and the redeem reads all 8 markets.
+    await resolveAll(Array.from({ length: 8 }, () => "No" as const));
+    const e = await vault();
+    const burn = [3n, 2n, 3n, 2n, 3n, 2n, 3n, 1n];
+    await w.send(t, eventRedeemParts(w.ctx, ev, { event: e, markets: await linkedMarkets(w.em, w.scripts, e.datum), burn, now: w.now(), ttlMs: TTL }));
+    record(g, "Redeem unequal amounts of all 8 options on Void (8 markets read)", last());
+  });
+
+  it("scaling: a range event reading every linked market", async () => {
+    for (const n of [2, 4, 7]) {
+      const { w, last, ev, vault, resolveAll } = await eventWorld("Ranges", n);
+      const t = w.traders[0]!;
+      await w.send(t, eventMintParts(w.ctx, ev, { event: await vault(), settings: (await w.config()).utxo, k: 2n, now: w.now(), ttlMs: TTL }));
+      await resolveAll(Array.from({ length: n }, (_, i) => (i < n - 1 ? "Yes" : "No")));
+      const e = await vault();
+      const burn = Array.from({ length: n + 1 }, (_, k) => (k === n - 1 ? 2n : 0n));
+      await w.send(t, eventRedeemParts(w.ctx, ev, { event: e, markets: await linkedMarkets(w.em, w.scripts, e.datum), burn, now: w.now(), ttlMs: TTL }));
+      record("Scaling", `Redeem an event of ${n + 1} ranges (${n} markets read)`, last());
+    }
+  });
+
+  it("combo tickets: quote, take, settle by the legs or refund, cancel", async () => {
+    const w = await base.fork();
+    const last = tap(w);
+    const g = "Combo tickets";
+    const c = await comboWorld(w);
+    const ids = await comboLegs(w, 3);
+    const q = await comboQuote(w, c, ids, ["Yes", "No", "Yes"]);
+    record(g, "Quote 3 legs (maker's stake locked)", last());
+    await comboTake(w, c, q);
+    record(g, "Take a 3-leg quote (reads 3 markets)", last());
+    const t = (await listCombos(w.em, c)).find((x) => x.datum.taken !== null)!;
+    const d = await w.fork();
+    const dLast = tap(d);
+    const e = await w.fork();
+    const eLast = tap(e);
+    const q2 = await comboQuote(e, c, [ids[0]!], ["No"]);
+    await e.send(e.traders[0]!, cancelComboParts(e.ctx, c, { quotes: q2 }));
+    record(g, "Cancel a quote (maker)", eLast());
+
+    for (const [id, o] of [[ids[0]!, "Yes"], [ids[1]!, "No"], [ids[2]!, "Yes"]] as const) await comboPropose(w, id, o);
+    w.advance(TTL + 61_000);
+    await w.send(w.traders[2]!, settleComboParts(w.ctx, c, { ticket: t, markets: [...(await readLegs(w.em, w.scripts, t.datum)).values()], now: w.now(), ttlMs: TTL }));
+    record(g, "Settle: every leg hit (reads 3 markets)", last());
+
+    // On the fork, leg 2 misses: the maker is paid reading that market alone.
+    await comboPropose(d, ids[1]!, "Yes");
+    d.advance(TTL + 61_000);
+    const s = settleComboParts(d.ctx, c, { ticket: t, markets: [...(await readLegs(d.em, d.scripts, t.datum)).values()], now: d.now(), ttlMs: TTL });
+    expect(s.decision).toBe("MakerWins");
+    await d.send(d.traders[2]!, s);
+    record(g, "Settle early on a miss (reads 1 market)", dLast());
+
+
+    const f = await base.fork();
+    const fLast = tap(f);
+    const fc = await comboWorld(f);
+    const fIds = await comboLegs(f, 1);
+    await comboTake(f, fc, await comboQuote(f, fc, fIds, ["Yes"]));
+    const ft = (await listCombos(f.em, fc)).find((x) => x.datum.taken !== null)!;
+    f.advanceTo(ft.datum.settleBy + 1000);
+    await f.send(f.traders[2]!, expireComboParts(f.ctx, fc, { ticket: ft, now: f.now(), ttlMs: TTL }));
+    record(g, "Refund after settle_by (reads no market)", fLast());
+  });
+
+  it("scaling: combo tickets with 8 legs", async () => {
+    const w = await base.fork();
+    const last = tap(w);
+    const c = await comboWorld(w);
+    const ids = await comboLegs(w, 8);
+    const sidesOf = ids.map((_, i) => (i % 2 === 0 ? "Yes" : "No") as "Yes" | "No");
+    await comboTake(w, c, await comboQuote(w, c, ids, sidesOf));
+    record("Scaling", "Take an 8-leg combo quote (reads 8 markets)", last());
+    const t = (await listCombos(w.em, c)).find((x) => x.datum.taken !== null)!;
+    for (let i = 0; i < ids.length; i++) await comboPropose(w, ids[i]!, sidesOf[i]!);
+    w.advance(TTL + 61_000);
+    await w.send(w.traders[2]!, settleComboParts(w.ctx, c, { ticket: t, markets: [...(await readLegs(w.em, w.scripts, t.datum)).values()], now: w.now(), ttlMs: TTL }));
+    record("Scaling", "Settle an 8-leg combo ticket, every leg hit (reads 8 markets)", last());
+  });
+
   it("scaling: merging pools", async () => {
     for (const n of [2, 4, 8]) {
       const w = await base.fork();
@@ -303,6 +524,54 @@ describe("transaction budgets on the TxEmulator", () => {
     }
   });
 });
+
+// ------------------------------------------------------------------ combo helpers
+
+/** The combo instance (settle window one minute) with its script published as a reference script. */
+async function comboWorld(w: World): Promise<ComboScripts> {
+  await faucet(w, w.traders[0]!, 500_000_000n);
+  await faucet(w, w.traders[1]!, 500_000_000n);
+  const c = comboScripts(w.ctx, { settleWindow: 60_000 });
+  const built = await w.send(w.deployer, { window: {}, parts: [output({ label: "ref:combo", address: w.deployer.address, value: {}, scriptRef: c.script })] });
+  const ref = w.em.utxos({ address: w.deployer.address }).find((u) => u.input.txHash === built.txHash && u.output.scriptRef)!;
+  return comboScripts(w.ctx, c.params, ref);
+}
+
+async function comboLegs(w: World, n: number): Promise<string[]> {
+  const ids: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const cfg = (await w.config()).datum.current;
+    const terms = marketTimeline(cfg, w.now(), { ttlMs: TTL, tradingMs: 120_000, resolutionMs: 600_000, claimMs: 600_000 });
+    ids.push((await createMarket(w, { terms })).marketId);
+  }
+  return ids;
+}
+
+async function comboQuote(w: World, c: ComboScripts, ids: string[], sides: ("Yes" | "No")[], opts: { takeUntil?: number; settleBy?: number } = {}): Promise<ComboUtxo> {
+  const legs = await Promise.all(ids.map(async (id, i) => ({ market: await market(w, id), side: sides[i]! })));
+  const a = quoteComboParts(w.ctx, c, {
+    maker: w.traders[0]!.address,
+    legs,
+    stake: w.tusd,
+    makerStake: 50_000_000n,
+    takerStake: 10_000_000n,
+    now: w.now(),
+    ...opts,
+  });
+  const built = await w.send(w.traders[0]!, a);
+  return (await listCombos(w.em, c)).find((x) => x.utxo.input.txHash === built.txHash)!;
+}
+
+async function comboTake(w: World, c: ComboScripts, q: ComboUtxo): Promise<void> {
+  const markets = [...(await readLegs(w.em, w.scripts, q.datum)).values()];
+  await w.send(w.traders[1]!, takeComboParts(w.ctx, c, { quote: q, markets, taker: w.traders[1]!.address, now: w.now(), ttlMs: TTL }));
+}
+
+async function comboPropose(w: World, id: string, outcome: "Yes" | "No"): Promise<void> {
+  const m = await market(w, id);
+  w.advanceTo(m.datum.resolveAfter + 1000);
+  await w.send(w.resolver, proposeResolutionParts(w.ctx, { market: m, outcome, auth: { kind: "key", keyHash: w.resolver.pkh }, now: w.now(), ttlMs: TTL }));
+}
 
 afterAll(() => {
   if (process.env.VERDICT_BUDGET_REPORT !== "1" || rows.length === 0) return;

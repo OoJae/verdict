@@ -148,8 +148,15 @@ export type DisputeEvent = { marketId: string; action: string; txHash?: string; 
  * into the last third of its window, and settle every bond whose dispute is
  * over. Anyone may run it; `payer` pays the fees and keeps the settle tips.
  * Each market is handled on its own, so one failure does not stop the rest.
+ * `steps` limits the round to letting stand or to settling (default both).
  */
-export async function disputeRound(rt: VerdictRuntime, d: DisputeScripts, opts: { payer: Role; dryRun?: boolean; ttlMs?: number }): Promise<DisputeEvent[]> {
+export async function disputeRound(
+  rt: VerdictRuntime,
+  d: DisputeScripts,
+  opts: { payer: Role; dryRun?: boolean; ttlMs?: number; steps?: readonly ("stand" | "settle")[] },
+): Promise<DisputeEvent[]> {
+  const stand = opts.steps === undefined || opts.steps.includes("stand");
+  const settle = opts.steps === undefined || opts.steps.includes("settle");
   const now = await rt.now();
   const events: DisputeEvent[] = [];
   const bonds = await listBonds(rt.provider, d);
@@ -161,6 +168,7 @@ export async function disputeRound(rt: VerdictRuntime, d: DisputeScripts, opts: 
       const st = m?.datum.status;
       const from = m ? standFrom(m.datum) : null;
       if (m && st?.kind === "Disputed" && from !== null && now >= from && now < st.decideBy - 30_000) {
+        if (!stand) continue;
         if (opts.dryRun) {
           events.push({ marketId, action: "would let stand" });
           continue;
@@ -170,7 +178,7 @@ export async function disputeRound(rt: VerdictRuntime, d: DisputeScripts, opts: 
         continue;
       }
       const fate = bondFate(b.bond, m?.datum ?? null, now);
-      if (fate === "pending") continue;
+      if (fate === "pending" || !settle) continue;
       if (opts.dryRun) {
         events.push({ marketId, action: `would settle (${fate})` });
         continue;

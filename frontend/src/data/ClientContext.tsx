@@ -10,6 +10,7 @@ import { type LoadedDao, loadDao } from "./chain/dao";
 import { type LoadedDispute, loadDispute } from "./chain/dispute";
 import { questionIndex } from "./chain/questions";
 import type { VerdictClient } from "./client";
+import { type DerivedRecordEntry, parseDerivedRecord } from "./derived";
 import { MockClient } from "./mock/MockClient";
 import { type PracticeAccount, type PracticeOptions, type PracticeSession, startPractice } from "./practice";
 import { clientOf, PRACTICE_OFF, type PracticeState, PracticeSwitch } from "./practice/switch";
@@ -106,6 +107,17 @@ const loadDisputeRecord = (): LoadedDispute | null => {
   return disputeChecked.dispute;
 };
 
+// Optional derived record: deployments/<network>.derived.json (see
+// ./derived.ts), the formulas of the derived markets the CLI created. Each is
+// used only when its instance hashes to its market's resolver; parsed once
+// per page load.
+const derivedFiles = import.meta.glob<unknown>("../../../deployments/*.derived.json", { eager: true, import: "default" });
+let derivedParsed: DerivedRecordEntry[] | null = null;
+const loadDerivedRecord = (): DerivedRecordEntry[] => {
+  derivedParsed ??= parseDerivedRecord(derivedFiles[`../../../deployments/${NETWORK}.derived.json`]);
+  return derivedParsed;
+};
+
 export function ClientProvider({ children }: { children: ReactNode }) {
   const { provider, choice } = useProvider();
   const [version, setVersion] = useState(0);
@@ -177,6 +189,7 @@ export function ClientProvider({ children }: { children: ReactNode }) {
         dao: loadDaoRecord,
         attestor: loadAttestorRecord,
         dispute: loadDisputeRecord,
+        derived: loadDerivedRecord,
         onSettled: (txHash) => {
           onSettledRef.current(txHash);
           for (const ms of SETTLE_REFETCH_MS) setTimeout(() => refetchRef.current(), ms);
