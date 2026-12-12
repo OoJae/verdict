@@ -69,6 +69,9 @@ beforeAll(async () => {
   limits = { size: Number(p.maxTxSize), mem: Number(p.maxTxExMem), steps: Number(p.maxTxExSteps) };
 }, 120_000);
 
+/** Every transaction must stay under this share of each limit, so a change that eats the headroom fails here. */
+const HEADROOM = 0.8;
+
 /** Record a built transaction under `name`, and check that it fits the limits with room to spare. */
 function record(group: string, name: string, built: BuiltTx): Row {
   const signed = (built as unknown as { signedTx?: string }).signedTx ?? built.tx;
@@ -87,9 +90,9 @@ function record(group: string, name: string, built: BuiltTx): Row {
     })),
   };
   rows.push(row);
-  expect(row.size).toBeLessThan(limits.size);
-  expect(row.mem).toBeLessThan(limits.mem);
-  expect(row.steps).toBeLessThan(limits.steps);
+  expect(row.size).toBeLessThan(limits.size * HEADROOM);
+  expect(row.mem).toBeLessThan(limits.mem * HEADROOM);
+  expect(row.steps).toBeLessThan(limits.steps * HEADROOM);
   return row;
 }
 

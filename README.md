@@ -35,6 +35,24 @@ Prediction and event markets need two things that are hard to get right on a UTx
 
 Verdict implements the conditional-token design that ContractsLibrary explored and planned to build (issues #7 and #26; the team's own `26-implement-conditional-token-settlement-prediction-market` branch holds validators whose bodies return `True`). It uses the library's Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities. Where it writes a check by hand instead, the [ContractsLibrary table](#how-contractslibrary-is-used) says why. [What it answers from the exploration](#what-it-answers-from-the-exploration) lists which of the exploration's open questions Verdict settles and which stay open.
 
+## What it answers from the exploration
+
+ContractsLibrary's [conditional-token exploration](https://github.com/input-output-hk/contracts-library/blob/main/docs/prediction-market-conditional-token/exploration.md) lists four risks and five open questions. This is where Verdict stands on each.
+
+| Item in the exploration | In Verdict | Status |
+|---|---|---|
+| Double satisfaction on the payout path (High) | Every fee and sweep output carries a `(market, role)` tag; an order's continuation names the input it continues (`prev_input`); a returned dispute bond names its bond | Settled, with must-reject tests |
+| Position fabrication (High) | Positions mint only against the market's authentic beacon, while it is Open and before the cutoff (K1, K11) | Settled |
+| Stuck funds when no resolution comes | Timeout pays half a unit per token; the residual is swept after the claim deadline. Pools snapshot the market's terms, so retiring the market can never lock a pool | Settled |
+| Composability: assert only your own UTxOs | Validators check their own UTxOs, with three stated exceptions: one market per accountant transaction, and exactly one proposal per attestor or DAO-effect transaction (each closes a double-satisfaction route; spec §7) | Mostly; exceptions stated |
+| Q-SCOPE-1: binary or categorical | Binary. Multi-outcome questions would be linked binary markets, as the exploration suggests | Open |
+| Q-ORACLE-1: what makes the resolver honest and on time | Resolvers are pluggable credentials (a key with published evidence, a DAO poll, a 3-of-5 attestor group), with a public challenge window and a timeout. The `dispute` guardian lets any holder challenge a proposal by locking a bond, decided by an arbiter, with a forfeited bond going to the Cardano treasury. No bond or slashing on the resolver itself | Partly answered |
+| Q-DISPUTE-1: an optimistic resolution window | Yes: a proposal becomes final by time alone after the challenge window, unless vetoed; a vetoed market is decided by the guardian or lapses to Void | Settled |
+| Q-LIFECYCLE-1: cancelling a market with no positions | Not built. A market with no positions simply times out; its creator retires it after the claim deadline | Open |
+| Q-FEES-1: fees, and the resolver's incentive | A mint fee and a creation fee, and a creator/protocol split of the residual, all governed within on-chain bounds. Resolvers are not paid by the protocol | Fees settled; resolver pay open |
+
+YES and NO are plain native tokens rather than CIP-113 programmable tokens, so any wallet, DEX or order book can hold and trade them without the CIP-113 machinery.
+
 > **Status:** not audited. ContractsLibrary is a 0.x preview and is not audited either. Verdict runs on preprod and on a local devnet only. `tUSD` is a test token.
 
 ## Business model
