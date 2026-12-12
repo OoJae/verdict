@@ -1,6 +1,7 @@
-// Build-time configuration (VITE_* variables). See .env.example.
+// Build-time configuration (VITE_* variables), and the demo switch, read once
+// per page load. See .env.example.
 
-import { resolveDataMode, type DataMode } from "./data/mode";
+import { pageDataMode, resolveDataMode, type DataMode, type DemoStore } from "./data/mode";
 import { deployment } from "./deployments";
 import { parseNetwork, type ProviderEnv, sameOriginUrl } from "./provider/resolve";
 
@@ -8,11 +9,27 @@ const e = import.meta.env;
 
 export const NETWORK = parseNetwork(e.VITE_NETWORK);
 
+/** The build's data mode (VITE_DATA, or "chain" when a deployment record is bundled). */
+const BUILD_DATA_MODE: DataMode = resolveDataMode(e.VITE_DATA, deployment !== null);
+
+function tabStore(): DemoStore | null {
+  try {
+    return globalThis.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * "chain" reads the network through the verdict-off-chain SDK; "mock" serves
- * demo fixtures. Defaults to "chain" when a deployment record is bundled.
+ * demo fixtures. A build that reads the chain serves demo fixtures in a tab
+ * opened with ?demo=1, until it leaves the demo (see ./data/mode.ts). Decided
+ * once per page load: switching reloads the page.
  */
-export const DATA_MODE: DataMode = resolveDataMode(e.VITE_DATA, deployment !== null);
+export const DATA_MODE: DataMode = pageDataMode(BUILD_DATA_MODE, globalThis.location?.search, tabStore());
+
+/** This build reads the chain, so a visitor can switch to the demo and back. */
+export const DEMO_SWITCHABLE: boolean = BUILD_DATA_MODE === "chain";
 
 export const PROVIDER_ENV: ProviderEnv = {
   VITE_BLOCKFROST_URL: sameOriginUrl(e.VITE_BLOCKFROST_URL, globalThis.location?.origin),
