@@ -7,6 +7,8 @@
 #
 # While the KEEPER_MNEMONIC secret is not set, every run does nothing and
 # succeeds. Each run's log and step summary list what it did, with links.
+# GitHub may start a schedule late or skip runs when busy; `gh workflow run
+# keeper.yml` runs a pass at once (add `-f dry_run=true` to submit nothing).
 name: keeper
 
 on:
