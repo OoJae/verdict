@@ -51,6 +51,18 @@ describe("ADA/USD answer", () => {
 });
 
 describe("question terms and evidence", () => {
+  it("reads terms only from the exact document adaUsdQuestion writes, with at most 12 decimals", () => {
+    const t = Date.parse("2026-12-11T11:49:00Z");
+    const q = adaUsdQuestion("0.1248", t);
+    // Same title and void rule, other rules: not the ADA/USD question.
+    expect(adaUsdTerms({ ...q, description: q.description.replace("at or above", "below") })).toBeNull();
+    expect(adaUsdTerms({ ...q, sources: [q.sources[1]!] })).toBeNull();
+    expect(adaUsdTerms({ ...q, sources: [...q.sources, "my own feed"] })).toBeNull();
+    // `answer` compares in 10^-12 units, so a finer threshold would be truncated.
+    expect(adaUsdTerms(adaUsdQuestion("0.124800000001", t))).toEqual({ threshold: "0.124800000001", observeAt: t });
+    expect(adaUsdTerms(adaUsdQuestion("0.1248000000001", t))).toBeNull();
+  });
+
   it("round-trips a question's terms and a proposal's evidence", () => {
     const t = Date.parse("2026-12-11T11:49:00Z");
     const q = adaUsdQuestion("0.1248", t);

@@ -18,6 +18,7 @@ import {
   type NetworkInput,
   type TxPart,
   TxBuilder,
+  TxError,
 } from "@meshsdk/core";
 import { parse as parseDotenv } from "dotenv";
 
@@ -387,6 +388,33 @@ async function submitBoth(conn: Connection, built: BuiltTx): Promise<void> {
   if (conn.alsoSubmit && cbor) await conn.alsoSubmit(cbor).catch(() => undefined);
 }
 
+/** Mesh's SUBMIT_FAILED anywhere in the cause chain: the submit's outcome is unknown. */
+function outcomeUnknown(err: unknown): boolean {
+  for (let e = err, depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
+    if (TxError.is(e, "SUBMIT_FAILED")) return true;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
+ * Submit, then wait until the transaction is visible, resending the same
+ * bytes meanwhile. A submit whose outcome is unknown (the provider did not
+ * answer: the transaction may be on its way) is not a failure: building again
+ * would make a second transaction that can land beside the first. So its hash
+ * is logged at once and waited for, the same bytes resent while it is not
+ * visible; a timeout names it.
+ */
+async function submitAndWait(conn: Connection, built: BuiltTx): Promise<void> {
+  try {
+    await submitBoth(conn, built);
+  } catch (err) {
+    if (!outcomeUnknown(err)) throw err;
+    conn.log?.(`submit of ${built.txHash} got no answer (it may be on its way); waiting for it and resending the same bytes`);
+  }
+  await conn.waitFor(built.txHash, () => submitBoth(conn, built));
+}
+
 /** Deploy (or resume) on an open connection, persisting the record after every step. */
 export async function deployOn(
   conn: Connection,
@@ -405,8 +433,7 @@ export async function deployOn(
         await built.sign({ signers: roleSigners });
       },
       submitAndWait: async (built) => {
-        await submitBoth(conn, built);
-        await conn.waitFor(built.txHash, () => submitBoth(conn, built));
+        await submitAndWait(conn, built);
         return built.txHash;
       },
       now: conn.now,
@@ -432,8 +459,7 @@ export async function runtimeOn(conn: Connection, record: DeploymentRecord): Pro
     send: async (payer, actions, signers = []) => {
       const built = await conn.builder.build(partsOf(actions), { payer: conn.wallets[payer].wallet });
       await built.sign({ signers: signersOf(conn.wallets, [payer, ...signers]) });
-      await submitBoth(conn, built);
-      await conn.waitFor(built.txHash, () => submitBoth(conn, built));
+      await submitAndWait(conn, built);
       return built;
     },
   };

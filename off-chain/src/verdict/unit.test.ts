@@ -167,6 +167,18 @@ describe("codec", () => {
     }
   });
 
+  it("refuses an address whose None or Inline stake carries extra fields, as the chain does", () => {
+    const pay = mConStr0([h28("5")]);
+    expect(decodePlutusAddress(cbor(mConStr0([pay, { alternative: 1, fields: [] }])))).toEqual({
+      payment: { kind: "key", hash: h28("5") },
+      stake: null,
+    });
+    expect(() => decodePlutusAddress(cbor(mConStr0([pay, { alternative: 1, fields: [7n] }])))).toThrow(/stake/);
+    const inline = (fields: unknown[]) => mConStr0([pay, mConStr0([{ alternative: 0, fields } as never])]);
+    expect(decodePlutusAddress(cbor(inline([mConStr0([h28("6")])]))).stake).toEqual({ kind: "key", hash: h28("6") });
+    expect(() => decodePlutusAddress(cbor(inline([mConStr0([h28("6")]), 7n])))).toThrow(/stake/);
+  });
+
   it("round-trips OrderDatum and OrderRedeemer with the Aiken constructor indices", () => {
     const d: OrderDatum = {
       owner: { kind: "key", hash: h28("1") },

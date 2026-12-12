@@ -288,10 +288,13 @@ export function decodePlutusAddress(v: PlutusJson | string, what = "Address"): P
   if (index !== 0) throw new DecodeError(`${what}: bad constructor ${index}`);
   const payment = decodeCredential(fields[0]!, `${what}.payment`);
   const opt = constr(fields[1]!, `${what}.stake`);
-  if (opt.index === 1) return { payment, stake: null };
+  // Exact arities: the chain's decoder refuses a None or an Inline with extra
+  // fields, so a datum read here must be one the validators can read too.
+  if (opt.index === 1 && opt.fields.length === 0) return { payment, stake: null };
   if (opt.index !== 0 || opt.fields.length !== 1) throw new DecodeError(`${what}.stake`);
   const sc = constr(opt.fields[0]!, `${what}.stake`);
   if (sc.index !== 0) throw new DecodeError(`${what}: pointer stake credentials are not supported`);
+  if (sc.fields.length !== 1) throw new DecodeError(`${what}.stake`);
   return { payment, stake: decodeCredential(sc.fields[0]!, `${what}.stake`) };
 }
 

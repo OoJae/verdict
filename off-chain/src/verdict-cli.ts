@@ -3,6 +3,10 @@
 // CARDANO_NETWORK) and acts as a role of MNEMONIC (see ROLE_ACCOUNTS in
 // ./deploy-node.ts) chosen with `--as <role>`. The commands that only read
 // (markets, stats, smoke without --tx, orders, dao-polls) need no MNEMONIC.
+// `--ttl 2m` sets how long a transaction stays valid. An option's value
+// follows it or an `=` (`--max-price 0.6`, `--max-price=0.6`); an option a
+// command does not take, or a value given to one that takes none
+// (`--dry-run=true`), is an error.
 //
 //   deploy [--vault]                       deploy or resume; writes deployments/<network>.json
 //   faucet [amount] [--to role|addr]       mint tUSD (base units, 6 decimals)
@@ -55,9 +59,11 @@
 // Prices are tUSD per token (6 decimals): for a market whose unit is 1 tUSD,
 // that is the probability.
 //   orders <id>                            the YES and NO books
-//   order-place <id> yes|no ask|bid <qty> <price> [--min-fill n] [--until 1h]   (default --as mm)
+//   order-place <id> yes|no ask|bid <qty> <price> [--min-fill n] [--until 1h]   (default --as mm; a bid
+//                                          must be below the unit)
 //   order-cancel <txHash#ix>               the owner cancels, taking back what is left and the proceeds
-//   buy <id> yes|no <qty> [--max-price p]  the cheaper of the asks and mint-and-sell-the-other-side
+//   buy <id> yes|no <qty> [--max-price p]  the cheaper of the asks and mint-and-sell-the-other-side; at
+//                                          most the unit per token without --max-price
 //   sell <id> yes|no <qty> [--min-price p] the better of the bids and buy-the-other-side-and-burn
 //   mm-quote <id> [--mid 0.5] [--spread 0.04] [--size 10]   YES and NO asks and bids in one transaction
 
@@ -110,6 +116,7 @@ import {
   listOrders,
   listPools,
   type MarketConfig,
+  marketConfigToData,
   marketTimeline,
   type MarketUtxo,
   mergePoolsParts,
@@ -139,7 +146,9 @@ import {
   type TradeOption,
   type TradeQuote,
   tusdClass,
+  upperBound,
   USDCX,
+  type VerdictContext,
   vetoParts,
   yesName,
 } from "./verdict/index.js";
@@ -209,23 +218,91 @@ export const VERDICT_COMMANDS = [
 
 type Flags = Record<string, string | true>;
 
-/** Split argv into positionals and `--flag value` / `--flag` options. */
-export function parseArgs(argv: string[]): { args: string[]; flags: Flags } {
+type VerdictCommand = (typeof VERDICT_COMMANDS)[number];
+
+/** Options every command takes. */
+const COMMON_FLAGS = ["network", "as", "ttl"];
+
+/** Each command's own options, besides COMMON_FLAGS. */
+const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
+  deploy: ["vault"],
+  faucet: ["to"],
+  markets: [],
+  stats: ["json"],
+  "market-create": ["doc", "ada-usd", "trading", "resolution", "claim", "unit", "collateral", "resolver", "dao", "attestor"],
+  "market-mint": [],
+  "market-burn": [],
+  "market-propose": [],
+  "market-veto": [],
+  "market-arbitrate": [],
+  "market-redeem": [],
+  "market-merge": [],
+  "market-sweep": [],
+  "market-retire": [],
+  "collateral-allow": [],
+  "stage-demo": [],
+  smoke: ["tx", "site"],
+  "resolver-run": ["dry-run", "every"],
+  "guardian-watch": ["veto", "arbitrate", "every"],
+  orders: [],
+  "order-place": ["min-fill", "until"],
+  "order-cancel": [],
+  buy: ["max-price"],
+  sell: ["min-price"],
+  "mm-quote": ["mid", "spread", "size"],
+  "dao-deploy": ["execute", "draft", "voting", "tally"],
+  "dao-stake": [],
+  "dao-poll": ["start"],
+  "dao-vote": [],
+  "dao-polls": [],
+  "dao-advance": ["every"],
+  "attest-deploy": ["threshold", "size"],
+  "attest-sign": ["signers"],
+  "attest-propose": ["signers"],
+  "attestor-run": ["signers", "dry-run", "every"],
+};
+
+/** The options that take no value; every other option takes one. */
+const BOOLEAN_FLAGS = new Set(["vault", "json", "dao", "attestor", "tx", "dry-run", "veto", "arbitrate"]);
+
+const ALL_FLAGS = new Set([...COMMON_FLAGS, ...Object.values(COMMAND_FLAGS).flat()]);
+
+/**
+ * Split argv into positionals and options: `--flag value` or `--flag=value`,
+ * and a bare `--flag` for the options that take no value. With a command,
+ * only its options are accepted. An unknown option, a value given to an
+ * option that takes none, a missing or empty value, or an option given twice
+ * is an error: an option dropped or misread (`--max-price=0.60`, `--dry-run
+ * now`) would change what is sent.
+ */
+export function parseArgs(argv: string[], command?: string): { args: string[]; flags: Flags } {
+  const own = command !== undefined && Object.hasOwn(COMMAND_FLAGS, command) ? COMMAND_FLAGS[command as VerdictCommand] : null;
+  const allowed = own === null ? ALL_FLAGS : new Set([...COMMON_FLAGS, ...own]);
   const args: string[] = [];
   const flags: Flags = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a.startsWith("--")) {
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
-        flags[a.slice(2)] = next;
-        i++;
-      } else {
-        flags[a.slice(2)] = true;
-      }
-    } else {
+    if (!a.startsWith("--")) {
       args.push(a);
+      continue;
     }
+    const eq = a.indexOf("=");
+    const name = eq < 0 ? a.slice(2) : a.slice(2, eq);
+    if (!allowed.has(name)) {
+      const options = [...allowed].map((f) => `--${f}`).join(", ");
+      throw new Error(`Unknown option --${name}${own === null ? "" : ` for ${command} (it takes ${options})`}`);
+    }
+    if (Object.hasOwn(flags, name)) throw new Error(`--${name} is given twice`);
+    if (BOOLEAN_FLAGS.has(name)) {
+      if (eq >= 0) throw new Error(`--${name} takes no value (got --${name}=${a.slice(eq + 1)})`);
+      flags[name] = true;
+      continue;
+    }
+    let value: string | undefined;
+    if (eq >= 0) value = a.slice(eq + 1);
+    else if (i + 1 < argv.length && !argv[i + 1]!.startsWith("--")) value = argv[++i];
+    if (value === undefined || value.trim() === "") throw new Error(`--${name} needs a value`);
+    flags[name] = value;
   }
   return { args, flags };
 }
@@ -335,6 +412,16 @@ export function parseOutRef(s: string): { txHash: string; outputIndex: number } 
 
 const refText = (o: OrderUtxo) => `${o.utxo.input.txHash}#${o.utxo.input.outputIndex}`;
 
+/**
+ * `a`, valid for at most `ttlMs` from `now`. Faucet, order and cancel actions
+ * need no window of their own; one that expires keeps a transaction whose
+ * submit was lost from landing long after the command was run again.
+ */
+function expiring<A extends Action>(ctx: VerdictContext, a: A, now: number, ttlMs: number): A {
+  const until = upperBound(ctx, now, ttlMs);
+  return { ...a, window: { ...a.window, until: a.window.until === undefined ? until : Math.min(a.window.until, until) } };
+}
+
 /** `--collateral`: "usdcx" on a network that has it, "tusd", or a unit (policy id + asset name, hex). */
 function collateralOf(rt: VerdictRuntime, v: string): AssetClass {
   if (v.toLowerCase() === "tusd") return tusdClass(rt.scripts);
@@ -344,6 +431,13 @@ function collateralOf(rt: VerdictRuntime, v: string): AssetClass {
     return assetClassOf(unit);
   }
   return assetClassOf(v);
+}
+
+/** Whether two market configs are the same, field by field (as their Plutus data). */
+function sameConfig(a: MarketConfig, b: MarketConfig): boolean {
+  const text = (c: MarketConfig) =>
+    JSON.stringify(marketConfigToData(c), (_k, v: unknown) => (typeof v === "bigint" ? `${v}n` : typeof v === "string" ? v.toLowerCase() : v));
+  return text(a) === text(b);
 }
 
 /** A market's book, with exact asset classes against its own collateral. */
@@ -427,7 +521,7 @@ async function keeperLoop(every: number | undefined, round: () => Promise<void>)
 }
 
 export async function runVerdictCommand(command: string, argv: string[]): Promise<void> {
-  const { args, flags } = parseArgs(argv);
+  const { args, flags } = parseArgs(argv, command);
   const network = typeof flags.network === "string" ? flags.network : undefined;
   const log = (msg: string) => console.log(msg);
 
@@ -455,7 +549,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         : (ROLES as string[]).includes(flags.to)
           ? rt.wallets[flags.to as Role].address
           : flags.to;
-      const built = await rt.send(payer, faucetParts(rt.ctx, { amount, to }));
+      const built = await rt.send(payer, expiring(rt.ctx, faucetParts(rt.ctx, { amount, to }), await rt.now(), ttlMs));
       printTx(`Minted ${amount} tUSD base units to ${to ?? rt.wallets[payer].address}.`, built.txHash);
       return;
     }
@@ -716,20 +810,21 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       }
       const now = await rt.now();
       const signers = [rt.wallets.c1.pkh, rt.wallets.c2.pkh];
+      const wanted: MarketConfig = { ...current, allowedCollateral: [...current.allowedCollateral, asset] };
       if (next === null) {
-        const a = proposeConfigParts(rt.ctx, {
-          settings,
-          next: { ...current, allowedCollateral: [...current.allowedCollateral, asset] },
-          scUtxo: sc.utxo,
-          signers,
-          now,
-        });
+        const a = proposeConfigParts(rt.ctx, { settings, next: wanted, scUtxo: sc.utxo, signers, now });
         const built = await rt.send("deployer", a, ["c1", "c2"]);
         printTx(`The committee proposed allowing ${label}.`, built.txHash);
         console.log(`  rerun after ${fmtTime(a.nextApply)} to apply it`);
         return;
       }
-      if (!has(next) || nextApply === null) throw new Error("S_M has another proposal pending; apply or replace that one first");
+      // Apply only the proposal this command makes: one that adds the asset
+      // but changes anything else (a fee, the guardian, a pause) is not ours.
+      if (!sameConfig(next, wanted) || nextApply === null) {
+        throw new Error(
+          `S_M has another proposal pending${has(next) ? ` (it adds ${label} but changes more)` : ""}; apply or replace that one first`,
+        );
+      }
       if (now < nextApply) {
         console.log(`${label} is proposed; it can be applied from ${fmtTime(nextApply)}.`);
         return;
@@ -962,6 +1057,10 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const minFill = typeof flags["min-fill"] === "string" ? positiveInt(flags["min-fill"], "--min-fill") : 1n;
       const now = await rt.now();
       const md = m.datum;
+      // A token pays out at most the unit: a bid at or above it can only lose.
+      if (kind === "bid" && price >= md.unit) {
+        throw new Error(`A bid must be below the unit (${fmtPrice(md.unit)} ${assetLabel(md.collateral)}): a token never pays more`);
+      }
       const token = { policy: rt.scripts.pool.hash, name: side === "Yes" ? yesName(md.marketId) : noName(md.marketId) };
       const owner = { kind: "key" as const, hash: rt.wallets[who].pkh };
       const common = {
@@ -974,7 +1073,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         kind === "ask"
           ? placeOrderParts(rt.ctx, { ...common, offer: token, amount: qty, ask: md.collateral, price: { num: price, den: 1n }, minFill })
           : placeOrderParts(rt.ctx, { ...common, offer: md.collateral, amount: qty * price, ask: token, price: { num: 1n, den: price }, minFill: minFill * price });
-      const built = await rt.send(who, action);
+      const built = await rt.send(who, expiring(rt.ctx, action, now, ttlMs));
       const ix = built.outputs.findIndex((o) => o.label === "order");
       printTx(`Placed a ${side} ${kind}: ${qty} at ${fmtPrice(price)} ${assetLabel(m.datum.collateral)} as ${who} (order ${built.txHash}#${ix}).`, built.txHash);
       console.log(`  min fill ${minFill} token(s); valid until ${action.datum.validUntil === null ? "cancelled" : fmtTime(action.datum.validUntil)}; ${action.lovelace} lovelace locked`);
@@ -990,7 +1089,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       if (order.datum.owner.kind !== "key" || order.datum.owner.hash !== rt.wallets[who].pkh) {
         throw new Error(`${args[0]} belongs to ${roleName(rt, order)}, not ${who}`);
       }
-      const built = await rt.send(who, cancelOrderParts(rt.ctx, { orders: order }));
+      const built = await rt.send(who, expiring(rt.ctx, cancelOrderParts(rt.ctx, { orders: order }), await rt.now(), ttlMs));
       printTx(`Cancelled ${args[0]} as ${who}: ${order.offered} offered and ${order.proceeds} proceeds returned.`, built.txHash);
       return;
     }
@@ -1003,7 +1102,15 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const m = await marketOf(rt, args[0]!);
       const side = sideOf(args[1]);
       const qty = positiveInt(args[2], "The quantity");
-      const limit = typeof flags[limitFlag] === "string" ? { num: parsePrice(flags[limitFlag] as string), den: 1n } : undefined;
+      // Without --max-price a buy pays at most the unit per token, all a token
+      // can ever pay out; a sell without --min-price takes any positive price.
+      const given = flags[limitFlag];
+      const limit =
+        typeof given === "string"
+          ? { num: parsePrice(given), den: 1n }
+          : command === "buy"
+            ? { num: m.datum.unit, den: 1n }
+            : undefined;
       const orders = await marketOrders(rt, m);
       const pools = await canonicalPools(rt, m);
       const now = await rt.now();
@@ -1044,6 +1151,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         actions.push(mintSetParts(rt.ctx, { market: m, settings: settings.utxo, pools: await canonicalPools(rt, m), k: short, now, ttlMs }));
       }
       const owner = { kind: "key" as const, hash: rt.wallets[who].pkh };
+      actions.push(expiring(rt.ctx, { parts: [], window: {} }, now, ttlMs));
       for (const side of ["Yes", "No"] as const) {
         const token = { policy: rt.scripts.pool.hash, name: side === "Yes" ? yesName(md.marketId) : noName(md.marketId) };
         const p = prices[side];

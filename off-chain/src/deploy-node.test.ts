@@ -34,6 +34,7 @@ import {
   marketTimeline,
   mintSetParts,
   positionsOf,
+  quantityOf,
   readConfig,
 } from "./verdict/index.js";
 
@@ -317,5 +318,58 @@ describe("deploy with role wallets (emulator)", () => {
     );
     const held = positionsOf(em.utxos({ address: wallets.alice.address }), rt.scripts, create.marketId);
     expect(held).toMatchObject({ yes: 3n, no: 3n });
+  }, 60_000);
+});
+
+describe("a submit whose outcome is unknown (emulator)", () => {
+  it("waits for that transaction's hash and resends the same bytes instead of failing", async () => {
+    await ready();
+    const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+    const provider = em as unknown as ChainProvider;
+    // The first submit after `lose` is set is lost on the way: no answer, nothing sent.
+    let lose = false;
+    const sent: string[] = [];
+    const submitter = {
+      submitTx: async (tx: string) => {
+        if (lose) {
+          lose = false;
+          throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+        }
+        const hash = await em.submitTx(tx);
+        sent.push(hash);
+        return hash;
+      },
+    };
+    const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em, submitter });
+    const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+    em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+    em.fund(wallets.alice.address, { lovelace: 500_000_000n });
+    const logs: string[] = [];
+    const resends: string[] = [];
+    const conn: Connection = {
+      network: "devnet",
+      provider,
+      networkInput: "preprod",
+      builder,
+      wallets,
+      now: async () => em.time,
+      waitFor: async (txHash, resubmit) => {
+        if ((await em.fetchUTxOs(txHash)).length > 0) return;
+        resends.push(txHash);
+        await resubmit?.();
+        if ((await em.fetchUTxOs(txHash)).length === 0) throw new Error(`tx ${txHash} was not confirmed in time`);
+      },
+      log: (m) => void logs.push(m),
+    };
+    const { record } = await deployOn(conn);
+    const rt = await runtimeOn(conn, record);
+
+    lose = true;
+    const built = await rt.send("alice", faucetParts(rt.ctx, { amount: 5_000_000n }));
+    expect(resends).toEqual([built.txHash]);
+    expect(sent.at(-1)).toBe(built.txHash);
+    expect(logs.at(-1)).toContain(built.txHash);
+    const tusd = em.utxos({ address: wallets.alice.address }).reduce((s, u) => s + quantityOf(u, rt.scripts.testUsd.unit), 0n);
+    expect(tusd).toBe(5_000_000n);
   }, 60_000);
 });
