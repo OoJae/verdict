@@ -36,7 +36,7 @@ CreateMarket ──▶ Trading ──cutoff──▶ Closed ──Propose(resolv
 - one staged market in each phase of the lifecycle, and exits while the protocol was paused;
 - markets resolved through to the winners' redemption by a resolver key with keepers, by a ContractsLibrary DAO poll (L2), and by a 3-of-5 attestor group signing with shares of one BLS12-381 key (L3), including a market opened through the app's Create page code.
 
-**Added last:** [open disputes](#open-disputes), which let anyone veto a proposal by locking a bond, on markets whose guardian is `dispute`; [results as credentials](#results-as-credentials), which turn a market's final result into a `Credential` that other contracts can require; and [range events](#range-events), which split one question into up to eight ranges or options, settled by linked binary markets. All three are built and tested; their sections say what of each is on preprod.
+**Added last:** [open disputes](#open-disputes), which let anyone veto a proposal by locking a bond, on markets whose guardian is `dispute`; [results as credentials](#results-as-credentials), which turn a market's final result into a `Credential` that other contracts can require; and [range events](#range-events), which split one question into up to eight ranges or options, settled by linked binary markets. All three are built and tested; their sections say what of each is on preprod. After them, [combo tickets](#combo-tickets): a maker's quote on several markets at once that anyone can take whole, settled by the legs' results with no claim step; built and tested on the TxEmulator, not on preprod yet.
 
 Verdict implements the conditional-token design that ContractsLibrary explored and planned to build (issues #7 and #26; the library team's `26-implement-conditional-token-settlement-prediction-market` branch holds validators whose bodies return `True`). It uses the library's Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities; [How ContractsLibrary is used](#how-contractslibrary-is-used) lists where.
 
@@ -269,6 +269,18 @@ An event has no resolver of its own. It is created over binary markets that alre
 
 Rules EC1–EC11, EM1–EM2, EV1–EV5, ER1–ER5, EK1–EK9 and ES1–ES3 are in the [spec](spec/verdict.md#event-range-events). Tests: 111 Aiken tests and 16 scenarios on the TxEmulator ([`event.test.ts`](off-chain/src/verdict/event.test.ts)), 12 of them attack cases (A70–A81), plus 9 property tests and 2 example tests of the payout and result rules (P16–P21). SDK: [`event.ts`](off-chain/src/verdict/event.ts). From the command line, `just event-create --ada-usd 0.12,0.125,0.13 --attestor` creates the three threshold markets and then the event, one transaction each; `event-mint`, `event-burn`, `event-redeem` and `event-sweep` follow ([commands](docs/cli.md#range-events)). No keeper is needed: the linked markets' keepers resolve them, and the event reads their results.
 
+## Combo tickets
+
+<!-- combo-status:begin -->
+Built and tested on the TxEmulator; not on preprod yet.
+<!-- combo-status:end -->
+
+[`combo`](on-chain/validators/combo.ak) settles a two-party contract on several Verdict results at once. A maker quotes "every one of these legs ends on its side", say three markets, with 50 tUSD of its own against 10 from whoever takes it, and the maker's stake is locked with the quote. Anyone takes the whole quote with one signature, locking the 10 tUSD: the quote becomes a ticket that holds the 60 tUSD pot. When the legs are final, anyone submits the settlement, which pays both parties at the addresses in the ticket, so nobody claims. Every leg hit: the taker gets the pot. A leg missed: the maker gets the pot, as soon as that one leg is final. A Void or timed-out leg refunds both stakes, or, if the quote says `DropLeg`, is left out while the other legs decide. A ticket nobody settles by its `settle_by` goes back to both parties.
+
+Each leg is read by reference, the way `when_verdict` reads a market, so nothing in `outcome` or `pool` changes. The take checks that every leg is still trading until the quote stops being takeable, so nobody takes a quote once a leg's answer can be known, and that every leg's result will be final, and still readable, at least `settle_window` before `settle_by`, so every ticket has at least that long, with all its legs final, for anyone to settle it before the refund opens. The ticket names its quote and every settlement output names its ticket and party, so two quotes cannot become one ticket and one payment cannot settle two tickets. There are no partial takes and no fee. Nothing on chain marks a ticket, so anyone can pay a ticket-shaped output to the address; the `combo-settle` keeper therefore settles only the tickets that name its own role, unless told `--all`, and never adds lovelace to a payout. Unlike a derived market, a combo has no tokens, no pool and no resolution step of its own: it is a fixed contract between two parties, fully collateralized from the moment it exists. Rules CB1–CB11, the case table and the limitations are in the [spec](spec/verdict.md#combo-combo-tickets).
+
+Tests: 106 Aiken tests and 9 properties of the settlement rule, plus a test of the terms on their own ([`combo_test.ak`](on-chain/validators/tests/combo_test.ak), [`combo_props.ak`](on-chain/lib/verdict/combo_props.ak)), 7 scenarios, 2 suites of SDK checks and 13 must-reject cases (A82–A94) on the TxEmulator ([`combo.test.ts`](off-chain/src/verdict/combo.test.ts)), the keeper against tickets no take made ([`combo-keeper.test.ts`](off-chain/src/combo-keeper.test.ts)), and the CLI on the emulator ([`combo-cli.test.ts`](off-chain/src/combo-cli.test.ts)). SDK: [`combo.ts`](off-chain/src/verdict/combo.ts). Commands: `just combo-deploy`, `combos`, `combo-quote`, `combo-take`, `combo-cancel` and `combo-settle`, the keeper that settles the decided tickets naming its role, or anyone's with `--all` ([docs/cli.md](docs/cli.md#combo-tickets)).
+
 ## Security model
 
 - **Solvency.** Until the claim deadline, the pools for a market hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee; burns and redemptions may remove at most what they pay out. z3 proves this for all integers on a model of the code (see **Proof** below).
@@ -348,7 +360,7 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | `settings/utils.get_settings_datum` | Read only by CreateMarket, CreateEvent and position mints, never by exits |
 | Library `settings` validator (from `@contracts-library/meshjs`) | S_C, holding the committee's `WalletConfig` |
 | `smart_wallet/checks.signed_m_of_n` | The `committee` credential |
-| `authorization.is_authorized` | Propose, Veto, Arbitrate and Retire. Credentials include native scripts. Also the `dispute` arbiter, `when_verdict`'s `then` and `order`'s Cancel |
+| `authorization.is_authorized` | Propose, Veto, Arbitrate and Retire. Credentials include native scripts. Also the `dispute` arbiter, `when_verdict`'s `then`, `order`'s Cancel and a combo maker's cancel |
 | `withdraw_zero.accept_registration` | `publish` of `pool`, `committee`, `resolve_effect`, `bls_attestor`, `dispute`, `when_verdict` and `derived` |
 | `dao/proposal/effect.am_i_the_winner`, `dao/utils.spend_redeemer` | `resolve_effect`: the poll ended with this script as its winner, and the market was spent with `ProposeResolution` of its side. `bls_attestor` and `dispute` use `spend_redeemer` to find the one market a transaction acts on |
 | The library's DAO validators (`stake`, `proposal`, `vote`) and their parts (`createStakePositionParts`, `createProposalParts`, `acceptDraftParts`, `voteParts`, `endVotingStageParts`, `tallyParts`, `endProposalParts`) | DAO-resolved markets, unchanged; [`off-chain/src/verdict/dao.ts`](off-chain/src/verdict/dao.ts) composes `endProposalParts` with the market's `ProposeResolution` |
@@ -404,8 +416,9 @@ on-chain/validators/
   when_verdict.ak      a market's final result as a Credential
   derived.ak           a market resolved by other markets' final results (combo, range, conditional)
   event.ak             range events: one vault, N outcome tokens, a result read from linked markets
+  combo.ak             combo tickets: a two-party contract settled by several markets' results
   tests/               paired validator tests
-on-chain/lib/verdict/  pure modules: types, tokens, phase, config, accountant, venue, attest, dispute, derive, events
+on-chain/lib/verdict/  pure modules: types, tokens, phase, config, accountant, venue, attest, dispute, derive, events, combo
 off-chain/src/verdict/ the SDK (browser-safe) and the TxEmulator suites
 off-chain/src/         command line, deployment records, keepers, stage-demo, smoke test
 frontend/              Vite + React app (CIP-30 via Mesh BrowserWallet)

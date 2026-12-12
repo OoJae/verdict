@@ -450,6 +450,59 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
       },
     },
   },
+  {
+    title: "Combo tickets",
+    commands: {
+      "combo-deploy": {
+        lines: ["combo-deploy [--window 3d] [--ref]"],
+        about:
+          "Record the combo instance in deployments/<network>.combo.json. --window is how long, after every leg is final, a ticket can still be " +
+          "settled by its legs (default 3 days); it is fixed for the instance, and each leg's claim deadline must leave room for it. " +
+          "--ref publishes the script as a reference script at the refs role's address. Rerunning is safe; another window is refused.",
+        args: 0,
+        as: { none: "the deployer pays for --ref" },
+      },
+      combos: {
+        lines: ["combos [marketId]"],
+        about: "Every quote and ticket (or those with a leg on the market), each leg as it reads now, and what can happen next.",
+        args: 1,
+        as: ONLY_READS,
+        readOnly: true,
+      },
+      "combo-quote": {
+        lines: ["combo-quote <leg>[,<leg>…] <maker-stake> <taker-stake> [--on-void refund|drop] [--until 1h] [--settle-by 2d]"],
+        about:
+          'Quote "every leg ends on its side" with the maker\'s stake locked: the taker\'s stake wins the pot if every leg does. A leg is a market id ' +
+          "(or a unique prefix of one), a colon and yes or no; stakes are in tUSD. --until is how long the quote can be taken: at most until the " +
+          "earliest leg cutoff, which is the default. --settle-by is until when the legs decide it (default: the latest the legs allow). " +
+          "--on-void refund (the default) returns both stakes on a Void leg; drop leaves that leg out.",
+        args: 3,
+        as: { role: "mm" },
+      },
+      "combo-take": {
+        lines: ["combo-take <txHash#ix>"],
+        about: "Take a whole quote with the role's own stake. The role is paid at its own address when the ticket is settled.",
+        args: 1,
+        as: { role: "alice" },
+      },
+      "combo-cancel": {
+        lines: ["combo-cancel <txHash#ix> [<txHash#ix>…]"],
+        about: "The maker takes back quotes nobody took, up to 20 in one transaction.",
+        args: 20,
+        as: { role: "mm" },
+      },
+      "combo-settle": {
+        lines: ["combo-settle [txHash#ix] [--all] [--max 10] [--dry-run] [--every 1m]"],
+        about:
+          "Settle every ticket naming the role as maker or taker once its legs decide, and refund those past settle_by. The payer pays the fees, " +
+          "is paid nothing and never adds lovelace to a payout. --all also settles other parties' tickets, at most --max (default 10) " +
+          "transactions a round: anyone can pay a ticket-shaped output to the combo address, and each one settled costs the payer a fee. " +
+          "An out ref settles that one ticket, whoever its parties are. --dry-run says what it would do.",
+        args: 1,
+        as: { role: "mm" },
+      },
+    },
+  },
 ];
 
 export const USAGE: Record<string, CommandUsage> = Object.assign({}, ...USAGE_GROUPS.map((g) => g.commands));

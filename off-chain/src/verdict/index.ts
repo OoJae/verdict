@@ -18,3 +18,7 @@ export * from "./when-verdict.js";
 export * from "./keeper.js";
 export * from "./derived.js";
 export * from "./event.js";
+export * from "./combo.js";
+// derived.ts and combo.ts both name a leg limit and a leg reader: the plain names are derived.ts's.
+export { legResult, MAX_LEGS } from "./derived.js";
+export { legResult as comboLegResult, MAX_LEGS as COMBO_MAX_LEGS } from "./combo.js";

@@ -1,7 +1,7 @@
 // Regenerates the generated blocks of README.md and the docs/ pages. Each block
 // is filled in whichever of these files contains its markers:
 //   deployments:begin/end          the preprod deployment, from deployments/preprod.json (README.md only)
-//   extensions:begin/end           the attestor, DAO, dispute, when_verdict, derived and event scripts, from their records
+//   extensions:begin/end           the attestor, DAO, dispute, when_verdict, derived, event and combo scripts, from their records
 //   staged:begin/end               the staged demo markets, from deployments/preprod.stage.json
 //   dao:begin/end                  the DAO that resolves DAO markets, from deployments/preprod.dao.json
 //   attestor:begin/end             the attestor group, from deployments/preprod.attestor.json
@@ -13,6 +13,7 @@
 //   derived:begin/end              markets resolved by other markets, from deployments/preprod.derived.json
 //   derived-status:begin/end       one line: what of derived markets is on preprod
 //   events-status:begin/end        one line: what of range events is on preprod, from deployments/preprod.events.json
+//   combo-status:begin/end         one line: what of combo tickets is on preprod, from deployments/preprod.combo.json
 //   budget:begin/end               transaction sizes and execution units, from reports/budget.json
 // The test counts written in README.md and docs/tests.md (validator tests in
 // all and per validator, test modules, end-to-end rejections) are set from
@@ -33,6 +34,7 @@ const whenVerdictPath = root + "deployments/preprod.when-verdict.json";
 const disputeDemoPath = root + "deployments/preprod.dispute-demo.json";
 const derivedPath = root + "deployments/preprod.derived.json";
 const eventsPath = root + "deployments/preprod.events.json";
+const comboPath = root + "deployments/preprod.combo.json";
 const budgetPath = root + "reports/budget.json";
 const attacksDir = root + "reports/attacks/";
 
@@ -205,8 +207,8 @@ function disputeDemo(dd) {
   return rows.join("\n");
 }
 
-/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian, each when_verdict instance, each derived instance and the event script. */
-function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, derived: dv, events: ev }) {
+/** The scripts beyond the core deployment: the attestor group's credential, the DAO's validators, the dispute guardian, each when_verdict instance, each derived instance, the event script and the combo instance. */
+function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, derived: dv, events: ev, combo: cb }) {
   const rows = [];
   rows.push("| Script | Hash / policy id | Address |", "|---|---|---|");
   if (a) rows.push(`| \`bls_attestor\` (L3: the ${a.threshold}-of-${a.size} attestor group's credential, withdraw-0) | \`${a.hash}\` | ${addr(a.rewardAddress)} |`);
@@ -232,6 +234,7 @@ function extensions({ attestor: a, dao: d, dispute: dp, whenVerdict: wv, derived
   if (ev && (isTx(ev.txs?.ref) || (ev.events ?? []).some((e) => isTx(e.tx)))) {
     rows.push(`| \`event\` (range events: event vaults, beacon and position policy) | \`${ev.hash}\` | ${addr(ev.address)} |`);
   }
+  if (cb) rows.push(`| \`combo\` (combo tickets: quotes and tickets sit at its address; settle window ${span(cb.settleWindow)}) | \`${cb.hash}\` | ${addr(cb.address)} |`);
   return rows.join("\n");
 }
 
@@ -266,6 +269,19 @@ function derived(dv) {
     rows.push(`| \`${m.marketId.slice(0, 10)}…\` | ${formulaText(m.formula)} | \`${m.hash.slice(0, 10)}…\` | ${txs} |`);
   }
   return rows.join("\n");
+}
+
+/** A duration in ms as days, hours or minutes. */
+function span(ms) {
+  const [n, unit] = ms % 86_400_000 === 0 ? [ms / 86_400_000, "day"] : ms % 3_600_000 === 0 ? [ms / 3_600_000, "hour"] : [Math.round(ms / 60_000), "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** One line for the README: what of combo tickets is on preprod, as recorded. */
+function comboStatus(cb) {
+  if (!cb) return "Built and tested on the TxEmulator; not on preprod yet.";
+  const ref = cb.ref ? `, and its script is published as a reference script (${tx(cb.ref.txHash)})` : "";
+  return `Built and tested. On preprod the combo instance \`${cb.hash.slice(0, 10)}…\` is recorded with a settle window of ${span(cb.settleWindow)}; quotes and tickets sit at ${addr(cb.address)}${ref}.`;
 }
 
 /** One line for the README: what of open disputes is on preprod, as recorded. */
@@ -398,6 +414,7 @@ function countRules() {
     set("the dispute tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`dispute\.test\.ts`\])/g, of("dispute")),
     set("the when_verdict tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`when-verdict\.test\.ts`\])/g, of("when_verdict")),
     set("the event tests", /\b\d+( Aiken tests and \d+ scenarios on the TxEmulator \(\[`event\.test\.ts`\])/g, of("event")),
+    set("the combo tests", /\b\d+( Aiken tests and \d+ properties of the settlement rule)/g, of("combo")),
     ...modules.map((m) => set(`the tests of ${m.name}`, new RegExp(`\\b\\d+( for \`${m.name}\`)`, "g"), m.n)),
   ];
 }
@@ -420,13 +437,14 @@ const whenVerdictRecord = existsSync(whenVerdictPath) ? readJson(whenVerdictPath
 const disputeDemoRecord = existsSync(disputeDemoPath) ? readJson(disputeDemoPath) : null;
 const derivedRecord = existsSync(derivedPath) ? readJson(derivedPath) : null;
 const eventsRecord = existsSync(eventsPath) ? readJson(eventsPath) : null;
+const comboRecord = existsSync(comboPath) ? readJson(comboPath) : null;
 
 /** Each block's body. A block is filled wherever its markers are; each must appear in at least one file. */
 const blocks = {
   deployments: () => (record ? table(record) : "_Not deployed yet._"),
   extensions: () =>
-    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord || derivedRecord || eventsRecord
-      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord, derived: derivedRecord, events: eventsRecord })
+    attestorRecord || daoRecord || disputeRecord || whenVerdictRecord || derivedRecord || eventsRecord || comboRecord
+      ? extensions({ attestor: attestorRecord, dao: daoRecord, dispute: disputeRecord, whenVerdict: whenVerdictRecord, derived: derivedRecord, events: eventsRecord, combo: comboRecord })
       : "_None deployed yet._",
   staged: () => (existsSync(stagePath) ? staged(readJson(stagePath)) : "_Not staged yet._"),
   dao: () => (daoRecord ? dao(daoRecord) : "_No DAO deployed yet._"),
@@ -441,6 +459,7 @@ const blocks = {
   derived: () => (derivedRecord?.markets?.length ? derived(derivedRecord) : "_Not on preprod yet._"),
   "derived-status": () => derivedStatus(derivedRecord),
   "events-status": () => eventsStatus(eventsRecord),
+  "combo-status": () => comboStatus(comboRecord),
   budget: () => (existsSync(budgetPath) ? budget(readJson(budgetPath)) : "_Run `just budget` to measure._"),
 };
 

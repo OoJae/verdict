@@ -14,7 +14,7 @@ describe("attack report", () => {
   const r = parseAttackReport(shipped);
 
   it("reads every shipped suite, every rejection names its script", () => {
-    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "derived", "events"]);
+    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "derived", "events", "combo"]);
     expect(r.rejections.length).toBeGreaterThanOrEqual(33);
     for (const x of r.rejections) {
       expect(x.attack).toMatch(/^[A-Z0-9]/);
@@ -39,7 +39,7 @@ describe("attack report", () => {
   });
 
   it("lists every validator's tests from aiken check, all passing", () => {
-    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "derived", "dispute", "event", "order", "outcome", "pool", "resolve_effect", "settings", "when_verdict"]);
+    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "combo", "derived", "dispute", "event", "order", "outcome", "pool", "resolve_effect", "settings", "when_verdict"]);
     const total = r.modules.reduce((n, m) => n + m.tests.length, 0);
     expect(total).toBeGreaterThanOrEqual(261);
     for (const m of r.modules) {

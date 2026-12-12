@@ -31,6 +31,7 @@ const SCRIPTS: [RegExp, string][] = [
   [/^when_verdict$/, "when_verdict"],
   [/^derived$/, "derived"],
   [/^(eventVault|eventPositions|eventBeacon)$/, "event"],
+  [/^combo:/, "combo"],
   [/^effect:/, "resolve_effect"],
   [/^dao:proposal$/, "ContractsLibrary DAO proposal"],
 ];

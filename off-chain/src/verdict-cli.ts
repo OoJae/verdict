@@ -13,7 +13,8 @@
 // default role are in ./cli-usage.ts, which `help` and `<command> --help`
 // print. The checks made before building (the market's phase, the role's
 // key, the role's funds) are in ./cli-checks.ts. Open disputes and results
-// as credentials run in ./dispute-cli.ts, range events in ./event-cli.ts.
+// as credentials run in ./dispute-cli.ts, range events in ./event-cli.ts, and combo
+// tickets in ./combo-cli.ts.
 //
 // The hosted keeper (keeper, keeper-id, keeper-fund) runs in ./keeper-cli.ts
 // (docs/keeper.md); market-create --resolver keeper names its credential.
@@ -154,6 +155,7 @@ import {
 import { formatStats, ordersOnEveryBook, resolverKind, statsOf } from "./stats.js";
 import { DISPUTE_COMMANDS, runDisputeCommand } from "./dispute-cli.js";
 import { EVENT_COMMANDS, runEventCommand } from "./event-cli.js";
+import { COMBO_COMMANDS, runComboCommand } from "./combo-cli.js";
 import { disputeOrNull } from "./dispute-node.js";
 import { KEEPER_COMMANDS, runKeeperCommand, runKeeperFund } from "./keeper-cli.js";
 import { addKeeperMarket, hostedResolverFor, keeperPath } from "./keeper-node.js";
@@ -212,6 +214,7 @@ export const VERDICT_COMMANDS = [
   ...DISPUTE_COMMANDS,
   ...KEEPER_COMMANDS,
   ...EVENT_COMMANDS,
+  ...COMBO_COMMANDS,
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -277,10 +280,16 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   "event-burn": [],
   "event-redeem": [],
   "event-sweep": [],
+  "combo-deploy": ["window", "ref"],
+  combos: [],
+  "combo-quote": ["on-void", "until", "settle-by"],
+  "combo-take": [],
+  "combo-cancel": [],
+  "combo-settle": ["all", "max", "dry-run", "every"],
 };
 
 /** The options that take no value; every other option takes one. */
-const BOOLEAN_FLAGS = new Set(["vault", "json", "dao", "attestor", "tx", "dry-run", "veto", "arbitrate", "write"]);
+const BOOLEAN_FLAGS = new Set(["vault", "json", "dao", "attestor", "tx", "dry-run", "veto", "arbitrate", "write", "ref", "all"]);
 
 const ALL_FLAGS = new Set([...COMMON_FLAGS, ...Object.values(COMMAND_FLAGS).flat()]);
 
@@ -893,6 +902,10 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
 
   if ((DISPUTE_COMMANDS as readonly string[]).includes(command)) {
     await runDisputeCommand(rt, command, args, flags, { parseDuration, outcomeOf, roleOf });
+    return;
+  }
+  if ((COMBO_COMMANDS as readonly string[]).includes(command)) {
+    await runComboCommand(rt, command, args, flags, { parseDuration, outcomeOf, roleOf });
     return;
   }
 
