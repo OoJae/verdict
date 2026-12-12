@@ -1127,3 +1127,14 @@ ul.plain {
 ul.plain li {
   overflow-wrap: anywhere;
 }
+
+/* phones: the five sections fit on one row */
+@media (max-width: 480px) {
+  .nav {
+    gap: 0;
+  }
+  .nav a {
+    padding: 0.4rem 0.45rem;
+    font-size: 0.9rem;
+  }
+}

@@ -2,6 +2,8 @@
 
 **Conditional-token markets for Cardano, built on ContractsLibrary.** Lock collateral and receive a YES and a NO token. A complete set always redeems for its collateral. After resolution, the winning side redeems for the full unit. Resolution is any Cardano `Credential` behind a public challenge window, with a guardian veto and a timeout.
 
+**Try it on preprod: [verdict-cardano.vercel.app](https://verdict-cardano.vercel.app).** Nothing to install; three markets are open for trading (see [Markets to trade now](#markets-to-trade-now)). To trade, connect a CIP-30 wallet set to preprod.
+
 ## Team
 
 - **O.O. Jae** ([github.com/OoJae](https://github.com/OoJae)): design, on-chain, off-chain, frontend.
@@ -82,6 +84,8 @@ just frontend                            # http://localhost:5173
 The app works without a key through a local Koios proxy. Keyless Koios allows about 5,000 requests a day from one IP address. The app batches and shares its reads, refreshes every 20 s, backs off when the provider fails and stops reading while its tab is hidden, but a long session can still reach that limit. For a long session, use any of these:
 - paste a Demeter Blockfrost-compatible URL (`https://<key>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`), a Blockfrost preprod project id or a Koios token into **Settings** in the app;
 - set `VITE_BLOCKFROST_URL`, `VITE_BLOCKFROST_PROJECT_ID` or `VITE_KOIOS_TOKEN` in `frontend/.env`.
+
+The hosted copy is the same build. It reads the chain through a small same-origin proxy ([`frontend/chain-proxy.mjs`](frontend/chain-proxy.mjs)) that forwards only the endpoints the app uses and keeps any provider key on the server. [`frontend/scripts/vercel-output.mjs`](frontend/scripts/vercel-output.mjs) packs it for Vercel, and `npm start` in `frontend/` serves it anywhere Node runs.
 
 Connect a CIP-30 wallet (Lace, Eternl, …) on **preprod** with collateral set, use the tUSD faucet on the Protocol page, then mint, burn and redeem. The **Create** page opens your own ADA/USD market, resolved by the attestor group: one transaction, signed by you alone.
 
