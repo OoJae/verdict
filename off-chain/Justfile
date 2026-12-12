@@ -261,8 +261,10 @@ events *args: _install
 
 # `just event-create --ada-usd 0.12,0.125,0.13 --attestor`: the threshold markets, then a range event
 # over them. Or link markets that exist: `--ranges <id>,<id>` / `--options <id>,<id> "<question>"`.
+# Each argument goes through as typed, so a quoted question stays one argument.
+[positional-arguments]
 event-create *args: _install
-    npx tsx src/cli.ts event-create {{args}}
+    npx tsx src/cli.ts event-create "$@"
 
 # Mint k sets of an event: one token of each outcome per unit.
 event-mint id k *args: _install

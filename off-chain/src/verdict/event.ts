@@ -592,6 +592,22 @@ export function eventBurnParts(
 }
 
 /**
+ * Thrown by eventRedeemParts when the event has no result yet, so unpaired
+ * positions must wait (EK8). `finalFrom`: when every linked market is final
+ * unless a proposal is vetoed or disputed before then; null when that is not known.
+ */
+export class EventPendingError extends Error {
+  constructor(readonly finalFrom: number | null) {
+    super(
+      finalFrom === null
+        ? "The event is not final yet: unpaired positions wait for every linked market"
+        : `Not valid yet: the event is not final before ${new Date(finalFrom).toISOString()}; unpaired positions wait for every linked market`,
+    );
+    this.name = "EventPendingError";
+  }
+}
+
+/**
  * Redeem (EK7): burn `burn[k]` of each outcome k once every linked market is
  * final, and take what the result pays. Equal amounts are complete sets
  * (EK6), which need no market (`result` is then null). The linked markets
@@ -611,10 +627,11 @@ export function eventRedeemParts(
   }
   const mds = inOrder(d, p.markets);
   const min = eventRedeemLowerBound(mds);
+  if (min !== null && min > p.now) throw new EventPendingError(min);
   const from = lowerBound(p.now, min ?? undefined);
   const result = eventResult(d.kind, mds.map((md) => effective(md.status, md.resolutionTimeout, from)));
   const payout = eventPayout(result, d.unit, p.burn);
-  if (payout === null) throw new Error("The event is not final yet: unpaired positions wait for every linked market");
+  if (payout === null) throw new EventPendingError(null);
   if (payout > p.event.collateral) throw new Error(`The vault holds ${p.event.collateral}, short of the ${payout} owed`);
   const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, d.claimDeadline);
   return {

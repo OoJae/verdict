@@ -27,6 +27,7 @@ import {
   creationLines,
   eventBurnParts,
   type EventKind,
+  EventPendingError,
   eventPositionsOf,
   eventRedeemParts,
   type EventScripts,
@@ -313,17 +314,23 @@ async function createOver(
   return entry;
 }
 
-/** An event by id or by a unique prefix of one. */
-export async function eventOf(rt: VerdictRuntime, ev: EventScripts, id: string): Promise<EventUtxo> {
-  const hits = (await listEvents(rt.provider, ev)).filter((e) => e.datum.eventId.startsWith(id.toLowerCase()));
-  if (hits.length !== 1) throw new Error(hits.length === 0 ? `No live event starting ${id}` : `${id} matches ${hits.length} events`);
+/** A live event by its id, or the start of one, 8 hex characters or more. */
+export async function eventOf(rt: VerdictRuntime, ev: EventScripts, typed: string): Promise<EventUtxo> {
+  const id = typed.trim().toLowerCase();
+  if (!/^[0-9a-f]{8,64}$/.test(id)) {
+    throw new Error(`${typed} is not an event id: give the 64 hex characters that events prints, or their start, 8 characters or more`);
+  }
+  const hits = (await listEvents(rt.provider, ev)).filter((e) => e.datum.eventId.startsWith(id));
+  if (hits.length !== 1) throw new Error(hits.length === 0 ? `No live event on ${rt.network} has an id starting ${id}` : `${id} starts ${hits.length} event ids: give more of it`);
   return hits[0]!;
 }
 
 /**
  * Redeem everything `who` holds of an event: by the result once every linked
  * market is final, or else only the complete sets, which never wait.
- * `waiting`: what is left until the result is in.
+ * `waiting`: what is left until the result is in. Only a pending result
+ * falls back to the sets; any other error (a market read that failed, a
+ * vault short of collateral) is thrown as it is.
  */
 export async function redeemHeld(
   rt: VerdictRuntime,
@@ -331,7 +338,13 @@ export async function redeemHeld(
   e: EventUtxo,
   who: Role,
   ttlMs: number,
-): Promise<{ action: ReturnType<typeof eventRedeemParts> | ReturnType<typeof eventBurnParts>; burnt: bigint[]; waiting: bigint[] } | null> {
+): Promise<{
+  action: ReturnType<typeof eventRedeemParts> | ReturnType<typeof eventBurnParts>;
+  burnt: bigint[];
+  waiting: bigint[];
+  /** With something waiting: when every linked market is final, if known. */
+  finalFrom?: number | null;
+} | null> {
   const held = eventPositionsOf(await rt.wallets[who].wallet.getUtxos(), ev, e.datum);
   if (held.every((q) => q === 0n)) return null;
   const now = await rt.now();
@@ -340,9 +353,10 @@ export async function redeemHeld(
     const action = eventRedeemParts(rt.ctx, ev, { event: e, markets, burn: held, now, ttlMs });
     return { action, burnt: held, waiting: held.map(() => 0n) };
   } catch (err) {
+    if (!(err instanceof EventPendingError)) throw err;
     const sets = held.reduce((a, b) => (b < a ? b : a));
     if (sets === 0n) throw err;
     const action = eventBurnParts(rt.ctx, ev, { event: e, k: sets, now, ttlMs });
-    return { action, burnt: held.map(() => sets), waiting: held.map((q) => q - sets) };
+    return { action, burnt: held.map(() => sets), waiting: held.map((q) => q - sets), finalFrom: err.finalFrom };
   }
 }
