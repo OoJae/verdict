@@ -10,8 +10,9 @@
 //   which depends on nothing (adding it changed no other hash), and
 //   resolve_effect, one instance per DAO-resolved market and side, which
 //   depends on outcome and a DAO's proposal validator (nothing depends on it),
-//   and bls_attestor, one per attestor group, which depends on outcome, and
-//   dispute, one per (arbiter, bond), which depends on outcome.
+//   and bls_attestor, one per attestor group, which depends on outcome,
+//   dispute, one per (arbiter, bond), which depends on outcome, and derived,
+//   one per formula, which depends on outcome.
 //
 // Pure and browser-safe: no I/O. The blueprint is bundled at build time from
 // ../blueprint/plutus.json; without it every function here throws a clear
@@ -404,6 +405,20 @@ export function whenVerdictScript(
   networkId: 0 | 1 = 0,
 ): ScriptInfo & { rewardAddress: string } {
   const s = applyExact("when_verdict.when_verdict", [outcomePolicy.toLowerCase(), marketId.toLowerCase(), outcomeToData(side), credentialToData(then)]);
+  return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
+}
+
+/**
+ * `derived(outcome_policy, formula)`: the resolver of markets that follow from
+ * other markets of this deployment (`formula` is `formulaToData` of a
+ * derived.ts `Formula`). Each formula is its own script.
+ */
+export function derivedScript(
+  outcomePolicy: string,
+  formula: Data,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { rewardAddress: string } {
+  const s = applyExact("derived.derived", [outcomePolicy.toLowerCase(), formula]);
   return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
 }
 

@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { combinePartials, dealSharing, partialSign } from "./attest.js";
 import { attestationFor, attestedProposeParts, attestorScripts, createAttestedMarketParts, registerAttestorParts } from "./attestor.js";
+import { comboFormula, createDerivedMarketParts, derivedProposeParts, derivedQuestion, derivedScripts, derivedTimeline, formulaMarketIds } from "./derived.js";
 import { setupWorld, type World } from "./emulator.testkit.js";
 import {
   arbitrateParts,
@@ -31,6 +32,7 @@ import {
   sweepParts,
   vetoParts,
 } from "./parts.js";
+import { questionText } from "./question.js";
 import { listOrders } from "./readers.js";
 import {
   createMarket,
@@ -239,6 +241,57 @@ describe("transaction budgets on the TxEmulator", () => {
     const row = record(g, "Propose with the group's signature (3 of 5)", last());
     const pairing = row.redeemers.find((r) => r.tag === "REWARD")!;
     expect(pairing.steps).toBeLessThan(limits.steps / 8);
+  });
+
+  it("a derived market: created with its credential, proposed from its legs", async () => {
+    const w = await base.fork();
+    const last = tap(w);
+    const g = "Resolution by other markets (derived)";
+    const legs: string[] = [];
+    for (let i = 0; i < 8; i++) legs.push((await createMarket(w)).marketId);
+    const create = async (n: number) => {
+      const f = comboFormula(legs.slice(0, n).map((marketId) => ({ marketId, side: "Yes" as const })));
+      const d = derivedScripts(w.ctx, f);
+      const settings = await w.config();
+      const legUtxos = await Promise.all(formulaMarketIds(f).map((id) => market(w, id)));
+      const created = createDerivedMarketParts(w.ctx, d, {
+        seed: walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!,
+        settings,
+        terms: {
+          questionHash: questionHash(questionText(derivedQuestion(f, [], d.hash))),
+          collateral: w.tusd,
+          unit: UNIT,
+          ...derivedTimeline(settings.datum.current, w.now(), legUtxos.map((l) => l.datum), { ttlMs: TTL }),
+          resolver: { kind: "single", credential: { kind: "script", hash: d.hash } },
+          creator: w.creator.address,
+        },
+        now: w.now(),
+        ttlMs: TTL,
+        legs: legUtxos,
+      });
+      await w.send(w.creator, created);
+      return { d, marketId: created.marketId };
+    };
+    const two = await create(2);
+    record(g, "Create a market resolved by 2 others (registers its credential)", last());
+    const eight = await create(8);
+    w.advanceTo((await market(w, legs[0]!)).datum.resolveAfter);
+    let final = 0;
+    for (const id of legs) {
+      const p = proposeResolutionParts(w.ctx, { market: await market(w, id), outcome: "Yes", auth: { kind: "key", keyHash: w.resolver.pkh }, now: w.now(), ttlMs: TTL });
+      await w.send(w.resolver, p);
+      final = Math.max(final, p.finalizeAfter);
+    }
+    w.advanceTo(final + 1000);
+    const propose = async (x: typeof two) =>
+      w.send(
+        w.traders[1]!,
+        derivedProposeParts(w.ctx, x.d, { market: await market(w, x.marketId), legs: await Promise.all(legs.map((id) => market(w, id))), now: w.now(), ttlMs: TTL }),
+      );
+    await propose(two);
+    record(g, "Propose from 2 legs (anyone)", last());
+    await propose(eight);
+    record(g, "Propose from 8 legs (the most a combo takes)", last());
   });
 
   it("scaling: merging pools", async () => {

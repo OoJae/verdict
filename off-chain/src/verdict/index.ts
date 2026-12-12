@@ -16,3 +16,4 @@ export * from "./credential.js";
 export * from "./dispute.js";
 export * from "./when-verdict.js";
 export * from "./keeper.js";
+export * from "./derived.js";

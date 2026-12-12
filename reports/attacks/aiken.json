@@ -139,6 +139,288 @@
       ]
     },
     {
+      "module": "tests/derived_test",
+      "source": "on-chain/validators/tests/derived_test.ak",
+      "tests": [
+        {
+          "title": "dv_combo_both_yes_proposes_yes",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_combo_one_no_proposes_no_before_the_other_leg_is_known",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_combo_a_void_leg_proposes_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_combo_no_outranks_void",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "dv_combo_of_eight_legs",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_range_inside_proposes_yes",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_range_above_the_top_proposes_no",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_range_below_the_bottom_proposes_no",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_range_inside_proposed_no_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv_given_condition_met_takes_the_market_outcome",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_given_condition_not_met_is_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv3_given_condition_not_met_market_outcome_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv3_given_condition_not_known_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv3_given_market_not_known_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv_timed_out_leg_counts_as_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv_dispute_nobody_decided_counts_as_void",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv3_wrong_outcome_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv3_combo_yes_with_a_leg_unknown_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv3_combo_void_with_a_leg_unknown_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_in_its_challenge_window_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_final_at_exactly_its_finalize_after",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv2_leg_proposed_no_in_its_challenge_window_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_open_leg_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_disputed_leg_before_decide_by_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_forged_leg_without_its_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_forged_leg_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_lookalike_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_from_another_deployment_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_holding_a_beacon_its_datum_does_not_name_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv2_leg_spent_not_referenced_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_no_proposal_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_market_only_read_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_two_proposals_fail",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_proposal_without_its_beacon_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv1_a_veto_alongside_is_not_a_second_proposal",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv1_market_off_the_outcome_address_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_empty_combo_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_void_side_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_void_condition_side_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_market_named_twice_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_condition_is_the_market_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_short_market_id_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_void_side_with_a_void_leg_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_short_market_id_with_its_leg_present_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv4_one_leg_combo_accepts",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv4_nine_legs_fail",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv5_register",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dv5_deregister_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dv5_delegate_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "composed_derived_proposal_resolves_the_market",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "composed_market_rejects_a_proposal_without_the_credential",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "pr3_another_derived_instance_does_not_authorize",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "composed_market_rejects_a_second_proposal",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "prop_dv3_decided_outcomes_never_change",
+          "status": "pass",
+          "expects": "accept",
+          "kind": "property"
+        }
+      ]
+    },
+    {
       "module": "tests/dispute_test",
       "source": "on-chain/validators/tests/dispute_test.ak",
       "tests": [

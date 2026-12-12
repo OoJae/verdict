@@ -285,6 +285,11 @@ export async function registered(fetcher: IFetcher, rewardAddress: string): Prom
   return (await registration(fetcher, rewardAddress)) === "registered";
 }
 
+/** Whether the stake credential of `rewardAddress` is registered (false when the provider cannot say). */
+export async function isRegistered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
+  return registered(fetcher, rewardAddress);
+}
+
 async function onChain(fetcher: IFetcher, txHash: string): Promise<boolean> {
   try {
     return (await fetcher.fetchUTxOs(txHash)).length > 0;

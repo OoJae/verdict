@@ -87,6 +87,7 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
           "market-create --doc <question.json> | --ada-usd <threshold>  [the same options]",
           "market-create ... --dao | --attestor  [--collateral usdcx|<unit>]",
           "market-create --ada-usd <threshold> --resolver keeper  [the same options]",
+          "market-create --combo <id>[:yes|no],<id>[:yes|no],… | --range <lowId>,<highId> | --given <id>[:yes|no] --then <id>",
         ],
         about:
           "Open a market. Quote the question. The windows default to the market config's minimums (devnet 10s, 10s and 30s; preprod 5m, 5m and 7 days), " +
@@ -94,7 +95,9 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
           "--unit is in base units: the default 2000000 is 2 tUSD, and it must be even and at least 1000000. " +
           "A question document is JSON: {title, description, sources, voidRule}. --ada-usd asks whether ADA/USD is at or above the threshold " +
           "at the cutoff. The creator pays the 2 ADA creation fee; the resolver key (--resolver, default resolver) signs too. " +
-          "--resolver keeper names the hosted keeper's credential instead (no key signs) and records the market in deployments/<network>.keeper.json.",
+          "--resolver keeper names the hosted keeper's credential instead (no key signs) and records the market in deployments/<network>.keeper.json. " +
+          "--combo, --range and --given make a derived market, resolved by other markets' final results: no resolver key signs, the question is written " +
+          "from the legs, and trading closes at the earliest leg's cutoff (or sooner with --trading).",
         args: 1,
         as: { role: "creator" },
       },
@@ -160,9 +163,15 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
       "resolver-run": {
         lines: ["resolver-run [--dry-run] [--every 1m]"],
         about:
-          "The resolver proposes the answer on the open ADA/USD markets its key serves. --dry-run says what it would propose; " +
+          "The resolver proposes the answer on the open ADA/USD markets its key serves, then every derived market whose legs decide it. --dry-run says what it would propose; " +
           "it still needs MNEMONIC, to know which markets the resolver key serves.",
         args: 0,
+        as: { role: "resolver" },
+      },
+      "derived-propose": {
+        lines: ["derived-propose <marketId>"],
+        about: "Propose the outcome a derived market's legs give, once they decide it. Any role may pay; the derived script accepts only that outcome.",
+        args: 1,
         as: { role: "resolver" },
       },
       "guardian-watch": {
