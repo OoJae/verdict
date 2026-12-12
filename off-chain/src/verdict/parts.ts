@@ -44,6 +44,8 @@ import {
 
 import {
   accountRedeemerToData,
+  curveDatumToData,
+  curveRedeemerToData,
   decodeMarketSettingsDatum,
   marketConfigToData,
   marketDatumToData,
@@ -83,10 +85,12 @@ import {
   type Side,
   sweepSplit,
 } from "./readers.js";
-import { noName, TUSD_NAME, type VerdictScripts, yesName } from "./scripts.js";
+import { asCurve, curveAccepts, curveBuy, curveOf, curveSell, type CurveUtxo, MAX_CURVE_FEE_BPS } from "./curve.js";
+import { noName, TUSD_NAME, type VerdictScripts, wrappedAdaScript, yesName } from "./scripts.js";
 import type {
   AssetClass,
   Credential,
+  CurveDatum,
   MarketConfig,
   MarketDatum,
   MarketSettingsDatum,
@@ -104,7 +108,7 @@ import type {
 export type Clock = { slotAt(time: number): number; timeAt(slot: number): number };
 
 /** Reference-script UTxOs, by script, published at deploy. Absent ones are attached inline. */
-export type ScriptRefs = Partial<Record<"outcome" | "pool" | "sm" | "committee" | "testUsd" | "order", UTxO>>;
+export type ScriptRefs = Partial<Record<"outcome" | "pool" | "sm" | "committee" | "testUsd" | "order" | "curve" | "wrappedAda", UTxO>>;
 
 export type VerdictContext = {
   scripts: VerdictScripts;
@@ -920,6 +924,8 @@ export function refusedOrderOwners(
     [s.sc.hash, `S_C may not own an order: ${never}`],
     [s.testUsd.hash, `The test_usd policy may not own an order: ${never}`],
     [s.referenceVault.hash, `reference_vault may not own an order: it always fails, so the order could never cancel`],
+    [curveOf(s).hash, `The curve script may not own an order: ${never}`],
+    [wrappedAdaScript(s.params.networkId).hash, `The wrapped_ada script may not own an order: ${never}`],
   ]);
   const signed = new Set([s.committee.hash, s.aNs.hash, s.gNs.hash]);
   // Keys are lowercase, as checkOrderOwner looks them up: a hand-built datum may spell a hash in capitals.
@@ -995,6 +1001,12 @@ export function placeOrderParts(
     allowScriptOwner?: boolean;
     /** Script hashes anyone can satisfy that the market does not name (when_verdict grants, another group); refused as owners. */
     openScripts?: readonly string[];
+    /**
+     * When an order on a position token expires at the latest: the market's
+     * cutoff (default), or its claim deadline for a collect order (CO1),
+     * which is meant to be filled after trading closes.
+     */
+    expiry?: "cutoff" | "claimDeadline";
   },
 ): Action & { datum: OrderDatum; lovelace: bigint } {
   const s = ctx.scripts;
@@ -1017,7 +1029,8 @@ export function placeOrderParts(
         throw new Error(`${a.name} is not a position token of market ${md.marketId}`);
       }
     }
-    validUntil = validUntil === null ? md.cutoff : Math.min(validUntil, md.cutoff);
+    const latest = p.expiry === "claimDeadline" ? md.claimDeadline : md.cutoff;
+    validUntil = validUntil === null ? latest : Math.min(validUntil, latest);
   }
   if (validUntil !== null && validUntil <= p.now) {
     throw new Error(`The order would expire at ${new Date(validUntil).toISOString()}, which has passed`);
@@ -1163,10 +1176,183 @@ export function cancelOrderParts(
   };
 }
 
+// ------------------------------------------------------------------ curves (curve)
+
+/** Label of a curve's spend part (its redeemer, in failures). */
+export const curveLabel = (u: UTxO) => `curve:${u.input.txHash}#${u.input.outputIndex}`;
+
+/** Label of the continuation output a Trade of this curve pays into. */
+export const curveNextLabel = (u: UTxO) => `curveNext:${u.input.txHash}#${u.input.outputIndex}`;
+
+function curveSrc(ctx: VerdictContext): PlutusScriptInput {
+  return ctx.refs?.curve ? { reference: ctx.refs.curve } : curveOf(ctx.scripts).script;
+}
+
+/**
+ * The owner check of a curve: as for an order (refusedOrderOwners), since
+ * whoever can satisfy the owner can close the curve and take what it holds.
+ */
+function checkCurveOwner(
+  ctx: VerdictContext,
+  owner: Credential,
+  p: { market?: MarketDatum; openScripts?: readonly string[]; allowScriptOwner?: boolean },
+): void {
+  try {
+    checkOrderOwner(ctx, owner, p);
+  } catch (e) {
+    throw new Error(errorOf(e).replace(/an order/g, "a curve").replace(/the order could never cancel/, "the curve could never close"), { cause: e });
+  }
+}
+
+/** The fullest continuation's minimum lovelace: both positions at their largest and a chained datum. */
+function curveMinLovelace(ctx: VerdictContext, d: CurveDatum): bigint {
+  const fullest = output({
+    address: curveOf(ctx.scripts).address,
+    value: { [ctx.scripts.pool.hash + yesName(d.marketId)]: MAX_QUANTITY, [ctx.scripts.pool.hash + noName(d.marketId)]: MAX_QUANTITY },
+    datum: { type: "inline", data: curveDatumToData({ ...d, prevInput: { txHash: "ff".repeat(32), outputIndex: 65_535 } }) },
+  });
+  return minCoin(fullest, { coinsPerUtxoSize: cpus(ctx) });
+}
+
+/**
+ * Open a curve (spec §5, curve): `yes` YES and `no` NO of an open market at
+ * the curve address, with `feeBps` (0 to 1000) on what each trade pays in.
+ * The price of YES starts at `no / (yes + no)` of the unit (see
+ * openingReserves). It refuses a market past its cutoff, an empty reserve, a
+ * fee out of bounds, and an owner anyone or nobody could satisfy (as for
+ * orders). The curve locks enough lovelace for its fullest continuation.
+ */
+export function openCurveParts(
+  ctx: VerdictContext,
+  p: {
+    owner: Credential;
+    market: MarketDatum;
+    yes: bigint;
+    no: bigint;
+    feeBps: number;
+    now: number;
+    lovelace?: bigint;
+    label?: string;
+    allowScriptOwner?: boolean;
+    openScripts?: readonly string[];
+  },
+): Action & { datum: CurveDatum; lovelace: bigint } {
+  const md = p.market;
+  if (md.status.kind !== "Open" || p.now >= md.cutoff) throw new Error("Trading is closed: a curve can only be opened before the cutoff");
+  if (p.yes <= 0n || p.no <= 0n) throw new Error("A curve needs both YES and NO");
+  if (!Number.isInteger(p.feeBps) || p.feeBps < 0 || p.feeBps > MAX_CURVE_FEE_BPS) {
+    throw new Error(`The fee must be a whole number of basis points within 0..${MAX_CURVE_FEE_BPS}`);
+  }
+  checkCurveOwner(ctx, p.owner, { ...p, market: md });
+  const datum: CurveDatum = { owner: p.owner, marketId: md.marketId.toLowerCase(), feeBps: p.feeBps, prevInput: null };
+  const lovelace = p.lovelace ?? curveMinLovelace(ctx, datum);
+  return {
+    datum,
+    lovelace,
+    window: {},
+    parts: [
+      output({
+        label: p.label ?? "curve",
+        address: curveOf(ctx.scripts).address,
+        value: { lovelace, [ctx.scripts.pool.hash + yesName(md.marketId)]: p.yes, [ctx.scripts.pool.hash + noName(md.marketId)]: p.no },
+        datum: { type: "inline", data: curveDatumToData(datum) },
+      }),
+    ],
+  };
+}
+
+/**
+ * Close (CV1): the owner takes back one or more curves into the payer's
+ * change. Key owners sign; script owners need `auth`. To re-price, compose
+ * this with openCurveParts in one transaction.
+ */
+export function closeCurveParts(ctx: VerdictContext, p: { curves: CurveUtxo | CurveUtxo[]; auth?: AuthSpec }): Action {
+  const curves = [p.curves].flat();
+  if (curves.length === 0) throw new Error("Nothing to close");
+  const keys = new Set<string>();
+  const auth: PartEntry[] = [];
+  if (p.auth) auth.push(authParts(ctx, p.auth));
+  else {
+    for (const c of curves) {
+      if (c.datum.owner.kind !== "key") throw new Error("The owner is a script: authorize it with AuthSpec 'parts'");
+      if (!keys.has(c.datum.owner.hash)) auth.push(authParts(ctx, { kind: "key", keyHash: c.datum.owner.hash }));
+      keys.add(c.datum.owner.hash);
+    }
+  }
+  return {
+    window: {},
+    parts: [
+      ...curves.map((c) =>
+        spend.plutus({
+          utxo: c.utxo,
+          script: curveSrc(ctx),
+          redeemer: { data: curveRedeemerToData({ kind: "Close" }) },
+          datum: "inline",
+          label: curveLabel(c.utxo),
+        }),
+      ),
+      ...auth,
+    ],
+  };
+}
+
+/**
+ * Trade (CV2-CV5): move the curve's reserves to `yes` YES and `no` NO. It
+ * reads the market (CV4) and ends by its cutoff; the trader supplies what the
+ * curve gains and keeps what it gives up. Refused unless CV5 holds. The
+ * continuation keeps the curve's lovelace, topped up to its minimum if needed
+ * (`lovelaceAdded`, paid by the trader).
+ */
+export function curveTradeParts(
+  ctx: VerdictContext,
+  p: { curve: CurveUtxo; market: MarketUtxo; yes: bigint; no: bigint; now: number; ttlMs?: number },
+): Action & { lovelaceAdded: bigint } {
+  const c = asCurve(p.curve.utxo, ctx.scripts, p.market.datum.marketId);
+  const md = p.market.datum;
+  if (!c) throw new Error(`Refusing ${curveLabel(p.curve.utxo)}: it is not a curve of market ${md.marketId} (CR1)`);
+  if (md.status.kind !== "Open") throw new Error("Trading is closed: the market is not Open");
+  if (!curveAccepts(c.yes, c.no, p.yes, p.no, c.datum.feeBps)) {
+    throw new Error(`The curve refuses a move from ${c.yes} YES / ${c.no} NO to ${p.yes} / ${p.no} (CV5)`);
+  }
+  const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, md.cutoff);
+  const u = c.utxo;
+  const value: Record<string, bigint> = {
+    [ctx.scripts.pool.hash + yesName(md.marketId)]: p.yes,
+    [ctx.scripts.pool.hash + noName(md.marketId)]: p.no,
+  };
+  const datum = { type: "inline" as const, data: curveDatumToData({ ...c.datum, prevInput: refOf(u) }) };
+  const min = minCoin(output({ address: u.output.address, value, datum }), { coinsPerUtxoSize: cpus(ctx) });
+  const lovelace = c.lovelace >= min ? c.lovelace : min;
+  const next = curveNextLabel(u);
+  return {
+    lovelaceAdded: lovelace - c.lovelace,
+    window: { until },
+    parts: [
+      referenceInput({ utxo: p.market.utxo, label: "market" }),
+      spend.plutus({
+        utxo: u,
+        script: curveSrc(ctx),
+        redeemer: { data: (tx) => curveRedeemerToData({ kind: "Trade", outIx: tx.output(next) }) },
+        datum: "inline",
+        label: curveLabel(u),
+      }),
+      output({ label: next, address: u.output.address, value: { ...value, lovelace }, datum }),
+    ],
+  };
+}
+
 /** One order a trade fills: `take` of its offer for `give` of its ask. */
 export type Fill = { order: OrderUtxo; take: bigint; give: bigint };
 
-export type TradeRoute = "book" | "mint" | "burn";
+export type TradeRoute = "book" | "mint" | "burn" | "curve";
+
+/**
+ * What a `curve` route does with its curve. A buy mints `sets` complete sets,
+ * gives the curve the `sets` unwanted tokens (`paid`) and takes `got` of the
+ * side bought; a sell gives the curve `paid` of the side sold, takes `got` of
+ * the other side and burns `sets` (= `got`) complete sets.
+ */
+export type CurveTrade = { curve: CurveUtxo; sets: bigint; paid: bigint; got: bigint };
 
 export type TradeQuote = {
   route: TradeRoute;
@@ -1177,6 +1363,8 @@ export type TradeQuote = {
   /** Lovelace the trade leaves behind: continuation top-ups, a fresh pool's minimum. */
   lovelace: bigint;
   fills: Fill[];
+  /** The `curve` route's trade with its curve. */
+  curveTrade?: CurveTrade;
 };
 
 /** A route that was considered: its quote, or why it cannot be taken. */
@@ -1308,11 +1496,42 @@ function pick(
 
 const otherSide = (s: Side): Side => (s === "Yes" ? "No" : "Yes");
 
+/** The market's curves, each re-read from its UTxO (CR1); a curve of anything else is refused (A50b). */
+function marketCurves(ctx: VerdictContext, md: MarketDatum, curves: CurveUtxo[]): CurveUtxo[] {
+  return curves.map((c) => {
+    const fresh = asCurve(c.utxo, ctx.scripts, md.marketId);
+    if (!fresh) {
+      throw new Error(
+        `Refusing ${curveLabel(c.utxo)}: it is not a curve of market ${md.marketId}'s exact YES and NO ` +
+          "at this deployment's curve address (a look-alike policy, another market, or not a curve)",
+      );
+    }
+    return fresh;
+  });
+}
+
+/** The `curve` option: the best-scoring curve's trade, or why none can trade. */
+function bestCurve(curves: CurveUtxo[], build: (c: CurveUtxo) => Built, score: (q: Built) => bigint): Built | { route: TradeRoute; error: string } {
+  const errors: string[] = [];
+  let best: Built | null = null;
+  for (const c of curves) {
+    try {
+      const q = build(c);
+      if (best === null || score(q) > score(best)) best = q;
+    } catch (e) {
+      errors.push(errorOf(e));
+    }
+  }
+  return best ?? { route: "curve", error: [...new Set(errors)].join("; ") || "no curve" };
+}
+
 /**
  * Buy `qty` YES (or NO) by the cheaper route, in one transaction:
  * - `book`: fill the best asks of that side;
  * - `mint`: mint `qty` complete sets (K1, fee included) and sell the
- *   opposite side into its best bids ("buy YES in one signature").
+ *   opposite side into its best bids ("buy YES in one signature");
+ * - `curve`, when `curves` are given: mint the fewest sets that, with their
+ *   opposite side sold to the best curve, make up `qty` (CV5).
  * Routes are compared on the collateral paid plus the lovelace left behind
  * (continuation top-ups, a fresh pool's minimum) at `adaPrice` collateral
  * units per ADA. `maxPrice` bounds the average collateral paid per token;
@@ -1336,7 +1555,9 @@ export function buyParts(
     ttlMs?: number;
     adaPrice?: bigint;
     /** Only consider this route. */
-    route?: "book" | "mint";
+    route?: "book" | "mint" | "curve";
+    /** The market's curves (`listCurves` with the market filter); any other curve is refused (CR1). */
+    curves?: CurveUtxo[];
   },
 ): Action & TradeQuote & { options: TradeOption[] } {
   const md = p.market.datum;
@@ -1354,7 +1575,7 @@ export function buyParts(
       options.push({ route: "book", error: errorOf(e) });
     }
   }
-  if (p.route !== "book") {
+  if (p.route !== "book" && p.route !== "curve") {
     try {
       if (!p.settings) throw new Error("no S_M settings UTxO given");
       if (p.settings.output.plutusData && decodeMarketSettingsDatum(p.settings.output.plutusData).current.paused) {
@@ -1379,8 +1600,33 @@ export function buyParts(
       options.push({ route: "mint", error: errorOf(e) });
     }
   }
-
   const ada = p.adaPrice ?? DEFAULT_ADA_PRICE;
+  if (p.curves && p.curves.length > 0 && (p.route === undefined || p.route === "curve")) {
+    options.push(
+      bestCurve(marketCurves(ctx, md, p.curves), (c) => {
+        if (!p.settings) throw new Error("no S_M settings UTxO given");
+        if (p.settings.output.plutusData && decodeMarketSettingsDatum(p.settings.output.plutusData).current.paused) {
+          throw new Error("the protocol is paused");
+        }
+        const q = curveBuy(c, p.side, p.qty);
+        if (!q) throw new Error(`the curve cannot supply any of ${p.qty} ${p.side}`);
+        const mintAction = mintSetParts(ctx, { market: p.market, settings: p.settings, pools: p.pools ?? [], k: q.sets, now: p.now, ttlMs: p.ttlMs });
+        const next = p.side === "Yes" ? { yes: c.yes - q.got, no: c.no + q.sets } : { yes: c.yes + q.sets, no: c.no - q.got };
+        const trade = curveTradeParts(ctx, { curve: c, market: p.market, ...next, now: p.now, ttlMs: p.ttlMs });
+        return {
+          route: "curve",
+          side: p.side,
+          qty: p.qty,
+          collateral: quoteMint(md, q.sets).deposit,
+          lovelace: mintAction.lovelaceAdded + trade.lovelaceAdded,
+          fills: [],
+          curveTrade: { curve: c, sets: q.sets, paid: q.sets, got: q.got },
+          action: mergeActions([mintAction, trade]),
+        };
+      }, (q) => -(q.collateral * 1_000_000n + q.lovelace * ada)),
+    );
+  }
+
   const max = p.maxPrice;
   return pick(
     options,
@@ -1395,7 +1641,9 @@ export function buyParts(
  * - `book`: fill the best bids of that side;
  * - `burn`: buy `qty` of the opposite side from its best asks and burn the
  *   complete sets (K4) for `qty · unit`; no ask above the unit is filled, and
- *   the route is refused unless it receives more than nothing.
+ *   the route is refused unless it receives more than nothing;
+ * - `curve`, when `curves` are given: give the best curve the fewest tokens
+ *   that buy the rest's opposite side (CV5), and burn those complete sets.
  * `minPrice` bounds the average collateral received per token.
  */
 export function sellParts(
@@ -1412,7 +1660,9 @@ export function sellParts(
     now: number;
     ttlMs?: number;
     adaPrice?: bigint;
-    route?: "book" | "burn";
+    route?: "book" | "burn" | "curve";
+    /** The market's curves (`listCurves` with the market filter); any other curve is refused (CR1). */
+    curves?: CurveUtxo[];
   },
 ): Action & TradeQuote & { options: TradeOption[] } {
   const md = p.market.datum;
@@ -1430,7 +1680,7 @@ export function sellParts(
       options.push({ route: "book", error: errorOf(e) });
     }
   }
-  if (p.route !== "book") {
+  if (p.route !== "book" && p.route !== "curve") {
     try {
       const other = otherSide(p.side);
       const { fills, got, paid } = takeFromAsks(book[other].asks, p.qty, md.unit);
@@ -1452,8 +1702,29 @@ export function sellParts(
       options.push({ route: "burn", error: errorOf(e) });
     }
   }
-
   const ada = p.adaPrice ?? DEFAULT_ADA_PRICE;
+  if (p.curves && p.curves.length > 0 && (p.route === undefined || p.route === "curve")) {
+    options.push(
+      bestCurve(marketCurves(ctx, md, p.curves), (c) => {
+        const q = curveSell(c, p.side, p.qty);
+        if (!q) throw new Error(`the curve cannot take ${p.qty} ${p.side}`);
+        const burn = burnSetParts(ctx, { market: p.market, pools: p.pools ?? [], k: q.sets, now: p.now, ttlMs: p.ttlMs });
+        const next = p.side === "Yes" ? { yes: c.yes + q.give, no: c.no - q.sets } : { yes: c.yes - q.sets, no: c.no + q.give };
+        const trade = curveTradeParts(ctx, { curve: c, market: p.market, ...next, now: p.now, ttlMs: p.ttlMs });
+        return {
+          route: "curve",
+          side: p.side,
+          qty: p.qty,
+          collateral: q.sets * md.unit,
+          lovelace: trade.lovelaceAdded,
+          fills: [],
+          curveTrade: { curve: c, sets: q.sets, paid: q.give, got: q.sets },
+          action: mergeActions([burn, trade]),
+        };
+      }, (q) => q.collateral * 1_000_000n - q.lovelace * ada),
+    );
+  }
+
   const min = p.minPrice;
   return pick(
     options,
@@ -1683,9 +1954,11 @@ export function publishRefParts(
   name: keyof ScriptRefs,
   address: string,
 ): Action {
+  const script =
+    name === "curve" ? curveOf(ctx.scripts).script : name === "wrappedAda" ? wrappedAdaScript(net(ctx)).script : ctx.scripts[name].script;
   return {
     window: {},
-    parts: [output({ label: `ref:${name}`, address, value: {}, scriptRef: ctx.scripts[name].script })],
+    parts: [output({ label: `ref:${name}`, address, value: {}, scriptRef: script })],
   };
 }
 

@@ -501,7 +501,7 @@ export type OrderFilter = {
 };
 
 /** Whether a failed read only says the indexer has never seen the address (a 404); any other failure is one. */
-function isUnseen(e: unknown): boolean {
+export function isUnseen(e: unknown): boolean {
   const status = (e as { response?: { status?: number } } | null)?.response?.status;
   if (status !== undefined) return status === 404;
   return /\b404\b|\bnot found\b/i.test(e instanceof Error ? e.message : String(e));

@@ -11,7 +11,9 @@
 //   resolve_effect, one instance per DAO-resolved market and side, which
 //   depends on outcome and a DAO's proposal validator (nothing depends on it),
 //   and bls_attestor, one per attestor group, which depends on outcome, and
-//   dispute, one per (arbiter, bond), which depends on outcome.
+//   dispute, one per (arbiter, bond), which depends on outcome, and curve,
+//   one per deployment, which depends on outcome and pool, and wrapped_ada,
+//   which takes no parameters and depends on nothing.
 //
 // Pure and browser-safe: no I/O. The blueprint is bundled at build time from
 // ../blueprint/plutus.json; without it every function here throws a clear
@@ -410,4 +412,31 @@ export function whenVerdictScript(
 /** The resolver of a market the attestor group `attestorHash` resolves. */
 export function attestorResolver(attestorHash: string): Resolver {
   return { kind: "single", credential: { kind: "script", hash: attestorHash.toLowerCase() } };
+}
+
+/**
+ * `curve(outcome_policy, pool_policy)`: makers' YES/NO curves for this
+ * deployment's markets. One instance serves every market; curves sit at
+ * `address` (no stake part when opened by the SDK).
+ */
+export function curveScript(
+  outcomePolicy: string,
+  poolPolicy: string,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { address: string } {
+  const s = apply("curve.curve", [outcomePolicy.toLowerCase(), poolPolicy.toLowerCase()]);
+  return { ...s, address: scriptAddr(s.script, networkId) };
+}
+
+/** wADA asset name, hex of "wADA". */
+export const WADA_NAME = "77414441";
+
+/**
+ * `wrapped_ada`: the wADA policy and the vault behind it. It takes no
+ * parameters, so its hash is the same on every network; the vault address
+ * differs by network id. `unit` is the wADA asset unit.
+ */
+export function wrappedAdaScript(networkId: 0 | 1 = 0): ScriptInfo & { address: string; unit: string } {
+  const s = plutus(applyCborEncoding(blueprintCode("wrapped_ada.wrapped_ada")));
+  return { ...s, address: scriptAddr(s.script, networkId), unit: s.hash + WADA_NAME };
 }

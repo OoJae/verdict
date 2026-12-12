@@ -31,6 +31,8 @@ const SCRIPTS: [RegExp, string][] = [
   [/^when_verdict$/, "when_verdict"],
   [/^effect:/, "resolve_effect"],
   [/^dao:proposal$/, "ContractsLibrary DAO proposal"],
+  [/^curve:/, "curve"],
+  [/^(wada$|vaultIn:)/, "wrapped_ada"],
 ];
 
 const PURPOSES: Record<string, string> = { SPEND: "spend", MINT: "mint", REWARD: "withdraw", CERT: "publish", VOTE: "vote", PROPOSE: "propose" };

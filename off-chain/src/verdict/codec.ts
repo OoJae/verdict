@@ -34,6 +34,8 @@ import type {
   Bond,
   ConfigBounds,
   Credential,
+  CurveDatum,
+  CurveRedeemer,
   MarketConfig,
   MarketDatum,
   MarketSettingsDatum,
@@ -204,6 +206,16 @@ export function orderDatumToData(d: OrderDatum): Data {
 /** `venue.OrderRedeemer`: Fill { out_ix } = Constr0[out_ix], Cancel = Constr1[]. */
 export function orderRedeemerToData(r: OrderRedeemer): Data {
   return r.kind === "Fill" ? mConStr0([r.outIx]) : mConStr1([]);
+}
+
+/** `curve.CurveDatum`, field for field. */
+export function curveDatumToData(d: CurveDatum): Data {
+  return mConStr0([credentialToData(d.owner), d.marketId, d.feeBps, optionToData(d.prevInput, outputRefToData)]);
+}
+
+/** `curve.CurveRedeemer`: Trade { out_ix } = Constr0[out_ix], Close = Constr1[]. */
+export function curveRedeemerToData(r: CurveRedeemer): Data {
+  return r.kind === "Trade" ? mConStr0([r.outIx]) : mConStr1([]);
 }
 
 export function marketSettingsDatumToData(d: MarketSettingsDatum): Data {
@@ -542,6 +554,18 @@ export function decodeOrderDatum(v: PlutusJson | string): OrderDatum {
     minFill: int(f[5]!, "min_fill"),
     validUntil: decodeOption(f[6]!, "valid_until", (x) => num(x, "valid_until")),
     prevInput: decodeOption(f[7]!, "prev_input", (x) => decodeOutRef(x, "prev_input")),
+  };
+}
+
+export function decodeCurveDatum(v: PlutusJson | string): CurveDatum {
+  const what = "CurveDatum";
+  const { index, fields: f } = constr(toJson(v), what, 4);
+  if (index !== 0) throw new DecodeError(what);
+  return {
+    owner: decodeCredential(f[0]!, "owner"),
+    marketId: bytes(f[1]!, "market_id"),
+    feeBps: num(f[2]!, "fee_bps"),
+    prevInput: decodeOption(f[3]!, "prev_input", (x) => decodeOutRef(x, "prev_input")),
   };
 }
 
