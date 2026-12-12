@@ -398,3 +398,111 @@ describe("a submit whose outcome is unknown (emulator)", () => {
     expect(tusd).toBe(5_000_000n);
   }, 60_000);
 });
+
+describe("a submit the provider refused fails at once; one whose outcome is unknown is waited for (stubbed submitters)", () => {
+  /** A failed request as Mesh's providers throw it: its status and the provider's answer, as JSON. */
+  const answered = (status: number, data: unknown) => JSON.stringify({ data, status });
+  /** A request that got no answer, as Mesh's providers throw it once the error is redacted. */
+  const unanswered = (code: string, message: string) => JSON.stringify({ code, message });
+
+  /** Verdict on a fresh emulator; each `runtime` submits through `submitTx` instead of the emulator. */
+  async function deployed() {
+    await ready();
+    const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+    const provider = em as unknown as ChainProvider;
+    const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+    em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+    em.fund(wallets.alice.address, { lovelace: 500_000_000n });
+    const base = { network: "devnet" as const, provider, networkInput: "preprod" as const, wallets, now: async () => em.time };
+    const { record } = await deployOn({ ...base, builder: new TxBuilder({ network: "preprod", provider: em, evaluator: em }), waitFor: async () => {} });
+    const runtime = async (submitTx: (tx: string, n: number) => Promise<string>) => {
+      let n = 0;
+      const calls = () => n;
+      const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em, submitter: { submitTx: (tx: string) => submitTx(tx, n++) } });
+      const waits: string[] = [];
+      const resendErrors: string[] = [];
+      const logs: string[] = [];
+      const conn: Connection = {
+        ...base,
+        builder,
+        // As waitForTx does: resend the same bytes while the transaction is not visible, and keep a resend's error for a timeout.
+        waitFor: async (txHash, resubmit) => {
+          waits.push(txHash);
+          for (let i = 0; i < 2; i++) {
+            await resubmit?.().catch((e: unknown) => void resendErrors.push(e instanceof Error ? e.message : String(e)));
+            if ((await em.fetchUTxOs(txHash)).length > 0) return;
+          }
+          throw new Error(`tx ${txHash} was not confirmed in time`);
+        },
+        log: (m) => void logs.push(m),
+      };
+      return { rt: await runtimeOn(conn, record), calls, waits, resendErrors, logs };
+    };
+    const tusd = () => em.utxos({ address: wallets.alice.address }).reduce((s, u) => s + quantityOf(u, record.tusdUnit), 0n);
+    return { em, runtime, tusd };
+  }
+
+  it("a ledger or script rejection (400), a wrong or missing key, a rate limit or a body too large: an error at once, nothing waited for", async () => {
+    const { runtime, tusd } = await deployed();
+    const cases: [string, unknown, RegExp][] = [
+      ["a ledger rejection", answered(400, { status_code: 400, error: "Bad Request", message: "ShelleyTxValidationError ... (ValueNotConservedUTxO ...)" }), /ValueNotConservedUTxO/],
+      ["a script failure", answered(400, { status_code: 400, error: "Bad Request", message: "... ScriptFailures (PlutusFailure ...)" }), /ScriptFailures/],
+      ["a wrong key", answered(403, { status_code: 403, error: "Forbidden", message: "Invalid project token." }), /refused [0-9a-f]{64} \(HTTP 403\); it was not submitted[\s\S]*Invalid project token/],
+      ["no key", answered(401, "Unauthorized"), /\(HTTP 401\); it was not submitted/],
+      ["a rate limit", answered(429, { status_code: 429, error: "Project Over Limit", message: "Usage is over limit." }), /\(HTTP 429\); it was not submitted/],
+      ["a body too large", answered(413, "Payload Too Large"), /\(HTTP 413\); it was not submitted/],
+    ];
+    const before = await tusd();
+    for (const [what, error, says] of cases) {
+      const { rt, calls, waits, logs } = await runtime(async () => {
+        throw error;
+      });
+      await expect(rt.send("alice", faucetParts(rt.ctx, { amount: 1_000_000n })), what).rejects.toThrow(says);
+      expect([what, calls(), waits, logs]).toEqual([what, 1, [], []]);
+    }
+    expect(await tusd()).toBe(before);
+  }, 60_000);
+
+  it("no answer, a timeout, a server error or an error that says nothing: the hash is waited for and the same bytes resent", async () => {
+    const { em, runtime, tusd } = await deployed();
+    const cases: [string, unknown][] = [
+      ["no answer", unanswered("ECONNRESET", "socket hang up")],
+      ["a timeout", unanswered("ECONNABORTED", "timeout of 30000ms exceeded")],
+      ["a request timeout (408)", answered(408, "Request Timeout")],
+      ["a server error", answered(500, { status_code: 500, error: "Internal Server Error" })],
+      ["a gateway that did not answer", answered(502, "Bad Gateway")],
+      ["an error that says nothing", new Error("boom")],
+    ];
+    for (const [what, error] of cases) {
+      const sent: string[] = [];
+      const { rt, waits, resendErrors, logs } = await runtime(async (tx, n) => {
+        if (n === 0) throw error;
+        const hash = await em.submitTx(tx);
+        sent.push(hash);
+        return hash;
+      });
+      const before = await tusd();
+      const built = await rt.send("alice", faucetParts(rt.ctx, { amount: 1_000_000n }));
+      expect([what, waits, sent, resendErrors]).toEqual([what, [built.txHash], [built.txHash], []]);
+      expect(logs.at(-1)).toContain(`submit of ${built.txHash} has an unknown outcome`);
+      expect(await tusd()).toBe(before + 1_000_000n);
+    }
+  }, 60_000);
+
+  it("a submit that landed but whose answer was lost: the resend Yaci refuses as already included does not turn into a failure", async () => {
+    const { em, runtime, tusd } = await deployed();
+    const { rt, calls, waits, resendErrors } = await runtime(async (tx, n) => {
+      if (n === 0) {
+        await em.submitTx(tx);
+        throw unanswered("ECONNRESET", "socket hang up");
+      }
+      throw answered(400, "All inputs are spent. Transaction has probably already been included");
+    });
+    const before = await tusd();
+    const built = await rt.send("alice", faucetParts(rt.ctx, { amount: 1_000_000n }));
+    expect(calls()).toBe(2);
+    expect(waits).toEqual([built.txHash]);
+    expect(resendErrors).toEqual([]);
+    expect(await tusd()).toBe(before + 1_000_000n);
+  }, 60_000);
+});

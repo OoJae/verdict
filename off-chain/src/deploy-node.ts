@@ -388,29 +388,60 @@ async function submitBoth(conn: Connection, built: BuiltTx): Promise<void> {
   if (conn.alsoSubmit && cbor) await conn.alsoSubmit(cbor).catch(() => undefined);
 }
 
-/** Mesh's SUBMIT_FAILED anywhere in the cause chain: the submit's outcome is unknown. */
-function outcomeUnknown(err: unknown): boolean {
+/**
+ * What a failed submit says of the transaction: "refused" when the provider
+ * answered and did not take it, "unknown" when it may be on its way, null when
+ * the error is not a submit's. Mesh reports a 400 the ledger or a script
+ * refused as REJECTED, and every other failure as SUBMIT_FAILED, even an
+ * answer that proves the request was not taken: a wrong or missing key (401,
+ * 403), a rate limit (429), a body it would not read (413). Those are refusals
+ * too. Only no answer, a timeout (408, or none at all), a 425 or a server
+ * error (5xx) leaves the outcome unknown.
+ */
+function submitOutcome(err: unknown): { outcome: "refused" | "unknown"; status?: number; error: unknown } | null {
   for (let e = err, depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
-    if (TxError.is(e, "SUBMIT_FAILED")) return true;
+    if (TxError.is(e, "REJECTED")) return { outcome: "refused", error: e };
+    if (TxError.is(e, "SUBMIT_FAILED")) {
+      const d = ((e as { details?: unknown }).details ?? {}) as { reason?: string; status?: number };
+      const s = d.status;
+      if (s !== undefined) {
+        const answered = s >= 400 && s < 500 && s !== 408 && s !== 425;
+        return { outcome: answered ? "refused" : "unknown", status: s, error: e };
+      }
+      const said = d.reason === "unauthorized" || d.reason === "rateLimited" || d.reason === "refused";
+      return { outcome: said ? "refused" : "unknown", error: e };
+    }
     e = (e as { cause?: unknown }).cause;
   }
-  return false;
+  return null;
 }
 
 /**
  * Submit, then wait until the transaction is visible, resending the same
- * bytes meanwhile. A submit whose outcome is unknown (the provider did not
- * answer: the transaction may be on its way) is not a failure: building again
- * would make a second transaction that can land beside the first. So its hash
- * is logged at once and waited for, the same bytes resent while it is not
- * visible; a timeout names it.
+ * bytes meanwhile. A submit the provider refused fails at once: nothing was
+ * taken, so running the command again is safe. A submit whose outcome is
+ * unknown (no answer, a timeout, a server error: the transaction may be on its
+ * way) is not a failure: building again would make a second transaction that
+ * can land beside the first. So its hash is logged at once and waited for, the
+ * same bytes resent while it is not visible; a timeout names it. A resend that
+ * the node refuses because the same bytes are already in (Yaci: "All inputs
+ * are spent. Transaction has probably already been included") does not end
+ * the wait: Mesh knows those bytes were sent, and the wait reports a resend's
+ * error only if it times out.
  */
 async function submitAndWait(conn: Connection, built: BuiltTx): Promise<void> {
   try {
     await submitBoth(conn, built);
   } catch (err) {
-    if (!outcomeUnknown(err)) throw err;
-    conn.log?.(`submit of ${built.txHash} got no answer (it may be on its way); waiting for it and resending the same bytes`);
+    const said = submitOutcome(err);
+    if (said?.outcome === "refused" && TxError.is(said.error, "SUBMIT_FAILED")) {
+      // Mesh's own words for SUBMIT_FAILED say the outcome is unknown; here it is not.
+      const http = said.status === undefined ? "" : ` (HTTP ${said.status})`;
+      const why = causeText(said.error);
+      throw new Error(`The provider refused ${built.txHash}${http}; it was not submitted.${why ? `\n  provider: ${why}` : ""}`, { cause: err });
+    }
+    if (said?.outcome !== "unknown") throw err;
+    conn.log?.(`submit of ${built.txHash} has an unknown outcome (it may be on its way); waiting for it and resending the same bytes`);
   }
   await conn.waitFor(built.txHash, () => submitBoth(conn, built));
 }
