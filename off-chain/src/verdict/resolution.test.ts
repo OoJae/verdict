@@ -1,6 +1,6 @@
 // The ADA/USD resolution rule, exactly as a question document states it.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   adaUsdQuestion,
@@ -10,7 +10,9 @@ import {
   coinbaseUrl,
   creationLines,
   evidenceLines,
+  krakenCovers,
   krakenUrl,
+  observe,
   parseEvidence,
   questionInLines,
   VOID_RULE,
@@ -115,5 +117,60 @@ describe("question terms and evidence", () => {
     expect(questionInLines(created.slice(0, 5))).toBeNull();
     const offMinute = creationLines({ marketId, questionHash, terms: { threshold: "0.1240", observeAt: t + 1000 } });
     expect(questionInLines(offMinute)).toBeNull();
+  });
+});
+
+describe("reading the sources", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const at = Date.parse("2026-12-11T11:49:00Z");
+  const obsS = at / 1000;
+  /** Kraken and Coinbase as fetch sees them: each answers as `reply` says for its host. */
+  function sources(reply: (host: "kraken" | "coinbase", init: RequestInit | undefined) => Promise<Response> | Response) {
+    const inits: (RequestInit | undefined)[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      inits.push(init);
+      return reply(url.includes("kraken") ? "kraken" : "coinbase", init);
+    });
+    return inits;
+  }
+  const krakenRows = (rows: unknown[]) => Response.json({ error: [], result: { ADAUSD: rows, last: obsS } });
+  const coinbaseRow = Response.json([[obsS - 60, 0.13, 0.13, 0.13, 0.13, 1]]);
+
+  it("gives every request a timeout", async () => {
+    const inits = sources((host) => (host === "kraken" ? krakenRows([[obsS - 60, "0.13", "0.13", "0.13", "0.13", "0.13", "1", 1]]) : coinbaseRow.clone()));
+    expect(await observe(at)).toEqual({ kraken: 0.13, coinbase: 0.13 });
+    expect(inits).toHaveLength(2);
+    for (const i of inits) expect(i?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("reports a refusal, an HTTP error or a timeout as an error, not as a missing candle", async () => {
+    // Kraken rate-limits with HTTP 200 and an error list.
+    sources((host) => (host === "kraken" ? Response.json({ error: ["EGeneral:Too many requests"], result: {} }) : new Response("busy", { status: 503 })));
+    expect(await observe(at)).toEqual({
+      kraken: null,
+      coinbase: null,
+      errors: { kraken: "EGeneral:Too many requests", coinbase: "HTTP 503" },
+    });
+    // A source that never answers gives up after the timeout.
+    sources((host, init) =>
+      host === "kraken"
+        ? new Promise<Response>((_, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)))
+        : coinbaseRow.clone(),
+    );
+    const slow = await observe(at, { timeoutMs: 50 });
+    expect(slow.kraken).toBeNull();
+    expect(slow.coinbase).toBe(0.13);
+    expect(slow.errors?.kraken).toMatch(/timeout|abort/i);
+  });
+
+  it("reads a source that answers without a candle in the window as null, with no error", async () => {
+    sources((host) => (host === "kraken" ? krakenRows([[obsS - 3600, "0.13", "0.13", "0.13", "0.13", "0.13", "1", 1]]) : Response.json([])));
+    expect(await observe(at)).toEqual({ kraken: null, coinbase: null });
+  });
+
+  it("knows when Kraken's 12 hours of 1-minute candles no longer cover an observation", () => {
+    expect(krakenCovers(at, at + 11 * 3_600_000)).toBe(true);
+    expect(krakenCovers(at, at + 12 * 3_600_000)).toBe(false);
   });
 });

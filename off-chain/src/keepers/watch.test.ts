@@ -1,29 +1,49 @@
 // The resolver and guardian keepers on the TxEmulator, with stubbed price
 // sources: the resolver proposes what it observes; the guardian agrees with
 // a matching proposal, vetoes a wrong one and decides the disputed market.
+// A source that does not answer is never read as "no candle", nor is Kraken
+// past its 12 hours of history; a proposal without a message still leads the
+// guardian to its question; and one market's failing step does not stop the
+// round.
 
 import { ready } from "@cardano-sdk/crypto";
 import { MeshWallet, TxBuilder } from "@meshsdk/core";
 import { TxEmulator } from "@meshsdk/tx-emulator";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createHash } from "node:crypto";
 
 import { type Connection, deployOn, roleWallets, runtimeOn, type VerdictRuntime } from "../deploy-node.js";
 import type { ChainProvider } from "../node.js";
 import {
+  applyConfigParts,
   createMarketParts,
+  creationLines,
+  evidenceLines,
   getMarket,
+  listMarkets,
+  type MarketConfig,
+  type MarketUtxo,
   marketTimeline,
+  type Outcome,
+  proposeConfigParts,
+  proposeResolutionParts,
   type QuestionDoc,
   questionText,
+  readCommittee,
   readConfig,
   TUSD_NAME,
 } from "../verdict/index.js";
 import { adaUsdQuestion, type Observation } from "./ada-usd.js";
-import { adaUsdTerms, guardianRound, questionsByHash, resolverRound } from "./watch.js";
+import { withChainQuestions } from "./questions.js";
+import { adaUsdTerms, assess, guardianRound, type KeeperEvent, questionsByHash, resolverRound, withMessage } from "./watch.js";
 
+const MIN = 60_000;
 const at = (p: number): (() => Promise<Observation>) => async () => ({ kraken: p, coinbase: p });
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+const pairs = (events: KeeperEvent[]) => events.map((e) => [e.action, e.outcome]);
+
+afterEach(() => vi.unstubAllGlobals());
 
 async function world() {
   await ready();
@@ -46,34 +66,99 @@ async function world() {
   return { em, rt: await runtimeOn(conn, record) };
 }
 
-/** A market asking "ADA/USD at or above `threshold` at its cutoff?". */
-async function market(rt: VerdictRuntime, em: TxEmulator, threshold: string): Promise<{ id: string; doc: QuestionDoc }> {
+/** A market asking "ADA/USD at or above `threshold` at its cutoff?", with a 10-minute (or `resolutionMs`) resolution window. */
+async function market(
+  rt: VerdictRuntime,
+  em: TxEmulator,
+  threshold: string,
+  opts: { resolutionMs?: number; announce?: boolean } = {},
+): Promise<{ id: string; doc: QuestionDoc; questionHash: string; observeAt: number; tx: string }> {
   const settings = (await readConfig(em, rt.scripts))!;
   const now = em.time;
   const tl = marketTimeline(settings.datum.current, now, { ttlMs: 60_000, tradingMs: 2 * 60_000 });
   const cutoff = Math.ceil(tl.cutoff / 60_000) * 60_000;
   const doc = adaUsdQuestion(threshold, cutoff);
+  const questionHash = sha256(questionText(doc));
   const seed = (await rt.wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+  const resolution = opts.resolutionMs ?? 10 * MIN;
   const create = createMarketParts(rt.ctx, {
     seed,
     settings,
     terms: {
-      questionHash: createHash("sha256").update(questionText(doc)).digest("hex"),
+      questionHash,
       collateral: { policy: rt.scripts.testUsd.hash, name: TUSD_NAME },
       unit: 1_000_000n,
       ...tl,
       cutoff,
       resolveAfter: cutoff,
-      resolutionTimeout: cutoff + 10 * 60_000,
-      claimDeadline: cutoff + 60 * 60_000,
+      resolutionTimeout: cutoff + resolution,
+      claimDeadline: Math.max(cutoff + 60 * MIN, cutoff + resolution + 2 * settings.datum.current.challengeWindow + 60 * MIN),
       resolver: { kind: "single", credential: { kind: "key", hash: rt.wallets.resolver.pkh } },
       creator: rt.wallets.creator.address,
     },
     now,
     ttlMs: 60_000,
   });
-  await rt.send("creator", create, ["resolver"]);
-  return { id: create.marketId, doc };
+  // The creation message names the question, as the CLI's and the browser's do.
+  const lines = creationLines({ marketId: create.marketId, questionHash, terms: { threshold, observeAt: cutoff } });
+  const built = await rt.send("creator", opts.announce ? withMessage(create, lines) : create, ["resolver"]);
+  return { id: create.marketId, doc, questionHash, observeAt: cutoff, tx: built.txHash };
+}
+
+/** The committee sets a config (propose, wait, apply). */
+async function govern(rt: VerdictRuntime, em: TxEmulator, patch: Partial<MarketConfig>) {
+  const signers = [rt.wallets.c1.pkh, rt.wallets.c2.pkh];
+  let s = (await readConfig(em, rt.scripts))!;
+  const sc = (await readCommittee(em, rt.scripts))!;
+  const a = proposeConfigParts(rt.ctx, { settings: s, next: { ...s.datum.current, ...patch }, scUtxo: sc.utxo, signers, now: em.time });
+  await rt.send("deployer", a, ["c1", "c2"]);
+  em.advanceTo({ time: a.nextApply + 61_000 });
+  s = (await readConfig(em, rt.scripts))!;
+  await rt.send("deployer", applyConfigParts(rt.ctx, { settings: s, scUtxo: sc.utxo, signers, now: em.time }), ["c1", "c2"]);
+}
+
+/**
+ * Kraken and Coinbase as fetch sees them at the emulator's time, both at
+ * `price`. Kraken serves its last 720 one-minute candles whatever `since`
+ * asks for, and refuses with its rate-limit error while `krakenRefuses`.
+ */
+function stubSources(em: TxEmulator, price: number, o: { krakenRefuses?: boolean } = {}) {
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.includes("kraken")) {
+      if (o.krakenRefuses) return Response.json({ error: ["EGeneral:Too many requests"], result: {} });
+      const since = Number(new URL(url).searchParams.get("since"));
+      const now = Math.floor(em.time / MIN) * 60;
+      const rows = [];
+      for (let t = Math.ceil(Math.max(since, now - 720 * 60) / 60) * 60; t <= now; t += 60) {
+        rows.push([t, `${price}`, `${price}`, `${price}`, `${price}`, `${price}`, "1", 1]);
+      }
+      return Response.json({ error: [], result: { ADAUSD: rows, last: now } });
+    }
+    const end = Date.parse(new URL(url).searchParams.get("end")!) / 1000;
+    return Response.json([[end - 60, price, price, price, price, 1]]);
+  });
+}
+
+/** The CIP-20 lines of every transaction `rt` sends from now on, by hash, as a provider serves them. */
+function recordMessages(rt: VerdictRuntime): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const send = rt.send;
+  rt.send = async (payer, actions, signers) => {
+    const built = await send(payer, actions, signers);
+    const parts = ([actions].flat() as unknown[]).flatMap((a) => (a && typeof a === "object" && "parts" in a ? (a as { parts: unknown[] }).parts : [a]));
+    for (const p of parts.flat(4) as { kind?: string; metadataLabel?: string; value?: { value: [unknown, { value: { value: string }[] }][] } }[]) {
+      if (p?.kind === "metadata" && p.metadataLabel === "674") out.set(built.txHash, p.value!.value[0]![1].value.map((x) => x.value));
+    }
+    return built;
+  };
+  return out;
+}
+
+/** Propose `outcome` as the resolver, with `lines` as its message when given. */
+async function propose(rt: VerdictRuntime, em: TxEmulator, id: string, outcome: Outcome, lines?: string[]) {
+  const mk = (await getMarket(em, rt.scripts, id))!;
+  const a = proposeResolutionParts(rt.ctx, { market: mk, outcome, auth: { kind: "key", keyHash: rt.wallets.resolver.pkh }, now: em.time, ttlMs: 60_000 });
+  return rt.send("resolver", lines ? withMessage(a, lines) : a);
 }
 
 describe("ADA/USD question terms", () => {
@@ -128,5 +213,202 @@ describe("resolver and guardian keepers (emulator)", () => {
     em.advanceTo({ time: adaUsdTerms(m.doc)!.observeAt + 2 * 60_000 });
     const events = await resolverRound(rt, new Map(), { observe: at(0.13) });
     expect(events).toEqual([{ marketId: m.id, action: "wait", note: "no published question document" }]);
+  }, 120_000);
+});
+
+describe("a source that does not answer is not a source without a candle", () => {
+  const t = Date.parse("2026-12-11T12:00:00Z");
+  const doc = adaUsdQuestion("0.1250", t);
+  const fake = { utxo: { input: { txHash: "01".repeat(32), outputIndex: 0 } }, datum: { marketId: "aa".repeat(32), questionHash: sha256(questionText(doc)) } } as MarketUtxo;
+  const questions = questionsByHash([doc]);
+  const seen = (o: Observation) => ({ observe: async () => o });
+
+  it("waits on a source that failed however late it is, and applies the void rule only to an answered 'no candle'", async () => {
+    const refused: Observation = { kraken: null, coinbase: 0.13, errors: { kraken: "EGeneral:Too many requests" } };
+    for (const late of [2 * MIN, 11 * MIN, 6 * 60 * MIN]) {
+      const a = await assess(fake, questions, t + late, seen(refused));
+      expect(a.answer).toBeUndefined();
+      expect(a.skipped).toBe("a source did not answer (Kraken: EGeneral:Too many requests)");
+    }
+    // An answered "no candle" waits out the grace period, then gives Void.
+    expect((await assess(fake, questions, t + 2 * MIN, seen({ kraken: null, coinbase: 0.13 }))).answer).toBeUndefined();
+    expect((await assess(fake, questions, t + 11 * MIN, seen({ kraken: null, coinbase: 0.13 }))).answer).toBe("Void");
+  });
+
+  it("past Kraken's 12 h of history, takes Kraken's close from the market's evidence, and never answers Void for the want of it", async () => {
+    const late = t + 13 * 60 * MIN;
+    const gone: Observation = { kraken: null, coinbase: 0.13 };
+    const stated = (kraken: number | null, over: Partial<{ marketId: string; threshold: string }> = {}) => async () => ({
+      action: "propose",
+      outcome: "Yes" as const,
+      marketId: over.marketId ?? fake.datum.marketId,
+      questionHash: fake.datum.questionHash,
+      observation: { kraken, coinbase: 0.13 },
+      threshold: over.threshold ?? "0.1250",
+      observeAt: t,
+    });
+    const withEvidence = await assess(fake, questions, late, { ...seen(gone), evidence: stated(0.13) });
+    expect(withEvidence.answer).toBe("Yes");
+    expect(withEvidence.observation).toEqual({ kraken: 0.13, coinbase: 0.13 });
+    // No evidence, evidence about another market or other terms, or evidence that states no Kraken close: no answer.
+    for (const evidence of [undefined, async () => null, stated(0.13, { marketId: "bb".repeat(32) }), stated(0.13, { threshold: "0.1" }), stated(null)]) {
+      const a = await assess(fake, questions, late, { ...seen(gone), evidence });
+      expect(a.answer).toBeUndefined();
+      expect(a.skipped).toMatch(/Kraken no longer serves that minute/);
+    }
+    // Coinbase answering with no candle is Void whatever Kraken's close was.
+    expect((await assess(fake, questions, late, seen({ kraken: null, coinbase: null }))).answer).toBe("Void");
+  });
+
+  it("a Kraken refusal after the grace period: the guardian cannot check, raises an alert, and does not veto", async () => {
+    const { em, rt } = await world();
+    await govern(rt, em, { challengeWindow: 15 * MIN }); // as on preprod
+    const m = await market(rt, em, "0.1250");
+    const questions = questionsByHash([m.doc]);
+    stubSources(em, 0.13);
+    em.advanceTo({ time: m.observeAt + 2 * MIN });
+    expect(pairs(await resolverRound(rt, questions))).toEqual([["propose", "Yes"]]);
+    em.advanceTo({ time: m.observeAt + 11 * MIN });
+    expect((await guardianRound(rt, questions, { veto: true })).map((e) => e.action)).toEqual(["agrees"]);
+    // The next round, Kraken rate-limits. Nothing else changed.
+    stubSources(em, 0.13, { krakenRefuses: true });
+    expect(await guardianRound(rt, questions, { veto: true })).toEqual([
+      { marketId: m.id, action: "cannot check", level: "alert", note: "a source did not answer (Kraken: EGeneral:Too many requests)" },
+    ]);
+    expect((await getMarket(em, rt.scripts, m.id))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "Yes" });
+  }, 120_000);
+
+  it("13 h in, with a 24 h challenge window: the guardian checks each proposal's stated Kraken close against Coinbase", async () => {
+    const { em, rt } = await world();
+    await govern(rt, em, { challengeWindow: 24 * 60 * MIN });
+    const messages = recordMessages(rt);
+    const right = await market(rt, em, "0.1250");
+    const wrong = await market(rt, em, "0.1250");
+    const bare = await market(rt, em, "0.1250");
+    const questions = questionsByHash([right.doc]);
+    stubSources(em, 0.13);
+    em.advanceTo({ time: right.observeAt + 2 * MIN });
+    // `wrong` proposes No although its own evidence gives Yes; `bare` proposes with no message.
+    const terms = { threshold: "0.1250", observeAt: right.observeAt };
+    const claims = { questionHash: right.questionHash, observation: { kraken: 0.13, coinbase: 0.13 }, terms };
+    await propose(rt, em, wrong.id, "No", evidenceLines({ action: "propose", outcome: "No", marketId: wrong.id, ...claims }));
+    await propose(rt, em, bare.id, "Yes");
+    // The resolver proposes `right` with its evidence.
+    expect(pairs(await resolverRound(rt, questions))).toEqual([["propose", "Yes"]]);
+    const messageOf = async (h: string) => messages.get(h) ?? null;
+    em.advanceTo({ time: right.observeAt + 11 * 60 * MIN });
+    const byMarket = (events: KeeperEvent[]) => Object.fromEntries(events.map((e) => [e.marketId, [e.action, e.outcome ?? null]]));
+    expect(byMarket(await guardianRound(rt, questions, { messageOf }))).toEqual({
+      [right.id]: ["agrees", "Yes"],
+      [wrong.id]: ["disagrees", "Yes"],
+      [bare.id]: ["agrees", "Yes"],
+    });
+    // Past Kraken's history: Kraken now answers with no candle for that minute.
+    em.advanceTo({ time: right.observeAt + 13 * 60 * MIN });
+    const r = await guardianRound(rt, questions, { veto: true, arbitrate: true, messageOf });
+    expect(byMarket(r)).toEqual({
+      [right.id]: ["agrees", "Yes"],
+      [wrong.id]: ["veto", "Yes"],
+      [bare.id]: ["cannot check", null],
+    });
+    expect(r.find((e) => e.marketId === bare.id)).toMatchObject({ level: "alert", note: expect.stringMatching(/no evidence on chain states its close/) });
+    expect((await getMarket(em, rt.scripts, right.id))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "Yes" });
+    expect((await getMarket(em, rt.scripts, bare.id))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "Yes" });
+    // The veto states how it read Kraken; the guardian decides from its own evidence.
+    const veto = r.find((e) => e.marketId === wrong.id)!;
+    expect(messages.get(veto.txHash!)).toContain("kraken close as stated on chain (past its 12 h)");
+    em.advanceTo({ time: em.time + MIN });
+    const decided = await guardianRound(rt, questions, { veto: true, arbitrate: true, messageOf });
+    expect(decided.find((e) => e.marketId === wrong.id)).toMatchObject({ action: "decide", outcome: "Yes" });
+    expect((await getMarket(em, rt.scripts, wrong.id))!.datum.status).toEqual({ kind: "Decided", outcome: "Yes" });
+  }, 120_000);
+
+  it("a resolver back 13 h late does not propose Void for the want of Kraken's history", async () => {
+    const { em, rt } = await world();
+    const m = await market(rt, em, "0.1250", { resolutionMs: 4 * 24 * 60 * MIN });
+    stubSources(em, 0.13);
+    em.advanceTo({ time: m.observeAt + 13 * 60 * MIN });
+    expect(await resolverRound(rt, questionsByHash([m.doc]))).toEqual([
+      { marketId: m.id, action: "wait", note: "Kraken no longer serves that minute, and no evidence on chain states its close" },
+    ]);
+    expect((await getMarket(em, rt.scripts, m.id))!.datum.status.kind).toBe("Open");
+  }, 120_000);
+});
+
+describe("the guardian's question lookup", () => {
+  it("a proposal without a message: the guardian finds the question in the creation transaction and vetoes a wrong outcome", async () => {
+    const { em, rt } = await world();
+    const messages = recordMessages(rt);
+    const m = await market(rt, em, "0.1250", { announce: true });
+    const read = async (h: string) => messages.get(h) ?? null;
+    // As a provider serves the beacon's minting transaction.
+    const mintTx = async (x: MarketUtxo) => (x.datum.marketId === m.id ? m.tx : null);
+    const found = new Map<string, QuestionDoc>();
+    const questions = async () => withChainQuestions(await listMarkets(em, rt.scripts), new Map(), read, { mintTx, found });
+    expect((await questions()).size).toBe(1);
+    em.advanceTo({ time: m.observeAt + 2 * MIN });
+    await propose(rt, em, m.id, "No");
+    // Without the creation transaction, or a question kept from an earlier round, there is nothing to check against: an alert.
+    const blind = await withChainQuestions(await listMarkets(em, rt.scripts), new Map(), read);
+    expect(await guardianRound(rt, blind, { observe: at(0.13) })).toEqual([
+      { marketId: m.id, action: "cannot check", level: "alert", note: "no published question document" },
+    ]);
+    // A question kept from an earlier round is enough on its own.
+    expect((await withChainQuestions(await listMarkets(em, rt.scripts), new Map(), read, { found })).size).toBe(1);
+    const r = await guardianRound(rt, await withChainQuestions(await listMarkets(em, rt.scripts), new Map(), read, { mintTx }), {
+      veto: true,
+      observe: at(0.13),
+    });
+    expect(pairs(r)).toEqual([["veto", "Yes"]]);
+    expect((await getMarket(em, rt.scripts, m.id))!.datum.status).toMatchObject({ kind: "Disputed", proposed: "No" });
+  }, 120_000);
+});
+
+describe("one market's failing step does not stop the round", () => {
+  /** Make the next `n` sends fail, as a transaction the ledger refuses would. */
+  function failNext(rt: VerdictRuntime, n: number) {
+    const send = rt.send;
+    let left = n;
+    rt.send = async (...a) => {
+      if (left-- > 0) throw new Error("Transaction refused: Value not conserved\nmore detail");
+      return send(...a);
+    };
+  }
+
+  it("the resolver reports the failed market as an alert and proposes the others, the earliest timeout first", async () => {
+    const { em, rt } = await world();
+    const later = await market(rt, em, "0.1250", { resolutionMs: 20 * MIN });
+    const sooner = await market(rt, em, "0.1250", { resolutionMs: 10 * MIN });
+    const questions = questionsByHash([later.doc]);
+    em.advanceTo({ time: later.observeAt + 2 * MIN });
+    failNext(rt, 1);
+    expect(await resolverRound(rt, questions, { observe: at(0.13) })).toEqual([
+      { marketId: sooner.id, action: "failed", level: "alert", note: "propose: Transaction refused: Value not conserved" },
+      expect.objectContaining({ marketId: later.id, action: "propose", outcome: "Yes" }),
+    ]);
+    expect((await getMarket(em, rt.scripts, later.id))!.datum.status.kind).toBe("Proposed");
+    // The next round proposes the one that failed.
+    expect(pairs(await resolverRound(rt, questions, { observe: at(0.13) }))).toEqual([["propose", "Yes"]]);
+  }, 120_000);
+
+  it("the guardian reports a failed veto as an alert and vetoes the others", async () => {
+    const { em, rt } = await world();
+    const a = await market(rt, em, "0.1250");
+    const b = await market(rt, em, "0.1250");
+    const questions = questionsByHash([a.doc]);
+    em.advanceTo({ time: a.observeAt + 2 * MIN });
+    expect(pairs(await resolverRound(rt, questions, { observe: at(0.13) }))).toEqual([
+      ["propose", "Yes"],
+      ["propose", "Yes"],
+    ]);
+    failNext(rt, 1);
+    const r = await guardianRound(rt, questions, { veto: true, observe: at(0.12) });
+    expect(r.map((e) => [e.action, e.level ?? null])).toEqual([
+      ["failed", "alert"],
+      ["veto", null],
+    ]);
+    expect(r[0]!.note).toBe("veto: Transaction refused: Value not conserved");
+    const kinds = await Promise.all([a, b].map(async (m) => (await getMarket(em, rt.scripts, m.id))!.datum.status.kind));
+    expect(kinds.sort()).toEqual(["Disputed", "Proposed"]);
   }, 120_000);
 });

@@ -48,11 +48,36 @@ export function adaUsdTerms(q: QuestionDoc): AdaUsdTerms | null {
   return Number.isFinite(observeAt) ? { threshold: m[1]!, observeAt } : null;
 }
 
-/** Each source's close (USD per ADA) for an observation time, or null when it has none. */
-export type Observation = { kraken: number | null; coinbase: number | null };
+/**
+ * Each source's close (USD per ADA) for an observation time, or null when the
+ * source answered and has no such candle. A source that did not answer (an
+ * HTTP error, a refusal such as a rate limit, a timeout, a reply that is not
+ * candles) is named in `errors`, with why: its close reads null too, but that
+ * is not "no candle", and the void rule must not be applied to it.
+ */
+export type Observation = {
+  kraken: number | null;
+  coinbase: number | null;
+  errors?: { kraken?: string; coinbase?: string };
+};
 
 /** How far before the observation time a candle may open (seconds). */
 export const OBSERVATION_WINDOW_S = 600;
+
+/** How long one price request may take before it counts as not answered. */
+export const FETCH_TIMEOUT_MS = 10_000;
+
+/** How far back Kraken serves 1-minute candles (720 of them). */
+export const KRAKEN_HISTORY_MS = 12 * 60 * 60_000;
+
+/**
+ * Whether Kraken can still serve the candles an observation needs (the 10
+ * minutes before it), with a margin for "about 12 hours". Past that, Kraken
+ * answers with no candle for the minute: missing data, not the rule's "none".
+ */
+export function krakenCovers(observeAt: number, now: number): boolean {
+  return now - observeAt <= KRAKEN_HISTORY_MS - 15 * 60_000;
+}
 
 const inBrowser = typeof (globalThis as { window?: unknown }).window !== "undefined";
 const HEADERS: Record<string, string> = inBrowser ? {} : { "User-Agent": "verdict-resolver" };
@@ -60,7 +85,11 @@ const HEADERS: Record<string, string> = inBrowser ? {} : { "User-Agent": "verdic
 /** Close of the latest candle with open time in [obs − 10 min, obs). */
 function latestBefore(candles: { t: number; close: number }[], obsS: number): number | null {
   const ok = candles.filter((c) => c.t < obsS && c.t >= obsS - OBSERVATION_WINDOW_S).sort((a, b) => b.t - a.t);
-  return ok[0]?.close ?? null;
+  const close = ok[0]?.close;
+  if (close === undefined) return null;
+  // A candle whose close is not a number is a broken reply, not a missing candle.
+  if (!Number.isFinite(close)) throw new Error("a candle's close is not a number");
+  return close;
 }
 
 export function krakenUrl(obsS: number): string {
@@ -73,38 +102,50 @@ export function coinbaseUrl(obsS: number): string {
   return `https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60&start=${start}&end=${end}`;
 }
 
-async function kraken(obsS: number): Promise<number | null> {
-  const r = await fetch(krakenUrl(obsS), { headers: HEADERS });
-  if (!r.ok) return null;
+// Each source reader returns the close, or null when the source answered with
+// no candle in the window, and throws when the source did not answer.
+
+async function kraken(obsS: number, timeoutMs: number): Promise<number | null> {
+  const r = await fetch(krakenUrl(obsS), { headers: HEADERS, signal: AbortSignal.timeout(timeoutMs) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const j = (await r.json()) as { error?: unknown[]; result?: Record<string, unknown> };
-  if (j.error?.length) return null;
+  // Kraken refuses (a rate limit, an outage) with HTTP 200 and an error list.
+  if (j.error?.length) throw new Error(j.error.map(String).join("; "));
   const rows = Object.entries(j.result ?? {}).find(([k]) => k !== "last")?.[1];
-  if (!Array.isArray(rows)) return null;
+  if (!Array.isArray(rows)) throw new Error("the reply holds no candles");
   // [time, open, high, low, close, vwap, volume, count]; the last row may still be open.
   const closed = rows.filter((x: unknown[]) => Number(x[0]) + 60 <= obsS);
   return latestBefore(closed.map((x: unknown[]) => ({ t: Number(x[0]), close: Number(x[4]) })), obsS);
 }
 
-async function coinbase(obsS: number): Promise<number | null> {
-  const r = await fetch(coinbaseUrl(obsS), { headers: HEADERS });
-  if (!r.ok) return null;
+async function coinbase(obsS: number, timeoutMs: number): Promise<number | null> {
+  const r = await fetch(coinbaseUrl(obsS), { headers: HEADERS, signal: AbortSignal.timeout(timeoutMs) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const rows = (await r.json()) as unknown;
-  if (!Array.isArray(rows)) return null;
+  if (!Array.isArray(rows)) throw new Error("the reply holds no candles");
   // [time, low, high, open, close, volume]
   return latestBefore(rows.map((x: unknown[]) => ({ t: Number(x[0]), close: Number(x[4]) })), obsS);
 }
 
 /**
- * Both sources' closes for an observation time (null where a source has none
- * or fails). Kraken serves 1-minute candles for about the last 12 hours only,
- * so an observation older than that reads Kraken as null: check old
- * resolutions against the evidence the proposal carries on chain.
+ * Both sources' closes for an observation time: a close, null where a source
+ * answered with no candle in the window, or an entry in `errors` where it did
+ * not answer (each request gives up after `timeoutMs`). Kraken serves
+ * 1-minute candles for about the last 12 hours only (`krakenCovers`), so an
+ * observation older than that reads Kraken as null: check old resolutions
+ * against the evidence the proposal carries on chain.
  */
-export async function observe(observeAt: number): Promise<Observation> {
+export async function observe(observeAt: number, opts: { timeoutMs?: number } = {}): Promise<Observation> {
   const obsS = Math.floor(observeAt / 1000);
-  const safe = (p: Promise<number | null>) => p.catch(() => null);
-  const [k, c] = await Promise.all([safe(kraken(obsS)), safe(coinbase(obsS))]);
-  return { kraken: Number.isFinite(k) ? k : null, coinbase: Number.isFinite(c) ? c : null };
+  const timeoutMs = opts.timeoutMs ?? FETCH_TIMEOUT_MS;
+  const errors: { kraken?: string; coinbase?: string } = {};
+  const read = (name: "kraken" | "coinbase", p: Promise<number | null>) =>
+    p.catch((e: unknown) => {
+      errors[name] = e instanceof Error ? e.message : String(e);
+      return null;
+    });
+  const [k, c] = await Promise.all([read("kraken", kraken(obsS, timeoutMs)), read("coinbase", coinbase(obsS, timeoutMs))]);
+  return errors.kraken !== undefined || errors.coinbase !== undefined ? { kraken: k, coinbase: c, errors } : { kraken: k, coinbase: c };
 }
 
 const DECIMALS = 12;
@@ -123,7 +164,8 @@ function scaled(x: number | string): bigint {
  * The outcome the question document's rules give for an observation, in
  * exact decimal arithmetic: Void when a close is missing or the closes differ
  * by more than 0.5% of the lower; otherwise Yes when their mean is at or
- * above the threshold.
+ * above the threshold. A source named in `obs.errors` did not answer, so the
+ * rule has nothing to apply to it: do not call this until it has.
  */
 export function answer(obs: Observation, threshold: string): Outcome {
   const { kraken: k, coinbase: c } = obs;

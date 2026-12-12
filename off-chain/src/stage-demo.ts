@@ -449,6 +449,8 @@ async function nextStep(
       if (!sm.observation) {
         if (now < observeAt + MIN) continue;
         const obs = await deps.observe(observeAt);
+        // A source that did not answer is not "no candle": try again next round.
+        if (obs.errors) continue;
         const complete = obs.kraken !== null && obs.coinbase !== null;
         if (!complete && now < observeAt + profile.observeGraceMs) continue;
         sm.observation = { ...obs, outcome: answer(obs, sm.threshold ?? "0") };

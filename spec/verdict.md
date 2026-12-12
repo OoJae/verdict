@@ -278,7 +278,7 @@ A signature authorizes one proposal: that outcome, on that market, for this depl
 
 The validators bound *who* may resolve and *when*. This section states *how* the preprod resolver and guardian decide, so anyone can repeat their work.
 
-**Question documents.** A market's `question_hash` commits to its question document (§4): title, description, sources and void rule. The documents are published in `deployments/<network>.questions.json`. An ADA/USD document is a function of its threshold and observation minute, so a market need not be listed there: its CreateMarket carries a CIP-20 message (label 674) with the market id, the question hash, the threshold and the minute, and a proposal or a guardian's decision carries the same terms in its evidence. A reader or keeper rebuilds the document from the message of the transaction that last wrote the market UTxO, and uses it only if its canonical text hashes to `question_hash`. The message carries no authority: a wrong one rebuilds a text whose hash does not match. Preprod markets ask ADA/USD threshold questions:
+**Question documents.** A market's `question_hash` commits to its question document (§4): title, description, sources and void rule. The documents are published in `deployments/<network>.questions.json`. An ADA/USD document is a function of its threshold and observation minute, so a market need not be listed there: its CreateMarket carries a CIP-20 message (label 674) with the market id, the question hash, the threshold and the minute, and a proposal or a guardian's decision carries the same terms in its evidence. A reader or keeper rebuilds the document from the message of the transaction that last wrote the market UTxO or, when that one carries none, of the transaction that minted the market's beacon (its CreateMarket), and uses it only if its canonical text hashes to `question_hash`. A keeper keeps a document it has found for later rounds. The message carries no authority: a wrong one rebuilds a text whose hash does not match. Preprod markets ask ADA/USD threshold questions:
 
 | Field | Content |
 |---|---|
@@ -292,16 +292,16 @@ The validators bound *who* may resolve and *when*. This section states *how* the
 2. Reads both sources and applies the price rule and the void rule.
 3. Proposes the answer.
 
-If a source has not answered after 10 minutes, the void rule applies. Each proposal carries its evidence as a CIP-20 message (label 674): market id, question hash, both closes, threshold and observation time.
+If a source still answers with no such candle 10 minutes after the observation time, the void rule applies. A source that does not answer at all (an HTTP error, a refusal such as a rate limit, a timeout) has not said it has no candle: the resolver asks again each round for as long as it can still propose, and never proposes on it. Kraken past its 12 hours of 1-minute candles is missing data in the same way, so a resolver that comes back later than that does not propose on Kraken's want of a candle. Each proposal carries its evidence as a CIP-20 message (label 674): market id, question hash, both closes, threshold and observation time.
 
 **Attestor group** (`off-chain/src/attestor-node.ts`, `attestorRound`), for markets whose resolver is `bls_attestor`:
 1. Waits as the resolver does.
-2. Each attestor reads both sources itself and applies the same rules. It would sign only its own answer.
+2. Each attestor reads both sources itself and applies the same rules. It would sign only its own answer, and abstains when its sources did not answer.
 3. When `t` attestors have the same answer, their partial signatures combine into the group's signature, and the group proposes that answer with the same CIP-20 evidence plus the attestors' numbers. If no `t` agree, nothing is proposed, and the market times out to Void if that lasts past its resolution window.
 
 **Guardian watch** (`guardianRound`):
 1. For every market in `Proposed`, independently reads the same sources and computes its own answer.
-2. If its answer differs from the proposal, vetoes inside the challenge window. The veto carries the guardian's evidence.
+2. If its answer differs from the proposal, vetoes inside the challenge window. The veto carries the guardian's evidence. A source that does not answer leaves the proposal unchecked, reported as an alert, and never vetoed. Past Kraken's 12 hours of 1-minute candles it applies the rules to the Kraken close the proposal's evidence states and the Coinbase close it fetches; a proposal without such evidence it cannot check, and reports so.
 3. If asked to arbitrate, decides a `Disputed` market with its own answer. Otherwise the market lapses to Void at `decide_by`.
 
 **Checks anyone can run.** Both sources answer cross-origin requests, so a browser can recompute any ADA/USD market's answer from its published document and compare it with the proposal on chain. Kraken serves 1-minute candles for only about the last 12 hours, so a later check can re-fetch only the Coinbase close and compare it with the evidence the proposal carries.

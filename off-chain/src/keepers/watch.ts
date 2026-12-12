@@ -9,6 +9,17 @@
 //     answer and, when they differ, vetoes inside the challenge window (and,
 //     if asked, decides a disputed market with its own answer).
 // Neither trusts the other: each fetches the sources itself.
+//
+// Only a source that answered with no candle counts as "none" for the void
+// rule. A source that did not answer (a rate limit, an outage, a timeout) is
+// asked again next round, for as long as the step can still be taken; it is
+// never read as Void. Nor is Kraken past its 12 hours of 1-minute history:
+// then the guardian applies the rule to the Kraken close the market's
+// evidence states and the Coinbase close it fetches (spec §8), and the
+// resolver, which has no evidence to go on, does not propose.
+//
+// One market whose step fails is reported (an alert) and the round goes on
+// with the next; markets are taken in the order their deadlines fall.
 
 import { createHash } from "node:crypto";
 
@@ -18,10 +29,13 @@ import type { Role, VerdictRuntime } from "../deploy-node.js";
 import {
   type Action,
   arbitrateParts,
+  type Evidence,
   guardianAuth,
+  krakenCovers,
   listMarkets,
   type MarketUtxo,
   type Outcome,
+  parseEvidence,
   proposeResolutionParts,
   type QuestionDoc,
   evidenceLines,
@@ -29,6 +43,7 @@ import {
   vetoParts,
 } from "../verdict/index.js";
 import { type AdaUsdTerms, adaUsdTerms, answer, type Observation, observe } from "./ada-usd.js";
+import { txMessage } from "./questions.js";
 
 const MIN = 60_000;
 
@@ -52,31 +67,65 @@ export type Assessment = {
   answer?: Outcome;
   /** Why no answer was computed. */
   skipped?: string;
+  /** A line the evidence adds when Kraken no longer serves the minute (how its close was read). */
+  caveat?: string;
 };
 
-/** Recompute a market's answer from its question document's sources. */
+/** The sources an observation names as not answering, with why; null when both answered. */
+function failures(o: Observation): string | null {
+  const e = o.errors ?? {};
+  const named = [e.kraken !== undefined ? `Kraken: ${e.kraken}` : "", e.coinbase !== undefined ? `Coinbase: ${e.coinbase}` : ""];
+  return named.filter(Boolean).join("; ") || null;
+}
+
+/**
+ * Recompute a market's answer from its question document's sources. A
+ * source that did not answer gives no answer (ask again later), whatever the
+ * time. When Kraken no longer serves the minute, `evidence` (the evidence
+ * the market's last resolution step states) supplies its close.
+ */
 export async function assess(
   market: MarketUtxo,
   questions: Map<string, QuestionDoc>,
   now: number,
-  opts: { observe?: (at: number) => Promise<Observation>; graceMs?: number } = {},
+  opts: {
+    observe?: (at: number) => Promise<Observation>;
+    graceMs?: number;
+    evidence?: () => Promise<Evidence | null>;
+  } = {},
 ): Promise<Assessment> {
   const question = questions.get(market.datum.questionHash) ?? null;
   if (!question) return { market, question, terms: null, skipped: "no published question document" };
   const terms = adaUsdTerms(question);
   if (!terms) return { market, question, terms, skipped: "not an ADA/USD threshold question" };
   if (now < terms.observeAt + MIN) return { market, question, terms, skipped: "the observation time has not passed" };
-  const observation = await (opts.observe ?? observe)(terms.observeAt);
-  const complete = observation.kraken !== null && observation.coinbase !== null;
-  if (!complete && now < terms.observeAt + (opts.graceMs ?? 10 * MIN)) {
-    return { market, question, terms, observation, skipped: "a source has not answered yet" };
+  const fresh = await (opts.observe ?? observe)(terms.observeAt);
+  const failed = failures(fresh);
+  if (failed) return { market, question, terms, observation: fresh, skipped: `a source did not answer (${failed})` };
+  if (fresh.kraken === null && !krakenCovers(terms.observeAt, now)) {
+    const caveat = "kraken past its 12 h of 1-minute candles";
+    // Coinbase having no candle gives Void whatever Kraken's close was.
+    if (fresh.coinbase === null) return { market, question, terms, observation: fresh, answer: "Void", caveat };
+    const e = opts.evidence ? await opts.evidence() : null;
+    const d = market.datum;
+    const about = e && e.marketId === d.marketId && e.questionHash === d.questionHash && e.threshold === terms.threshold && e.observeAt === terms.observeAt;
+    const stated = about ? e.observation.kraken : null;
+    if (stated === null) {
+      return { market, question, terms, observation: fresh, skipped: "Kraken no longer serves that minute, and no evidence on chain states its close" };
+    }
+    const observation = { kraken: stated, coinbase: fresh.coinbase };
+    return { market, question, terms, observation, answer: answer(observation, terms.threshold), caveat: "kraken close as stated on chain (past its 12 h)" };
   }
-  return { market, question, terms, observation, answer: answer(observation, terms.threshold) };
+  const complete = fresh.kraken !== null && fresh.coinbase !== null;
+  if (!complete && now < terms.observeAt + (opts.graceMs ?? 10 * MIN)) {
+    return { market, question, terms, observation: fresh, skipped: "a source has no candle for that minute yet" };
+  }
+  return { market, question, terms, observation: fresh, answer: answer(fresh, terms.threshold) };
 }
 
 /** The CIP-20 lines a proposal or decision carries as its evidence (see `parseEvidence`). */
 export function evidence(a: Assessment, action: string): string[] {
-  return evidenceLines({
+  const lines = evidenceLines({
     action,
     outcome: a.answer!,
     marketId: a.market.datum.marketId,
@@ -84,6 +133,7 @@ export function evidence(a: Assessment, action: string): string[] {
     observation: a.observation!,
     terms: a.terms!,
   });
+  return a.caveat ? [...lines, a.caveat] : lines;
 }
 
 /** The same action, with a CIP-20 message (its validity window is kept). */
@@ -91,11 +141,26 @@ export function withMessage<A extends Action>(action: A, lines: string[]): A {
   return { ...action, parts: [...action.parts, message({ text: lines })] };
 }
 
-export type KeeperEvent = { marketId: string; action: string; outcome?: Outcome; txHash?: string; note?: string };
+export type KeeperEvent = {
+  marketId: string;
+  action: string;
+  outcome?: Outcome;
+  txHash?: string;
+  note?: string;
+  /** "alert": something an operator must look at (a proposal the guardian cannot check, a step that failed). */
+  level?: "alert";
+};
+
+/** A market's step that threw, as an alert event: the round goes on with the next market. */
+export function failure(marketId: string, step: string, e: unknown): KeeperEvent {
+  const why = (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 300);
+  return { marketId, action: "failed", level: "alert", note: `${step}: ${why}` };
+}
 
 /**
  * One resolver round: propose the answer on every Open market this resolver
- * key serves whose resolution window is open. Returns what it did.
+ * key serves whose resolution window is open, the earliest timeout first.
+ * Returns what it did.
  */
 export async function resolverRound(
   rt: VerdictRuntime,
@@ -106,38 +171,46 @@ export async function resolverRound(
   const key = rt.wallets[role].pkh;
   const now = await rt.now();
   const events: KeeperEvent[] = [];
-  for (const m of await listMarkets(rt.provider, rt.scripts)) {
+  const markets = (await listMarkets(rt.provider, rt.scripts)).sort((a, b) => a.datum.resolutionTimeout - b.datum.resolutionTimeout);
+  for (const m of markets) {
     const md = m.datum;
     const serves = md.resolver.kind === "single" && md.resolver.credential.kind === "key" && md.resolver.credential.hash === key;
     if (!serves || md.status.kind !== "Open") continue;
     if (now < md.resolveAfter || now >= md.resolutionTimeout - 30_000) continue;
-    const a = await assess(m, questions, now, { observe: opts.observe });
-    if (a.answer === undefined) {
-      events.push({ marketId: md.marketId, action: "wait", note: a.skipped });
-      continue;
+    try {
+      const a = await assess(m, questions, now, { observe: opts.observe });
+      if (a.answer === undefined) {
+        events.push({ marketId: md.marketId, action: "wait", note: a.skipped });
+        continue;
+      }
+      if (opts.dryRun) {
+        events.push({ marketId: md.marketId, action: "would propose", outcome: a.answer });
+        continue;
+      }
+      const action = proposeResolutionParts(rt.ctx, {
+        market: m,
+        outcome: a.answer,
+        auth: { kind: "key", keyHash: key },
+        now,
+        ttlMs: opts.ttlMs ?? 120_000,
+      });
+      const built = await rt.send(role, withMessage(action, evidence(a, "propose")));
+      events.push({ marketId: md.marketId, action: "propose", outcome: a.answer, txHash: built.txHash });
+    } catch (e) {
+      events.push(failure(md.marketId, "propose", e));
     }
-    if (opts.dryRun) {
-      events.push({ marketId: md.marketId, action: "would propose", outcome: a.answer });
-      continue;
-    }
-    const action = proposeResolutionParts(rt.ctx, {
-      market: m,
-      outcome: a.answer,
-      auth: { kind: "key", keyHash: key },
-      now,
-      ttlMs: opts.ttlMs ?? 120_000,
-    });
-    const built = await rt.send(role, withMessage(action, evidence(a, "propose")));
-    events.push({ marketId: md.marketId, action: "propose", outcome: a.answer, txHash: built.txHash });
   }
   return events;
 }
 
 /**
  * One guardian round: check every live proposal against the guardian's own
- * answer. A proposal that differs is vetoed (when `veto`), and a disputed
- * market is decided with the guardian's answer (when `arbitrate`).
- * Without those flags it only reports.
+ * answer, the earliest deadline first. A proposal that differs is vetoed
+ * (when `veto`), and a disputed market is decided with the guardian's answer
+ * (when `arbitrate`). Without those flags it only reports. A proposal it
+ * cannot check is reported as an alert. `messageOf` reads a transaction's
+ * CIP-20 lines (the proposal's evidence, needed once Kraken no longer serves
+ * the minute).
  */
 export async function guardianRound(
   rt: VerdictRuntime,
@@ -148,37 +221,60 @@ export async function guardianRound(
     signers?: [Role, Role];
     ttlMs?: number;
     observe?: (at: number) => Promise<Observation>;
+    messageOf?: (txHash: string) => Promise<string[] | null>;
   } = {},
 ): Promise<KeeperEvent[]> {
   const [s1, s2] = opts.signers ?? ["g1", "g2"];
   const auth = guardianAuth(rt.ctx, [rt.wallets[s1].pkh, rt.wallets[s2].pkh]);
   const now = await rt.now();
+  const read = opts.messageOf ?? ((h: string) => txMessage(rt.provider, h));
+  // The market UTxO was last written by its latest resolution step, whose message is its evidence.
+  const stated = (m: MarketUtxo) => async () => {
+    const lines = await read(m.utxo.input.txHash);
+    return lines ? parseEvidence(lines) : null;
+  };
+  const deadline = (m: MarketUtxo): number | null => {
+    const st = m.datum.status;
+    if (st.kind === "Proposed") return now < st.finalizeAfter - 30_000 ? st.finalizeAfter : null;
+    if (st.kind === "Disputed" && opts.arbitrate) return now < st.decideBy - 30_000 ? st.decideBy : null;
+    return null;
+  };
+  const live = (await listMarkets(rt.provider, rt.scripts))
+    .map((m) => ({ m, by: deadline(m) }))
+    .filter((x): x is { m: MarketUtxo; by: number } => x.by !== null)
+    .sort((a, b) => a.by - b.by);
   const events: KeeperEvent[] = [];
-  for (const m of await listMarkets(rt.provider, rt.scripts)) {
+  for (const { m } of live) {
     const md = m.datum;
     const st = md.status;
-    if (st.kind === "Proposed" && now < st.finalizeAfter - 30_000) {
-      const a = await assess(m, questions, now, { observe: opts.observe });
-      if (a.answer === undefined) {
-        events.push({ marketId: md.marketId, action: "cannot check", note: a.skipped });
-      } else if (a.answer === st.outcome) {
-        events.push({ marketId: md.marketId, action: "agrees", outcome: a.answer });
-      } else if (!opts.veto) {
-        events.push({ marketId: md.marketId, action: "disagrees", outcome: a.answer, note: `proposed ${st.outcome}` });
+    let step = "check";
+    try {
+      const a = await assess(m, questions, now, { observe: opts.observe, evidence: stated(m) });
+      if (st.kind === "Proposed") {
+        if (a.answer === undefined) {
+          events.push({ marketId: md.marketId, action: "cannot check", note: a.skipped, level: "alert" });
+        } else if (a.answer === st.outcome) {
+          events.push({ marketId: md.marketId, action: "agrees", outcome: a.answer });
+        } else if (!opts.veto) {
+          events.push({ marketId: md.marketId, action: "disagrees", outcome: a.answer, note: `proposed ${st.outcome}` });
+        } else {
+          step = "veto";
+          const action = vetoParts(rt.ctx, { market: m, auth, now, ttlMs: opts.ttlMs ?? 120_000 });
+          const built = await rt.send(s1, withMessage(action, evidence(a, "veto")), [s1, s2]);
+          events.push({ marketId: md.marketId, action: "veto", outcome: a.answer, txHash: built.txHash, note: `proposed ${st.outcome}` });
+        }
       } else {
-        const action = vetoParts(rt.ctx, { market: m, auth, now, ttlMs: opts.ttlMs ?? 120_000 });
-        const built = await rt.send(s1, withMessage(action, evidence(a, "veto")), [s1, s2]);
-        events.push({ marketId: md.marketId, action: "veto", outcome: a.answer, txHash: built.txHash, note: `proposed ${st.outcome}` });
+        if (a.answer === undefined) {
+          events.push({ marketId: md.marketId, action: "cannot decide", note: a.skipped, level: "alert" });
+          continue;
+        }
+        step = "decide";
+        const action = arbitrateParts(rt.ctx, { market: m, outcome: a.answer, auth, now, ttlMs: opts.ttlMs ?? 120_000 });
+        const built = await rt.send(s1, withMessage(action, evidence(a, "decide")), [s1, s2]);
+        events.push({ marketId: md.marketId, action: "decide", outcome: a.answer, txHash: built.txHash });
       }
-    } else if (st.kind === "Disputed" && now < st.decideBy - 30_000 && opts.arbitrate) {
-      const a = await assess(m, questions, now, { observe: opts.observe });
-      if (a.answer === undefined) {
-        events.push({ marketId: md.marketId, action: "cannot decide", note: a.skipped });
-        continue;
-      }
-      const action = arbitrateParts(rt.ctx, { market: m, outcome: a.answer, auth, now, ttlMs: opts.ttlMs ?? 120_000 });
-      const built = await rt.send(s1, withMessage(action, evidence(a, "decide")), [s1, s2]);
-      events.push({ marketId: md.marketId, action: "decide", outcome: a.answer, txHash: built.txHash });
+    } catch (e) {
+      events.push(failure(md.marketId, step, e));
     }
   }
   return events;

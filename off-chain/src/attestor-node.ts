@@ -17,7 +17,7 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import { hexToBytes } from "@noble/hashes/utils.js";
 
 import { DEPLOYMENTS_DIR, type Role, type VerdictRuntime } from "./deploy-node.js";
-import { assess, evidence, type KeeperEvent, withMessage } from "./keepers/watch.js";
+import { assess, evidence, failure, type KeeperEvent, withMessage } from "./keepers/watch.js";
 import type { Observation } from "./keepers/ada-usd.js";
 import {
   attestationFor,
@@ -195,9 +195,11 @@ export async function proposeAttested(
 
 /**
  * One attestor round: on every Open attested market whose resolution window
- * is open, each of `signers` recomputes the answer from the question's
- * sources on its own and would sign only that. When `threshold` of them
+ * is open, the earliest timeout first, each of `signers` recomputes the
+ * answer from the question's sources on its own and would sign only that. An
+ * attestor whose sources did not answer abstains. When `threshold` of them
  * agree, their partials combine and the group proposes, with the evidence.
+ * A market whose proposal fails is reported and the round goes on.
  */
 export async function attestorRound(
   rt: VerdictRuntime,
@@ -209,30 +211,37 @@ export async function attestorRound(
   const signers = opts.signers ?? Array.from({ length: size }, (_, i) => i + 1);
   const now = await rt.now();
   const events: KeeperEvent[] = [];
-  for (const m of await listMarkets(rt.provider, rt.scripts)) {
+  const markets = (await listMarkets(rt.provider, rt.scripts)).sort((a, b) => a.datum.resolutionTimeout - b.datum.resolutionTimeout);
+  for (const m of markets) {
     const md = m.datum;
     if (!isAttestedMarket(md, attestor) || md.status.kind !== "Open") continue;
     if (now < md.resolveAfter || now >= md.resolutionTimeout - 30_000) continue;
-    // Each attestor assesses on its own (its own fetches).
-    const views = await Promise.all(signers.map(async (index) => ({ index, a: await assess(m, questions, now, { observe: opts.observe }) })));
-    const byAnswer = new Map<Outcome, number[]>();
-    for (const { index, a } of views) if (a.answer) byAnswer.set(a.answer, [...(byAnswer.get(a.answer) ?? []), index]);
-    const agreed = [...byAnswer].find(([, ids]) => ids.length >= threshold);
-    if (!agreed) {
-      const tally = [...byAnswer].map(([o, ids]) => `${o} ${ids.length}`).join(", ") || views[0]?.a.skipped || "no answers";
-      events.push({ marketId: md.marketId, action: "wait", note: `${threshold} of ${size} must agree (${tally})` });
-      continue;
+    try {
+      // Each attestor assesses on its own (its own fetches); one without an answer abstains.
+      const views = await Promise.all(signers.map(async (index) => ({ index, a: await assess(m, questions, now, { observe: opts.observe }) })));
+      const byAnswer = new Map<Outcome, number[]>();
+      for (const { index, a } of views) if (a.answer) byAnswer.set(a.answer, [...(byAnswer.get(a.answer) ?? []), index]);
+      const agreed = [...byAnswer].find(([, ids]) => ids.length >= threshold);
+      if (!agreed) {
+        const abstained = views.filter((v) => !v.a.answer);
+        const why = abstained.length > 0 ? `${abstained.length} abstain: ${abstained[0]!.a.skipped}` : "";
+        const tally = [...[...byAnswer].map(([o, ids]) => `${o} ${ids.length}`), why].filter(Boolean).join(", ") || "no answers";
+        events.push({ marketId: md.marketId, action: "wait", note: `${threshold} of ${size} must agree (${tally})` });
+        continue;
+      }
+      const [outcome, ids] = agreed;
+      const using = ids.slice(0, threshold);
+      if (opts.dryRun) {
+        events.push({ marketId: md.marketId, action: "would propose", outcome, note: `attestors ${using.join(",")}` });
+        continue;
+      }
+      const a = views.find((v) => v.index === using[0])!.a;
+      const lines = [...evidence(a, "propose"), `attestors ${using.join(",")} of ${size}`];
+      const done = await proposeAttested(rt, attestor, m, outcome, using, { payer: opts.payer, ttlMs: opts.ttlMs, evidence: lines });
+      events.push({ marketId: md.marketId, action: "propose", outcome, txHash: done.txHash, note: `attestors ${using.join(",")}` });
+    } catch (e) {
+      events.push(failure(md.marketId, "propose", e));
     }
-    const [outcome, ids] = agreed;
-    const using = ids.slice(0, threshold);
-    if (opts.dryRun) {
-      events.push({ marketId: md.marketId, action: "would propose", outcome, note: `attestors ${using.join(",")}` });
-      continue;
-    }
-    const a = views.find((v) => v.index === using[0])!.a;
-    const lines = [...evidence(a, "propose"), `attestors ${using.join(",")} of ${size}`];
-    const done = await proposeAttested(rt, attestor, m, outcome, using, { payer: opts.payer, ttlMs: opts.ttlMs, evidence: lines });
-    events.push({ marketId: md.marketId, action: "propose", outcome, txHash: done.txHash, note: `attestors ${using.join(",")}` });
   }
   return events;
 }
