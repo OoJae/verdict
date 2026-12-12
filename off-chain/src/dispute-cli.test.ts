@@ -55,7 +55,7 @@ describe("dispute and grant commands (emulator)", () => {
     // Options that are not options are refused rather than ignored.
     await expect(run("bond-settle", "-dry-run")).rejects.toThrow(/Unknown option -dry-run/);
     await expect(run("bond-settle", "—dry-run")).rejects.toThrow(/Unknown option/);
-    await expect(run("bonds")).rejects.toThrow(/run dispute-deploy first/);
+    await expect(run("bonds")).rejects.toThrow(/run dispute-deploy before this/);
 
     expect(await run("dispute-deploy")).toMatch(/Registered the dispute guardian/);
     expect(await run("dispute-deploy", "--min-claim", "1d")).toMatch(/proposed the dispute guardian[\s\S]*Rerun after/);

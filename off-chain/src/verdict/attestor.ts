@@ -37,7 +37,7 @@ export function attestorScripts(ctx: VerdictContext, params: AttestorGroupParams
   return { params, script: s.script, hash: s.hash, rewardAddress: s.rewardAddress };
 }
 
-/** Register the group's withdraw-0 credential, once, before its first proposal. */
+/** Register the group's withdraw-0 credential, once, before any proposal. */
 export function registerAttestorParts(attestor: AttestorScripts): Action {
   return { parts: [registerWithdrawalScript(attestor.script)], window: {} };
 }
@@ -76,7 +76,7 @@ export function attestorWithdrawal(attestor: AttestorScripts, signature: string)
 
 /**
  * Propose `outcome` on an attestor-resolved market with the group's
- * signature. The signature is checked here first, so a bad one fails before
+ * signature. The signature is checked here, before building, so a bad one fails before
  * it costs a submission.
  */
 export function attestedProposeParts(

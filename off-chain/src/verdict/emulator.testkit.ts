@@ -58,7 +58,7 @@ export type World = {
   now(): number;
   advance(ms: number): void;
   advanceTo(time: number): void;
-  /** Build, sign with `signers` (the payer first) and submit. Throws on rejection. */
+  /** Build, sign with `signers` (starting with the payer) and submit. Throws on rejection. */
   send(payer: Key, actions: Action | Action[] | TxPart[], signers?: Key[]): Promise<BuiltTx>;
   /** Build only (so a test can inspect the transaction). */
   build(payer: Key, actions: Action | Action[] | TxPart[]): Promise<BuiltTx>;
@@ -171,7 +171,7 @@ export async function setupWorld(opts: { refs?: boolean } = {}): Promise<World> 
   }
   const allKeys = [deployer, ...admins, ...guardians, ...committee, feeKey, resolver, creator, ...traders];
 
-  // The tUSD policy only depends on max_per_tx, so the config can name it first.
+  // The tUSD policy only depends on max_per_tx, so the config can name it before any other script exists.
   const tusdMax = 1_000_000_000_000n;
   const cfg: DeployConfig = {
     network: "emulator",

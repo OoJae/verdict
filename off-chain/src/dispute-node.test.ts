@@ -43,7 +43,7 @@ describe("open disputes from the CLI", () => {
     const rt = await runtimeOn(conn, record);
     const dir = mkdtempSync(join(tmpdir(), "dispute-"));
 
-    expect(() => requireDispute(rt, dir)).toThrow(/run dispute-deploy first/);
+    expect(() => requireDispute(rt, dir)).toThrow(/run dispute-deploy before this/);
     expect((await deployDispute(rt, { dir })).step).toBe("registered");
     const proposed = await deployDispute(rt, { dir, changes: { minClaimWindow: 86_400_000 } });
     expect(proposed.step).toBe("proposed");

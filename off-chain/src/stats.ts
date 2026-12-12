@@ -113,7 +113,7 @@ const RESOLVER_LABEL: Record<ResolverKind, string> = {
 };
 
 /** `units` base units of a 6-decimal asset, as "12.5". */
-const whole = (units: bigint) => {
+export const whole = (units: bigint) => {
   const s = (Number(units) / 1e6).toFixed(6).replace(/\.?0+$/, "");
   return s === "" ? "0" : s;
 };

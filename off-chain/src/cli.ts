@@ -13,7 +13,7 @@ import { runVerdictCommand, VERDICT_COMMANDS } from "./verdict-cli.js";
 function printStatus(): void {
   if (bundledBlueprint === null) {
     console.log("No blueprint bundled.");
-    console.log("Build the on-chain component first:  just -f ../on-chain/Justfile build");
+    console.log("Build the on-chain component before this:  just -f ../on-chain/Justfile build");
     return;
   }
 

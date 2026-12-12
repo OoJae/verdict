@@ -70,7 +70,7 @@ const datumOf = (g: WhenVerdictGrant): VestingDatum => ({
  * Lock `lovelace` from `locker` in a linear vesting grant to `holder`, gated on
  * `marketId` resolving `side`. It vests over `vestMs` from now; after
  * `recoverMs` from now the locker may take back whatever is left. Registers the
- * credential first if no earlier grant did. Each run takes one step.
+ * credential beforehand if no earlier grant did. Each run takes one step.
  */
 export async function grantOnVerdict(
   rt: VerdictRuntime,

@@ -30,7 +30,7 @@ export const DEFAULT_NETWORK: Network = "preprod";
 
 // How this project reaches the chain. The choice is driven by the shared
 // ../.env (the cardano-init connection seam) and the off-chain .env.local
-// (see ENV_FILES), the first match below winning; this code never names the
+// (see ENV_FILES), the earliest match below winning; this code never names the
 // tool that wrote a key:
 //
 //   1. INDEXER_URL           a local devnet is up (e.g. Yaci DevKit): a
@@ -94,7 +94,7 @@ export type EnvResult =
   | { ok: false; missing: string[] };
 
 /**
- * The dotenv files, the most specific first: the gitignored `.env.local`
+ * The dotenv files, most specific to least: the gitignored `.env.local`
  * (secrets, and any local choice of CARDANO_NETWORK), `.env`, then the shared
  * `../.env` (CARDANO_NETWORK and the infrastructure connection details).
  */
@@ -102,7 +102,7 @@ export const ENV_FILES = [".env.local", ".env", "../.env"];
 
 /**
  * Load the dotenv files into `process.env`. A variable already set wins, then
- * the first file that sets it, so `.env.local` can override `../.env`.
+ * the earliest file in that list that sets it, so `.env.local` can override `../.env`.
  */
 export function loadEnvFiles(envFiles = ENV_FILES): void {
   for (const path of envFiles) {
@@ -260,7 +260,7 @@ export function safeErrorText(e: unknown, vars: Record<string, string | undefine
   for (const k of ["DEMETER_URL", "BLOCKFROST_PROJECT_ID", "KOIOS_TOKEN"]) {
     const v = (vars[k] ?? "").trim();
     secrets.push(v);
-    // Demeter's key is the first label of the URL's host.
+    // Demeter's key is the leading label of the URL's host.
     const host = /^[a-z][a-z0-9+.-]*:\/\/([^/:?#]+)/i.exec(v)?.[1];
     if (host) secrets.push(host, host.split(".")[0]!);
   }

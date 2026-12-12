@@ -2,7 +2,7 @@
 // every transaction recorded in deployments/<network>.stage.json.
 //
 // It runs as a keeper. Each round reads the chain, performs the one step that
-// is due (time-critical resolution steps first), records it, and otherwise
+// is due (time-critical resolution steps before the rest), records it, and otherwise
 // waits. It can be stopped and rerun at any point: recorded steps are not
 // repeated, and a step that fails 4 times is recorded as failed and skipped.
 //
@@ -676,7 +676,7 @@ async function nextStep(
         continue;
       }
       if (now > m.datum.claimDeadline - MIN) {
-        rec.failed[key] = "the claim deadline passed first";
+        rec.failed[key] = "the claim deadline passed before the redeem ran";
         continue;
       }
       const s = step(key, async () => {

@@ -27,7 +27,7 @@ import {
 } from "./deploy-node.js";
 import { adaUsdTerms } from "./keepers/ada-usd.js";
 import type { ChainProvider } from "./node.js";
-import { fmtPrice, parseArgs, parseOutRef, parsePrice, runVerdictCommand } from "./verdict-cli.js";
+import { fmtPrice, parseArgs, parseOutRef, parsePrice, plainRouteError, runVerdictCommand } from "./verdict-cli.js";
 import {
   type Action,
   applyConfigParts,
@@ -78,6 +78,21 @@ describe("venue CLI helpers", () => {
     expect(fmtPrice({ num: 2_420_000n, den: 4n })).toBe("0.605");
     expect(parseOutRef(`${"ab".repeat(32)}#3`)).toEqual({ txHash: "ab".repeat(32), outputIndex: 3 });
     expect(() => parseOutRef("ab#3")).toThrow(/out ref/);
+  });
+
+  it("states every collateral amount of a route error in tUSD, and leaves other errors as they are", () => {
+    const plain = (msg: string, floor?: string) => (plainRouteError(new Error(msg), "tUSD", floor) as Error).message;
+    expect(plain("No route sells 1 No at or above 1000000/20 per token: book: the No bids buy 0 of 1; burn: the Yes asks cost 1000000, at least the 1000000 the sets pay")).toBe(
+      "No route sells 1 No at or above 0.05 tUSD per token: book: the No bids buy 0 of 1; burn: the Yes asks cost 1 tUSD, at least the 1 tUSD the sets pay",
+    );
+    expect(plain("No route sells 2 Yes at or above 1000000/20 per token: book: outside the price limit (20000); burn: Pools hold 1500000, short of the 2000000 owed", "the floor")).toBe(
+      "No route sells 2 Yes: book: outside the price limit (0.02 tUSD in all); burn: Pools hold 1.5 tUSD, short of the 2 tUSD owed (the floor)",
+    );
+    expect(plain("No route buys 3 No at or below 2100000/3 per token: book: the No asks sell 1 of 3; mint: outside the price limit (2250000)")).toBe(
+      "No route buys 3 No at or below 0.7 tUSD per token: book: the No asks sell 1 of 3; mint: outside the price limit (2.25 tUSD in all)",
+    );
+    const other = new Error("Sell a positive quantity");
+    expect(plainRouteError(other, "tUSD")).toBe(other);
   });
 });
 
@@ -212,6 +227,7 @@ describe("venue commands (emulator)", () => {
     // alice buys 2 YES: the ask (1.24) beats minting and selling NO at 0.38 (2.01 − 0.76 = 1.25).
     const bought = await run("buy", id, "yes", "2", "--max-price", "0.63", "--as", "alice");
     expect(bought).toMatch(/route book: 1\.24 tUSD \(0\.62 per token\)/);
+    expect(bought).toMatch(/^ {2}fill [0-9a-f]{64}#\d+: takes 2 YES, gives 1\.24 tUSD$/m);
     expect(bought).toMatch(/\(mint: 1\.25 tUSD/);
     expect(await held("alice")).toEqual({ yes: 2n, no: 0n });
     await expect(run("buy", id, "yes", "1", "--max-price", "0.5", "--as", "alice")).rejects.toThrow(/No route buys 1 Yes/);
@@ -230,7 +246,7 @@ describe("venue commands (emulator)", () => {
     expect(bid.offered).toBe(1_050_000n);
     expect(bid.book).toMatchObject({ side: "No", kind: "bid", size: 3n });
     await expect(run("order-cancel", ref, "--as", "alice")).rejects.toThrow(/belongs to mm, not alice/);
-    expect(await run("order-cancel", ref)).toMatch(/Cancelled .* 1050000 offered and 0 proceeds returned/);
+    expect(await run("order-cancel", ref)).toMatch(/^Cancelled [0-9a-f]{64}#\d+ as mm: 1\.05 tUSD offered and 0 NO of proceeds returned\./);
     expect(await listOrders(em, rt.scripts, { marketId: id })).toHaveLength(4);
     await expect(run("order-cancel", ref)).rejects.toThrow(/not an open order/);
     expect((await getMarket(em, rt.scripts, id))?.datum.status.kind).toBe("Open");
@@ -341,6 +357,63 @@ describe("sell's default floor (emulator)", () => {
   }, 120_000);
 });
 
+describe("amounts in the CLI's output (emulator)", () => {
+  it("gives collateral in tUSD and lovelace in ADA: faucet, markets, orders, fills, a route's reason, redeem and sweep", async () => {
+    const { em, rt, wallets, run } = await emulatorRuntime(["creator", "resolver", "mm", "alice"]);
+    expect(await run("faucet", "100000000", "--to", "mm")).toMatch(/^Minted 100 tUSD \(100000000 base units\) to addr_test1[0-9a-z]+\.\n {2}tx: [0-9a-f]{64}$/);
+    await run("faucet", "100000000", "--to", "alice");
+    const settings = (await readConfig(em, rt.scripts))!;
+    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const create = createMarketParts(rt.ctx, {
+      seed,
+      settings,
+      terms: {
+        questionHash: "d0".repeat(32),
+        collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+        unit: 1_000_000n,
+        ...marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 600_000 }),
+        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
+        creator: wallets.creator.address,
+      },
+      now: em.time,
+      ttlMs: 60_000,
+    });
+    await rt.send("creator", create, ["resolver"]);
+    const id = create.marketId;
+
+    // alice and mm mint 3 sets between them: 3.015 tUSD with the mint fee.
+    await run("market-mint", id, "2", "--as", "alice");
+    await run("market-mint", id, "1", "--as", "mm");
+    expect(await run("markets")).toContain("\n  unit 1 tUSD, locked 3.015 tUSD in 1 pool(s)\n");
+
+    // mm asks the whole unit for a YES: buying it to burn a set with alice's NO pays her nothing.
+    const ask = await run("order-place", id, "yes", "ask", "1", "1");
+    expect(ask).toMatch(/; \d+(\.\d+)? ADA locked$/);
+    await expect(run("sell", id, "no", "1", "--min-price", "0.01", "--as", "alice")).rejects.toThrow(
+      /^No route sells 1 No at or above 0\.01 tUSD per token: book: the No bids buy 0 of 1; burn: the Yes asks cost 1 tUSD, at least the 1 tUSD the sets pay$/,
+    );
+    // With a NO bid the book sells; the fill and the burn route's reason are in tUSD too.
+    await run("order-place", id, "no", "bid", "1", "0.3");
+    const sold = await run("sell", id, "no", "1", "--as", "alice");
+    expect(sold).toContain("\n  route book: 0.3 tUSD (0.3 per token), 0 ADA left in outputs\n");
+    expect(sold).toMatch(/^ {2}fill [0-9a-f]{64}#\d+: takes 0\.3 tUSD, gives 1 NO$/m);
+    expect(sold).toContain("\n  (burn: the Yes asks cost 1 tUSD, at least the 1 tUSD the sets pay)");
+    const ref = /order ([0-9a-f]{64}#\d+)/.exec(ask)![1]!;
+    expect(await run("order-cancel", ref)).toMatch(/^Cancelled [0-9a-f]{64}#\d+ as mm: 1 YES offered and 0 tUSD of proceeds returned\./);
+
+    // Yes wins: alice's 2 YES pay 2 tUSD and her NO nothing.
+    const md = (await getMarket(em, rt.scripts, id))!.datum;
+    em.advanceTo({ time: md.resolveAfter + 1000 });
+    await run("market-propose", id, "yes");
+    const proposed = (await getMarket(em, rt.scripts, id))!.datum.status;
+    em.advanceTo({ time: (proposed as { finalizeAfter: number }).finalizeAfter + 1000 });
+    expect(await run("market-redeem", id, "--as", "alice")).toMatch(/^Redeemed 2 YES \+ 1 NO for 2 tUSD as alice\./);
+    // After the claim deadline mm's YES is forfeit: the 1.015 tUSD left is split, 30% to the creator.
+    em.advanceTo({ time: md.claimDeadline + 1000 });
+    expect(await run("market-sweep", id)).toMatch(/^Swept [0-9a-f]{64}: 0\.7105 tUSD to the protocol, 0\.3045 tUSD to the creator\.\n/);
+  }, 120_000);
+});
+
 describe("collateral-allow (emulator)", () => {
   it("applies only the proposal it makes: the current config plus that asset", async () => {
     const { em, rt, run } = await emulatorRuntime([]);
@@ -365,7 +438,9 @@ describe("collateral-allow (emulator)", () => {
     const p = proposeConfigParts(rt.ctx, { settings: s, next, scUtxo: sc.utxo, signers, now: em.time });
     await rt.send("deployer", p, ["c1", "c2"]);
     em.advanceTo({ time: p.nextApply + 61_000 });
-    await expect(run("collateral-allow", unitB)).rejects.toThrow(/another proposal pending \(it adds .* but changes more\)/);
+    await expect(run("collateral-allow", unitB)).rejects.toThrow(
+      /^S_M has another proposal pending \(it adds .* but changes more\); apply or replace that one before proposing another$/,
+    );
     expect((await config()).datum.current.mintFeeBps).toBe(cur.mintFeeBps);
     expect(await allows(unitB)).toBe(false);
     // The committee can still apply it deliberately.

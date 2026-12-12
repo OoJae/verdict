@@ -160,7 +160,7 @@ function plutus(code: string): ScriptInfo {
 
 // Plutus Data stores a bytestring longer than 64 bytes as 64-byte CBOR chunks.
 // Mesh 2.0.1's applyParamsToScript re-encodes each parameter with
-// @harmoniclabs/plutus-data 1.2.6, whose encoder keeps only the first chunk,
+// @harmoniclabs/plutus-data 1.2.6, whose encoder keeps only the leading chunk,
 // so a longer parameter is silently cut to 64 bytes and the script hash still
 // looks fine. `apply` refuses such parameters; `applyExact` applies them with
 // Scalus, which keeps them whole. For parameters of 64 bytes or less the two
@@ -279,7 +279,7 @@ export function orderScript(
   return { ...s, address: scriptAddr(s.script, networkId), nonce: n };
 }
 
-/** test_usd(max_per_tx) alone: its policy depends on nothing else, so configs can name it first. */
+/** test_usd(max_per_tx) alone: its policy depends on nothing else, so configs can name it before any other script exists. */
 export function testUsdScript(maxPerTx: bigint): ScriptInfo & { unit: string } {
   const s = apply("test_usd.test_usd", [maxPerTx]);
   return { ...s, unit: s.hash + TUSD_NAME };
@@ -293,12 +293,12 @@ export function nativeScriptAddress(s: NativeScript, networkId: number): string 
 // Re-exported so callers can encode the credentials the scripts are built from.
 export { credentialToData, outRefToData };
 
-/** YES token name: byte 0x01 prepended to the first 31 bytes of the market id. */
+/** YES token name: byte 0x01 prepended to the leading 31 bytes of the market id. */
 export function yesName(marketId: string): string {
   return "01" + marketId.toLowerCase().slice(0, 62);
 }
 
-/** NO token name: byte 0x00 prepended to the first 31 bytes of the market id. */
+/** NO token name: byte 0x00 prepended to the leading 31 bytes of the market id. */
 export function noName(marketId: string): string {
   return "00" + marketId.toLowerCase().slice(0, 62);
 }
@@ -309,7 +309,7 @@ export function noName(marketId: string): string {
  */
 export type EffectVersion = "current" | "v1";
 
-/** Every resolve_effect version a market may have been created with, newest first. */
+/** Every resolve_effect version a market may have been created with, newest to oldest. */
 export const EFFECT_VERSIONS: readonly EffectVersion[] = ["current", "v1"];
 
 /** resolve_effect(proposal_policy, outcome_policy, market_id, side): the DAO poll option for one side of one market. */

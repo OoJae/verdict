@@ -33,7 +33,7 @@ import type {
 
 // ------------------------------------------------------------------ arithmetic
 
-/** `phase.effective`: status first, then the lower bound `lo` (null = unbounded). */
+/** `phase.effective`: status before the lower bound `lo` (null = unbounded). */
 export function effective(status: Status, resolutionTimeout: number, lo: number | null): Effective {
   switch (status.kind) {
     case "Open":
@@ -97,7 +97,7 @@ export function saneSnapshot(d: PoolDatum): boolean {
 
 /**
  * The pools of a retired market, which has no MarketDatum left to compare
- * against, grouped by snapshot, largest collateral first. Keeps only clean
+ * against, grouped by snapshot, largest collateral to smallest. Keeps only clean
  * pools (no reference script, only lovelace plus the snapshot's collateral)
  * whose snapshot is sane and pays the protocol share to `feeAddress`, so a
  * planted look-alike can at most redirect a sweep to pools that pay us.
@@ -556,13 +556,13 @@ export type SideBook = {
   bid: BookLevel | null;
   /** Best (lowest) ask, or null. */
   ask: BookLevel | null;
-  /** Every bid, best first. */
+  /** Every bid, best to worst. */
   bids: BookLevel[];
-  /** Every ask, best first. */
+  /** Every ask, best to worst. */
   asks: BookLevel[];
 };
 
-/** Orders ranked best first: asks by lowest price, bids by highest; then by size. */
+/** Orders ranked best to worst: asks by lowest price, bids by highest; then by size. */
 export function rankOrders(orders: OrderUtxo[], kind: "ask" | "bid"): OrderUtxo[] {
   return [...orders].sort((a, b) => {
     const pa = a.book!.price;

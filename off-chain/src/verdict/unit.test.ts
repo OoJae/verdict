@@ -256,7 +256,7 @@ describe("DAO data (the library encodes, these decode)", () => {
 });
 
 describe("token names", () => {
-  it("prepend the side byte to the first 31 bytes of the market id", () => {
+  it("prepend the side byte to the leading 31 bytes of the market id", () => {
     const m = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     expect(yesName(m)).toBe("01" + m.slice(0, 62));
     expect(noName(m)).toBe("00" + m.slice(0, 62));
@@ -265,7 +265,7 @@ describe("token names", () => {
 });
 
 describe("phase arithmetic (mirrors phase.ak)", () => {
-  it("effective: status first, then the lower bound", () => {
+  it("effective: status before the lower bound", () => {
     expect(effective({ kind: "Open" }, 100, null)).toEqual({ kind: "Pending" });
     expect(effective({ kind: "Open" }, 100, 100)).toEqual({ kind: "Pending" });
     expect(effective({ kind: "Open" }, 100, 101)).toEqual({ kind: "TimedOut" });

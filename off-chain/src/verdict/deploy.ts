@@ -1,5 +1,5 @@
-// The deploy plan as idempotent named steps. Every step first
-// checks the chain and skips itself when its effect is already there, so a
+// The deploy plan as idempotent named steps. Every step begins by
+// checking the chain and skips itself when its effect is already there, so a
 // failed or interrupted deploy is resumed by running it again with the record
 // it wrote so far.
 //
@@ -230,8 +230,8 @@ async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boo
   // A Blockfrost-compatible account says whether it is registered with
   // `active` (or `active_epoch`). Yaci Store answers 200 for any credential
   // with neither field, which Mesh's YaciProvider reads as active, so the raw
-  // answer is checked first; without either field the credential counts as
-  // unregistered.
+  // answer is read before asking Mesh; without either field the credential
+  // counts as unregistered.
   try {
     const raw = (await fetcher.get(`accounts/${rewardAddress}`)) as Record<string, unknown> | null;
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -349,7 +349,7 @@ export async function runDeploy(
     const outputIndex = built.outputs.findIndex((o) => o.label === `ref:${name}`);
     record.refs[name] = { txHash, outputIndex };
     txs[`refs:${name}`] = txHash;
-    // Persist first: the transaction is on chain even if reading it back fails.
+    // Persist before reading back: the transaction is on chain even if reading it back fails.
     await onRecord(record);
     const fresh = await readBack(io.fetcher, { txHash, outputIndex });
     if (fresh) refs[name] = fresh;

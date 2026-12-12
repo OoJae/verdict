@@ -497,7 +497,7 @@ function spendPool(ctx: VerdictContext, pool: PoolUtxo): PartEntry {
 }
 
 /**
- * Pools to spend to pay out `payout`: largest first until covered. The rest
+ * Pools to spend to pay out `payout`: largest to smallest until covered. The rest
  * goes back to one pool output (none when nothing is left).
  */
 export function selectPools(pools: PoolUtxo[], payout: bigint): { spent: PoolUtxo[]; remainder: bigint } {
@@ -526,7 +526,7 @@ type MarketRead = { market: MarketUtxo };
 
 /**
  * Mint `k` complete sets (K1): deposit `k·u + fee` into a canonical pool,
- * topping up an existing one first, else opening a fresh pool. Reads the
+ * topping up an existing one if there is one, else opening a fresh pool. Reads the
  * market and S_M; valid until the cutoff. `lovelaceAdded`: the lovelace the
  * pool output holds beyond what the topped-up pool held (all of it for a
  * fresh pool), paid by the minter.
@@ -535,7 +535,7 @@ export function mintSetParts(
   ctx: VerdictContext,
   p: MarketRead & {
     settings: UTxO;
-    /** Canonical pools of the market; the first holding collateral is topped up. Empty for a fresh pool. */
+    /** Canonical pools of the market; the earliest listed that holds collateral is topped up. Empty for a fresh pool. */
     pools: PoolUtxo[];
     k: bigint;
     now: number;
@@ -683,9 +683,9 @@ export function sweepParts(
   ctx: VerdictContext,
   p: { pools: PoolUtxo[]; now: number; burn?: { yes: bigint; no: bigint } },
 ): Action & { protocol: bigint; creator: bigint } {
-  const [first] = p.pools;
-  if (!first) throw new Error("Nothing to sweep");
-  const d = first.datum;
+  const [head] = p.pools;
+  if (!head) throw new Error("Nothing to sweep");
+  const d = head.datum;
   // SWEEP takes its split from the pools' own snapshot, and anyone can pay a
   // pool-address UTxO with any datum. Refuse a snapshot that would make the
   // sweeper's wallet top up the payout.
@@ -1217,7 +1217,7 @@ function marketBook(ctx: VerdictContext, md: MarketDatum, orders: OrderUtxo[], n
 }
 
 /**
- * Take `qty` tokens from asks (best first), never more: what each fill takes
+ * Take `qty` tokens from asks (best to worst), never more: what each fill takes
  * and pays. An ask above `unit` per token is never taken: a YES or NO token
  * pays out at most `unit`, so no limit (or the lack of one) makes it a buy.
  */
@@ -1238,7 +1238,7 @@ function takeFromAsks(asks: OrderUtxo[], qty: bigint, unit: bigint): { fills: Fi
   return { fills, got: qty - need, paid };
 }
 
-/** Sell `qty` tokens into bids (best first): what each fill takes (collateral) for the tokens it gets. */
+/** Sell `qty` tokens into bids (best to worst): what each fill takes (collateral) for the tokens it gets. */
 function sellToBids(bids: OrderUtxo[], qty: bigint): { fills: Fill[]; sold: bigint; received: bigint } {
   const fills: Fill[] = [];
   let left = qty;
@@ -1300,7 +1300,7 @@ function pick(
     const why = options.map((o) => ("error" in o ? `${o.route}: ${o.error}` : `${o.route}: outside the price limit (${o.collateral})`));
     throw new Error(`No route ${what}: ${why.join("; ")}`);
   }
-  // Highest score; on a tie, the first (the book: fewer moving parts).
+  // Highest score; on a tie, the earlier option (the book: fewer moving parts).
   const best = viable.reduce((a, b) => (score(b) > score(a) ? b : a));
   const { action, ...quote } = best;
   return { ...action, ...quote, options: options.map(strip) };
@@ -1328,7 +1328,7 @@ export function buyParts(
     orders: OrderUtxo[];
     /** S_M, for the mint route. */
     settings?: UTxO;
-    /** The market's canonical pools, for the mint route (the first is topped up). */
+    /** The market's canonical pools, for the mint route (as mintSetParts tops them up). */
     pools?: PoolUtxo[];
     /** Most collateral base units per token, on average. */
     maxPrice?: Rational;

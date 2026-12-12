@@ -96,7 +96,7 @@ market-retire id *args: _install
     npx tsx src/cli.ts market-retire {{id}} {{args}}
 
 # The committee (c1 + c2) adds an asset to the collateral list: `usdcx` or a
-# unit. The first run proposes it; rerun after the delay to apply it.
+# unit. One run proposes it; rerun after the delay to apply it.
 collateral-allow asset *args: _install
     npx tsx src/cli.ts collateral-allow {{asset}} {{args}}
 
@@ -114,7 +114,7 @@ stage-demo *args: _install
 # ------------------------------------------------- resolution as a service
 # Both read ../deployments/<network>.questions.json and fetch the sources the
 # question names. One round, or `--every 1m` to keep watching.
-# The resolver proposes the answer on its open markets (try --dry-run first).
+# The resolver proposes the answer on its open markets (try --dry-run before a live run).
 resolver-run *args: _install
     npx tsx src/cli.ts resolver-run {{args}}
 

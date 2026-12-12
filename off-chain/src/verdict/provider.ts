@@ -126,7 +126,7 @@ export function strictAddressUtxos<P extends object>(p: P, kind: AddressReadKind
         try {
           ({ data } = await http.get(`${url}?page=${page}`));
         } catch (e) {
-          // Only a first page can say the address was never used; a later
+          // Only page one can say the address was never used; a later
           // one missing means the answer is not the whole address.
           if (statusOf(e) === 404 && page === 1) return out;
           throw redactedHttpError(e);
