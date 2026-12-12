@@ -35,7 +35,8 @@
 // itself. One round by default; --every 1m keeps watching.
 //   resolver-run [--dry-run] [--every 1m]  the resolver proposes the answer on its open markets, then
 //                                          proposes every derived market whose legs decide it
-//   guardian-watch [--veto] [--arbitrate] [--every 1m]   g1 + g2 check every live proposal
+//   guardian-watch [--veto] [--arbitrate] [--every 1m]   g1 + g2 check every live proposal (a derived
+//                                          market's against its legs)
 //
 // DAO-resolved markets (L2, src/dao-node.ts): a ContractsLibrary DAO whose
 // polls resolve markets through resolve_effect. Record: deployments/<network>.dao.json.
@@ -51,9 +52,11 @@
 //
 // Derived markets (src/derived-node.ts): resolved by other markets' final
 // results through a `derived` instance, which anyone may run. The question
-// is written from the legs. Record: deployments/<network>.derived.json.
+// is written from the legs, and trading closes at the earliest leg's cutoff
+// (or sooner with --trading). Record: deployments/<network>.derived.json.
 //   market-create --combo <id>[:yes|no],<id>[:yes|no],…   Yes when every leg ends on its side (default yes)
 //   market-create --range <aboveLowId>,<aboveHighId>     Yes when the lower threshold's market ends Yes and the higher one's No
+//                                          (two ADA/USD thresholds on the same minute, lower first)
 //   market-create --given <id>[:yes|no] --then <id>      if the --given market ends on its side, as the --then market ends;
 //                                          otherwise Void
 //   derived-propose <marketId> [--as role] propose the outcome its legs give (any role pays)
@@ -102,6 +105,7 @@ import { safeErrorText } from "./node.js";
 import {
   type Action,
   adaUsdQuestion,
+  adaUsdTerms,
   adaUsdTimeline,
   applyConfigParts,
   arbitrateParts,
@@ -679,6 +683,26 @@ function formulaSources(rt: VerdictRuntime) {
 }
 
 /**
+ * `--range low,high` reads as "at or above low and below high" only when both
+ * legs are ADA/USD threshold markets on the same minute, the lower one first.
+ * Given in the other order the two legs could end Yes and No together only if
+ * their resolvers contradicted each other, so the market would be No or Void
+ * whatever the price. Anything else is a --combo.
+ */
+export function checkRangeLegs(questions: (QuestionDoc | null)[]): void {
+  const [lo, hi] = questions.map((q) => (q ? adaUsdTerms(q) : null));
+  if (!lo || !hi) throw new Error("--range takes two ADA/USD threshold markets (market-create --ada-usd); use --combo for other markets");
+  if (lo.observeAt !== hi.observeAt) {
+    throw new Error(
+      `--range needs both thresholds observed at the same minute, not ${new Date(lo.observeAt).toISOString()} and ${new Date(hi.observeAt).toISOString()}`,
+    );
+  }
+  if (!(Number(lo.threshold) < Number(hi.threshold))) {
+    throw new Error(`--range takes the lower threshold's market first: ${lo.threshold} is not below ${hi.threshold}`);
+  }
+}
+
+/**
  * market-create with --combo, --range or --given: a market resolved by its
  * legs. The question is written from them (derivedQuestion), so none may be
  * given, and the resolver is the formula's instance, so no --resolver, --dao
@@ -702,6 +726,7 @@ async function createDerivedMarket(rt: VerdictRuntime, formula: Formula, args: s
     return l;
   });
   const questions = await keeperQuestions(rt);
+  if (flags.range !== undefined) checkRangeLegs(legs.map((l) => questions.get(l.datum.questionHash) ?? null));
   const question = derivedQuestion(
     formula,
     legs.map((l) => ({ marketId: l.datum.marketId, question: questions.get(l.datum.questionHash) ?? null })),

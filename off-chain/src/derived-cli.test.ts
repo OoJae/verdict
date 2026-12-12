@@ -21,8 +21,9 @@ import { type Connection, DEPLOYMENTS_DIR as dir, deployOn, questionsPath, recor
 import { derivedPath, findDerived, loadDerivedRecord } from "./derived-node.js";
 import { derivedRound } from "./keepers/derived.js";
 import type { ChainProvider } from "./node.js";
-import { formulaOfFlags, parseArgs, runVerdictCommand } from "./verdict-cli.js";
+import { checkRangeLegs, formulaOfFlags, parseArgs, runVerdictCommand } from "./verdict-cli.js";
 import {
+  adaUsdQuestion,
   comboFormula,
   createDerivedMarketParts,
   createMarketParts,
@@ -73,6 +74,21 @@ describe("derived options", () => {
     expect(() => formulaOfFlags({ combo: `${A},${A}:no` })).toThrow(/twice/);
     expect(() => formulaOfFlags({ given: A, then: A })).toThrow(/twice/);
   });
+
+  it("--range takes two ADA/USD thresholds on the same minute, the lower one first", () => {
+    const at = Date.parse("2026-12-12T18:30:00Z");
+    expect(() => checkRangeLegs([adaUsdQuestion("0.11", at), adaUsdQuestion("0.13", at)])).not.toThrow();
+    // The other order could end Yes only if the two legs' resolvers contradicted each other.
+    expect(() => checkRangeLegs([adaUsdQuestion("0.13", at), adaUsdQuestion("0.11", at)])).toThrow(/lower threshold's market first: 0.13 is not below 0.11/);
+    expect(() => checkRangeLegs([adaUsdQuestion("0.12", at), adaUsdQuestion("0.12", at)])).toThrow(/0.12 is not below 0.12/);
+    expect(() => checkRangeLegs([adaUsdQuestion("0.11", at), adaUsdQuestion("0.13", at + 60_000)])).toThrow(
+      /same minute, not 2026-12-12T18:30:00.000Z and 2026-12-12T18:31:00.000Z/,
+    );
+    expect(() => checkRangeLegs(["Will A happen?", adaUsdQuestion("0.13", at)].map((q) => (typeof q === "string" ? { title: q, description: "", sources: [], voidRule: "" } : q)))).toThrow(
+      /two ADA\/USD threshold markets/,
+    );
+    expect(() => checkRangeLegs([null, adaUsdQuestion("0.13", at)])).toThrow(/use --combo/);
+  });
 });
 
 async function world() {
@@ -82,7 +98,7 @@ async function world() {
   const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
   const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
   em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
-  for (const r of ["creator", "resolver", "alice"] as const) em.fund(wallets[r].address, { lovelace: 500_000_000n });
+  for (const r of ["creator", "resolver", "alice", "bob", "g1"] as const) em.fund(wallets[r].address, { lovelace: 500_000_000n });
   const conn: Connection = { network: "devnet", provider, networkInput: "preprod", builder, wallets, now: async () => em.time, waitFor: async () => {} };
   const { record } = await deployOn(conn);
   const rt = await runtimeOn(conn, record);
@@ -106,11 +122,19 @@ describe("derived commands (emulator)", () => {
     expect(dir).toMatch(/verdict-derived-/);
     // The legs: plain markets the resolver's key answers.
     const leg = async (q: string) => created(await run("market-create", q, "--trading", "2m", "--resolution", "5m", "--claim", "1h"));
+    // Start on a whole minute, so the two ADA/USD thresholds below are observed at the same one.
+    em.advanceTo({ time: Math.ceil(em.time / 60_000) * 60_000 + 1_000 });
     const a = await leg("Will A happen?");
     const b = await leg("Will B happen?");
     const c = await leg("Will C happen?");
+    // A range's legs: two ADA/USD thresholds, answered by alice's key here (so the resolver's round never fetches prices).
+    const threshold = async (t: string) =>
+      created(await run("market-create", "--ada-usd", t, "--trading", "2m", "--resolution", "5m", "--claim", "1h", "--resolver", "alice"));
+    const lo = await threshold("0.11");
+    const hi = await threshold("0.13");
     // The questions file the frontend reads (recordQuestion is stubbed here).
-    writeFileSync(questions, JSON.stringify(["Will A happen?", "Will B happen?", "Will C happen?"]));
+    const recorded = vi.mocked(recordQuestion).mock.calls.map((call) => call[1]);
+    writeFileSync(questions, JSON.stringify(["Will A happen?", "Will B happen?", "Will C happen?", ...recorded]));
 
     await expect(run("market-create", "Q?", "--combo", `${a},${b}`)).rejects.toThrow(/question is written from its legs/);
     await expect(run("market-create", "--combo", `${a},${b}`, "--dao")).rejects.toThrow(/resolver is its formula/);
@@ -128,7 +152,11 @@ describe("derived commands (emulator)", () => {
     const again = await run("market-create", "--combo", `${a}:yes,${b}:yes`);
     expect(again).toMatch(/already registered/);
     const againId = created(again);
-    const rangeId = created(await run("market-create", "--range", `${a},${c}`));
+    await expect(run("market-create", "--range", `${a},${c}`)).rejects.toThrow(/two ADA\/USD threshold markets/);
+    await expect(run("market-create", "--range", `${hi},${lo}`)).rejects.toThrow(/lower threshold's market first: 0.13 is not below 0.11/);
+    const range = await run("market-create", "--range", `${lo},${hi}`);
+    expect(range).toMatch(/Will ADA\/USD be at or above 0.11 and below 0.13 USD at /);
+    const rangeId = created(range);
     const givenId = created(await run("market-create", "--given", `${c}:no`, "--then", `${b}`));
 
     // The record names each market's formula and instance, which is its resolver.
@@ -150,11 +178,15 @@ describe("derived commands (emulator)", () => {
     const waiting = await run("resolver-run", "--dry-run");
     expect(waiting).toMatch(new RegExp(`derived \\(resolver pays\\): wait on ${comboId.slice(0, 16)}… \\(the legs do not decide it yet`));
 
-    // A ends Yes, B Yes, C No.
+    // A ends Yes, B Yes, C No; ADA/USD ends inside the range (at or above 0.11, below 0.13).
     await run("market-propose", a, "yes");
     await run("market-propose", b, "yes");
     await run("market-propose", c, "no");
-    const finals = await Promise.all([a, b, c].map(async (id) => (await getMarket(em, rt.scripts, id))!.datum.status));
+    const mlo = (await getMarket(em, rt.scripts, lo))!.datum;
+    em.advanceTo({ time: Math.max(em.time, mlo.resolveAfter + 1000) });
+    await run("market-propose", lo, "yes", "--as", "alice");
+    await run("market-propose", hi, "no", "--as", "alice");
+    const finals = await Promise.all([a, b, c, lo, hi].map(async (id) => (await getMarket(em, rt.scripts, id))!.datum.status));
     em.advanceTo({ time: Math.max(...finals.map((s) => (s.kind === "Proposed" ? s.finalizeAfter : 0))) + 1000 });
 
     const dry = await run("resolver-run", "--dry-run");
@@ -226,8 +258,20 @@ describe("derived commands (emulator)", () => {
       read: async (h: string) => messages.get(h) ?? null,
       mintTx: async (m: { datum: { marketId: string } }) => minted.get(rt.scripts.outcome.hash + m.datum.marketId) ?? null,
     };
-    const found = await findDerived(rt, (await getMarket(em, rt.scripts, honest.marketId))!, sources);
+    // A provider whose asset index has not caught up with the creation yet, or
+    // that serves it without its message for now: not derived for this round
+    // only, and asked again next round.
+    const honestMarket = (await getMarket(em, rt.scripts, honest.marketId))!;
+    let mintReads = 0;
+    expect(await findDerived(rt, honestMarket, { ...sources, mintTx: async () => (mintReads++, null) })).toBeNull();
+    expect(await findDerived(rt, honestMarket, { ...sources, mintTx: async () => (mintReads++, null) })).toBeNull();
+    expect(mintReads).toBe(2);
+    expect(await findDerived(rt, honestMarket, { ...sources, read: async () => null })).toBeNull();
+    expect(await findDerived(rt, honestMarket, { ...sources, read: async () => undefined })).toBeUndefined();
+    const found = await findDerived(rt, honestMarket, sources);
     expect(found?.hash).toBe(d.hash);
+    // Found once, it is kept: no further reads.
+    expect((await findDerived(rt, honestMarket, { read: async () => null, mintTx: async () => null }))?.hash).toBe(d.hash);
     expect(await findDerived(rt, (await getMarket(em, rt.scripts, lying.marketId))!, sources)).toBeNull();
 
     em.advanceTo({ time: Math.max(...legs.map((l) => l.datum.resolveAfter)) + 1000 });
@@ -244,5 +288,45 @@ describe("derived commands (emulator)", () => {
     expect(await derivedRound(rt, sources)).toEqual([]);
     // The record holds only the markets this CLI created.
     expect(loadDerivedRecord("devnet").markets.map((e) => e.marketId)).not.toContain(honest.marketId);
+  }, 240_000);
+
+  it("the guardian keeper checks a derived proposal against its legs, and as arbiter confirms one disputed, so the bond goes to the treasury", async () => {
+    const { em, rt, run, created, questions } = await world();
+    // The committee makes the dispute script the guardian of new markets.
+    expect(await run("dispute-deploy")).toMatch(/Registered the dispute guardian/);
+    expect(await run("dispute-deploy", "--min-claim", "1d")).toMatch(/Rerun after/);
+    em.advanceTo({ time: (await readConfig(em, rt.scripts))!.datum.nextApply! + 1000 });
+    expect(await run("dispute-deploy")).toMatch(/new markets are open to disputes/);
+
+    const leg = async (q: string) => created(await run("market-create", q, "--trading", "2m", "--resolution", "5m"));
+    const a = await leg("Will A happen?");
+    const b = await leg("Will B happen?");
+    writeFileSync(questions, JSON.stringify(["Will A happen?", "Will B happen?", ...vi.mocked(recordQuestion).mock.calls.map((call) => call[1])]));
+    const comboId = created(await run("market-create", "--combo", `${a}:yes,${b}:yes`));
+    const short = `${comboId.slice(0, 16)}…`;
+
+    const ma = (await getMarket(em, rt.scripts, a))!.datum;
+    em.advanceTo({ time: ma.resolveAfter + 1000 });
+    await run("market-propose", a, "yes");
+    await run("market-propose", b, "yes");
+    const sb = (await getMarket(em, rt.scripts, b))!.datum.status;
+    em.advanceTo({ time: (sb.kind === "Proposed" ? sb.finalizeAfter : 0) + 1000 });
+    await run("derived-propose", comboId, "--as", "alice");
+
+    // The guardian applies the formula to the legs on chain: it agrees, and vetoes nothing.
+    const watch = await run("guardian-watch", "--veto", "--arbitrate");
+    expect(watch).toMatch(new RegExp(`agrees Yes on ${short} \\(derived: from 2 of 2 legs\\)`));
+    expect(watch).not.toMatch(/ALERT|veto|skip/);
+
+    // Bob disputes the correct proposal anyway; the arbiter keeper confirms it.
+    expect(await run("market-dispute", comboId)).toMatch(/bob disputed the proposal with a bond of 50 ADA/);
+    expect((await getMarket(em, rt.scripts, comboId))!.datum.status.kind).toBe("Disputed");
+    const arb = await run("guardian-watch", "--arbitrate");
+    expect(arb).toMatch(new RegExp(`decide Yes on ${short} \\(derived: from 2 of 2 legs\\)`));
+    expect(arb).not.toMatch(/ALERT/);
+    expect((await getMarket(em, rt.scripts, comboId))!.datum.status).toEqual({ kind: "Decided", outcome: "Yes" });
+    // Decided as proposed: the bond, less the settler's tip, goes to the treasury (DB3).
+    expect(await run("bond-settle", "--as", "alice")).toMatch(/settled \(forfeited\)/);
+    expect(await run("bonds")).toMatch(/No dispute bonds/);
   }, 240_000);
 });

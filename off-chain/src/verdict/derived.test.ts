@@ -3,10 +3,11 @@
 // resolve the legs with the resolver's key, propose the derived market from
 // them as a trader with no role, let its own challenge window pass and
 // redeem: a combo, a range, a conditional, a short-circuit No and Void, and a
-// leg that times out. The must-reject cases (A47-A51) force proposals the SDK
+// leg that times out. The must-reject cases (A47-A52) force proposals the SDK
 // refuses to build: a forged leg, a pending leg, an outcome the formula does
-// not give, a leg from another deployment, and two markets on one run. Each
-// ends with the honest proposal landing on the same ledger.
+// not give, a leg from another deployment, two markets on one run, and a
+// market proposed through another instance than its own. Each ends with the
+// honest proposal landing on the same ledger.
 
 import { nftNameFromRef } from "@contracts-library/meshjs";
 import { guard, mint, type NativeScript, output, referenceInput, resolveNativeScriptHash, scriptAddress, serializeAddressObj, type UTxO } from "@meshsdk/core";
@@ -38,6 +39,7 @@ import {
   legsSettleBy,
   MAX_LEGS,
   rangeFormula,
+  registerDerivedParts,
   resultFrom,
 } from "./derived.js";
 import { setupWorld, type Key, type World } from "./emulator.testkit.js";
@@ -179,6 +181,24 @@ describe("derived formulas (no chain)", () => {
     expect(() => checkDerivedTimeline(t, legs)).not.toThrow();
     expect(() => checkDerivedTimeline({ resolutionTimeout: 830_000 }, legs)).toThrow(/every leg has a result/);
     expect(() => checkDerivedTimeline({ resolutionTimeout: 1_200_000 }, legs)).toThrow(/claim deadline/);
+  });
+
+  it("the timeline never trades past the earliest leg's cutoff: a trading window may only shorten it, and a leg closing too soon is refused", () => {
+    const cfg = { minTradingWindow: 10_000, minResolutionWindow: 10_000, challengeWindow: 60_000, minClaimWindow: 30_000 };
+    const leg = (cutoff: number, timeout: number) => ({ cutoff, resolutionTimeout: timeout, challengeWindow: 60_000, claimDeadline: timeout + 600_000 }) as MarketDatum;
+    const legs = [leg(500_000, 510_000), leg(700_000, 710_000)];
+    // A shorter trading window closes sooner, and resolution waits for the legs all the same.
+    const short = derivedTimeline(cfg, 0, legs, { ttlMs: 60_000, tradingMs: 100_000 });
+    expect(short.cutoff).toBe(160_000);
+    expect(short.resolutionTimeout).toBe(840_000);
+    // An hour of trading would go on after leg a closes (and is observed, proposed, final).
+    expect(() => derivedTimeline(cfg, 0, legs, { ttlMs: 60_000, tradingMs: 3_600_000 })).toThrow(/Trading must close by 1970-01-01T00:08:20.000Z/);
+    // Leg a closes a second from now: this market cannot open and close before it.
+    expect(() => derivedTimeline(cfg, 499_000, legs, { ttlMs: 60_000 })).toThrow(/A leg closes at 1970-01-01T00:08:20.000Z, before this market could/);
+    // Leg a has closed already.
+    expect(() => derivedTimeline(cfg, 505_000, legs, { ttlMs: 60_000 })).toThrow(/A leg closes at .* its answer could be known/);
+    // Exactly the soonest this market could close is still allowed.
+    expect(derivedTimeline(cfg, 430_000, legs, { ttlMs: 60_000 }).cutoff).toBe(500_000);
   });
 });
 
@@ -404,14 +424,43 @@ describe("derived markets on the TxEmulator", () => {
     const fa = await proposeLeg(w, a!, "No");
     w.advanceTo(fa + 1000);
     const later = await read(w, [a!, b!]);
-    const t2 = derivedTimeline(settings.datum.current, w.now(), later.map((l) => l.datum), { ttlMs: TTL });
     const seed2 = walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!;
-    expect(() =>
-      createDerivedMarketParts(w.ctx, d, { seed: seed2, settings, terms: { ...terms, ...t2 }, now: w.now(), ttlMs: TTL, legs: later }),
-    ).toThrow(/already decide this market \(No\)/);
+    expect(() => createDerivedMarketParts(w.ctx, d, { seed: seed2, settings, terms, now: w.now(), ttlMs: TTL, legs: later })).toThrow(
+      /already decide this market \(No\)/,
+    );
     // The SDK refuses to propose for a market that names another resolver.
     const plain = await market(w, b!);
     expect(() => derivedProposeParts(w.ctx, d, { market: plain, legs: later, now: w.now() })).toThrow(/not resolved by this formula/);
+  });
+
+  it("creation refuses a cutoff after the earliest leg's and a leg that has closed, so the market never trades on a known answer", async () => {
+    const w = await base.fork();
+    const [a, b] = await legs(w, 2);
+    const f = comboFormula([{ marketId: a!, side: "Yes" }, { marketId: b!, side: "Yes" }]);
+    const d = derivedScripts(w.ctx, f);
+    const settings = await w.config();
+    const seedOf = () => walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!;
+    const termsAt = (t: ReturnType<typeof derivedTimeline>) => ({ questionHash: questionHash("q"), collateral: w.tusd, unit: UNIT, ...t, resolver: derivedResolver(d.hash), creator: w.creator.address });
+    let legUtxos = await read(w, [a!, b!]);
+    const la = legUtxos[0]!.datum;
+    // An hour of trading: the SDK's timeline refuses it, and so does creation given such terms.
+    expect(() => derivedTimeline(settings.datum.current, w.now(), legUtxos.map((l) => l.datum), { ttlMs: TTL, tradingMs: 3_600_000 })).toThrow(/Trading must close by/);
+    const t = derivedTimeline(settings.datum.current, w.now(), legUtxos.map((l) => l.datum), { ttlMs: TTL });
+    const hour = { ...t, cutoff: la.cutoff + 3_600_000, resolveAfter: la.cutoff + 3_600_000 };
+    expect(() => createDerivedMarketParts(w.ctx, d, { seed: seedOf(), settings, terms: termsAt(hour), now: w.now(), ttlMs: TTL, legs: legUtxos })).toThrow(
+      /Trading must close by the earliest leg's cutoff/,
+    );
+    // One second before leg a closes: no timeline, and the leg's own terms cannot be reused.
+    w.advanceTo(la.cutoff - 1_000);
+    legUtxos = await read(w, [a!, b!]);
+    expect(() => derivedTimeline(settings.datum.current, w.now(), legUtxos.map((l) => l.datum), { ttlMs: TTL })).toThrow(/A leg closes at .* before this market could/);
+    expect(() => createDerivedMarketParts(w.ctx, d, { seed: seedOf(), settings, terms: termsAt(t), now: w.now(), ttlMs: TTL, legs: legUtxos })).toThrow(/Window closed/);
+    // Five seconds after leg a closed, while it is still Open (observed, not yet proposed).
+    w.advanceTo(la.cutoff + 5_000);
+    legUtxos = await read(w, [a!, b!]);
+    expect(legUtxos[0]!.datum.status.kind).toBe("Open");
+    expect(() => derivedTimeline(settings.datum.current, w.now(), legUtxos.map((l) => l.datum), { ttlMs: TTL })).toThrow(/A leg closes at/);
+    expect(() => createDerivedMarketParts(w.ctx, d, { seed: seedOf(), settings, terms: termsAt(t), now: w.now(), ttlMs: TTL, legs: legUtxos })).toThrow(/A leg closed at/);
   });
 
   it("A47 (DV2): a forged leg, the leg's datum without its beacon at the outcome address or at a key address, gives no result", async () => {
@@ -542,6 +591,32 @@ describe("derived markets on the TxEmulator", () => {
     expect(rejectedBy(await w.reject(who, both, "DV1: two derived markets proposed in one transaction"))).toContain("derived");
     expect((await proposeDerived(w, one.d, one.marketId, who)).outcome).toBe("Yes");
     expect((await proposeDerived(w, other.d, other.marketId, who)).outcome).toBe("Yes");
+  });
+
+  it("A52 (PR3): an instance the attacker registered, whose own leg decides it, cannot propose a market it does not resolve", async () => {
+    const w = await base.fork();
+    const attacker = w.traders[1]!;
+    // The attacker's instance: a combo of leg c alone, which ends Yes.
+    const [c] = await legs(w, 1);
+    const d2 = derivedScripts(w.ctx, comboFormula([{ marketId: c!, side: "Yes" }]));
+    await w.send(attacker, registerDerivedParts(d2));
+    w.advanceTo((await proposeLeg(w, c!, "Yes")) + 1000);
+    // The market: a combo of a and b, both still open when it can be proposed.
+    const [a, b] = await legs(w, 2);
+    const { d, marketId } = await derivedMarket(w, comboFormula([{ marketId: a!, side: "Yes" }, { marketId: b!, side: "Yes" }]));
+    expect(d2.hash).not.toBe(d.hash);
+    const m = await market(w, marketId);
+    w.advanceTo(m.datum.resolveAfter);
+    const lc = await market(w, c!);
+    expect(derivedProposal(d2.formula, [lc], w.now()).outcome).toBe("Yes");
+    expect(derivedProposal(d.formula, await read(w, [a!, b!]), w.now()).outcome).toBeNull();
+    const failures = await w.reject(attacker, forcedPropose(w, d2, m, "Yes", [lc.utxo]), "PR3: the market proposed Yes through another derived instance, whose own leg ended Yes");
+    // The attacker's instance passes; the market refuses, as its resolver did not authorize the proposal.
+    expect(rejectedBy(failures)).toEqual(["market"]);
+    // Control: once a and b end Yes, the market's own instance proposes it.
+    const f = Math.max(await proposeLeg(w, a!, "Yes"), await proposeLeg(w, b!, "Yes"));
+    w.advanceTo(f + 1000);
+    expect((await proposeDerived(w, d, marketId, attacker)).outcome).toBe("Yes");
   });
 });
 

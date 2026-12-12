@@ -12,8 +12,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { message } from "@meshsdk/core";
+
 import { DEPLOYMENTS_DIR, type Role, type VerdictRuntime } from "./deploy-node.js";
-import { withMessage } from "./keepers/watch.js";
 import {
   derivedProposalLines,
   derivedProposeParts,
@@ -68,7 +69,12 @@ export function derivedFor(rt: VerdictRuntime, m: MarketUtxo, formula: Formula):
   return isDerivedMarket(m.datum, d) ? d : null;
 }
 
-/** Formulas found so far, by market id (null: the market is not derived). A market's terms never change. */
+/**
+ * Formulas found so far, by market id (null: the market is not derived, as
+ * its creation's message showed). A market's terms never change, and neither
+ * does its creation, so a definitive answer is kept; one the provider could
+ * not yet give is not (see `findDerived`).
+ */
 const found = new Map<string, DerivedScripts | null>();
 
 export type FormulaSources = {
@@ -82,7 +88,10 @@ export type FormulaSources = {
 /**
  * The derived instance `m` names, from the record or else its CreateMarket's
  * message; null when `m` is not a derived market with a formula found,
- * undefined when the provider could not say.
+ * undefined when the provider could not say. A null kept for later rounds
+ * comes only from a creation message that was read: a provider whose asset
+ * index has not yet caught up with the beacon's minting transaction, or that
+ * serves the creation without its message for now, is asked again next round.
  */
 export async function findDerived(rt: VerdictRuntime, m: MarketUtxo, src: FormulaSources = {}): Promise<DerivedScripts | null | undefined> {
   const r = m.datum.resolver;
@@ -98,9 +107,11 @@ export async function findDerived(rt: VerdictRuntime, m: MarketUtxo, src: Formul
   if (!src.read || !src.mintTx) return null;
   const created = await src.mintTx(m);
   if (created === undefined) return undefined;
-  const lines = created === null ? null : await src.read(created);
+  if (created === null) return null;
+  const lines = await src.read(created);
   if (lines === undefined) return undefined;
-  const parsed = lines ? formulaInLines(lines) : null;
+  if (lines === null) return null;
+  const parsed = formulaInLines(lines);
   const d = parsed && parsed.marketId === id ? derivedFor(rt, m, parsed.formula) : null;
   found.set(id, d);
   return d;
@@ -119,7 +130,8 @@ export async function proposeDerived(
   const ids = new Set(formulaMarketIds(d.formula));
   const legs = opts.legs ?? (await listMarkets(rt.provider, rt.scripts)).filter((l) => ids.has(l.datum.marketId));
   const action = derivedProposeParts(rt.ctx, d, { market: m, legs, now: await rt.now(), ttlMs: opts.ttlMs ?? 120_000 });
-  const built = await rt.send(opts.payer ?? "resolver", withMessage(action, derivedProposalLines(m.datum.marketId, action.outcome, action.legsRead)));
+  const lines = derivedProposalLines(m.datum.marketId, action.outcome, action.legsRead);
+  const built = await rt.send(opts.payer ?? "resolver", { ...action, parts: [...action.parts, message({ text: lines })] });
   const entry = loadDerivedRecord(rt.network, opts.dir).markets.find((e) => e.marketId === m.datum.marketId);
   if (entry) recordDerived(rt.network, { ...entry, txs: { ...entry.txs, propose: built.txHash } }, opts.dir);
   return { txHash: built.txHash, outcome: action.outcome, finalizeAfter: action.finalizeAfter, legsRead: action.legsRead };

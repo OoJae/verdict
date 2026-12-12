@@ -234,17 +234,34 @@ export function legsSettleBy(legs: MarketDatum[]): number {
   return Math.max(...legs.map((l) => l.resolutionTimeout + 2 * l.challengeWindow));
 }
 
+const iso = (t: number) => new Date(t).toISOString();
+
 /**
- * A derived market's timeline. Trading closes with the earliest leg's
- * cutoff (or after `tradingMs`, if given), never earlier than the config
- * allows. The resolution window opens at the cutoff, since nothing can be
- * proposed before the legs decide, and closes a resolution window after the
- * last leg can still change (`legsSettleBy`).
+ * A derived market's timeline. Trading closes at the earliest leg's cutoff,
+ * or sooner with `tradingMs`, never later: once a leg closes its answer may
+ * be known (an ADA/USD leg's cutoff is its observation minute), and a market
+ * still trading then could be traded on that answer. Refuses legs that close
+ * sooner than this market could under the config's minimum trading window.
+ * The resolution window opens at the cutoff, since nothing can be proposed
+ * before the legs decide, and closes a resolution window after the last leg
+ * can still change (`legsSettleBy`).
  */
 export function derivedTimeline(cfg: TimelineWindows, now: number, legs: MarketDatum[], opts: TimelineOptions = {}) {
   if (legs.length === 0) throw new Error("A derived market needs its legs");
-  const base = marketTimeline(cfg, now, opts);
-  const cutoff = opts.tradingMs !== undefined ? base.cutoff : Math.max(base.cutoff, Math.min(...legs.map((l) => l.cutoff)));
+  const earliest = Math.min(...legs.map((l) => l.cutoff));
+  const soonest = marketTimeline(cfg, now, { ...opts, tradingMs: undefined }).cutoff;
+  if (earliest < soonest) {
+    throw new Error(
+      `A leg closes at ${iso(earliest)}, before this market could (${iso(soonest)} at the soonest): its answer could be known while this market trades`,
+    );
+  }
+  let cutoff = earliest;
+  if (opts.tradingMs !== undefined) {
+    cutoff = marketTimeline(cfg, now, opts).cutoff;
+    if (cutoff > earliest) {
+      throw new Error(`Trading must close by ${iso(earliest)}, when the earliest leg closes; that trading window ends at ${iso(cutoff)}`);
+    }
+  }
   const resolveAfter = cutoff;
   const window = Math.max(opts.resolutionMs ?? 0, cfg.minResolutionWindow);
   const resolutionTimeout = Math.max(resolveAfter, legsSettleBy(legs)) + window;
@@ -278,8 +295,9 @@ export function checkDerivedTimeline(t: { resolutionTimeout: number }, legs: Mar
  * in the same transaction (unless `registered`), and the CreateMarket carries
  * the formula as a CIP-20 message (`formulaLines`) so a keeper anywhere can
  * rebuild it. Refuses legs it was not given or that are not markets of this
- * deployment, legs that already decide the formula, and a timeline the legs
- * could outlast (`checkDerivedTimeline`).
+ * deployment, legs that already decide the formula, a cutoff after the
+ * earliest leg's (or a leg already closed), and a timeline the legs could
+ * outlast (`checkDerivedTimeline`).
  */
 export function createDerivedMarketParts(
   ctx: VerdictContext,
@@ -300,6 +318,11 @@ export function createDerivedMarketParts(
   });
   const already = decide(d.formula, (id) => legResult(legs.find((l) => l.datum.marketId.toLowerCase() === id)!.datum, p.now));
   if (already !== null) throw new Error(`The legs already decide this market (${already}): there would be nothing to trade`);
+  const earliest = Math.min(...legs.map((l) => l.datum.cutoff));
+  if (earliest <= p.now) throw new Error(`A leg closed at ${iso(earliest)}: its answer may already be known`);
+  if (p.terms.cutoff > earliest) {
+    throw new Error(`Trading must close by the earliest leg's cutoff (${iso(earliest)}), not at ${iso(p.terms.cutoff)}: its answer could be known while this market trades`);
+  }
   checkDerivedTimeline(p.terms, legs.map((l) => l.datum));
   const a = createMarketParts(ctx, { ...p, terms: { ...p.terms, resolver: derivedResolver(d.hash) }, knownScriptResolvers: [d.hash] });
   return {
@@ -366,12 +389,18 @@ export function formulaLines(marketId: string, f: Formula): string[] {
 }
 
 /**
- * The CIP-20 message of a derived proposal, for anyone reading the
- * transaction: the outcome, the market and the legs it read. The chain does
- * not need it (the instance checks the legs themselves).
+ * The CIP-20 message of a step on a derived market, for anyone reading the
+ * transaction: the step, the outcome, the market and the legs that decide
+ * it. The chain does not need it: on a proposal the instance checks the legs
+ * themselves, and a guardian's veto or decision states what it read.
  */
+export function derivedStepLines(step: "propose" | "veto" | "decide", marketId: string, outcome: Outcome, legIds: string[]): string[] {
+  return [`verdict ${step} derived ${outcome}`, "market", marketId.toLowerCase(), "legs read", ...legIds.map((l) => l.toLowerCase())];
+}
+
+/** The CIP-20 message of a derived proposal (`derivedStepLines`). */
 export function derivedProposalLines(marketId: string, outcome: Outcome, legIds: string[]): string[] {
-  return [`verdict propose derived ${outcome}`, "market", marketId.toLowerCase(), "legs read", ...legIds.map((l) => l.toLowerCase())];
+  return derivedStepLines("propose", marketId, outcome, legIds);
 }
 
 const sideOf = (s: string | undefined): Side | null => (s === "yes" ? "Yes" : s === "no" ? "No" : null);
