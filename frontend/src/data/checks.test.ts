@@ -1,7 +1,7 @@
 import { adaUsdQuestion, comboFormula, derivedQuestion, givenFormula } from "verdict-off-chain";
 import { describe, expect, it } from "vitest";
-import { isUnverified, marketWarnings, sortMarkets, YEAR_MS } from "./checks";
-import type { AttestorInfo, DerivedLeg, KeeperInfo, Market, MarketDatum, MarketDerived, Resolver, Status } from "./types";
+import { challengeStated, isUnverified, marketWarnings, sortMarkets, YEAR_MS } from "./checks";
+import type { AttestorInfo, DerivedLeg, KeeperInfo, Market, MarketDatum, MarketDerived, MarketDispute, Resolver, Status } from "./types";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -75,6 +75,26 @@ describe("market checks", () => {
     const m = market();
     expect(marketWarnings(m, NOW)).toEqual([]);
     expect(isUnverified({ warnings: marketWarnings(m, NOW) })).toBe(false);
+  });
+
+  it("caution when the question's challenge sentence disagrees with the guardian the market recorded", () => {
+    const dispute = { info: { hash: "22".repeat(28) }, bond: null, standFrom: null } as unknown as MarketDispute;
+    const at = NOW + 2 * H;
+    const veto = adaUsdQuestion("0.45", at, "veto");
+    const open = adaUsdQuestion("0.45", at, "dispute");
+    expect(challengeStated(veto, "0.45", at)).toBe("veto");
+    expect(challengeStated(open, "0.45", at)).toBe("dispute");
+    // The older template on a market whose guardian is the dispute script, as market 4931902d was opened.
+    const w = marketWarnings({ ...market({ question: veto }), dispute }, NOW);
+    expect(w.map((x) => x.code)).toEqual(["challenge-text"]);
+    expect(w[0]!.level).toBe("caution");
+    expect(isUnverified({ warnings: w })).toBe(false);
+    // The matching pairs pass, and so does a market whose guardian was not looked up (undefined, not null).
+    expect(codes({ ...market({ question: open }), dispute })).toEqual([]);
+    expect(codes({ ...market({ question: veto }), dispute: null })).toEqual([]);
+    expect(codes(market({ question: open }))).toEqual([]);
+    // The newer template under a guardian that is not the dispute script.
+    expect(codes({ ...market({ question: open }), dispute: null })).toEqual(["challenge-text"]);
   });
 
   it("flag an observation before the cutoff: the answer is known while it trades", () => {

@@ -215,6 +215,7 @@ export interface MarketWarning {
     | "derived-leg-closes-first"
     | "derived-leg-missing"
     | "keeper-terms"
+    | "challenge-text"
     | "timeout-far";
   /** A few words for the market list. */
   tag: string;
