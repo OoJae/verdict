@@ -30,7 +30,7 @@ describe("attack report", () => {
     expect(ba1).toMatchObject({ suite: "attestor", attack: "One attestation proposes two markets", rejectedBy: ["bls_attestor · withdraw"] });
     const stand = r.rejections.find((x) => x.rules.includes("DG3"))!;
     expect(stand).toMatchObject({ suite: "dispute", rejectedBy: ["dispute · withdraw"] });
-    const overpaid = r.rejections.filter((x) => x.id === "A47");
+    const overpaid = r.rejections.filter((x) => x.id === "A70");
     expect(overpaid.length).toBe(4);
     expect(overpaid.every((x) => x.suite === "events" && x.rejectedBy.join() === "event · spend")).toBe(true);
     const sweeps = r.rejections.filter((x) => x.id === "A15");

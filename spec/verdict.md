@@ -371,14 +371,14 @@ The snapshot is the vault's own datum, which EC7 checked, so a sweep cannot be p
   - one equation per market per transaction;
   - tagged fee and sweep outputs;
   - one beacon per market continuation;
-  - one event vault per transaction (I21), and event ids that never equal a market id.
+  - one event vault per transaction (I22), and event ids that never equal a market id.
 - **I12 Time partition.** `lo` and `hi` are the finite bounds of a transaction's validity range; the ledger treats `hi` as exclusive. Minting needs `hi ≤ cutoff`; proposing needs `lo ≥ resolve_after` and `hi ≤ resolution_timeout`; a veto needs `hi < f` and a decision `hi < d`; exits need `hi ≤ claim_deadline`, and sweeping and retiring `lo > claim_deadline`. Where `resolve_after = cutoff`, the last mint ends before any proposal can start, because `hi` is exclusive. Events follow the same partition with their own cutoff and claim deadline, and EC9 puts an event's cutoff no later than any linked market's cutoff.
 - **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
 - **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
-- **I19 Event solvency.** Until an event's claim deadline its vault holds at least `unit·max_k S_k` of collateral, where `S_k` is the supply of outcome `k`; once the result is final, at least what the remaining tokens can redeem.
-- **I20 Authentic event positions.** Event positions are minted only through EK4: with the event's vault spent, at its terms, before its cutoff, one of each outcome per unit.
-- **I21 One event per transaction.** At most one event vault is spent in a transaction (EV2), so one burn is never counted by two events.
+- **I20 Event solvency.** Until an event's claim deadline its vault holds at least `unit·max_k S_k` of collateral, where `S_k` is the supply of outcome `k`; once the result is final, at least what the remaining tokens can redeem.
+- **I21 Authentic event positions.** Event positions are minted only through EK4: with the event's vault spent, at its terms, before its cutoff, one of each outcome per unit.
+- **I22 One event per transaction.** At most one event vault is spent in a transaction (EV2), so one burn is never counted by two events.
 
 ## 7. Known limitations and inherited trust
 
@@ -517,20 +517,20 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A44 | Pay two pool outputs in one accountant transaction | AC3 |
 | A45 | *Control:* a pure burn after the claim deadline is accepted | K17 |
 | A46 | *Control:* rewards credited to the pool's reward account do not block minting, since the accountant runs whatever the withdrawal amount | W1, I7 |
-| A47 | Redeem more than the result pays: a losing outcome at the winner's unit, more than a floor of 1/N per token on a Void event, one base unit over either, or an option paid as the winner when two options answered Yes | EK7, ER5, I19 |
-| A48 | Burn unpaired positions while a linked market is pending: inside its challenge window, before its timeout, or with no lower bound | EK8, ER2 |
-| A49 | Redeem against a forged boundary market: a look-alike beacon under another policy, the real beacon at another address, a datum naming another market, or no market at all | ER1 |
-| A50 | Spend two event vaults in one transaction so one burn is paid twice, or burn another event's positions against this event's vault | EV2, EV3, I21 |
-| A51 | Create an event in a collateral the config does not allow (ADA, a sibling or a look-alike of an allowed asset), or pay a sibling or a look-alike of the collateral into the vault | EC6, EV4 |
-| A52 | Sweep an event at its claim deadline or with no lower bound, keep its beacon, mint while sweeping, or pay a cut short, untagged, tagged for another event, to another address, or without the vault's lovelace | ES1, ES2, ES3 |
-| A53 | Dust and min-ADA tricks on the vault: strip its lovelace, add a junk token, a stake credential or a reference script to its continuation, or change its terms | EV4 |
-| A54 | Mint unequal counts, mint one outcome while burning another, mint after the cutoff, or mint without paying the unit plus the fee | EK2, EK3, EK4, EK5 |
-| A55 | Create an event without spending its seed, mint a second token at creation, or name the beacon freely | EC1, EC2, EC4 |
-| A56 | Create an event over a market that is not Open, linked twice, missing, or whose windows do not fit the event's: a cutoff after the market stops trading (even an hour before it takes proposals), or a claim deadline after its own or too close to its timeout | EC4, EC9 |
-| A57 | Mint event positions without the vault, or through a UTxO planted at the event address without the beacon | EM2, EV1, I20 |
-| A58 | *Control:* complete sets still burn while S_M is paused and while the linked markets are pending, and a pure burn needs no vault | EK6, EM1, I7, I8 |
+| A70 | Redeem more than the result pays: a losing outcome at the winner's unit, more than a floor of 1/N per token on a Void event, one base unit over either, or an option paid as the winner when two options answered Yes | EK7, ER5, I20 |
+| A71 | Burn unpaired positions while a linked market is pending: inside its challenge window, before its timeout, or with no lower bound | EK8, ER2 |
+| A72 | Redeem against a forged boundary market: a look-alike beacon under another policy, the real beacon at another address, a datum naming another market, or no market at all | ER1 |
+| A73 | Spend two event vaults in one transaction so one burn is paid twice, or burn another event's positions against this event's vault | EV2, EV3, I22 |
+| A74 | Create an event in a collateral the config does not allow (ADA, a sibling or a look-alike of an allowed asset), or pay a sibling or a look-alike of the collateral into the vault | EC6, EV4 |
+| A75 | Sweep an event at its claim deadline or with no lower bound, keep its beacon, mint while sweeping, or pay a cut short, untagged, tagged for another event, to another address, or without the vault's lovelace | ES1, ES2, ES3 |
+| A76 | Dust and min-ADA tricks on the vault: strip its lovelace, add a junk token, a stake credential or a reference script to its continuation, or change its terms | EV4 |
+| A77 | Mint unequal counts, mint one outcome while burning another, mint after the cutoff, or mint without paying the unit plus the fee | EK2, EK3, EK4, EK5 |
+| A78 | Create an event without spending its seed, mint a second token at creation, or name the beacon freely | EC1, EC2, EC4 |
+| A79 | Create an event over a market that is not Open, linked twice, missing, or whose windows do not fit the event's: a cutoff after the market stops trading (even an hour before it takes proposals), or a claim deadline after its own or too close to its timeout | EC4, EC9 |
+| A80 | Mint event positions without the vault, or through a UTxO planted at the event address without the beacon | EM2, EV1, I21 |
+| A81 | *Control:* complete sets still burn while S_M is paused and while the linked markets are pending, and a pure burn needs no vault | EK6, EM1, I7, I8 |
 
-A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A58. A47–A58 are range-event attacks (`off-chain/src/verdict/event.test.ts`).
+A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A81. A70–A81 are range-event attacks (`off-chain/src/verdict/event.test.ts`).
 
 **Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` and `on-chain/lib/verdict/event_props.ak` named `p<n>_…` check properties of the pure accountant, phase and event functions, most with random inputs:
 
@@ -547,10 +547,10 @@ A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A58. A47�
 | P12 | Complete sets always pay `unit` each, whatever the resolution | K4, I7 |
 | P13 | Every accountant observation falls into exactly one row of the case table | K1–K12 |
 | P15 | Credentials are exactly 28 bytes, and only well-formed addresses pass | C10, CF10, CF11 |
-| P16 | A redeem never pays more than the vault backs for what it burns, and a Void event pays the floor of 1/N per token | EK7, I19 |
+| P16 | A redeem never pays more than the vault backs for what it burns, and a Void event pays the floor of 1/N per token | EK7, I20 |
 | P17 | An event is Pending while any linked market is, Void on any Void or timeout, and otherwise as the answers' pattern says | ER2, ER3, ER4, ER5 |
 | P18 | Every event observation falls into exactly one row of the event case table, only the mint, burn and redeem rows are ever accepted, and Settings is read only to mint | EK1–EK9, I8 |
-| P19 | Event position names are 31 bytes, differ per outcome, and differ across events | EV3, I20 |
+| P19 | Event position names are 31 bytes, differ per outcome, and differ across events | EV3, I21 |
 | P20 | Complete sets pay `unit` each whatever the result, and unpaired burns wait for it | EK6, EK8, I7 |
 | P21 | An event mint is accepted exactly when it pays `k·unit` plus the fee | EK4 |
 

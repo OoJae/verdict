@@ -1,7 +1,7 @@
 // Range events (`event`) on the TxEmulator: an event split into ranges over
 // three threshold markets, or into options over three option markets, from
 // creation through minting, burning sets, resolution of the linked markets,
-// redemption and the sweep; then the must-reject rows A47-A58 of
+// redemption and the sweep; then the must-reject rows A70-A81 of
 // spec/verdict.md Appendix A, each a mutation of a transaction the same test
 // shows is accepted.
 
@@ -357,7 +357,7 @@ describe("range events on the TxEmulator", () => {
     expect(outcomeName("ab".repeat(32), 3)).toBe("03" + "ab".repeat(30));
   }, 120_000);
 
-  it("A58 (EK6, EM1, I7, I8): complete sets still burn while S_M is paused and the linked markets are pending, and a pure burn needs no vault", async () => {
+  it("A81 (EK6, EM1, I7, I8): complete sets still burn while S_M is paused and the linked markets are pending, and a pure burn needs no vault", async () => {
     const w = await fork(base);
     const [alice] = w.traders as [Key];
     const ids = await linked(w, 3);
@@ -416,7 +416,7 @@ describe("range events must reject", () => {
   };
   const traders = (w: EW) => w.traders as [Key, Key, Key];
 
-  it("A47 (EK7, ER5, I19): a redeem that pays more than the result is refused: a losing range at the winner's unit, one base unit over a winner or a Void floor, or an option paid as the winner when two answered Yes", async () => {
+  it("A70 (EK7, ER5, I20): a redeem that pays more than the result is refused: a losing range at the winner's unit, one base unit over a winner or a Void floor, or an option paid as the winner when two answered Yes", async () => {
     const w = await resolved();
     const [alice] = traders(w);
     const e = await vault(w, E1);
@@ -432,7 +432,7 @@ describe("range events must reject", () => {
     const ve = await vault(v, E1);
     const one = await redeem(v, ve, [1n, 0n, 0n, 0n]);
     expect(one).toMatchObject({ result: { kind: "Void" }, payout: UNIT / 4n });
-    await pair(v, alice, one, swap(one, OUT, [vaultOut(v, ve, ve.collateral - UNIT / 4n - 1n)]), "EK7, I19: one base unit over a Void event's floor");
+    await pair(v, alice, one, swap(one, OUT, [vaultOut(v, ve, ve.collateral - UNIT / 4n - 1n)]), "EK7, I20: one base unit over a Void event's floor");
     // Two options answer Yes: the options event is Void, so neither Yes wins, on chain as in the SDK.
     const o = await fork(open);
     const opt = await newEvent(o, "Options", ids);
@@ -445,7 +445,7 @@ describe("range events must reject", () => {
     await pair(o, alice, third, swap(third, OUT, [vaultOut(o, oe, oe.collateral - UNIT)]), "ER5, EK7: an option paid the unit when two options answered Yes");
   }, 120_000);
 
-  it("A48 (EK8, ER2): unpaired positions burnt while a linked market is pending are refused", async () => {
+  it("A71 (EK8, ER2): unpaired positions burnt while a linked market is pending are refused", async () => {
     const w = await fork(open);
     const [alice] = traders(w);
     const e = await vault(w, E1);
@@ -461,7 +461,7 @@ describe("range events must reject", () => {
     await w.send(alice, burn(await refs(), lowerBound(w.now(), fin)));
   }, 120_000);
 
-  it("A49 (ER1): a redeem against a forged boundary market is refused: a look-alike beacon, a planted datum without the beacon, or no market at all", async () => {
+  it("A72 (ER1): a redeem against a forged boundary market is refused: a look-alike beacon, a planted datum without the beacon, or no market at all", async () => {
     const w = await resolved();
     const [alice] = traders(w);
     const e = await vault(w, E1);
@@ -489,7 +489,7 @@ describe("range events must reject", () => {
     await w.reject(alice, top([]), "ER1: the highest threshold's market left out");
   }, 120_000);
 
-  it("A50 (EV2, EV3, I21): two event vaults in one transaction, or another event's positions burnt against this vault, are refused", async () => {
+  it("A73 (EV2, EV3, I22): two event vaults in one transaction, or another event's positions burnt against this vault, are refused", async () => {
     const w = await resolved();
     const [alice] = traders(w);
     const e1 = await vault(w, E1);
@@ -499,12 +499,12 @@ describe("range events must reject", () => {
       window: ok.window,
       parts: [...flat(ok), vaultIn(w, e2.utxo, "eventVaultOut2"), vaultOut(w, e2, e2.collateral - 2n * UNIT, { label: "eventVaultOut2" })],
     };
-    await pair(w, alice, ok, twice, "EV2, I21: one burn paid by two event vaults");
+    await pair(w, alice, ok, twice, "EV2, I22: one burn paid by two event vaults");
     const other = swap(ok, "eventPositions", [positionsPart(w, E1, { [outcomeName(E2, 2)]: -2n })]);
     await w.reject(alice, other, "EV3: the other event's winning positions burnt against this vault");
   }, 120_000);
 
-  it("A51 (EC6, EV4): an event in a collateral the config does not allow, or a look-alike of the collateral paid into the vault, is refused", async () => {
+  it("A74 (EC6, EV4): an event in a collateral the config does not allow, or a look-alike of the collateral paid into the vault, is refused", async () => {
     const w = await fork(open);
     const [alice] = traders(w);
     const fake = await lookalikes(w, alice, { [TUSD_NAME]: 50_000_000n });
@@ -531,7 +531,7 @@ describe("range events must reject", () => {
     await pair(w, alice, mintOk, swap(mintOk, OUT, [vaultOut(w, e, e.collateral, { extra: { [fake + TUSD_NAME]: mintOk.deposit } })]), "EV4: look-alike collateral paid into the vault");
   }, 120_000);
 
-  it("A52 (ES1, ES2, ES3): a sweep at the claim deadline, keeping the beacon, minting, or paying a cut short, untagged, mistagged, elsewhere or without the vault's lovelace is refused", async () => {
+  it("A75 (ES1, ES2, ES3): a sweep at the claim deadline, keeping the beacon, minting, or paying a cut short, untagged, mistagged, elsewhere or without the vault's lovelace is refused", async () => {
     const w = await resolved();
     const [alice, bob] = traders(w);
     const e = await vault(w, E1);
@@ -558,7 +558,7 @@ describe("range events must reject", () => {
     await w.reject(bob, swap(ok, "sweepCreator", [creatorOut(e.lovelace, ok.creator - 1n)]), "ES3: the creator cut one short");
   }, 120_000);
 
-  it("A53 (EV4): dust and min-ADA tricks on the vault's continuation are refused", async () => {
+  it("A76 (EV4): dust and min-ADA tricks on the vault's continuation are refused", async () => {
     const w = await fork(open);
     const [alice] = traders(w);
     const e = await vault(w, E1);
@@ -573,7 +573,7 @@ describe("range events must reject", () => {
     await w.reject(alice, next({ datum: { ...e.datum, claimDeadline: e.datum.claimDeadline + 1 } }), "EV4: a term changed");
   }, 120_000);
 
-  it("A54 (EK2, EK3, EK4, EK5): an unequal, mixed, late or underpaid mint is refused", async () => {
+  it("A77 (EK2, EK3, EK4, EK5): an unequal, mixed, late or underpaid mint is refused", async () => {
     const w = await fork(open);
     const [alice] = traders(w);
     const e = await vault(w, E1);
@@ -584,7 +584,7 @@ describe("range events must reject", () => {
     await w.reject(alice, swap(ok, OUT, [vaultOut(w, e, e.collateral + 2n * UNIT)]), "EK4: the unit paid without the fee");
   }, 120_000);
 
-  it("A55 (EC1, EC2, EC4): an event created without its seed, with a second token, or with a beacon named freely is refused", async () => {
+  it("A78 (EC1, EC2, EC4): an event created without its seed, with a second token, or with a beacon named freely is refused", async () => {
     const w = await fork(open);
     const [, bob] = traders(w);
     const ms = await Promise.all(ids.map((id) => market(w, id)));
@@ -615,7 +615,7 @@ describe("range events must reject", () => {
     await w.reject(w.creator, freely, "EC2, EC4: the beacon named freely");
   }, 120_000);
 
-  it("A56 (EC4, EC9): an event over a market linked twice, a market not on chain, or markets whose windows do not fit is refused, including a cutoff after they stop trading", async () => {
+  it("A79 (EC4, EC9): an event over a market linked twice, a market not on chain, or markets whose windows do not fit is refused, including a cutoff after they stop trading", async () => {
     const w = await fork(open);
     const ms = await Promise.all(ids.map((id) => market(w, id)));
     const seed = walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!;
@@ -668,7 +668,7 @@ describe("range events must reject", () => {
     expect(() => eventMintParts(l.ctx, l.ev, { event: le, settings: settingsNow, k: 1n, now: l.now(), ttlMs: TTL })).toThrow(/Window closed/);
   }, 180_000);
 
-  it("A57 (EM2, EV1, I20): positions minted without the vault, or through a UTxO planted at the event address, are refused", async () => {
+  it("A80 (EM2, EV1, I21): positions minted without the vault, or through a UTxO planted at the event address, are refused", async () => {
     const w = await fork(open);
     const [alice] = traders(w);
     const e = await vault(w, E1);
