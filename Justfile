@@ -80,6 +80,13 @@ review-proofs: build-on-chain
     @echo '{{BOLD + CYAN}}▶ reports · review proofs{{NORMAL}}'
     @PATH="$HOME/.aiken/bin:$PATH" node scripts/review-proofs.mjs
 
+# Check the SMT model of the accountant's arithmetic with z3 (formal/): every
+# theorem must hold, every deliberately broken copy of the model must fail,
+# and the vectors the Aiken tests replay must match the model. Needs z3.
+prove:
+    @echo '{{BOLD + CYAN}}▶ formal · solvency model · z3{{NORMAL}}'
+    @node formal/prove.mjs
+
 # Measure each transaction type's size, fee and execution units, then refresh the README table
 budget: build-on-chain
     @echo '{{BOLD + CYAN}}▶ reports · budget{{NORMAL}}'
