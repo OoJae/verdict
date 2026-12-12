@@ -19,6 +19,7 @@
 // still go through while it is paused (exits never read Settings), and the
 // committee unpauses it.
 
+import { disputeOrNull } from "./dispute-node.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -34,7 +35,7 @@ import {
   creatorAuth,
   faucetParts,
   getMarket,
-  guardianAuth,
+  guardianOf,
   isCanonicalPool,
   listPools,
   type MarketConfig,
@@ -475,7 +476,8 @@ async function nextStep(
       });
       if (s) return s;
     }
-    const auth = () => guardianAuth(rt.ctx, [rt.wallets.g1.pkh, rt.wallets.g2.pkh]);
+    // The market's own guardian: G_ns, or the dispute script acting for its arbiter (G_ns).
+    const auth = () => guardianOf(rt.ctx, disputeOrNull(rt), md, [rt.wallets.g1.pkh, rt.wallets.g2.pkh]);
     if (disputes && md.status.kind === "Proposed" && now < md.status.finalizeAfter - 30_000 && !("veto" in sm.txs)) {
       const s = step(`${sm.label}:veto`, async () => {
         const b = await rt.send("g1", vetoParts(rt.ctx, { market: m, auth: auth(), now, ttlMs }), ["g1", "g2"]);

@@ -20,6 +20,7 @@
 //   grant-recover <id> [--as role]         the locker takes back a grant after its recovery time
 
 import { type Role, type VerdictRuntime } from "./deploy-node.js";
+import { safeErrorText } from "./node.js";
 import { DEFAULT_BOND, deployDispute, disputeMarket, disputeRound, requireDispute } from "./dispute-node.js";
 import { bondFate, getMarket, listBonds, listMarkets, type Outcome } from "./verdict/index.js";
 import { claimOnVerdict, grantOnVerdict, loadWhenVerdictRecord, recoverGrant } from "./when-verdict-node.js";
@@ -109,7 +110,7 @@ export async function runDisputeCommand(rt: VerdictRuntime, command: string, arg
           }
         } catch (e) {
           if (every === undefined) throw e;
-          console.log(`round failed: ${e instanceof Error ? e.message : String(e)}`);
+          console.log(`round failed: ${safeErrorText(e)}`);
         }
         if (every === undefined) return;
         await new Promise((r) => setTimeout(r, every));

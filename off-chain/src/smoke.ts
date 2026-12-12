@@ -11,6 +11,7 @@ import { deserializeScriptRef } from "@meshsdk/core-cst";
 import { loadAttestorRecord } from "./attestor-node.js";
 import { loadDaoRecord, requireDao } from "./dao-node.js";
 import { ROLES, type Role, type VerdictRuntime } from "./deploy-node.js";
+import { disputeOrNull } from "./dispute-node.js";
 import { safeErrorText } from "./node.js";
 import { loadStage } from "./stage-demo.js";
 import {
@@ -126,9 +127,14 @@ export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report:
     if (!s) throw new Error("not found");
     const c = s.datum.current;
     if (c.paused) throw new Error("the protocol is paused: no new markets or mints");
-    if (c.guardian.kind !== "script" || c.guardian.hash !== scripts.gNs.hash) throw new Error("the guardian is not the recorded one");
+    // The guardian of new markets: G_ns, or the recorded dispute script (whose arbiter is G_ns).
+    const dispute = disputeOrNull(rt);
+    const isGns = c.guardian.kind === "script" && c.guardian.hash === scripts.gNs.hash;
+    const isDispute = dispute !== null && c.guardian.kind === "script" && c.guardian.hash === dispute.hash;
+    if (!isGns && !isDispute) throw new Error("the guardian is neither G_ns nor the recorded dispute script");
     if (!c.allowedCollateral.some((a) => sameAssetClass(a, tusdClass(scripts)))) throw new Error("tUSD is not allowed as collateral");
-    return `not paused; collateral ${c.allowedCollateral.map(assetLabel).join(", ")}${s.datum.next ? "; a proposal is pending" : ""}`;
+    const guardian = isGns ? "guardian G_ns" : `open disputes (bond ${Number(dispute!.params.bond) / 1e6} ADA)`;
+    return `not paused; ${guardian}; collateral ${c.allowedCollateral.map(assetLabel).join(", ")}${s.datum.next ? "; a proposal is pending" : ""}`;
   });
 
   await check("committee (S_C)", async () => {

@@ -203,6 +203,39 @@ attest-propose id outcome *args: _install
 attestor-run *args: _install
     npx tsx src/cli.ts attestor-run {{args}}
 
+# Open disputes (src/dispute-cli.ts). Register the dispute guardian, then the committee makes it
+# the guardian of new markets; rerun after the apply delay to apply.
+dispute-deploy *args: _install
+    npx tsx src/cli.ts dispute-deploy {{args}}
+
+# Every dispute bond and what will happen to it.
+bonds *args: _install
+    npx tsx src/cli.ts bonds {{args}}
+
+# Dispute a proposed result by locking the bond (default --as bob).
+market-dispute id *args: _install
+    npx tsx src/cli.ts market-dispute {{id}} {{args}}
+
+# Let stand the disputes the arbiter left, and settle every bond whose dispute is over.
+bond-settle *args: _install
+    npx tsx src/cli.ts bond-settle {{args}}
+
+# Results as credentials: a ContractsLibrary vesting grant that vests only if a market resolves <outcome>.
+grant-on id outcome ada *args: _install
+    npx tsx src/cli.ts grant-on {{id}} {{outcome}} {{ada}} {{args}}
+
+# Every recorded grant.
+grants *args: _install
+    npx tsx src/cli.ts grants {{args}}
+
+# The holder claims a grant once its market is final on that side.
+grant-claim id *args: _install
+    npx tsx src/cli.ts grant-claim {{id}} {{args}}
+
+# The locker takes back a grant after its recovery time.
+grant-recover id *args: _install
+    npx tsx src/cli.ts grant-recover {{id}} {{args}}
+
 # Rerun the end-to-end rejection suites and write ../reports/attacks/*.json
 # (every attack tried and the script that rejected it; the frontend's Attacks page).
 attack-report: _install

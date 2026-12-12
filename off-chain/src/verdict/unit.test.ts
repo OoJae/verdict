@@ -560,6 +560,8 @@ describe("venue (pure)", () => {
     expect(asOrder(ask(620_000n, 0n), s)).toBeNull();
     expect(asOrder({ ...ask(620_000n, 10n), output: { ...ask(620_000n, 10n).output, address: s.pool.address } }, s)).toBeNull();
     expect(asOrder({ ...ask(620_000n, 10n), output: { ...ask(620_000n, 10n).output, plutusData: cbor(mConStr0([])) } }, s)).toBeNull();
+    // One carrying a reference script: address reads give only its hash, so a fill would underpay the fee.
+    expect(asOrder({ ...ask(620_000n, 10n), output: { ...ask(620_000n, 10n).output, scriptRef: h28("f") } }, s)).toBeNull();
   });
 
   it("bestBidAsk ranks each side of one market", () => {

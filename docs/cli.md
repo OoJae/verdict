@@ -39,14 +39,14 @@ Then run the commands from `off-chain/`. Each takes:
 | `just market-mint <id> <k>` | Mint `k` complete sets | Anyone |
 | `just market-burn <id> <k>` | Burn `k` complete sets for `k × unit` | Anyone |
 | `just market-propose <id> yes\|no\|void` | The resolver proposes. Works only on a market whose resolver is a key of your mnemonic | Anyone |
-| `just market-veto <id>` | The guardian (g1 + g2) vetoes a proposal, on a market whose guardian is `G_ns` | Deployment operator only |
-| `just market-arbitrate <id> yes\|no\|void` | The guardian (g1 + g2) decides a disputed market whose guardian is `G_ns` | Deployment operator only |
+| `just market-veto <id>` | The guardian (g1 + g2) vetoes a proposal: as `G_ns`, or as the arbiter on a market open to disputes | Deployment operator only |
+| `just market-arbitrate <id> yes\|no\|void` | The guardian (g1 + g2) decides a disputed market: as `G_ns`, or as the arbiter on a market open to disputes | Deployment operator only |
 | `just market-redeem <id>` | Redeem every position the role holds once the outcome is final | Anyone |
 | `just market-merge <id>` | Merge the market's pools into one | Anyone |
 | `just market-sweep <id>` | After the claim deadline, split the residual between the protocol's fee address and the creator | Anyone |
 | `just market-retire <id>` | After the claim deadline, the creator burns the beacon. Works only on a market whose creator is an account of your mnemonic | Anyone |
 
-`market-veto`, `market-arbitrate` and `guardian-watch --veto` sign as `G_ns`, so they work only on markets whose guardian is `G_ns`. On preprod those are the markets created before the committee made `dispute` the guardian of new markets.
+`market-veto`, `market-arbitrate` and `guardian-watch --veto` sign with the `G_ns` keys. On a market whose guardian is `G_ns` they act as the guardian; on a market whose guardian is the `dispute` script (on preprod, every market created after the committee made it the guardian of new markets) they act as its arbiter, through the dispute script.
 
 ### Resolution as a service
 
@@ -56,7 +56,7 @@ Both keepers read the question documents in `deployments/<network>.questions.jso
 |---|---|---|
 | `just resolver-run [--dry-run] [--every 1m]` | The resolver proposes the answer on every open market its key serves. Works only on markets whose resolver is a key of your mnemonic | Anyone |
 | `just guardian-watch [--every 1m]` | Check every live proposal against the guardian's own answer and report; submits nothing | Anyone |
-| `just guardian-watch --veto [--arbitrate]` | The same, and the guardian (g1 + g2) vetoes a proposal that differs from its answer; `--arbitrate` decides disputed markets. Only on markets whose guardian is `G_ns` | Deployment operator only |
+| `just guardian-watch --veto [--arbitrate]` | The same, and the guardian (g1 + g2) vetoes a proposal that differs from its answer; `--arbitrate` decides disputed markets. On markets whose guardian is `G_ns` or the `dispute` script | Deployment operator only |
 
 ### The L1 venue
 
@@ -98,6 +98,28 @@ Record: `deployments/<network>.attestor.json`. Attestors are numbered 1 to n. Th
 | `just attestor-run --dry-run [--every 1m]` | Each attestor recomputes the answer from the sources, and the command reports what `t` of them would propose; submits nothing | Anyone |
 | `just attestor-run [--signers 1,2,3,4,5] [--every 1m]` | The same, and when `t` agree, their partial signatures combine and the group proposes | Deployment operator only |
 
+
+### Open disputes
+
+Record: `deployments/<network>.dispute.json`. On a market whose guardian is the `dispute` script, any holder can dispute a proposed result by locking the bond; the arbiter (`G_ns` on preprod) decides. See `dispute` in [spec/verdict.md](../spec/verdict.md) §5.
+
+| Command | What it does | Who |
+|---|---|---|
+| `just dispute-deploy [--bond 50] [--min-claim 7d]` | Register the dispute guardian, then the committee (c1 + c2) proposes it as the guardian of new markets, with `--min-claim` as the new minimum claim window; rerun after the apply delay to apply | Deployment operator only |
+| `just bonds [id]` | Every dispute bond, its market and what will happen to it; needs no mnemonic | Anyone |
+| `just market-dispute <id> [--as role]` | Dispute a proposed result by locking the bond. Overturned, it comes back; confirmed, it goes to the Cardano treasury | Anyone |
+| `just bond-settle [--dry-run] [--every 1m] [--as role]` | Let stand the disputes the arbiter left into the last third of their window, and settle every bond whose dispute is over; the payer keeps the 2 ADA tip of a forfeited bond | Anyone |
+
+### Results as credentials
+
+Record: `deployments/<network>.when-verdict.json`. A ContractsLibrary linear vesting grant whose beneficiary is `when_verdict(market, side, holder)` vests to the holder only once the market is final on that side. See `when_verdict` in [spec/verdict.md](../spec/verdict.md) §5.
+
+| Command | What it does | Who |
+|---|---|---|
+| `just grant-on <id> yes\|no\|void <ada> [--to role] [--as role] [--vest 1m] [--recover 7d]` | Register the credential (once) and lock the grant from `--as` (default deployer) to `--to` (default alice) | Anyone, with your own funds |
+| `just grants` | Every recorded grant and its transactions; needs no mnemonic | Anyone |
+| `just grant-claim <id> [--as role]` | The holder claims once the market is final on the grant's side | Anyone (the grant's holder) |
+| `just grant-recover <id> [--as role]` | After the recovery time, the locker takes back a grant nobody could claim | Anyone (the grant's locker) |
 
 ## Example commands on preprod
 

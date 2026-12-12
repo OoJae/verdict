@@ -55,6 +55,9 @@
 //   attest-propose <marketId> yes|no|void [--signers 1,3,5] [--as role]   propose with the group's signature
 //   attestor-run [--signers 1,2,3,4,5] [--dry-run] [--every 1m]   each attestor recomputes the answer; t that agree propose
 //
+// Open disputes (dispute-deploy, bonds, market-dispute, bond-settle) and results as
+// credentials (grant-on, grants, grant-claim, grant-recover): see src/dispute-cli.ts.
+//
 // The L1 venue (limit orders on YES/NO against the market's collateral).
 // Prices are tUSD per token (6 decimals): for a market whose unit is 1 tUSD,
 // that is the probability.
@@ -110,7 +113,7 @@ import {
   pollWinner,
   faucetParts,
   getMarket,
-  guardianAuth,
+  guardianOf,
   isCanonicalPool,
   listMarkets,
   listOrders,
@@ -177,6 +180,8 @@ import {
   requireAttestor,
 } from "./attestor-node.js";
 import { formatStats, ordersOnEveryBook, statsOf } from "./stats.js";
+import { DISPUTE_COMMANDS, runDisputeCommand } from "./dispute-cli.js";
+import { disputeOrNull } from "./dispute-node.js";
 
 export const VERDICT_COMMANDS = [
   "deploy",
@@ -214,6 +219,7 @@ export const VERDICT_COMMANDS = [
   "attest-sign",
   "attest-propose",
   "attestor-run",
+  ...DISPUTE_COMMANDS,
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -260,6 +266,14 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   "attest-sign": ["signers"],
   "attest-propose": ["signers"],
   "attestor-run": ["signers", "dry-run", "every"],
+  "dispute-deploy": ["bond", "min-claim"],
+  bonds: [],
+  "market-dispute": [],
+  "bond-settle": ["dry-run", "every"],
+  "grant-on": ["to", "vest", "recover"],
+  grants: [],
+  "grant-claim": [],
+  "grant-recover": [],
 };
 
 /** The options that take no value; every other option takes one. */
@@ -283,6 +297,9 @@ export function parseArgs(argv: string[], command?: string): { args: string[]; f
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (!a.startsWith("--")) {
+      // `-dry-run` or `—max-price` (a dash a phone or editor substituted) would
+      // otherwise pass as a positional argument and be ignored.
+      if (/^[-\u2010-\u2015\u2212]/.test(a)) throw new Error(`Unknown option ${a} (options start with --)`);
       args.push(a);
       continue;
     }
@@ -504,9 +521,10 @@ function printEvents(who: string, events: KeeperEvent[]): void {
   }
 }
 
-/** Run `round` once, or every `--every` until interrupted. A failed round is reported and retried. */
-const READ_ONLY_COMMANDS = ["markets", "stats", "smoke", "orders", "dao-polls"];
+/** The commands that only read: they run without MNEMONIC. */
+const READ_ONLY_COMMANDS = ["markets", "stats", "smoke", "orders", "dao-polls", "bonds", "grants"];
 
+/** Run `round` once, or every `--every` until interrupted. A failed round is reported and retried. */
 async function keeperLoop(every: number | undefined, round: () => Promise<void>): Promise<void> {
   for (;;) {
     try {
@@ -539,6 +557,11 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
   const rt = await runtimeFromEnv(network, log, { readOnly });
   const as = (fallback: Role) => roleOf(flags.as, fallback);
   const ttlMs = typeof flags.ttl === "string" ? parseDuration(flags.ttl) : 120_000;
+
+  if ((DISPUTE_COMMANDS as readonly string[]).includes(command)) {
+    await runDisputeCommand(rt, command, args, flags, { parseDuration, outcomeOf, roleOf });
+    return;
+  }
 
   switch (command) {
     case "faucet": {
@@ -594,7 +617,8 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       let question: string | QuestionDoc | null = null;
       const adaUsd = typeof flags["ada-usd"] === "string" ? flags["ada-usd"] : undefined;
       if (adaUsd !== undefined) {
-        if (!/^[0-9]+(\.[0-9]+)?$/.test(adaUsd)) throw new Error(`--ada-usd takes a threshold in USD, like 0.1250`);
+        // At most 12 decimals: the keepers refuse finer thresholds (adaUsdTerms), so such a market would never be resolved.
+        if (!/^[0-9]+(\.[0-9]{1,12})?$/.test(adaUsd)) throw new Error(`--ada-usd takes a threshold in USD with at most 12 decimals, like 0.1250`);
       } else if (typeof flags.doc === "string") {
         const d = JSON.parse(readFileSync(flags.doc, "utf-8")) as Partial<QuestionDoc>;
         if (typeof d.title !== "string" || d.title === "") throw new Error(`${flags.doc}: a question document needs a title`);
@@ -725,7 +749,8 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
     case "market-arbitrate": {
       need(args, command === "market-veto" ? 1 : 2, `${command} <marketId>${command === "market-arbitrate" ? " yes|no|void" : ""}`);
       const m = await marketOf(rt, args[0]!);
-      const auth = guardianAuth(rt.ctx, [rt.wallets.g1.pkh, rt.wallets.g2.pkh]);
+      // G_ns, or on a market open to disputes the dispute script acting for its arbiter (G_ns).
+      const auth = guardianOf(rt.ctx, disputeOrNull(rt), m.datum, [rt.wallets.g1.pkh, rt.wallets.g2.pkh]);
       const now = await rt.now();
       if (command === "market-veto") {
         const action = vetoParts(rt.ctx, { market: m, auth, now, ttlMs });
@@ -875,6 +900,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           veto: flags.veto === true,
           arbitrate: flags.arbitrate === true,
           ttlMs,
+          dispute: disputeOrNull(rt),
         });
         printEvents("guardian (g1+g2)", events);
       });

@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { DEPLOYMENTS_DIR, type Role, type VerdictRuntime } from "./deploy-node.js";
+import { safeErrorText } from "./node.js";
 import {
   applyConfigParts,
   bondFate,
@@ -178,7 +179,7 @@ export async function disputeRound(rt: VerdictRuntime, d: DisputeScripts, opts: 
       const built = await rt.send(opts.payer, a);
       events.push({ marketId, action: `settled (${a.fate})`, txHash: built.txHash });
     } catch (e) {
-      events.push({ marketId, action: "failed", note: e instanceof Error ? e.message.slice(0, 200) : String(e) });
+      events.push({ marketId, action: "failed", note: safeErrorText(e).slice(0, 200) });
     }
   }
   return events;

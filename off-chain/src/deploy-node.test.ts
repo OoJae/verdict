@@ -165,12 +165,15 @@ describe("secrets in errors", () => {
         code: "ENOTFOUND",
         isAxiosError: true,
         config,
-        request: {},
+        // No `request`: Mesh then words the error from its message, host and all
+        // (with one, it reaches for XMLHttpRequest, which Node lacks, and the
+        // test would pass whatever the redaction did).
       });
     };
     const read = await p.fetchAddressUTxOs("addr_test1wz0000").catch((e: unknown) => e);
     const mesh = await p.fetchUTxOs("cd".repeat(32)).catch((e: unknown) => e);
     expect(String(read)).toMatch(/ENOTFOUND/);
+    expect(String(mesh)).toMatch(/ENOTFOUND/);
     for (const e of [read, mesh]) {
       expect(`${String(e)} ${JSON.stringify(e)} ${(e as Error).stack ?? ""}`).not.toMatch(/fakekey/i);
     }

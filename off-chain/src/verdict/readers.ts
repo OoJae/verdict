@@ -460,6 +460,10 @@ export function asOrder(
   opts: { allowEmpty?: boolean } = {},
 ): OrderUtxo | null {
   if (utxo.output.address !== scripts.order.address || !utxo.output.plutusData) return null;
+  // The venue never places an order carrying a reference script. Address reads
+  // mark such a script by its hash, not its bytes, so a fill would be built
+  // with too low a fee and refused: leave those orders out of the book.
+  if (utxo.output.scriptRef) return null;
   let datum: OrderDatum;
   try {
     datum = decodeOrderDatum(utxo.output.plutusData);

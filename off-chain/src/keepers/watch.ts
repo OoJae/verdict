@@ -29,10 +29,13 @@ import type { Role, VerdictRuntime } from "../deploy-node.js";
 import {
   type Action,
   arbitrateParts,
+  type DisputeScripts,
   type Evidence,
-  guardianAuth,
+  guardianOf,
+  isDisputable,
   krakenCovers,
   listMarkets,
+  type MarketDatum,
   type MarketUtxo,
   type Outcome,
   parseEvidence,
@@ -222,10 +225,17 @@ export async function guardianRound(
     ttlMs?: number;
     observe?: (at: number) => Promise<Observation>;
     messageOf?: (txHash: string) => Promise<string[] | null>;
+    /** The open-dispute guardian, whose markets G_ns acts on as arbiter. */
+    dispute?: DisputeScripts | null;
   } = {},
 ): Promise<KeeperEvent[]> {
   const [s1, s2] = opts.signers ?? ["g1", "g2"];
-  const auth = guardianAuth(rt.ctx, [rt.wallets[s1].pkh, rt.wallets[s2].pkh]);
+  const keys = [rt.wallets[s1].pkh, rt.wallets[s2].pkh];
+  const dispute = opts.dispute ?? null;
+  // Markets this guardian answers for: those naming G_ns, and those naming the
+  // dispute script, whose arbiter is G_ns.
+  const ours = (md: MarketDatum) =>
+    (md.guardian.kind === "script" && md.guardian.hash === rt.scripts.gNs.hash) || (dispute !== null && isDisputable(md, dispute));
   const now = await rt.now();
   const read = opts.messageOf ?? ((h: string) => txMessage(rt.provider, h));
   // The market UTxO was last written by its latest resolution step, whose message is its evidence.
@@ -240,6 +250,7 @@ export async function guardianRound(
     return null;
   };
   const live = (await listMarkets(rt.provider, rt.scripts))
+    .filter((m) => ours(m.datum))
     .map((m) => ({ m, by: deadline(m) }))
     .filter((x): x is { m: MarketUtxo; by: number } => x.by !== null)
     .sort((a, b) => a.by - b.by);
@@ -248,6 +259,7 @@ export async function guardianRound(
     const md = m.datum;
     const st = md.status;
     let step = "check";
+    const auth = guardianOf(rt.ctx, dispute, md, keys);
     try {
       const a = await assess(m, questions, now, { observe: opts.observe, evidence: stated(m) });
       if (st.kind === "Proposed") {
