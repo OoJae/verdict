@@ -119,7 +119,7 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
       {p.stakeVariantAddress && (
         <p className="warn small">
           This poll sits at the proposal script with {stakePartText(p.stakeVariantAddress)} attached (
-          <Copy value={p.stakeVariantAddress} display={shortAddress(p.stakeVariantAddress)} />), not at the DAO's poll address.
+          <Copy value={p.stakeVariantAddress} display={shortAddress(p.stakeVariantAddress)} label="poll address" />), not at the DAO's poll address.
           The DAO and this market's effect scripts count it like any other poll, so it can decide this market. Tools that read
           only the DAO's address do not show it.
         </p>
@@ -176,7 +176,7 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
         <div>
           <dt>Poll</dt>
           <dd>
-            <Copy value={p.id} display={shortHex(p.id)} />
+            <Copy value={p.id} display={shortHex(p.id)} label="poll id" />
           </dd>
         </div>
         <div>
@@ -221,7 +221,7 @@ function EarlyPoll({ p, m, now }: { p: PollView; m: Market; now: number }) {
         <div>
           <dt>Poll</dt>
           <dd>
-            <Copy value={p.id} display={shortHex(p.id)} />
+            <Copy value={p.id} display={shortHex(p.id)} label="poll id" />
           </dd>
         </div>
         <div>
@@ -241,12 +241,16 @@ function closedText(m: Market, now: number): string | null {
       return null;
     case "Proposed":
       return now < s.finalizeAfter
-        ? `The poll is closed and its result is the proposal: ${s.outcome}. It becomes final after the challenge window unless the guardian vetoes.`
+        ? `The poll is closed and its result is the proposal: ${s.outcome}. It becomes final after the challenge window unless ${m.dispute ? "someone disputes it" : "the guardian vetoes"}.`
         : `The poll is closed and its result is the proposal: ${s.outcome}. The challenge window has passed; it is final.`;
     case "Disputed":
-      return `The poll is closed and its result was the proposal: ${s.proposed}. The guardian vetoed it; the market is in dispute.`;
+      return m.dispute
+        ? `The poll is closed and its result was the proposal: ${s.proposed}. It was disputed; the arbiter decides.`
+        : `The poll is closed and its result was the proposal: ${s.proposed}. The guardian vetoed it; the market is in dispute.`;
     case "Decided":
-      return `The poll is closed. Its proposal was vetoed, and the guardian decided ${s.outcome}.`;
+      return m.dispute
+        ? `The poll is closed. Its proposal was disputed, and the market was decided ${s.outcome}.`
+        : `The poll is closed. Its proposal was vetoed, and the guardian decided ${s.outcome}.`;
   }
 }
 
@@ -300,8 +304,8 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
             <p className="muted small">
               A poll's draft must be set to end at or after the event time ({formatDateTime(m.datum.resolveAfter)}), even if
               it is accepted earlier, so a poll must start at or after{" "}
-              {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength)}. <code>dao-poll</code> starts a poll{" "}
-              {formatWindow(POLL_START_MS)} after opening it, so it can open one from{" "}
+              {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength)}. Verdict's command-line tool starts a poll{" "}
+              {formatWindow(POLL_START_MS)} after opening it, so with it a staker can open one from{" "}
               {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength - POLL_START_MS)}.
             </p>
           )}

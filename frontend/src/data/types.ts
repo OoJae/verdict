@@ -153,6 +153,8 @@ export interface Market {
   dispute?: MarketDispute | null;
   /** True when this build's stage record names the market: one the deployment's operator staged. */
   staged?: boolean;
+  /** True when a single key resolves the market and it is the deployment operator's (the staged markets' resolver key). */
+  operatorResolver?: boolean;
   /**
    * Why the question could not be looked up, when reading the market's
    * transaction failed (it is tried again on the next read). Unset or null

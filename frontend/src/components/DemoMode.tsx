@@ -23,12 +23,21 @@ function leaveDemo(e: MouseEvent<HTMLAnchorElement>) {
   location.reload();
 }
 
-/** "Try the demo", while the page reads the chain and no wallet is connected. */
-export function TryDemoLink() {
+/**
+ * "Try the demo", while the page reads the chain and no wallet is connected.
+ * The header holds it from 601 px; a phone's header has no room beside
+ * "Connect wallet", so there the Markets page head holds it instead
+ * (`place`, shown or hidden by the stylesheet).
+ */
+export function TryDemoLink({ place = "header" }: { place?: "header" | "page" }) {
   const w = useWallet();
   if (!DEMO_SWITCHABLE || DATA_MODE !== "chain" || w.status !== "disconnected") return null;
   return (
-    <a className="btn small ghost" href={demoHref(location.href, true)} title="Sample markets with simulated transactions, no wallet needed">
+    <a
+      className={`btn small ghost demo-link demo-link-${place}`}
+      href={demoHref(location.href, true)}
+      title="Sample markets with simulated transactions, no wallet needed"
+    >
       Try the demo
     </a>
   );

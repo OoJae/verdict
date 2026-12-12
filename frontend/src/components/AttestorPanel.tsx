@@ -96,7 +96,7 @@ function Attestation({ m, a }: { m: Market; a: AttestorInfo }) {
           <div>
             <dt>Signature</dt>
             <dd>
-              <Copy value={check.signature} display={shortHex(check.signature, 10, 8)} />
+              <Copy value={check.signature} display={shortHex(check.signature, 10, 8)} label="signature" />
             </dd>
           </div>
         )}
@@ -104,7 +104,7 @@ function Attestation({ m, a }: { m: Market; a: AttestorInfo }) {
           <div>
             <dt>Message</dt>
             <dd>
-              <Copy value={check.message} display={shortHex(check.message, 10, 8)} />
+              <Copy value={check.message} display={shortHex(check.message, 10, 8)} label="signed message" />
             </dd>
           </div>
         )}
@@ -141,19 +141,19 @@ export function AttestorPanel({ m, now }: { m: Market; now: number }) {
         <div>
           <dt>Group key</dt>
           <dd>
-            <Copy value={a.groupKey} display={shortHex(a.groupKey, 10, 8)} />
+            <Copy value={a.groupKey} display={shortHex(a.groupKey, 10, 8)} label="group key" />
           </dd>
         </div>
         <div>
           <dt>Credential hash</dt>
           <dd>
-            <Copy value={a.hash} display={shortHex(a.hash)} />
+            <Copy value={a.hash} display={shortHex(a.hash)} label="credential hash" />
           </dd>
         </div>
         <div>
           <dt>Reward address</dt>
           <dd>
-            <Copy value={a.rewardAddress} display={`${a.rewardAddress.slice(0, 16)}…${a.rewardAddress.slice(-8)}`} />
+            <Copy value={a.rewardAddress} display={`${a.rewardAddress.slice(0, 16)}…${a.rewardAddress.slice(-8)}`} label="reward address" />
           </dd>
         </div>
       </dl>
