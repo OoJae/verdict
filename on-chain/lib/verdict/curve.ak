@@ -38,18 +38,16 @@ const bps: Int = 10_000
 /// product. Exact integer arithmetic: no division, so no rounding, and a trade
 /// split into several can never take more than the trade made at once.
 pub fn holds_invariant(x: Int, y: Int, x2: Int, y2: Int, fee_bps: Int) -> Bool {
-  let in_x =
-    if x2 > x {
-      x2 - x
-    } else {
-      0
-    }
-  let in_y =
-    if y2 > y {
-      y2 - y
-    } else {
-      0
-    }
+  let in_x = if x2 > x {
+    x2 - x
+  } else {
+    0
+  }
+  let in_y = if y2 > y {
+    y2 - y
+  } else {
+    0
+  }
   and {
     fee_bps >= 0,
     fee_bps <= max_fee_bps,
@@ -79,10 +77,9 @@ pub fn trade_ok(
   let x2 = quantity_of(cont.value, pool_policy, yes)
   let y2 = quantity_of(cont.value, pool_policy, no)
   // Everything but lovelace, YES and NO is carried over unchanged.
-  let expected =
-    without_lovelace(own.value)
-      |> add(pool_policy, yes, x2 - x)
-      |> add(pool_policy, no, y2 - y)
+  let expected = without_lovelace(own.value)
+    |> add(pool_policy, yes, x2 - x)
+    |> add(pool_policy, no, y2 - y)
   and {
     // CV2: same full address, no reference script, datum chained to this input.
     cont.address == own.address,

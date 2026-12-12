@@ -37,17 +37,16 @@ validator curve(outcome_policy: PolicyId, pool_policy: PolicyId) {
         expect Some(cont) = list.at(self.outputs, out_ix)
         // CV4: the market, read as a reference input, holds its beacon at
         // the outcome address; the transaction ends by its cutoff.
-        expect Some(market) =
-          list.find(
-            self.reference_inputs,
-            fn(i) {
-              i.output.address.payment_credential == Script(outcome_policy) && quantity_of(
-                i.output.value,
-                outcome_policy,
-                d.market_id,
-              ) == 1
-            },
-          )
+        expect Some(market) = list.find(
+          self.reference_inputs,
+          fn(i) {
+            i.output.address.payment_credential == Script(outcome_policy) && quantity_of(
+              i.output.value,
+              outcome_policy,
+              d.market_id,
+            ) == 1
+          },
+        )
         expect InlineDatum(raw) = market.output.datum
         expect md: MarketDatum = raw
         and {

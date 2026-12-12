@@ -8,8 +8,7 @@ use aiken/fuzz
 use cardano/address.{Address, Inline, Script, VerificationKey}
 use cardano/assets.{Assets, add, from_asset, from_lovelace}
 use cardano/transaction.{
-  DatumHash, InlineDatum, Input, NoDatum, Output, OutputReference, Transaction,
-  placeholder,
+  DatumHash, InlineDatum, Input, NoDatum, Output, Transaction, placeholder,
 }
 use verdict/fixtures.{tusd_policy}
 use verdict/vtest.{attacker_key, input, junk_policy, oref, tx_a, tx_b}
@@ -77,12 +76,11 @@ test wa2_unwrap_takes_what_it_burns() {
 }
 
 test wa2_unwrap_of_part_leaves_the_rest() {
-  let t =
-    tx(
-      [vault_input(0, 5_000_000)],
-      [locked_at(2_000_000), wallet(3_000_000)],
-      wada(-3_000_000),
-    )
+  let t = tx(
+    [vault_input(0, 5_000_000)],
+    [locked_at(2_000_000), wallet(3_000_000)],
+    wada(-3_000_000),
+  )
   minted(t) && spent(0, t)
 }
 
@@ -93,12 +91,11 @@ test wa2_wrap_into_a_vault_utxo_already_there() {
 }
 
 test wa2_unwrap_across_two_vault_utxos() {
-  let t =
-    tx(
-      [vault_input(0, 2_000_000), vault_input(1, 3_000_000)],
-      [locked_at(1_000_000), wallet(4_000_000)],
-      wada(-4_000_000),
-    )
+  let t = tx(
+    [vault_input(0, 2_000_000), vault_input(1, 3_000_000)],
+    [locked_at(1_000_000), wallet(4_000_000)],
+    wada(-4_000_000),
+  )
   minted(t) && spent(0, t) && spent(1, t)
 }
 
@@ -118,12 +115,11 @@ test a52_mint_more_than_locked_rejected() {
 
 test a54_unwrap_takes_more_than_it_burns_rejected() {
   // Burn 3 wADA and take 4 ADA out of a 5 ADA vault UTxO.
-  let t =
-    tx(
-      [vault_input(0, 5_000_000)],
-      [locked_at(1_000_000), wallet(4_000_000)],
-      wada(-3_000_000),
-    )
+  let t = tx(
+    [vault_input(0, 5_000_000)],
+    [locked_at(1_000_000), wallet(4_000_000)],
+    wada(-3_000_000),
+  )
   !minted(t)
 }
 
@@ -135,17 +131,16 @@ test a54_unwrap_takes_the_min_ada_rejected() {
 
 test a54_staked_vault_input_still_counts() {
   // A vault UTxO with a stake part (sent there by hand) is still vault ADA.
-  let staked =
-    input(
-      oref(tx_a, 0),
-      Output {
-        ..locked_at(5_000_000),
-        address: Address {
-          payment_credential: Script(wrap_hash),
-          stake_credential: Some(Inline(VerificationKey(attacker_key))),
-        },
+  let staked = input(
+    oref(tx_a, 0),
+    Output {
+      ..locked_at(5_000_000),
+      address: Address {
+        payment_credential: Script(wrap_hash),
+        stake_credential: Some(Inline(VerificationKey(attacker_key))),
       },
-    )
+    },
+  )
   !minted(tx([staked], [wallet(5_000_000)], wada(-3_000_000)))
 }
 
@@ -156,19 +151,22 @@ test a55_two_wraps_one_lock_rejected() {
 
 test a55_wrap_counted_against_an_unwrap_rejected() {
   // One UTxO spent and paid back as it was cannot back a fresh mint.
-  let t = tx([vault_input(0, 5_000_000)], [locked_at(5_000_000)], wada(5_000_000))
+  let t = tx(
+    [vault_input(0, 5_000_000)],
+    [locked_at(5_000_000)],
+    wada(5_000_000),
+  )
   !minted(t)
 }
 
 test a56_lock_with_a_datum_hash_not_counted() {
   // Nobody could spend it without the datum: it backs nothing.
-  let poisoned =
-    Output {
-      ..locked_at(5_000_000),
-      datum: DatumHash(
-        #"1111111111111111111111111111111111111111111111111111111111111111",
-      ),
-    }
+  let poisoned = Output {
+    ..locked_at(5_000_000),
+    datum: DatumHash(
+      #"1111111111111111111111111111111111111111111111111111111111111111",
+    ),
+  }
   !minted(tx([], [poisoned], wada(5_000_000)))
 }
 
@@ -179,45 +177,49 @@ test a56_lock_with_an_inline_datum_not_counted() {
 
 test a56_lock_at_a_staked_vault_address_not_counted() {
   // Its staking rewards would go to whoever named the stake part.
-  let staked =
-    Output {
-      ..locked_at(5_000_000),
-      address: Address {
-        payment_credential: Script(wrap_hash),
-        stake_credential: Some(Inline(VerificationKey(attacker_key))),
-      },
-    }
+  let staked = Output {
+    ..locked_at(5_000_000),
+    address: Address {
+      payment_credential: Script(wrap_hash),
+      stake_credential: Some(Inline(VerificationKey(attacker_key))),
+    },
+  }
   !minted(tx([], [staked], wada(5_000_000)))
 }
 
 test a56_lock_carrying_a_token_not_counted() {
-  let dusty =
-    Output {
-      ..locked_at(5_000_000),
-      value: from_lovelace(5_000_000) |> add(junk_policy, "dust", 1),
-    }
+  let dusty = Output {
+    ..locked_at(5_000_000),
+    value: from_lovelace(5_000_000) |> add(junk_policy, "dust", 1),
+  }
   !minted(tx([], [dusty], wada(5_000_000)))
 }
 
 test a56_lock_with_a_reference_script_not_counted() {
-  let bloated = Output { ..locked_at(5_000_000), reference_script: Some(junk_policy) }
+  let bloated = Output {
+    ..locked_at(5_000_000),
+    reference_script: Some(junk_policy),
+  }
   !minted(tx([], [bloated], wada(5_000_000)))
 }
 
 // ------------------------------------------------------------------ WA1
 
 test wa1_another_name_rejected() {
-  let t = tx([], [locked_at(5_000_000)], from_asset(wrap_hash, "ADA", 5_000_000))
+  let t = tx(
+    [],
+    [locked_at(5_000_000)],
+    from_asset(wrap_hash, "ADA", 5_000_000),
+  )
   !minted(t)
 }
 
 test wa1_two_names_rejected() fail {
-  let t =
-    tx(
-      [],
-      [locked_at(10_000_000)],
-      wada(5_000_000) |> add(wrap_hash, "wADA2", 5_000_000),
-    )
+  let t = tx(
+    [],
+    [locked_at(10_000_000)],
+    wada(5_000_000) |> add(wrap_hash, "wADA2", 5_000_000),
+  )
   minted(t)
 }
 
@@ -228,12 +230,11 @@ test a53_unlock_without_a_burn_rejected() {
 }
 
 test a53_unlock_beside_another_policys_mint_rejected() {
-  let t =
-    tx(
-      [vault_input(0, 5_000_000)],
-      [wallet(5_000_000)],
-      from_asset(tusd_policy, "tUSD", 1),
-    )
+  let t = tx(
+    [vault_input(0, 5_000_000)],
+    [wallet(5_000_000)],
+    from_asset(tusd_policy, "tUSD", 1),
+  )
   !spent(0, t)
 }
 

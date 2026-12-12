@@ -139,13 +139,12 @@ test trade_better_than_the_curve_accepted() {
 
 test trade_adds_lovelace_accepted() {
   let d = fresh(0)
-  let tx =
-    trade_tx(
-      [curve_input(own_ref, d, reserves(100, 100, min_ada))],
-      [curve_output(chained(d, own_ref), reserves(80, 125, min_ada + 300_000))],
-      [market_ref(open_market())],
-      Some(900),
-    )
+  let tx = trade_tx(
+    [curve_input(own_ref, d, reserves(100, 100, min_ada))],
+    [curve_output(chained(d, own_ref), reserves(80, 125, min_ada + 300_000))],
+    [market_ref(open_market())],
+    Some(900),
+  )
   trade(d, tx)
 }
 
@@ -166,8 +165,10 @@ test cv1_owner_closes() {
 
 test cv1_script_owner_closes_by_its_withdrawal() {
   let d = CurveDatum { ..fresh(0), owner: Script(owner_script) }
-  let tx =
-    Transaction { ..placeholder, withdrawals: [Pair(Script(owner_script), 0)] }
+  let tx = Transaction {
+    ..placeholder,
+    withdrawals: [Pair(Script(owner_script), 0)],
+  }
   run(d, Close, own_ref, tx)
 }
 
@@ -226,15 +227,14 @@ test cv4_market_not_read_rejected() fail {
 test cv4_lookalike_beacon_rejected() fail {
   // The market's datum next to a beacon under another policy.
   let md = open_market()
-  let fake =
-    input(
-      oref(tx_b, 0),
-      output(
-        address.from_script(outcome_hash),
-        from_lovelace(min_ada) |> add(lookalike_policy, market_id, 1),
-        md,
-      ),
-    )
+  let fake = input(
+    oref(tx_b, 0),
+    output(
+      address.from_script(outcome_hash),
+      from_lovelace(min_ada) |> add(lookalike_policy, market_id, 1),
+      md,
+    ),
+  )
   let tx = swap(fresh(0), 100, 100, 80, 125, Some(900))
   trade(fresh(0), Transaction { ..tx, reference_inputs: [fake] })
 }
@@ -242,29 +242,27 @@ test cv4_lookalike_beacon_rejected() fail {
 test cv4_beacon_at_another_address_rejected() fail {
   // A copy of the market with a later cutoff, at an address anyone controls.
   let md = MarketDatum { ..open_market(), cutoff: 100_000 }
-  let fake =
-    input(
-      oref(tx_b, 0),
-      output(
-        Address {
-          payment_credential: VerificationKey(attacker_key),
-          stake_credential: None,
-        },
-        beacon_value(market_id),
-        md,
-      ),
-    )
+  let fake = input(
+    oref(tx_b, 0),
+    output(
+      Address {
+        payment_credential: VerificationKey(attacker_key),
+        stake_credential: None,
+      },
+      beacon_value(market_id),
+      md,
+    ),
+  )
   let tx = swap(fresh(0), 100, 100, 80, 125, Some(5_000))
   trade(fresh(0), Transaction { ..tx, reference_inputs: [fake] })
 }
 
 test cv4_market_datum_naming_another_market_rejected() {
   let md = MarketDatum { ..open_market(), market_id: other_market }
-  let refd =
-    input(
-      oref(tx_b, 0),
-      Output { ..market_output(md), value: beacon_value(market_id) },
-    )
+  let refd = input(
+    oref(tx_b, 0),
+    Output { ..market_output(md), value: beacon_value(market_id) },
+  )
   let tx = swap(fresh(0), 100, 100, 80, 125, Some(900))
   !trade(fresh(0), Transaction { ..tx, reference_inputs: [refd] })
 }
@@ -299,7 +297,10 @@ fn edited(d: CurveDatum, next: CurveDatum) -> Transaction {
 
 test a49_trade_that_takes_the_curve_over_rejected() {
   let d = fresh(0)
-  let next = CurveDatum { ..chained(d, own_ref), owner: VerificationKey(attacker_key) }
+  let next = CurveDatum {
+    ..chained(d, own_ref),
+    owner: VerificationKey(attacker_key),
+  }
   !trade(d, edited(d, next))
 }
 
@@ -310,7 +311,10 @@ test cv2_trade_that_raises_the_fee_rejected() {
 
 test cv2_trade_that_renames_the_market_rejected() {
   let d = fresh(0)
-  !trade(d, edited(d, CurveDatum { ..chained(d, own_ref), market_id: other_market }))
+  !trade(
+    d,
+    edited(d, CurveDatum { ..chained(d, own_ref), market_id: other_market }),
+  )
 }
 
 test cv2_continuation_not_chained_rejected() {
@@ -320,38 +324,34 @@ test cv2_continuation_not_chained_rejected() {
 
 test cv2_continuation_at_another_address_rejected() {
   let d = fresh(0)
-  let moved =
-    Output {
-      ..curve_output(chained(d, own_ref), reserves(80, 125, min_ada)),
-      address: Address {
-        payment_credential: Script(curve_hash),
-        stake_credential: Some(Inline(VerificationKey(attacker_key))),
-      },
-    }
-  let tx =
-    trade_tx(
-      [curve_input(own_ref, d, reserves(100, 100, min_ada))],
-      [moved],
-      [market_ref(open_market())],
-      Some(900),
-    )
+  let moved = Output {
+    ..curve_output(chained(d, own_ref), reserves(80, 125, min_ada)),
+    address: Address {
+      payment_credential: Script(curve_hash),
+      stake_credential: Some(Inline(VerificationKey(attacker_key))),
+    },
+  }
+  let tx = trade_tx(
+    [curve_input(own_ref, d, reserves(100, 100, min_ada))],
+    [moved],
+    [market_ref(open_market())],
+    Some(900),
+  )
   !trade(d, tx)
 }
 
 test cv2_continuation_with_a_reference_script_rejected() {
   let d = fresh(0)
-  let bloated =
-    Output {
-      ..curve_output(chained(d, own_ref), reserves(80, 125, min_ada)),
-      reference_script: Some(junk_policy),
-    }
-  let tx =
-    trade_tx(
-      [curve_input(own_ref, d, reserves(100, 100, min_ada))],
-      [bloated],
-      [market_ref(open_market())],
-      Some(900),
-    )
+  let bloated = Output {
+    ..curve_output(chained(d, own_ref), reserves(80, 125, min_ada)),
+    reference_script: Some(junk_policy),
+  }
+  let tx = trade_tx(
+    [curve_input(own_ref, d, reserves(100, 100, min_ada))],
+    [bloated],
+    [market_ref(open_market())],
+    Some(900),
+  )
   !trade(d, tx)
 }
 
@@ -361,16 +361,15 @@ test a51_two_curves_one_continuation() {
   let d = fresh(0)
   let r2 = oref(tx_a, 1)
   let alone = swap(d, 100, 100, 80, 125, Some(900))
-  let shared =
-    trade_tx(
-      [
-        curve_input(own_ref, d, reserves(100, 100, min_ada)),
-        curve_input(r2, d, reserves(100, 100, min_ada)),
-      ],
-      [curve_output(chained(d, own_ref), reserves(80, 125, min_ada))],
-      [market_ref(open_market())],
-      Some(900),
-    )
+  let shared = trade_tx(
+    [
+      curve_input(own_ref, d, reserves(100, 100, min_ada)),
+      curve_input(r2, d, reserves(100, 100, min_ada)),
+    ],
+    [curve_output(chained(d, own_ref), reserves(80, 125, min_ada))],
+    [market_ref(open_market())],
+    Some(900),
+  )
   and {
     trade(d, alone),
     !run(d, Trade { out_ix: 0 }, r2, shared),
@@ -382,15 +381,14 @@ test a51_two_curves_one_continuation() {
 test a50_another_markets_tokens_rejected() {
   // 25 NO of another market paid in place of this market's NO.
   let d = fresh(0)
-  let paid =
-    reserves(80, 100, min_ada) |> add(pool_hash, no_name(other_market), 25)
-  let tx =
-    trade_tx(
-      [curve_input(own_ref, d, reserves(100, 100, min_ada))],
-      [curve_output(chained(d, own_ref), paid)],
-      [market_ref(open_market())],
-      Some(900),
-    )
+  let paid = reserves(80, 100, min_ada)
+    |> add(pool_hash, no_name(other_market), 25)
+  let tx = trade_tx(
+    [curve_input(own_ref, d, reserves(100, 100, min_ada))],
+    [curve_output(chained(d, own_ref), paid)],
+    [market_ref(open_market())],
+    Some(900),
+  )
   !trade(d, tx)
 }
 
@@ -398,42 +396,38 @@ test a50_junk_token_added_rejected() {
   // A dust token left in the curve would grow its value with every trade.
   let d = fresh(0)
   let dusty = reserves(80, 125, min_ada) |> add(junk_policy, "dust", 1)
-  let tx =
-    trade_tx(
-      [curve_input(own_ref, d, reserves(100, 100, min_ada))],
-      [curve_output(chained(d, own_ref), dusty)],
-      [market_ref(open_market())],
-      Some(900),
-    )
+  let tx = trade_tx(
+    [curve_input(own_ref, d, reserves(100, 100, min_ada))],
+    [curve_output(chained(d, own_ref), dusty)],
+    [market_ref(open_market())],
+    Some(900),
+  )
   !trade(d, tx)
 }
 
 test a50_lookalike_yes_rejected() {
   // YES-named tokens under another policy are not the market's YES.
   let d = fresh(0)
-  let fake =
-    from_lovelace(min_ada)
-      |> add(pool_hash, no_name(market_id), 125)
-      |> add(lookalike_policy, yes_name(market_id), 100)
-  let tx =
-    trade_tx(
-      [curve_input(own_ref, d, reserves(100, 100, min_ada))],
-      [curve_output(chained(d, own_ref), fake)],
-      [market_ref(open_market())],
-      Some(900),
-    )
+  let fake = from_lovelace(min_ada)
+    |> add(pool_hash, no_name(market_id), 125)
+    |> add(lookalike_policy, yes_name(market_id), 100)
+  let tx = trade_tx(
+    [curve_input(own_ref, d, reserves(100, 100, min_ada))],
+    [curve_output(chained(d, own_ref), fake)],
+    [market_ref(open_market())],
+    Some(900),
+  )
   !trade(d, tx)
 }
 
 test cv3_lovelace_taken_rejected() {
   let d = fresh(0)
-  let tx =
-    trade_tx(
-      [curve_input(own_ref, d, reserves(100, 100, min_ada))],
-      [curve_output(chained(d, own_ref), reserves(80, 125, min_ada - 1))],
-      [market_ref(open_market())],
-      Some(900),
-    )
+  let tx = trade_tx(
+    [curve_input(own_ref, d, reserves(100, 100, min_ada))],
+    [curve_output(chained(d, own_ref), reserves(80, 125, min_ada - 1))],
+    [market_ref(open_market())],
+    Some(900),
+  )
   !trade(d, tx)
 }
 
@@ -505,7 +499,7 @@ test cv5_a_split_trade_never_beats_the_whole(s via market_shape()) {
   // Buying YES with `a` NO at once gets at least as much as two halves.
   let (x, y, a, f) = s
   let half = a / 2
-  let first = best_out(x, y, half, f)
-  let second = best_out(x - first, y + half, a - half, f)
-  best_out(x, y, a, f) >= first + second
+  let part1 = best_out(x, y, half, f)
+  let part2 = best_out(x - part1, y + half, a - half, f)
+  best_out(x, y, a, f) >= part1 + part2
 }
