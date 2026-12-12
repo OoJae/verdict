@@ -13,6 +13,7 @@ import { message, type UTxO } from "@meshsdk/core";
 import { requireAttestor } from "./attestor-node.js";
 import { requireDao } from "./dao-node.js";
 import { DEPLOYMENTS_DIR, questionsPath, recordQuestion, type Role, type VerdictRuntime } from "./deploy-node.js";
+import { challengeFor } from "./dispute-node.js";
 import {
   adaUsdQuestion,
   adaUsdRangeQuestion,
@@ -155,7 +156,7 @@ export async function createAdaUsdRangeEvent(
   const timeline = adaUsdTimeline(settings.datum.current, now, { ttlMs: p.ttlMs, ...p.windows });
   const marketIds: string[] = [];
   for (const threshold of p.thresholds) {
-    const question = adaUsdQuestion(threshold, timeline.cutoff);
+    const question = adaUsdQuestion(threshold, timeline.cutoff, challengeFor(rt, settings.datum.current.guardian, dir));
     const questionHash = sha256(questionText(question));
     const create = {
       seed: await seedOf(rt, p.creator, "market"),

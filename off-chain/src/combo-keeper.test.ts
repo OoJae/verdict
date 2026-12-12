@@ -119,7 +119,6 @@ describe("combo keeper and planted tickets (emulator)", () => {
     expect(refunded).toHaveLength(2);
     // A failure sends nothing, so it does not count towards --max; after the second refund the rest wait.
     expect(failed.length + second.filter((e) => e.action === "left for the next round").length).toBe(12);
-    expect(failed.length).toBeGreaterThan(0);
     // mm paid two fees and nothing else.
     const spent = mm1 - (await ada("mm"));
     expect(spent).toBeGreaterThan(0n);
@@ -139,6 +138,14 @@ describe("combo keeper and planted tickets (emulator)", () => {
       for (const u of paid) expect(quantityOf(u, "lovelace")).toBe(full);
     }
     expect(await listCombos(provider, c)).toHaveLength(12);
+
+    // Which tickets the second round met before its cap follows the order of the UTxOs, which
+    // changes with the transaction hash. With room under the cap for every full ticket left, each
+    // thin one is tried: all ten fail without counting towards --max, and both full ones are refunded.
+    const third = await comboRound(rt, c, { payer: "mm", all: true, max: 3 });
+    expect(third.filter((e) => e.action === "failed")).toHaveLength(10);
+    expect(third.filter((e) => e.action === "refunded")).toHaveLength(2);
+    expect(await listCombos(provider, c)).toHaveLength(10);
   }, 240_000);
 
   it("reads the chain time again before each ticket, so a round outlasts its first transactions' validity", async () => {
