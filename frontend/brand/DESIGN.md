@@ -4,7 +4,7 @@ This is the art direction for everything Verdict shows: the landing page, the br
 
 ## Point of view
 
-**Subject.** Verdict runs conditional-token markets on Cardano. One unit of collateral becomes one YES and one NO. A resolver proposes the answer, anyone may dispute it with a bond, and the result becomes final when the challenge window closes. The winning side then redeems for the whole unit.
+**Subject.** Verdict runs conditional-token markets on Cardano. One unit of collateral becomes one YES and one NO. A resolver proposes the answer and a public challenge window follows, in which the market's guardian can veto it (on markets whose guardian is the dispute script, any holder can, by locking a bond). Unless vetoed, the result becomes final when the window closes. The winning side then redeems for the whole unit.
 
 **Audience.** Cardano DeFi builders and traders, and judges who read like auditors.
 
