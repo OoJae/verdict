@@ -4,8 +4,10 @@
 
 import type { PracticeOptions, PracticeSession } from "./session";
 
-export type { PracticeAccount, PracticeMoments, PracticeOptions, PracticeRecords, PracticeSession } from "./session";
+export type { PracticeAccount, PracticeMoments, PracticeOptions, PracticeRecords, PracticeResolver, PracticeSession } from "./session";
+export type { KeeperAction, KeeperRun, KeeperTrigger, PracticeKeeper } from "./keeper";
 export { MOMENT_LABEL, MOMENTS, type PracticeMoment } from "./labels";
+export { isPracticeKeeper, markPracticeKeeper } from "./marks";
 
 /**
  * Start practice mode on the committed preprod snapshot: a private ledger in

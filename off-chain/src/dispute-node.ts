@@ -7,29 +7,24 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { DEPLOYMENTS_DIR, type Role, type VerdictRuntime } from "./deploy-node.js";
+import { type DisputeEvent, disputeRound as disputeRoundOn } from "./keepers/disputes.js";
 import { safeErrorText } from "./node.js";
 import {
   applyConfigParts,
-  bondFate,
-  type BondUtxo,
   type Challenge,
   challengeParts,
   type Credential,
   disputeScripts,
   type DisputeScripts,
   getMarket,
-  isDisputable,
-  listBonds,
-  listMarkets,
   type MarketConfig,
   proposeConfigParts,
   readCommittee,
   readConfig,
   registerDisputeParts,
-  settleBondParts,
-  standFrom,
-  standParts,
 } from "./verdict/index.js";
+
+export type { DisputeEvent };
 
 export type DisputeRecord = {
   network: string;
@@ -153,54 +148,15 @@ export async function disputeMarket(rt: VerdictRuntime, d: DisputeScripts, marke
   return { txHash: built.txHash, decideBy: a.decideBy, standFrom: a.decideBy - Math.floor(m.datum.challengeWindow / 3) };
 }
 
-export type DisputeEvent = { marketId: string; action: string; txHash?: string; note?: string };
-
 /**
- * One round for disputes: let stand any dispute whose arbiter stayed silent
- * into the last third of its window, and settle every bond whose dispute is
- * over. Anyone may run it; `payer` pays the fees and keeps the settle tips.
- * Each market is handled on its own, so one failure does not stop the rest.
- * `steps` limits the round to letting stand or to settling (default both).
+ * One round for disputes (keepers/disputes.ts, which practice mode runs in a
+ * tab too): a failure's note is scrubbed of provider URLs, keys and
+ * mnemonics here.
  */
-export async function disputeRound(
+export function disputeRound(
   rt: VerdictRuntime,
   d: DisputeScripts,
   opts: { payer: Role; dryRun?: boolean; ttlMs?: number; steps?: readonly ("stand" | "settle")[] },
 ): Promise<DisputeEvent[]> {
-  const stand = opts.steps === undefined || opts.steps.includes("stand");
-  const settle = opts.steps === undefined || opts.steps.includes("settle");
-  const now = await rt.now();
-  const events: DisputeEvent[] = [];
-  const bonds = await listBonds(rt.provider, d);
-  const markets = new Map((await listMarkets(rt.provider, rt.scripts)).filter((m) => isDisputable(m.datum, d)).map((m) => [m.datum.marketId, m]));
-  const byMarket = new Map<string, BondUtxo>(bonds.map((b) => [b.bond.marketId, b]));
-  for (const [marketId, b] of byMarket) {
-    const m = markets.get(marketId) ?? null;
-    try {
-      const st = m?.datum.status;
-      const from = m ? standFrom(m.datum) : null;
-      if (m && st?.kind === "Disputed" && from !== null && now >= from && now < st.decideBy - 30_000) {
-        if (!stand) continue;
-        if (opts.dryRun) {
-          events.push({ marketId, action: "would let stand" });
-          continue;
-        }
-        const built = await rt.send(opts.payer, standParts(rt.ctx, d, { market: m, bond: b, now, ttlMs: opts.ttlMs ?? 120_000 }));
-        events.push({ marketId, action: "let stand", txHash: built.txHash, note: "the bond went back" });
-        continue;
-      }
-      const fate = bondFate(b.bond, m?.datum ?? null, now);
-      if (fate === "pending" || !settle) continue;
-      if (opts.dryRun) {
-        events.push({ marketId, action: `would settle (${fate})` });
-        continue;
-      }
-      const a = settleBondParts(rt.ctx, d, { bond: b, market: now > b.bond.claimDeadline ? null : m, now, ttlMs: opts.ttlMs ?? 120_000 });
-      const built = await rt.send(opts.payer, a);
-      events.push({ marketId, action: `settled (${a.fate})`, txHash: built.txHash });
-    } catch (e) {
-      events.push({ marketId, action: "failed", note: safeErrorText(e).slice(0, 200) });
-    }
-  }
-  return events;
+  return disputeRoundOn(rt, d, { ...opts, errorText: (e) => safeErrorText(e) });
 }

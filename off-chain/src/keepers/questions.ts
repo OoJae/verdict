@@ -27,7 +27,6 @@ import { createHash } from "node:crypto";
 
 import { KoiosProvider } from "@meshsdk/core";
 
-import type { ChainProvider } from "../node.js";
 import {
   cip20Lines,
   decodeMarketDatum,
@@ -42,7 +41,7 @@ import {
 const messages = new Map<string, string[] | null>();
 
 /** The CIP-20 lines of a transaction, null when it has none, undefined when the provider cannot say. */
-export async function txMessage(provider: ChainProvider | unknown, txHash: string): Promise<string[] | null | undefined> {
+export async function txMessage(provider: unknown, txHash: string): Promise<string[] | null | undefined> {
   if (messages.has(txHash)) return messages.get(txHash)!;
   let lines: string[] | null = null;
   try {
@@ -71,7 +70,7 @@ const mints = new Map<string, string>();
  * assets/{unit}, Koios as `minting_tx_hash` of asset_info. Null when the
  * answer names none, undefined when the provider cannot say.
  */
-export async function beaconMintTx(provider: ChainProvider | unknown, unit: string): Promise<string | null | undefined> {
+export async function beaconMintTx(provider: unknown, unit: string): Promise<string | null | undefined> {
   if (mints.has(unit)) return mints.get(unit)!;
   let tx: unknown = null;
   try {
@@ -172,7 +171,7 @@ type Row = { txHash?: unknown; address: unknown; units: unknown[]; datum: unknow
  * and the market id), or undefined when the provider cannot say: Blockfrost
  * serves its inputs and outputs as txs/{hash}/utxos, Koios as tx_info.
  */
-export async function marketStep(provider: ChainProvider | unknown, txHash: string, beacon: string): Promise<MarketStep | undefined> {
+export async function marketStep(provider: unknown, txHash: string, beacon: string): Promise<MarketStep | undefined> {
   const key = `${txHash}:${beacon}`;
   if (steps.has(key)) return steps.get(key)!;
   let inputs: Row[];
@@ -251,7 +250,7 @@ export async function marketStep(provider: ChainProvider | unknown, txHash: stri
  * undefined when the provider cannot say. The hosted keeper refunds a vote's
  * ada to the address its staker paid from (`daoRound`'s `refundTo`).
  */
-export async function txPayers(provider: ChainProvider | unknown, txHash: string): Promise<string[] | undefined> {
+export async function txPayers(provider: unknown, txHash: string): Promise<string[] | undefined> {
   // No beacon: only the inputs are read (a market step's status and previous stay empty).
   return (await marketStep(provider, txHash, ""))?.payers;
 }

@@ -4,7 +4,7 @@ The hosted keeper runs on a schedule, so the steps that fall due on preprod get 
 
 Until the `KEEPER_MNEMONIC` secret is set, each run does nothing and succeeds. The keeper's public identity (address, key hash and resolver credential) is recorded in [`deployments/preprod.keeper.json`](../deployments/preprod.keeper.json). That file holds a placeholder until the operator records a key.
 
-Code: [`keeper-cli.ts`](../off-chain/src/keeper-cli.ts) (commands), [`keeper-node.ts`](../off-chain/src/keeper-node.ts) (the key and the record), [`keepers/hosted.ts`](../off-chain/src/keepers/hosted.ts) (a pass and its guard), [`keepers/jobs.ts`](../off-chain/src/keepers/jobs.ts) (the jobs), [`verdict/keeper.ts`](../off-chain/src/verdict/keeper.ts) (the hosted resolver credential).
+Code: [`keeper-cli.ts`](../off-chain/src/keeper-cli.ts) (commands), [`keeper-node.ts`](../off-chain/src/keeper-node.ts) (the key and the record), [`keepers/hosted.ts`](../off-chain/src/keepers/hosted.ts) (a pass on a host: its key, its lock, its submissions), [`keepers/pass.ts`](../off-chain/src/keepers/pass.ts) (a pass and its guard), [`keepers/job-set.ts`](../off-chain/src/keepers/job-set.ts) (the jobs), [`keepers/jobs.ts`](../off-chain/src/keepers/jobs.ts) (the jobs reading a host's records), [`verdict/keeper.ts`](../off-chain/src/verdict/keeper.ts) (the hosted resolver credential). `pass.ts`, `job-set.ts`, `resolver.ts` and `disputes.ts` need no Node, so practice mode runs them in the browser (below).
 
 ## What it does
 
@@ -27,7 +27,7 @@ What a step costs the keeper, measured on the emulator: about 0.32 tADA for a pr
 
 **The operator's markets.** `market-create --resolver keeper` adds each market it opens to the `markets` list of `deployments/<network>.keeper.json`. Commit that file with `deployments/<network>.questions.json`: the hosted runs read the default branch. `propose` and `sweep` serve these recorded markets before any other, then look at no more than 2 other markets per pass (`--others`), soonest deadline at the head. A recorded market raises an alert, and its run fails, when its answer still has not come 30 minutes after its observation time or by the last third of its resolution window, when the pass's cap leaves it out, and for an hour after it times out with no proposal. A dry run, such as CI's, only warns of these. A stranger's market never raises an alert: it could not, without letting anyone turn the runs red.
 
-Other branches add a job by writing one `KeeperJob` (a name, what it may do, a check that it applies, and the work) and appending it to `KEEPER_JOBS`.
+Other branches add a job by writing one `KeeperJob` (a name, what it may do, a check that it applies, and the work) and adding it to `keeperJobs` in `keepers/job-set.ts`. The hosted runs (`KEEPER_JOBS`) and practice mode both take their jobs from there.
 
 ## What it does not do, and why
 
@@ -86,6 +86,14 @@ The code adds these refusals:
 - **Time.** A pass starts no transaction 10 minutes after it began, and the workflow stops a run after 15 minutes. Each transaction is logged the moment it is counted, so a run stopped mid-job still names what it submitted.
 - **Provider silence.** When the provider does not say whether the hosted resolver is registered (a rate limit, say), `register` and `propose` wait for the next pass instead of registering again.
 - **Secrets.** Only the pass step sees `KEEPER_MNEMONIC` and the optional `DEMETER_URL`, and GitHub masks both in the log. The CLI scrubs provider URLs, keys and the mnemonic, from `KEEPER_MNEMONIC` or read from `KEEPER_MNEMONIC_FILE`, from the event lines and the summary it writes. Output of libraries and of Node's own error printer is not scrubbed by the CLI; on GitHub the masking covers it. The workflow never echoes a secret, and installs dependencies with their install scripts off.
+
+## In practice mode
+
+The app's practice mode runs the same pass in the browser tab, against the practice ledger (spec §10, PM8–PM11). The jobs, the guard and the caps are the ones above, from the same modules. [`frontend/src/data/practice/keeper.ts`](../frontend/src/data/practice/keeper.ts) supplies only what a host holds differently: the records the app bundles, the practice ledger, and a throwaway practice wallet of its own with 1,000 test ADA and no protocol role.
+- **When it runs.** While its switch in the practice bar is on (the default), each move of the practice clock runs a pass at every moment on the way at which a step may fall due, then one at the time reached. Work that waits gets a pass of its own, as the next scheduled run would take it: the steps already due when the session opens, and those a pass left for later, 10 minutes after it. "Run the keeper" runs one pass at the clock's time. Practice takes a step at the moment it falls due; the hosted keeper takes it at its next run, up to 10 minutes later.
+- **What it proposes.** It asks Kraken and Coinbase only for a minute they serve now, in real time, whatever the practice clock says: a minute that ended at least 10 minutes ago and that Kraken still keeps (about 12 hours of 1-minute candles). For any other minute it proposes nothing and says why, for a later one "the sources have no price for that minute yet". The practice market form offers the keeper as a resolver only for a market whose minute it can answer that way.
+- **What it does not run.** `dao-advance`: the practice snapshot does not carry the DAO's state.
+- **Where to see it.** The practice activity lists each action with its practice transaction, in the words of the run summary. The keeper's wallet is listed among the practice wallets, and cannot be chosen to act.
 
 ## Running one yourself
 

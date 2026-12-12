@@ -5,6 +5,8 @@
 // sweep), and the snapshot's live markets and order books read as the chain
 // serves them. A connected wallet is never asked to sign or send anything in
 // practice mode, and nothing a practice transaction carries leaves the tab.
+// The practice keeper is off here, so every step is taken by hand; its own
+// tests are in ./keeper.test.ts.
 
 import { TxBuilder } from "@meshsdk/core";
 import { compose, faucetParts, PracticeRejection, PracticeWallet, refsFromRecord, scriptsFromRecord } from "verdict-off-chain";
@@ -25,7 +27,7 @@ describe("practice mode", () => {
   const phase = (m: Market | null) => (m ? phaseOf(m.datum, s.now()).phase : null);
 
   beforeAll(async () => {
-    s = await startPractice();
+    s = await startPractice({ keeper: { enabled: false } });
     client = s.client;
   }, 120_000);
 

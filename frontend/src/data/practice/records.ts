@@ -9,6 +9,7 @@ import deploymentRaw from "../../../../deployments/preprod.json";
 import attestor from "../../../../deployments/preprod.attestor.json";
 import dispute from "../../../../deployments/preprod.dispute.json";
 import disputeDemo from "../../../../deployments/preprod.dispute-demo.json";
+import keeper from "../../../../deployments/preprod.keeper.json";
 import questions from "../../../../deployments/preprod.questions.json";
 import stage from "../../../../deployments/preprod.stage.json";
 import { parseDeployment } from "../../deployments";
@@ -29,4 +30,5 @@ export const practiceRecords: PracticeRecords = {
   dispute,
   questions,
   stage: { ...(stage as object), markets: [...staged, ...demo] },
+  keeper,
 };
