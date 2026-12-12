@@ -14,13 +14,13 @@ describe("attack report", () => {
   const r = parseAttackReport(shipped);
 
   it("reads every shipped suite, every rejection names its script", () => {
-    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "derived", "events", "combo", "practice", "curve", "wrapped_ada", "collect"]);
+    expect(r.suites).toEqual(["must-reject", "lifecycle", "dao", "attestor", "dispute", "when_verdict", "derived", "events", "combo", "practice", "curve", "wrapped_ada", "collect", "intent", "tape", "protect"]);
     expect(r.rejections.length).toBeGreaterThanOrEqual(33);
     for (const x of r.rejections) {
       expect(x.attack).toMatch(/^[A-Z0-9]/);
       expect(x.rejectedBy.length).toBeGreaterThan(0);
-      // A script and its purpose, or (practice mode's phase-1 rows) the ledger rule.
-      for (const s of x.rejectedBy) expect(s).toMatch(/ · (spend|mint|withdraw|publish)|^ledger · [A-Za-z]+$/);
+      // A script and its purpose, (practice mode's phase-1 rows) the ledger rule, or an SDK check that refused before signing or on reading.
+      for (const s of x.rejectedBy) expect(s).toMatch(/ · (spend|mint|withdraw|publish|before signing|on reading)|^ledger · [A-Za-z]+$/);
     }
   });
 

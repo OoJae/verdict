@@ -11,6 +11,7 @@ import type {
   Holder,
   BurnRequest,
   CancelOrdersRequest,
+  CoverRequest,
   CreatedMarket,
   CreateMarketRequest,
   FaucetRequest,
@@ -20,9 +21,11 @@ import type {
   RedeemRequest,
   TradeRequest,
   VerdictClient,
+  WriteCoverRequest,
 } from "../client";
 import { VerdictError } from "../client";
 import { marketWarnings, sortMarkets } from "../checks";
+import { checkWriteCover, coverMatches, coverQtyOf, coverQuoteOf, writeCoverPreviewOf } from "../cover";
 import { pollPhaseAt } from "../dao";
 import { evidenceFromLines, krakenCovers } from "../resolution";
 import type {
@@ -30,6 +33,8 @@ import type {
   DisputeInfo,
   AttestorInfo,
   Balances,
+  CoverMatch,
+  CoverQuote,
   DaoInfo,
   Evidence,
   EvidenceSet,
@@ -42,9 +47,12 @@ import type {
   Pool,
   Position,
   ProtocolConfig,
+  TapePageView,
+  TapeRow,
   TradeQuote,
   TxHash,
   VenueStatus,
+  WriteCoverPreview,
 } from "../types";
 import { humanRouteError, impliedYesOf, priceAtMost } from "../venue";
 import {
@@ -57,6 +65,7 @@ import {
   demoMarkets,
   demoPositions,
   demoResolutions,
+  TUSD,
 } from "./fixtures";
 import { demoOrders } from "./orders";
 import { makeOrder, type MockOrder, ORDER_LOVELACE, orderBookView, routeTrade, viewOf } from "./venue";
@@ -94,6 +103,8 @@ export class MockClient implements VerdictClient {
   private readonly resolutions: DemoResolution[];
   private readonly dao: DaoInfo;
   private readonly ready: Promise<void>;
+  /** The demo's trade tape: what this session did, by market, oldest to newest. */
+  private readonly tapeLog = new Map<Hex, TapeRow[]>();
 
   constructor(opts: MockClientOptions = {}) {
     this.now = opts.now ?? (() => Date.now());
@@ -124,6 +135,13 @@ export class MockClient implements VerdictClient {
     await this.ready;
     if (this.latencyMs <= 0) return;
     await new Promise((r) => setTimeout(r, this.latencyMs));
+  }
+
+  private logTape(marketId: Hex, row: Omit<TapeRow, "time" | "txHash">, txHash: TxHash): TxHash {
+    const rows = this.tapeLog.get(marketId) ?? [];
+    rows.push({ ...row, time: this.now(), txHash });
+    this.tapeLog.set(marketId, rows);
+    return txHash;
   }
 
   private account(address: string): Account {
@@ -274,7 +292,7 @@ export class MockClient implements VerdictClient {
     p.no += req.sets;
     this.supply(m).yes += req.sets;
     this.supply(m).no += req.sets;
-    return randomTxHash();
+    return this.logTape(m.datum.marketId, { kind: "mint", qty: req.sets, collateral: cost }, randomTxHash());
   }
 
   async burn(ctx: ActionContext, req: BurnRequest): Promise<TxHash> {
@@ -297,7 +315,7 @@ export class MockClient implements VerdictClient {
     this.supply(m).yes -= req.sets;
     this.supply(m).no -= req.sets;
     a.collateral += pay;
-    return randomTxHash();
+    return this.logTape(m.datum.marketId, { kind: "burn", qty: req.sets, collateral: pay }, randomTxHash());
   }
 
   async redeem(ctx: ActionContext, req: RedeemRequest): Promise<TxHash> {
@@ -325,7 +343,8 @@ export class MockClient implements VerdictClient {
     this.supply(m).yes -= req.yes;
     this.supply(m).no -= req.no;
     a.collateral += pay;
-    return randomTxHash();
+    const side = req.no === 0n ? { side: "Yes" as const } : req.yes === 0n ? { side: "No" as const } : {};
+    return this.logTape(m.datum.marketId, { kind: "redeem", ...side, qty: req.yes + req.no, collateral: pay }, randomTxHash());
   }
 
   async merge(_ctx: ActionContext, req: MergeRequest): Promise<TxHash> {
@@ -402,6 +421,20 @@ export class MockClient implements VerdictClient {
     return clone(this.orders.filter((o) => o.owner === address).map((o) => viewOf(o, address)));
   }
 
+  async tape(marketId: Hex): Promise<TapePageView> {
+    await this.delay();
+    const m = this.market(marketId);
+    const rows: TapeRow[] = [...(this.tapeLog.get(m.datum.marketId) ?? [])];
+    if (m.createdAt !== null) rows.unshift({ kind: "create", time: m.createdAt, txHash: m.beaconRef?.txHash ?? null });
+    const s = m.datum.status;
+    const now = this.now();
+    if (s.type === "Proposed" && now >= s.finalizeAfter) rows.push({ kind: "final", time: s.finalizeAfter, txHash: null, outcome: s.outcome });
+    if (s.type === "Disputed" && now >= s.decideBy) rows.push({ kind: "final", time: s.decideBy, txHash: null, outcome: "Void" });
+    if (s.type === "Open" && now > m.datum.resolutionTimeout) rows.push({ kind: "timeout", time: m.datum.resolutionTimeout, txHash: null });
+    const ordered = rows.map((r, ix) => ({ r, ix })).sort((a, b) => b.r.time - a.r.time || a.ix - b.ix).map((x) => x.r);
+    return clone({ rows: ordered, cursor: null, requests: { lists: 0, txs: 0 } });
+  }
+
   private tradeContext(marketId: Hex) {
     return { market: this.market(marketId), orders: this.orders, now: this.now(), paused: this.config.current.paused };
   }
@@ -442,8 +475,24 @@ export class MockClient implements VerdictClient {
     } else if (p[side] < req.qty) {
       throw new VerdictError(`You hold ${p[side]} ${req.side.toUpperCase()}.`);
     }
+    const txHash = randomTxHash();
+    if (req.action === "buy" && chosen.route === "mint") {
+      this.logTape(m.datum.marketId, { kind: "mint", qty: req.qty, collateral: mintCostOf(req.qty, unit, m.datum.mintFeeBps) }, txHash);
+    }
     // Fills: an ask hands over tokens for collateral, a bid collateral for tokens.
     for (const f of chosen.mockFills) {
+      const ask = f.order.kind === "ask";
+      const qty = ask ? f.take : f.give;
+      const paid = ask ? f.give : f.take;
+      if (qty > 0n) {
+        const price = (paid + qty / 2n) / qty;
+        const pct = Number((price * 10_000n + unit / 2n) / unit) / 100;
+        this.logTape(
+          m.datum.marketId,
+          { kind: "fill", side: f.order.side, taker: ask ? "buy" : "sell", qty, price, pct, yesPct: f.order.side === "Yes" ? pct : Math.round((100 - pct) * 100) / 100, collateral: paid, order: { ...f.order.ref } },
+          txHash,
+        );
+      }
       const o = this.orders.find((x) => x.ref.txHash === f.order.ref.txHash && x.ref.outputIndex === f.order.ref.outputIndex)!;
       o.offered -= f.take;
       o.proceeds += f.give;
@@ -460,9 +509,10 @@ export class MockClient implements VerdictClient {
         this.withdraw(m, req.qty * unit);
         this.supply(m).yes -= req.qty;
         this.supply(m).no -= req.qty;
+        this.logTape(m.datum.marketId, { kind: "burn", qty: req.qty, collateral: req.qty * unit }, txHash);
       }
     }
-    return randomTxHash();
+    return txHash;
   }
 
   private validUntilOf(m: Market, req: PlaceOrderRequest): number {
@@ -546,6 +596,42 @@ export class MockClient implements VerdictClient {
     }
     this.orders = this.orders.filter((o) => !picked.includes(o));
     return randomTxHash();
+  }
+
+  // ------------------------------------------------------------- price cover
+
+  async findCover(req: CoverRequest): Promise<CoverMatch[]> {
+    await this.delay();
+    return coverMatches(this.markets.map((m) => this.withBook(clone(m))), req, [TUSD], this.now());
+  }
+
+  async quoteCover(marketId: Hex, req: CoverRequest): Promise<CoverQuote> {
+    await this.delay();
+    const m = this.withBook(clone(this.market(marketId)));
+    const qty = coverQtyOf(m, req);
+    return coverQuoteOf(m, req, qty, await this.quoteTrade({ marketId: m.datum.marketId, action: "buy", side: "No", qty }));
+  }
+
+  async previewWriteCover(req: WriteCoverRequest): Promise<WriteCoverPreview> {
+    await this.delay();
+    const m = this.withBook(clone(this.market(req.marketId)));
+    checkWriteCover(m, req, this.now());
+    const until = Math.min(req.validUntil ?? m.datum.cutoff, m.datum.cutoff);
+    return writeCoverPreviewOf(m, req, mintCostOf(req.sets, m.datum.unit, m.datum.mintFeeBps), ORDER_LOVELACE, until);
+  }
+
+  async writeCover(ctx: ActionContext, req: WriteCoverRequest): Promise<TxHash> {
+    await this.delay();
+    const m = this.withBook(clone(this.market(req.marketId)));
+    checkWriteCover(m, req, this.now());
+    // One transaction on chain; here, the mint and the ask applied together or not at all.
+    const a = this.account(ctx.address);
+    const cost = mintCostOf(req.sets, m.datum.unit, m.datum.mintFeeBps);
+    if (a.collateral < cost) throw new VerdictError("Not enough tUSD. Use the faucet on the Protocol page.");
+    const order = { marketId: req.marketId, side: "No" as const, kind: "ask" as const, qty: req.sets, price: req.premium, minFill: req.minFill, validUntil: req.validUntil };
+    this.checkOrder(order);
+    await this.mint(ctx, { marketId: req.marketId, sets: req.sets });
+    return this.placeOrder(ctx, order);
   }
 
   // ------------------------------------------------------------- resolution evidence

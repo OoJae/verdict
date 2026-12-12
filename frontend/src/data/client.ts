@@ -13,6 +13,8 @@ import type {
   AttestationEvidence,
   AttestorInfo,
   Balances,
+  CoverMatch,
+  CoverQuote,
   DaoInfo,
   EvidenceSet,
   Hex,
@@ -28,10 +30,13 @@ import type {
   Price,
   ProtocolConfig,
   Side,
+  TapeCursor,
+  TapePageView,
   TradeAction,
   TradeQuote,
   TxHash,
   VenueStatus,
+  WriteCoverPreview,
 } from "./types";
 
 /**
@@ -132,6 +137,38 @@ export interface CreatedMarket {
   marketId: Hex;
 }
 
+/**
+ * Price cover (spec §13): an ADA holder worried that ADA ends below `worry`
+ * on `date`. The cover is NO on a market asking "Will ADA/USD be at or above
+ * X at <date>?": each pays one unit of collateral if ADA ends below X.
+ */
+export interface CoverRequest {
+  /** The holding, in lovelace. */
+  holding: bigint;
+  /** USD per ADA, as typed ("0.30"). */
+  worry: string;
+  /** The date the holder cares about (POSIX ms). */
+  date: PosixMs;
+  /**
+   * What the cover pays if ADA ends below, in collateral base units (rounded
+   * up to whole tokens). Default: what a further 10% fall below the worry
+   * price would take off the holding.
+   */
+  payout?: bigint;
+}
+
+/** Write cover: mint `sets` complete sets and rest an ask for all their NO at `premium` each, keeping the YES. */
+export interface WriteCoverRequest {
+  marketId: Hex;
+  sets: bigint;
+  /** Collateral base units per NO; above zero and below the market's unit. */
+  premium: bigint;
+  /** Smallest fill in tokens (default 1). */
+  minFill?: bigint;
+  /** Expiry (POSIX ms), capped at the market's cutoff. Omitted: the cutoff. */
+  validUntil?: PosixMs | null;
+}
+
 export interface CancelOrdersRequest {
   /** Orders the acting wallet owns; all are cancelled in one transaction. */
   refs: OutRef[];
@@ -177,6 +214,30 @@ export interface VerdictClient {
   previewOrder(req: PlaceOrderRequest): Promise<OrderPreview>;
   placeOrder(ctx: ActionContext, req: PlaceOrderRequest): Promise<TxHash>;
   cancelOrders(ctx: ActionContext, req: CancelOrdersRequest): Promise<TxHash>;
+
+  /**
+   * A page of the market's trade tape, newest to oldest: order fills (with their
+   * price as a percentage), mints, burns, redemptions, proposals, disputes,
+   * decisions, and finality reached by time (spec §12). Pass the previous
+   * page's cursor for older events. A page costs at most 3 list requests and
+   * 12 transaction reads, plus the market and the tip; when a page holds no
+   * events (wallet transfers of the tokens are listed but are not trades) the
+   * next is read at once, so one call costs at most 6 lists and 24 reads.
+   * Transactions already read are not read again. Rows can still be empty
+   * with a cursor: offer "Show older".
+   */
+  tape(marketId: Hex, cursor?: TapeCursor | null): Promise<TapePageView>;
+
+  // Price cover (spec §13). Buying cover is an ordinary buy of NO: send the
+  // quote's `buy` with `trade()`.
+  /** Markets that cover the request, best at the top; empty when none does. Only verified ADA/USD questions in a US dollar collateral, still trading, with no serious warning. */
+  findCover(req: CoverRequest): Promise<CoverMatch[]>;
+  /** The cover's premium on a market from its live book, and the buyer's payoff table. */
+  quoteCover(marketId: Hex, req: CoverRequest): Promise<CoverQuote>;
+  /** What writing cover locks and earns, without building it. */
+  previewWriteCover(req: WriteCoverRequest): Promise<WriteCoverPreview>;
+  /** One transaction: mint the sets and rest the NO ask, keeping the YES. */
+  writeCover(ctx: ActionContext, req: WriteCoverRequest): Promise<TxHash>;
 
   // Resolution checking.
   /** The evidence a market's resolution steps carry, and the stage record's observation. */

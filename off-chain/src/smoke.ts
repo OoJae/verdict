@@ -4,7 +4,8 @@
 //
 //   smoke                       the checks below
 //   smoke --tx [--as alice]     also mint 1 set on an open market and burn it again
-//   smoke --site <url>          also load a hosted copy: its landing page, the app at /app/ and its chain proxy
+//   smoke --site <url>          also load a hosted copy: its landing page, the app at /app/, its chain proxy,
+//                               and its build API (an empty intent, refused before any chain read)
 
 import { deserializeScriptRef } from "@meshsdk/core-cst";
 
@@ -227,6 +228,22 @@ export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report:
       const magic = ((await r.json()) as { network_magic?: number }).network_magic;
       if (rt.network === "preprod" && magic !== 1) throw new Error(`its chain proxy is on network magic ${magic}`);
       return `${site}: the landing page and the app are up, the app's script loads, and the app reads the chain`;
+    });
+    await check("build API", async () => {
+      // POST /api/build (docs/api.md) with an empty intent: refused as not an intent before the chain is read,
+      // so the check costs the provider nothing. A 503 means the function has no provider or deployment record.
+      const r = await get(`${site}/api/build`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+        signal: AbortSignal.timeout(30_000),
+      });
+      const body = (await r.json().catch(() => null)) as { error?: unknown } | null;
+      const error = typeof body?.error === "string" ? body.error : null;
+      if (r.status === 503) throw new Error(`it answered 503: ${error ?? "no reason given"}`);
+      if (r.status !== 400 || error === null) throw new Error(`an empty intent answered ${r.status}${error ? ` (${error})` : ""}, not 400 with a reason: is the build API deployed?`);
+      if (r.headers.get("access-control-allow-origin") !== "*") throw new Error("its answer does not let other origins read it (no Access-Control-Allow-Origin: *)");
+      return `${site}/api/build refuses an empty intent with a reason (${error})`;
     });
   }
   return results;

@@ -27,4 +27,12 @@ describe("routes", () => {
     expect(pageTitle({ page: "market", id: "ab" })).toBe("Market · Verdict");
     expect(pageTitle({ page: "market", id: "ab" }, "Will it rain?")).toBe("Will it rain? · Verdict");
   });
+
+  it("opens price cover, from a market when one is named", () => {
+    expect(parseRoute(href.cover)).toEqual({ page: "cover" });
+    expect(parseRoute(href.coverFor("ABCD"))).toEqual({ page: "cover", market: "abcd" });
+    expect(parseRoute("#/cover/xyz")).toEqual({ page: "notfound" });
+    expect(routeKey(parseRoute("#/cover/ab"))).toBe("cover:ab");
+    expect(pageTitle({ page: "cover" })).toBe("Price cover · Verdict");
+  });
 });

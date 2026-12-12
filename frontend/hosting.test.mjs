@@ -155,12 +155,62 @@ describe("Node host (server.mjs)", () => {
     expect([h.status, head(h, "content-type")]).toEqual([200, "text/html; charset=utf-8"]);
   });
 
+  it("answers /api/build with a plain 503 when started without the build API's bundle", async () => {
+    for (const method of ["POST", "GET"]) {
+      const r = await get("/api/build", { method });
+      expect([r.status, head(r, "content-type"), head(r, "cache-control")], method).toEqual([503, "application/json; charset=utf-8", "no-store"]);
+      expect((await r.json()).error).toMatch(/without the build API: run npm run build:api/);
+      for (const [name, value] of Object.entries(SECURITY_HEADERS)) expect(head(r, name), name).toBe(value);
+    }
+    expect(await page("/api/buildx")).toEqual(html(LANDING));
+  });
+
   it("proxies /chain and keeps keyless Koios for local use", async () => {
     upstream.length = 0;
     const r = await get("/chain/api/v0/genesis", { headers: { "sec-fetch-site": "same-origin" } });
     expect(r.status).toBe(200);
     expect((await get("/koios/preprod/api/v1/tip", { headers: { "sec-fetch-site": "same-origin" } })).status).toBe(200);
     expect(upstream).toEqual(["https://upstream.example/api/v0/genesis", "https://preprod.koios.rest/api/v1/tip"]);
+  });
+});
+
+describe("Node host with the build API (server.mjs after npm run build:api)", () => {
+  let server;
+  let at;
+  const seen = [];
+  beforeAll(async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-host-api-"));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Verdict</title>");
+    const api = {
+      build: async (req, res) => {
+        let body = "";
+        for await (const c of req) body += c;
+        seen.push([req.method, req.url, body]);
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ tx: "84a0" }));
+      },
+    };
+    server = createServer(createHandler({ root: `${dir}/`, env: {}, api }));
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    at = `http://127.0.0.1:${server.address().port}`;
+  });
+  afterAll(() => server?.close());
+
+  it("hands POST /api/build to the build API, with the security headers, and nothing else under /api", async () => {
+    const r = await fetch(`${at}/api/build`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"action":"mint"}' });
+    expect([r.status, await r.json()]).toEqual([200, { tx: "84a0" }]);
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) expect(r.headers.get(name), name).toBe(value);
+    // Its own method rules apply: the API answers a GET or an OPTIONS itself.
+    await fetch(`${at}/api/build`, { method: "OPTIONS" });
+    expect(seen.map(([m, u, b]) => [m, u, b])).toEqual([
+      ["POST", "/api/build", '{"action":"mint"}'],
+      ["OPTIONS", "/api/build", ""],
+    ]);
+    for (const path of ["/api/buildx", "/api/build/x", "/app/api/build"]) {
+      const other = await fetch(at + path, { method: "POST" });
+      expect(other.status, path).toBe(405);
+    }
+    expect(seen).toHaveLength(2);
   });
 });
 
@@ -199,6 +249,12 @@ describe("Vercel routes (scripts/vercel-output.mjs)", () => {
     expect(vercel("/app/chain/api/v0/genesis", files)).toMatchObject({ file: "/app/index.html" });
     expect(vercel("/koios/preprod/api/v1/tip", files)).toMatchObject({ file: "/index.html" });
     expect(JSON.stringify(vercelRoutes())).not.toContain("koios");
+  });
+
+  it("send /api/build to the build function, and nothing else under /api", () => {
+    expect(vercel("/api/build", files)).toMatchObject({ fn: "/build" });
+    expect(vercel("/api/build", files).headers).toMatchObject(SECURITY_HEADERS);
+    expect(vercel("/api/buildx", files)).toMatchObject({ file: "/index.html" });
   });
 
   it("serve the landing page at the root, the brand sheet at /brand and the app under /app/", () => {

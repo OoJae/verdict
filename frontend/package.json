@@ -13,6 +13,8 @@
     "dev:landing": "vite -c vite.landing.config.ts",
     "prebuild": "node scripts/prepare-sdk.mjs",
     "build": "tsc -b && vite build -c vite.landing.config.ts && vite build && node scripts/dedupe-fonts.mjs",
+    "prebuild:api": "node scripts/prepare-sdk.mjs",
+    "build:api": "node scripts/vercel-api.mjs --server",
     "preview": "node server.mjs",
     "pretypecheck": "node scripts/prepare-sdk.mjs",
     "typecheck": "tsc -b",

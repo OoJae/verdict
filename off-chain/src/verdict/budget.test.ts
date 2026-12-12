@@ -64,6 +64,7 @@ import {
   sweepParts,
   vetoParts,
 } from "./parts.js";
+import { quoteCover, writeCoverParts } from "./protect.js";
 import { questionText } from "./question.js";
 import { listOrders, quoteMint } from "./readers.js";
 import {
@@ -236,6 +237,25 @@ describe("transaction budgets on the TxEmulator", () => {
     const mine = await listOrders(w.em, w.scripts, { owner: keyCred(mm) });
     await w.send(mm, cancelOrderParts(w.ctx, { orders: mine }));
     record(g, mine.length === 1 ? "Cancel an order" : `Cancel ${mine.length} orders`, last());
+  });
+
+  it("price cover: the writer's one transaction, and the buyer's", async () => {
+    const w = await base.fork();
+    const last = tap(w);
+    const [writer, buyer] = w.traders as [World["traders"][0], World["traders"][0]];
+    for (const k of [writer, buyer]) await faucet(w, k, 100_000_000n);
+    const { marketId } = await createMarket(w, { unit: 1_000_000n });
+    const settings = await w.config();
+    const g = "Price cover";
+    await w.send(
+      writer,
+      writeCoverParts(w.ctx, { market: await market(w, marketId), settings: settings.utxo, pools: await pools(w, marketId), sets: 10n, premium: 150_000n, owner: keyCred(writer), now: w.now(), ttlMs: TTL }),
+    );
+    record(g, "Write cover: mint 10 sets and ask for their NO", last());
+    const q = quoteCover(w.ctx, { market: await market(w, marketId), payout: 3_000_000n, orders: await orders(w, marketId), pools: await pools(w, marketId), settings: settings.utxo, now: w.now() });
+    expect(q.route).toBe("book");
+    await w.send(buyer, q);
+    record(g, "Buy cover: 3 NO from the writer's ask", last());
   });
 
   it("an attested proposal: one pairing, whatever t and n", async () => {

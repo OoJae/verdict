@@ -12,6 +12,8 @@ import { TradePanel } from "../components/TradePanel";
 import { CurvesCard } from "../components/liquidity/Curves";
 import { WadaNote } from "../components/liquidity/Wada";
 import { Copy } from "../components/Copy";
+import { CoverLink } from "../components/data/CoverLink";
+import { TradeTape } from "../components/data/TradeTape";
 import { Countdown } from "../components/Countdown";
 import { LoadState } from "../components/LoadState";
 import { PhaseBadge } from "../components/PhaseBadge";
@@ -343,6 +345,9 @@ export function MarketDetailPage({ id }: { id: string }) {
   );
   const curves = <CurvesCard key={`curves:${d.marketId}`} market={m} info={info} position={position} />;
 
+  // The trade tape follows the book and the curves: in the lead while it trades, in the rest after.
+  const tape = <TradeTape key={`tape:${d.marketId}`} m={m} now={now} />;
+
   return (
     <section>
       <a href={href.markets} className="back">← Markets</a>
@@ -379,6 +384,7 @@ export function MarketDetailPage({ id }: { id: string }) {
             <MarketWarningsCard m={m} />
             {info.phase === "Trading" && book}
             {info.phase === "Trading" && curves}
+            {info.phase === "Trading" && tape}
           </div>
         )}
 
@@ -386,6 +392,7 @@ export function MarketDetailPage({ id }: { id: string }) {
           {/* While the book trades, Trade leads; once it cannot (no order script,
               or past the cutoff) the position's own actions come first. */}
           {tradeFirst ? [trade, positionPanel] : [positionPanel, trade]}
+          <CoverLink m={m} now={now} />
         </div>
 
         <div className="stack rest">
@@ -395,6 +402,7 @@ export function MarketDetailPage({ id }: { id: string }) {
           <DisputePanel key={`dispute:${d.marketId}`} m={m} now={now} />
           {info.phase !== "Trading" && book}
           {info.phase !== "Trading" && curves}
+          {info.phase !== "Trading" && tape}
 
           <div className="card">
             <h2>Resolver, guardian and timeline</h2>

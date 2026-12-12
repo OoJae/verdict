@@ -52,6 +52,7 @@ import {
   type Challenge,
   type AssetClass as SdkAssetClass,
   asOrder,
+  assetClassOf,
   assetUnit,
   attestorResolver,
   burnSetParts,
@@ -106,7 +107,9 @@ import {
   type ScriptRefs,
   sellParts,
   tusdClass,
+  USDCX,
   type VerdictContext,
+  writeCoverParts,
   wadaClass,
   type VerdictScripts,
   yesName,
@@ -137,6 +140,7 @@ import type {
   Holder,
   BurnRequest,
   CancelOrdersRequest,
+  CoverRequest,
   CreatedMarket,
   CreateMarketRequest,
   FaucetRequest,
@@ -146,8 +150,10 @@ import type {
   RedeemRequest,
   TradeRequest,
   VerdictClient,
+  WriteCoverRequest,
 } from "../client";
 import { VerdictError } from "../client";
+import { checkWriteCover, coverMatches, coverQtyOf, coverQuoteOf, writeCoverPreviewOf } from "../cover";
 import type { CollectOrderRequest, LiquidityClient, OpenCurveRequest } from "../liquidity";
 import { cip20Lines, evidenceFromLines } from "../resolution";
 import { disputeHistory, resolutionTxs, stageEvidence, type StageMarket } from "../stage";
@@ -155,6 +161,8 @@ import type {
   AssetClass,
   AttestationEvidence,
   AttestorInfo,
+  CoverMatch,
+  CoverQuote,
   DisputeInfo,
   KeeperInfo,
   MarketDispute,
@@ -175,9 +183,12 @@ import type {
   ProtocolConfig,
   QuestionDoc,
   RoleLabels,
+  TapeCursor,
+  TapePageView,
   TradeQuote,
   TxHash,
   VenueStatus,
+  WriteCoverPreview,
 } from "../types";
 import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
@@ -187,6 +198,7 @@ import { friendlyChainError, practiceSubmitError, type Stage } from "./errors";
 import { castVotesOf, credentialOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply, statusOf } from "./map";
 import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
+import { readMarketTape } from "./tape";
 import { byYesPrice, curveViewOf } from "./liquidity";
 import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
 
@@ -1986,6 +1998,91 @@ export class ChainClient implements VerdictClient, LiquidityClient {
       const md = (await this.readMarket(b, req.marketId)).datum;
       return collectOrderParts(v, { owner, market: md, side: req.side, qty: req.qty, now });
     });
+  }
+
+  // ------------------------------------------------------------- trade tape
+
+  async tape(marketId: string, cursor?: TapeCursor | null): Promise<TapePageView> {
+    const b = this.resolve();
+    const m = await this.readMarket(b, marketId);
+    const now = await chainTime(this.provider);
+    const kind = this.provider instanceof KoiosProvider ? "koios" : "blockfrost";
+    try {
+      const page = await readMarketTape(this.provider, kind, b.scripts, m.datum, {
+        cursor: (cursor as Parameters<typeof readMarketTape>[4]["cursor"]) ?? null,
+        now,
+      });
+      return { rows: page.events, cursor: page.cursor, requests: page.requests };
+    } catch (e) {
+      throw this.readError(e);
+    }
+  }
+
+  // ------------------------------------------------------------- price cover
+
+  /** Collaterals priced in US dollars on this network: the deployment's tUSD and Circle's USDCx. */
+  private usdCollaterals(b: Base): AssetClass[] {
+    const usdcx = USDCX[this.options.network];
+    return [tusdClass(b.scripts), ...(usdcx ? [assetClassOf(usdcx)] : [])];
+  }
+
+  async findCover(req: CoverRequest): Promise<CoverMatch[]> {
+    const b = this.resolve();
+    const [markets, now] = await Promise.all([this.listMarkets(), chainTime(this.provider)]);
+    return coverMatches(markets, req, this.usdCollaterals(b), now);
+  }
+
+  async quoteCover(marketId: string, req: CoverRequest): Promise<CoverQuote> {
+    const m = await this.getMarket(marketId);
+    if (!m) throw new VerdictError("Market not found on chain.");
+    const qty = coverQtyOf(m, req);
+    return coverQuoteOf(m, req, qty, await this.quoteTrade({ marketId: m.datum.marketId, action: "buy", side: "No", qty }));
+  }
+
+  /** writeCoverParts from what the chain holds now, for `owner`. */
+  private async writeCoverAction(v: VerdictContext, req: WriteCoverRequest, owner: SdkCredential, now: number) {
+    const b = this.venue();
+    const shown = await this.getMarket(req.marketId);
+    if (!shown) throw new VerdictError("Market not found on chain.");
+    checkWriteCover(shown, req, now);
+    const [{ m, pools }, settings] = await Promise.all([
+      this.tradeMarket(req.marketId),
+      sdkReadConfig(this.provider, b.scripts).catch((e) => {
+        throw this.readError(e);
+      }),
+    ]);
+    if (!settings) throw new VerdictError("The market settings (S_M) UTxO was not found on chain.");
+    if (settings.datum.current.paused) throw new VerdictError("New positions are paused by governance. Burning and redeeming stay open.");
+    const a = writeCoverParts(v, {
+      market: m,
+      settings: settings.utxo,
+      pools,
+      sets: req.sets,
+      premium: req.premium,
+      owner,
+      now,
+      minFill: req.minFill,
+      validUntil: req.validUntil ?? undefined,
+    });
+    return { shown, a };
+  }
+
+  async previewWriteCover(req: WriteCoverRequest): Promise<WriteCoverPreview> {
+    const b = this.venue();
+    const now = await chainTime(this.provider);
+    const v: VerdictContext = { scripts: b.scripts, clock: this.txBuilder() };
+    try {
+      const { shown, a } = await this.writeCoverAction(v, req, PREVIEW_OWNER, now);
+      return writeCoverPreviewOf(shown, req, a.deposit, a.lovelace, a.ask.validUntil);
+    } catch (e) {
+      throw this.friendly(e, "build");
+    }
+  }
+
+  async writeCover(ctx: ActionContext, req: WriteCoverRequest): Promise<TxHash> {
+    this.venue();
+    const owner = ownerOf(ctx.address);
+    return this.act(ctx, ["pool"], async (v, now) => (await this.writeCoverAction(v, req, owner, now)).a);
   }
 
   // ------------------------------------------------------------- resolution evidence

@@ -44,6 +44,8 @@ Three additions build on a market's actions without changing them. A **curve** (
 | Settler | Anyone. Submits a combo settlement or refund and pays its fee | Can only pay each party what the legs decide, at the ticket's own addresses (CB9, CB10) |
 | Curve maker | Opens a curve with YES and NO of one market and a fee; closes or re-prices it at any time | Anyone may trade the curve, but only along its product (CV5) and only until the cutoff (CV4) |
 | Collect keeper | Fills collect orders once a market is final and redeems their tokens in the same transaction, keeping the difference | Pays at least each order's price into the order (F1–F3); cannot redeem before the result is final (K9) |
+| Build server (off-chain, §11) | Builds an unsigned transaction for a caller's intent | Not trusted: the caller's `checkIntent` refuses anything beyond the intent before signing (CI1–CI7) |
+| Cover writer and cover buyer (off-chain roles, §13) | The writer mints sets and rests an ask for their NO; the buyer buys NO as price cover | Holders and order owners like any other: no new script, asset or power |
 
 ## 3. Scripts
 
@@ -775,6 +777,86 @@ An attack is skipped where it or its twin does not apply to a market (phase, col
 
 The other attacks of Appendix A are not built live. They need something an attacker of a live deployment does not have: positions in the market (redeems and burns), the key or script of a role (the resolver's proposals, the guardian's vetoes and decisions, the committee's config changes, the attestor group's signature, the DAO's effects), a paused protocol, or a market made for the attack.
 
+## 11. Build for me (off-chain service)
+
+A wallet or an agent that cannot build Verdict transactions states an *intent* and gets back an unsigned transaction to sign. There is no new script, asset or transaction type: the server builds the transactions of §5 (mint, burn, redeem, Fill, Cancel, order placement) with the SDK's own builders (`buildIntent` in `off-chain/src/verdict/intent.ts`). The hosted app runs one at `POST /api/build` (`docs/api.md`).
+
+**Actors.** The *caller* holds a key address: it states the intent, checks the answer, signs it and submits it itself. The *build server* is anyone running `buildIntent`, and it is not trusted. A wallet's signature authorizes the whole transaction, so a server could return one that does more than the intent, and the wallet's own screen may not show it plainly.
+
+**Intents.** Quantities are whole tokens, or complete sets for mint and burn. Prices are collateral base units per token (on the wire, a decimal with 6 places). For each action, the least net change of the caller's holdings `checkIntent` accepts, and the only mint:
+
+| Action | Fields | The caller's net change, at least | Mint and burn |
+|---|---|---|---|
+| buy | side S, quantity q, limit p, route (optional) | +q S, nothing of the other side, −q·p collateral | none, or +q YES and +q NO (mint route) |
+| sell | S, q, p, route (optional) | −q S, nothing of the other side, +q·p collateral | none, or −q YES and −q NO (burn route) |
+| mint | q | +q YES, +q NO, −(q·unit + fee) collateral | +q of each |
+| burn | q | −q of each, +q·unit collateral | −q of each |
+| redeem | S, q | −q S, + the payout K5–K8 give at the transaction's lower bound | −q S only |
+| order-place, ask | S, q, price, minFill, validUntil | −q S, no collateral | none |
+| order-place, bid | S, q, price, minFill, validUntil | −q·price collateral, no tokens | none |
+| order-cancel | the orders (optional: all of the caller's in the book) | nothing but the fee | none |
+
+**checkIntent(tx, intent, address).** The caller runs it on its own reads, never on anything the server sent: the market datum, every spent UTxO (from its wallet, or its own provider through `resolveTxInputs`), and the network's slot clock. It refuses unless every rule holds, and lists every reason:
+
+- **CI1** Scope. The address is paid by a key, on the deployment's network. The intent names that address and the market the caller read. The bytes decode as a transaction for that network, and the caller resolved every input and collateral input.
+- **CI2** Nothing but value moves. No certificate, vote, governance proposal, treasury donation, protocol update or auxiliary data (metadata). No required signer but the caller's key. Withdrawals only from the pool's accountant, and only when the intent touches pools. The transaction has an upper bound, at most `maxTtlMs` (one hour) after the caller's clock: a signed transaction without one could be held and submitted when the price has moved.
+- **CI3** Mint. Only this market's YES and NO, in exactly the amounts of the table above. A buy or sell that names its route is held to it: the book route mints or burns nothing, the mint route mints and the burn route burns.
+- **CI4** Inputs. Only UTxOs at the caller's exact address, canonical pools of the market (only when the intent touches pools), and well-formed orders of this market's book (OB1), each on a route the intent takes. A buy fills asks of S, or bids of the other side together with a mint; a sell fills bids of S, or asks of the other side together with a burn; a cancel spends only the caller's own orders in the book, and only those the intent names. A UTxO of the caller's key at another address is refused: the intent pays from one address. A curve (§5, `curve`) is not among the inputs: no intent names one, so a trade through a curve is refused, and an honest server builds from the book and the pools only. Reference inputs, which the scripts read, are only the market itself (its beacon at the outcome address), S_M (its NFT at the settings address) and the deployment's reference scripts, each resolved by the caller: anything else could change what a script sees.
+- **CI5** Outputs. Only: the caller's exact address, with no datum and no reference script; at most one pool output, with this market's canonical datum, holding only collateral and no more lovelace than the fullest pool spent or its minimum; one continuation per order spent (F1), with the same terms and no more lovelace than the input or its minimum; and, for order-place, exactly one new order, owned by the caller's key, with no previous input, the intent's assets, price and amount, its minimum fill, a `valid_until` of exactly the earlier of the intent's and the market's cutoff (an order that lapses sooner than asked is refused too), and no more lovelace than its fullest state needs. An output to the caller's payment key under another stake credential is refused: it would move the caller's stake.
+- **CI6** Value. The caller's net change is at least the table's, and no other asset of the caller's decreases. Each fill takes something from its order and pays exactly the order's price for it: overpaying an order inside the limit, or paying into an order while taking nothing from it, would pass the difference to that order's owner, who may be the server. The pools move exactly what the accountant owes (q·unit plus the fee into them for a mint, q·unit out for a burn, the payout out for a redemption), so nothing is left behind for the sweep.
+- **CI7** Costs. The transaction is not marked `is_valid = false`: submitted so, its scripts are not run and only the collateral is taken. Collateral inputs are the caller's. The collateral return pays the caller, with no datum or script, and keeps every token. At most `maxCollateral` (5 ADA) of collateral is at stake, the fee is at most `maxFee` (2 ADA), at most `maxLocked` (5 ADA) is placed net in script outputs, and the caller's lovelace falls by no more than the two together. Each bound is a parameter (`IntentLimits`).
+
+`buildIntent` runs `checkIntent` on its own result before answering, so an honest server never hands out a transaction its caller would refuse, and every transaction it builds expires 10 minutes after the chain's tip.
+
+**Hosted endpoint.** `POST /api/build` takes a body of at most 4096 bytes that arrives within 10 seconds, and 10 builds per client address per minute and 60 per instance, at most 4 at a time. A client is its socket address; `X-Forwarded-For` counts only where a trusted proxy sets it (on Vercel, and behind `server.mjs` with `TRUST_PROXY`). It reads the market, its pools, its book and S_M through the deployment's provider, keeping those reads for 5 seconds; the caller's UTxOs are read fresh, at most 3 pages of 100 (an address holding 300 or more is refused: build from it locally with the SDK), and the reference scripts once per instance. It answers with the unsigned transaction, its hash, fee and expiry, the quote and its own summary; no answer carries the provider's address. It has no submit: the caller submits the signed transaction itself. The Vercel build packs it as a function (`scripts/vercel-api.mjs`); `server.mjs` serves it after `npm run build:api`, with `DEMETER_URL` or `BLOCKFROST_URL` naming the provider.
+
+**Limits.**
+- The limit bounds what a buy pays, or a sell receives, on average. Within it the server chooses the route and the orders, and may fill its own order at the limit while a cheaper one rests. A caller who wants the best price compares the quote with its own read of the book.
+- The server builds from the UTxOs at the one address given; a wallet's funds at its other addresses are not used.
+- `checkIntent` is as good as the caller's reads. A caller that resolves inputs or reads the market through the server's own provider trusts that provider.
+- Key addresses only: a wallet paid by a script cannot use it.
+- No route goes through a curve, even where a curve quotes less than the book. A caller who wants a curve's price builds the buy locally with the SDK (`buyParts` with the market's curves).
+
+## 12. Trade tape (off-chain reader)
+
+A market's history, read from the chain with no indexer: every order fill, mint, burn and redemption, and every proposal, dispute, decision and retirement, each with its time and transaction, and a fill with its price as a percentage of the unit. `readTape` in `off-chain/src/verdict/tape.ts`; the app's market page reads it through the data layer (`tape()`). Nothing new on chain.
+
+**Sources.** The provider's transaction list of each of the market's three tokens (its beacon, YES and NO: Blockfrost's `assets/{unit}/transactions`, Koios's `asset_txs`), newest to oldest, and each listed transaction's inputs and outputs with their inline datums. A transaction can sit on two or three lists; it is read once. Finality that time reaches, with no transaction, comes from the market's own datum: a proposal whose challenge window passed (`final` at `finalize_after`), a dispute nobody decided (`final` Void at `decide_by`), an Open market past its resolution timeout (`timeout`).
+
+**Rules.** An event is on the tape only if it holds:
+
+- **TP1** Fills. A fill is the spend of an order input that is in the market's book (OB1: one side this market's exact YES or NO, the other its exact collateral), with its continuation (F1) among the outputs. The tokens and collateral that moved are the difference between the two; the price is the order's own (from its `price_num` and `price_den`), as collateral per token rounded to the nearest base unit, not what moved: F3 lets a taker overpay, and an overpaid fill does not move the price on the tape. An ask filled is a taker's buy of that side, a bid filled a taker's sell. A fill whose order trades a look-alike token or another collateral is not on the tape, whatever real tokens it moved.
+- **TP2** Results. A proposal, dispute, decision or retirement is read only from the transaction that spends the market's beacon UTxO (the beacon under the outcome policy, at the outcome address), from the status its continuation carries. A market datum paid to the outcome address without the beacon says nothing.
+- **TP3** Supply. Mints, burns and redemptions are the transaction's mint of this market's YES and NO under the pool policy: equal amounts minted are a mint of sets, equal amounts burnt with collateral leaving the pools a burn, the rest a redemption. Collateral counted is the change of this market's canonical pools only: a pool output whose datum is not the one the market's terms give (another creator or fee address, say) is not counted.
+- **TP4** Budget. A page reads at most 3 lists of 20 entries and 12 transactions, and older pages only when asked for, with the previous page's cursor. Transactions are kept for the session (the app keeps the last 500), lists for 20 seconds. The app's `tape()` reads a second page at once when the one before holds no event, so one call reads at most 6 lists and 24 transactions; on Blockfrost each transaction is one request, on Koios a `tx_info` request carries several.
+
+**Limits.**
+- A trade between two wallets of one owner is a real fill, and is on the tape.
+- A curve trade (§5, `curve`) is not a fill of the book, and its price is not on the tape. A buy or sell through a curve that mints or burns sets shows as that mint or burn (TP3); a swap of one side for the other with no mint shows nothing. A collect order (§5) is an ask of the book: a keeper's fill of it is a fill like any other, at the order's own price, close to the whole unit.
+- A wallet transfer of a market's tokens is on the provider's lists but is not an event: a page can read 12 transactions and show nothing, and the next page goes on from there.
+- The tape is as good as the provider's answers. A provider that leaves a transaction out of a list leaves it off the tape; one that invents a transaction can put an event on it. The app reads through the deployment's provider.
+- Anyone can fill their own orders at whatever price those orders ask, so a fill shows a price someone paid, not a fair one. The tape names each fill's order, so a reader can see who keeps trading with whom.
+- The tape reads the inputs and outputs the provider gives, not a transaction's `is_valid` flag. A transaction submitted with `is_valid = false` only takes its collateral; a provider that listed its ordinary inputs and outputs anyway would put events on the tape that did not happen.
+
+## 13. Price cover (off-chain)
+
+An ADA holder worried that ADA ends below a price on a date buys NO on a market asking "Will ADA/USD be at or above X USD at T?" (`adaUsdQuestion`). Each NO pays one unit of collateral if ADA ends below X, nothing at or above X, and half a unit if the market voids. What it costs now is the *premium*. Nobody promises the payout: it is the collateral the pools hold for every NO (I1), locked when the sets were minted. `off-chain/src/verdict/protect.ts`; the data layer's `findCover`, `quoteCover`, `previewWriteCover` and `writeCover`. Nothing new on chain: the buyer's transaction is the one-signature buy of §5's venue (`buyParts`, side NO), the writer's a mint of sets (K1, K2) and one order placement in one transaction.
+
+**Rules.**
+
+- **PC1** Only a market whose question document hashes to its question hash, reads as exactly the ADA/USD threshold question (`adaUsdTerms`: the title, description, sources and void rule as written, a threshold of at most 12 decimals), and has no serious warning from the app's checks of its terms is offered as cover.
+- **PC2** Only a market that still trades (Open, before its cutoff) and whose collateral is a US dollar token the deployment names (its tUSD, Circle's USDCx) is offered. Markets are ranked: same threshold and same UTC day ahead, then the nearest observation time, then the nearest threshold, within 3 days and 10% of what was asked.
+- **PC3** Cover is bought from the market's own book (OB1) or by the mint route (mint sets, sell the YES into YES bids), whichever costs less, for whole tokens: a payout rounds up to `ceil(payout / unit)` NO. The quote's cap (`maxPrice`) refuses the buy if the book moved above the premium shown. An order of another market handed in with the book refuses the quote.
+- **PC4** The writer's transaction mints `k` sets (paying `k·unit` plus the mint fee) and places one ask of all `k` NO at premium `p` per token, owned by the writer's key, expiring at the market's cutoff at the latest; the writer keeps the `k` YES. `0 < p < unit`: at a premium of a unit or more a buyer would pay more than the cover can pay.
+
+**Payoffs.** For a holding of `h` lovelace and `q` NO bought for premium `P`, at ADA/USD price `x` the holding is worth `h·x`; the cover pays `q·unit` below the threshold and nothing at or above it; void pays `q·unit/2`, and so does a timeout with no proposal (K7, K8). The writer of `k` sets at premium `p`, all filled: `k·p − fee` at or above the threshold, `k·p − k·unit − fee` below it, `k·p − k·unit/2 − fee` if void or timed out; unfilled and then cancelled and burnt, `−fee`. Buyer and writer together, with no premium and no fee, net zero in every case: the tables follow the redemption (`payoutOf`). The app's cover page (`#/cover`) shows the buyer's table at prices around the threshold, the worry price included, and the writer's per case, before either signs.
+
+**Limits.**
+- The cover pays a fixed amount, not the holding's loss: a fall far below the threshold pays the same as one just below it.
+- A market observes one minute. ADA can fall below X and recover before T, and the cover pays nothing.
+- The resolution is the market's own: its resolver, guardian and void rule (§7). An unresolved market times out and pays half a unit per token.
+- Collateral is counted as US dollars 1:1. tUSD is a test token; USDCx is Circle's.
+
 ## Appendix A. Attack catalogue
 
 Test names and the attack report (`reports/attacks/`) use the ids below. A validator test named `a16_…`, or an end-to-end case named `A16 (…)`, builds attack A16. A test named after a rule (`k13_…`, `pr3_…`, `ba2_…`) checks that rule. Each attack is a mutation of an honest transaction, which the same test shows is accepted. A row marked *control* is an accepted transaction: it shows that an exit or a mode the attack targets still works. The Rule column names the invariant or case-table row each attack breaks; every id there is defined above. `frontend/src/data/attacks.test.ts` fails if a test or report cites an id this appendix or the spec does not define.
@@ -876,8 +958,38 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A111 | Unwrap wADA and pay the vault's change back under the attacker's stake part | WA2, I26 |
 | A112 | Fill an order and trade a curve in one transaction, with the curve pointed at the order's continuation | CV2, F1, I11 |
 | A113 | Lure the collect keeper with asks whose tokens redeem for no more than they cost: at the whole unit, or on the losing side | CO2 |
+| A120 | A build server drains the caller: an extra output pays the caller's ADA, or its tokens, to another address | CI5, CI6 |
+| A121 | A build server swaps the market: it fills another market's book, or mints another market's sets, inside the intent | CI3, CI4, CI6 |
+| A122 | A build server adds an order of its own, funded by the caller, to a buy | CI5 |
+| A123 | A build server changes the price: it places the caller's order at another price, size or owner, or overpays an order above the limit, or inside the limit above the order's own price | CI5, CI6 |
+| A124 | A build server adds a mint: a token under another policy, or more sets than the intent | CI3 |
+| A125 | A build server moves the caller's stake: change paid to the caller's key under another stake credential, or a delegation certificate | CI2, CI5 |
+| A126 | A build server adds a withdrawal from the caller's reward account | CI2 |
+| A127 | A build server sends the collateral return elsewhere, or puts up a collateral input that is not the caller's | CI7 |
+| A128 | A build server leaves value in a pool: a mint that deposits more than the rule, a burn that pays less, a buy by the mint route that pays the pool extra | CI6 |
+| A129 | A build server puts more of the caller's tokens into the order it places | CI5, CI6 |
+| A130 | A build server inflates the fee, or locks extra lovelace in the caller's order | CI5, CI7 |
+| A131 | A build server spends an input the caller did not resolve, fills an order outside the market's book, or routes the trade through a curve of its own | CI1, CI4 |
+| A132 | A build server cancels the caller's resting order inside another intent | CI4, CI5 |
+| A133 | A build server adds a signer, metadata, a reference script, or a datum on the caller's change | CI2, CI5 |
+| A134 | A build server makes the transaction valid for days, or never expire, to hold it as an option | CI2 |
+| A135 | A transaction checked against another market, or another address, than the intent's | CI1 |
+| A136 | A fill of an order priced in counterfeit collateral, which moves real NO at a made-up price, shown as a trade | TP1 |
+| A137 | A forged result: a market datum saying Decided, paid to the outcome address without the beacon | TP2 |
+| A138 | A market whose question only looks like the ADA/USD question (a reworded void rule or description, one source, an unverified document, terms the app warns about) offered as cover | PC1 |
+| A139 | A market paying in a token named like tUSD under another policy, or in ADA, offered as cover | PC2 |
+| A140 | A cheap ask selling another market's NO, handed in with the book to be bought as cover | PC3 |
+| A141 | A writer asks a premium of a unit or more for each NO, or nothing | PC4 |
+| A142 | A build server marks the transaction `is_valid = false`, so that submitting it only takes the caller's collateral | CI7 |
+| A143 | A build server adds a reference input that is not the market, S_M or a reference script: another market's beacon UTxO, or a UTxO of its own | CI4 |
+| A144 | A build server pays an order of its own for nothing: a continuation that takes none of the order's offer but adds collateral to it | CI6 |
+| A145 | A build server takes another route than the intent names: mints for a buy from the book, or fills the book for a buy by the mint route | CI3 |
+| A146 | A build server places the caller's order with an earlier expiry than the intent's, so that it lapses before the caller expects | CI5 |
+| A147 | A build server pays a mint's deposit into a pool output under a planted datum (another creator), out of the market's canonical pools | CI5 |
+| A148 | A taker overpays an ask (F3 allows it) to print a price the order never asked on the tape | TP1 |
+| A149 | A fill of an order selling a look-alike YES (the same name under another policy) for real tUSD, in a transaction that also moves the real YES, shown as a trade | TP1 |
 
-A21, A25, A26, A34, A35, A43 and A53–A68 are unused, and the numbering ends at A113. A70–A81 are range-event attacks (`off-chain/src/verdict/event.test.ts`), A82–A94 combo-ticket attacks (`off-chain/src/verdict/combo.test.ts`), and A95–A113 attacks on curves, wrapped ADA and collect orders (`curve_test.ak`, `wrapped_ada_test.ak`, and `curve.test.ts`, `wrap.test.ts` and `collect.test.ts` under `off-chain/src/verdict/`).
+A21, A25, A26, A34, A35, A43, A53–A68 and A114–A119 are unused, and the numbering ends at A149. A70–A81 are range-event attacks (`off-chain/src/verdict/event.test.ts`), A82–A94 combo-ticket attacks (`off-chain/src/verdict/combo.test.ts`), and A95–A113 attacks on curves, wrapped ADA and collect orders (`curve_test.ak`, `wrapped_ada_test.ak`, and `curve.test.ts`, `wrap.test.ts` and `collect.test.ts` under `off-chain/src/verdict/`). A120–A135 and A142–A147 are refused before signing by the SDK's `checkIntent` (§11), A136–A137 and A148–A149 kept off the tape, or shown at the order's own price, by its `readTape` (§12), and A138–A141 refused by its price cover functions (§13), not by a validator: the report names the SDK function as the one that refused them.
 
 **Kernel properties.** The tests in `on-chain/lib/verdict/props.ak`, `on-chain/lib/verdict/event_props.ak` and `on-chain/lib/verdict/combo_props.ak` named `p<n>_…` check properties of the pure accountant, phase, event and combo functions, most with random inputs; P25–P28, in `on-chain/validators/tests/curve_test.ak` and `wrapped_ada_test.ak`, check the curve's trade rule (CV5) and the `wrapped_ada` minting policy on random trades and locks:
 

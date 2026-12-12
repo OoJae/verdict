@@ -6,7 +6,7 @@
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { KOIOS_BATCH_MAX, KOIOS_BODY_MAX, redactedHttpError, RETRY_MS, retryRateLimited, strictAddressUtxos } from "./provider.js";
+import { AddressTooLargeError, KOIOS_BATCH_MAX, KOIOS_BODY_MAX, redactedHttpError, RETRY_MS, retryRateLimited, strictAddressUtxos } from "./provider.js";
 
 const ADDR = "addr_test1wz0000000000000000000000000000000000000000000000000000";
 const ADDR2 = "addr_test1wz1111111111111111111111111111111111111111111111111111";
@@ -149,6 +149,20 @@ describe("strict address reads", () => {
     await expect(strict.fetchAddressUTxOs(ADDR)).rejects.toThrow(/429/);
     const late = strictAddressUtxos(scripted(blockfrost(), [{ data: [bfRow(0)], status: 200 }, { error: 500 }]).p, "blockfrost");
     await expect(late.fetchAddressUTxOs(ADDR)).rejects.toThrow(/500/); // a failed second page is not a short list
+  });
+
+  it("Blockfrost with a page limit: stops at a short page, and refuses an address with more than it reads", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => bfRow(i));
+    // Two full pages and a short one: three requests, no fourth to see it empty.
+    const fits = scripted(blockfrost(), [{ data: full, status: 200 }, { data: full, status: 200 }, { data: [bfRow(0)], status: 200 }]);
+    expect(await strictAddressUtxos(fits.p, "blockfrost", { maxPages: 3 }).fetchAddressUTxOs(ADDR)).toHaveLength(201);
+    expect(fits.urls).toHaveLength(3);
+    // Three full pages: the fourth is not read, and the read is refused.
+    const crowded = scripted(blockfrost(), () => ({ data: full, status: 200 }));
+    const e = await strictAddressUtxos(crowded.p, "blockfrost", { maxPages: 3 }).fetchAddressUTxOs(ADDR).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(AddressTooLargeError);
+    expect((e as AddressTooLargeError).utxos).toBe(300);
+    expect(crowded.urls).toEqual([1, 2, 3].map((n) => `addresses/${ADDR}/utxos?page=${n}`));
   });
 
   it("Koios: a UTxO with a native reference script (bytes null) is read with its script marked by hash, and every read sharing the call settles", async () => {

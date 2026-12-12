@@ -53,5 +53,6 @@ writeFileSync(
   join(fn, ".vc-config.json"),
   JSON.stringify({ runtime: "nodejs22.x", handler: "index.mjs", launcherType: "Nodejs", shouldAddHelpers: false, maxDuration: 30 }, null, 2),
 );
+await (await import("./vercel-api.mjs")).buildApiFunction(join(out, "functions"));
 writeFileSync(join(out, "config.json"), JSON.stringify({ version: 3, routes: vercelRoutes() }, null, 2));
 console.log(`vercel-output: ${out} (${copied(join(out, "static"))} static files)`);

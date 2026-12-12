@@ -81,6 +81,7 @@ describe("smoke", () => {
         asked.push(path);
         if (path === "/chain/api/v0/genesis") return Response.json({ network_magic: 1 });
         if (path in scripts) return scripts[path]!;
+        if (path === "/api/build") return Response.json({ error: "action must be one of buy, sell, mint, burn, redeem, order-place, order-cancel" }, { status: 400, headers: { "access-control-allow-origin": "*" } });
         if (path === SCRIPT) return new Response("export {}", { status: 200, headers: { "content-type": "text/javascript; charset=utf-8" } });
         return new Response(pages[path] ?? pages["*"] ?? "", { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
       }) as unknown as typeof fetch;
@@ -93,14 +94,17 @@ describe("smoke", () => {
     expect(all.filter((r) => !r.ok)).toEqual([]);
     expect(seen).toEqual(all.map((r) => r.name));
     expect(all.find((r) => r.name.startsWith("mint 1 set"))?.detail).toMatch(/: paid 1\.005 tUSD, got 1 tUSD back; mint [0-9a-f]{64}, burn [0-9a-f]{64}$/);
-    expect(asked).toEqual(["/", "/app/", SCRIPT, "/chain/api/v0/genesis"]);
+    expect(asked).toEqual(["/", "/app/", SCRIPT, "/chain/api/v0/genesis", "/api/build"]);
     expect(all.find((r) => r.name === "hosted app")?.detail).toBe("https://app.example: the landing page and the app are up, the app's script loads, and the app reads the chain");
+    expect(all.find((r) => r.name === "build API")?.detail).toBe(
+      "https://app.example/api/build refuses an empty intent with a reason (action must be one of buy, sell, mint, burn, redeem, order-place, order-cancel)",
+    );
 
     // A reference script recorded under another hash, and a site that is down.
     const wrong = { ...rt, record: { ...record, hashes: { ...record.hashes, pool: "ab".repeat(28) } } };
     const down = (async () => new Response("no", { status: 500 })) as unknown as typeof fetch;
     const bad = (await smoke(wrong, { site: "https://app.example", fetchImpl: down })).filter((r) => !r.ok);
-    expect(bad.map((r) => r.name)).toEqual(["reference scripts are unspent and as recorded", "hosted app"]);
+    expect(bad.map((r) => r.name)).toEqual(["reference scripts are unspent and as recorded", "hosted app", "build API"]);
     expect(bad[0]!.detail).toMatch(/^pool: carries [0-9a-f]{56}, not abab/);
     expect(bad[1]!.detail).toBe('the landing page (/) did not load: answered 500 without id="landing"');
 
@@ -117,6 +121,16 @@ describe("smoke", () => {
     });
     const gone = (await smoke(rt, { site: "https://app.example", fetchImpl: site({ "/": landing, "/app/": app }, [], { [SCRIPT]: new Response("<!doctype html>", { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }) }) })).find((r) => r.name === "hosted app")!;
     expect(gone).toMatchObject({ ok: false, detail: `the app's script (${SCRIPT}) did not load: answered 200 text/html; charset=utf-8` });
+
+    // A site from before the build API (the app's page for any path), and one whose function has no provider.
+    const api = async (answer: Response) =>
+      (await smoke(rt, { site: "https://app.example", fetchImpl: site({ "/": landing, "/app/": app }, [], { "/api/build": answer }) })).find((r) => r.name === "build API")!;
+    expect(await api(new Response("<!doctype html>", { status: 405 }))).toMatchObject({ ok: false, detail: "an empty intent answered 405, not 400 with a reason: is the build API deployed?" });
+    expect(await api(Response.json({ error: "The build server has no chain provider configured." }, { status: 503 }))).toMatchObject({
+      ok: false,
+      detail: "it answered 503: The build server has no chain provider configured.",
+    });
+    expect(await api(Response.json({ error: "x" }, { status: 400 }))).toMatchObject({ ok: false, detail: "its answer does not let other origins read it (no Access-Control-Allow-Origin: *)" });
   }, 120_000);
 });
 

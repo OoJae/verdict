@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect } from "vitest";
 
-import { scriptOf } from "./live-attacks.js";
+import { scriptOf as liveScriptOf } from "./live-attacks.js";
 
 export type Failure = { tag: string; index: number; label?: string; part: string; logs: string[] };
 
@@ -24,8 +24,21 @@ export function recordRejection(failures: Failure[], note?: string): void {
 }
 
 // The script a failing redeemer belongs to, named from the label of its part
-// (shared with the live attack runner).
-export { scriptOf };
+// (shared with the live attack runner). The SDK's own checks (checkIntent,
+// the trade tape, price cover) refuse before signing or on reading, with no
+// script run: they are named here, not in the live runner.
+const SDK_CHECKS: [RegExp, string][] = [
+  [/^checkIntent$/, "checkIntent (SDK)"],
+  [/^tape$/, "readTape (SDK)"],
+  [/^priceCover$/, "price cover (SDK)"],
+];
+const SDK_PURPOSES: Record<string, string> = { CHECK: "before signing", READ: "on reading" };
+
+export function scriptOf(f: Failure): string {
+  const sdk = SDK_CHECKS.find(([re]) => re.test(f.label ?? ""))?.[1];
+  if (sdk) return `${sdk} · ${SDK_PURPOSES[f.tag] ?? f.tag.toLowerCase()}`;
+  return liveScriptOf(f);
+}
 
 export type AttackCase = {
   group: string;

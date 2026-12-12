@@ -97,14 +97,24 @@ export function markScript(u: UTxO, hash: unknown): UTxO {
 const withAsset = (utxos: UTxO[], asset?: string) =>
   asset === undefined ? utxos : utxos.filter((u) => u.output.amount.some((a) => a.unit === asset));
 
+/** An address read that reached `maxPages` full pages (strictAddressUtxos): the address holds more than it reads. */
+export class AddressTooLargeError extends Error {
+  constructor(readonly utxos: number) {
+    super(`The address holds ${utxos} UTxOs or more`);
+    this.name = "AddressTooLargeError";
+  }
+}
+
 /**
  * Replace `p.fetchAddressUTxOs` with a version that throws when the provider
  * fails, and marks reference scripts by hash instead of reading them (see the
  * note at the top). `kind` names the provider's API (the classes may come from
  * different copies of @meshsdk/core, so `instanceof` is not used). A provider
- * without the expected internals is returned unchanged.
+ * without the expected internals is returned unchanged. With `maxPages`, a
+ * Blockfrost read stops after that many full pages of 100 and throws
+ * AddressTooLargeError, so a crowded address cannot make it read without end.
  */
-export function strictAddressUtxos<P extends object>(p: P, kind: AddressReadKind): P {
+export function strictAddressUtxos<P extends object>(p: P, kind: AddressReadKind, opts: { maxPages?: number } = {}): P {
   const i = p as unknown as Internals;
   const http = i._axiosInstance;
   const toUTxO = i.toUTxO?.bind(p);
@@ -122,6 +132,7 @@ export function strictAddressUtxos<P extends object>(p: P, kind: AddressReadKind
       const url = `addresses/${address}/utxos` + (asset !== undefined ? `/${asset}` : "");
       const out: UTxO[] = [];
       for (let page = 1; ; page++) {
+        if (opts.maxPages !== undefined && page > opts.maxPages) throw new AddressTooLargeError(out.length);
         let data: unknown;
         try {
           ({ data } = await http.get(`${url}?page=${page}`));
@@ -136,6 +147,8 @@ export function strictAddressUtxos<P extends object>(p: P, kind: AddressReadKind
         for (const u of data as { tx_hash: string; reference_script_hash?: unknown }[]) {
           out.push(markScript(await toUTxO({ ...u, reference_script_hash: null }, u.tx_hash), u.reference_script_hash));
         }
+        // A page short of Blockfrost's 100 is the last: with a page limit, do not spend a request to see the next one empty.
+        if (opts.maxPages !== undefined && data.length < 100) return out;
       }
     };
   }

@@ -371,7 +371,7 @@ collect-run *args: _install
 # Rerun the end-to-end rejection suites and write ../reports/attacks/*.json
 # (every attack tried and the script that rejected it; the frontend's Attacks page).
 attack-report: _install
-    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts src/verdict/derived.test.ts src/verdict/event.test.ts src/verdict/combo.test.ts src/verdict/practice.test.ts src/verdict/curve.test.ts src/verdict/wrap.test.ts src/verdict/collect.test.ts
+    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts src/verdict/derived.test.ts src/verdict/event.test.ts src/verdict/combo.test.ts src/verdict/practice.test.ts src/verdict/curve.test.ts src/verdict/wrap.test.ts src/verdict/collect.test.ts src/verdict/intent.test.ts src/verdict/tape.test.ts src/verdict/protect.test.ts
 
 # Read from public Koios (keyless; no .env is read). `--markets 12` keeps
 # that many markets; `--cache <dir>` reuses answers.

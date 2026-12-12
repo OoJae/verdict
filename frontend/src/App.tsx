@@ -19,6 +19,7 @@ import { watchScrollRegions } from "./lib/scroll-regions";
 import { installStorageFallback } from "./lib/storage";
 import { useTheme } from "./lib/theme";
 import { AttacksPage } from "./pages/Attacks";
+import { CoverPage } from "./pages/Cover";
 import { CreatePage } from "./pages/Create";
 import { MarketDetailPage } from "./pages/MarketDetail";
 import { MarketsPage } from "./pages/Markets";
@@ -83,6 +84,8 @@ function Page({ route }: { route: Route }) {
       return <PracticePage />;
     case "create":
       return <CreatePage />;
+    case "cover":
+      return <CoverPage market={route.market} />;
     case "notfound":
       return (
         <section>

@@ -1,0 +1,660 @@
+{
+  "suite": "intent",
+  "source": "off-chain/src/verdict/intent.test.ts",
+  "cases": [
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "drain the wallet with an extra output to the server's address",
+      "id": "A120",
+      "rules": [
+        "CI5"
+      ],
+      "rejections": [
+        {
+          "note": "CI5: an extra output pays 40 ADA of the caller's to another address",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "drain the caller's tokens into an output of the server's",
+      "id": "A120",
+      "rules": [
+        "CI6"
+      ],
+      "rejections": [
+        {
+          "note": "CI6: the caller's 5 NO paid to another address inside a buy of YES",
+          "rules": [
+            "CI6"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "swap the market for another one",
+      "id": "A121",
+      "rules": [
+        "CI3",
+        "CI4",
+        "CI6"
+      ],
+      "rejections": [
+        {
+          "note": "CI4: a buy of this market filled from another market's book",
+          "rules": [
+            "CI4"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI3: a buy of this market that mints another market's sets",
+          "rules": [
+            "CI3"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "add an order owned by the server, funded by the caller",
+      "id": "A122",
+      "rules": [
+        "CI5"
+      ],
+      "rejections": [
+        {
+          "note": "CI5: a new order owned by the server rides along with a buy",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "change the price of the order the caller places",
+      "id": "A123",
+      "rules": [
+        "CI5"
+      ],
+      "rejections": [
+        {
+          "note": "CI5: the caller's ask placed at 0.30 instead of 0.48",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI5: the caller's ask placed for 4 tokens instead of 2",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI5: the caller's ask placed with the server as its owner",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "pay above the buy's limit by overpaying an order the server owns",
+      "id": "A123",
+      "rules": [
+        "CI6"
+      ],
+      "rejections": [
+        {
+          "note": "CI6: 3 YES bought at 0.95 each against a limit of 0.65",
+          "rules": [
+            "CI6"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI6: 3 YES bought at 0.95 from an ask of 0.62, inside a limit of 1.00",
+          "rules": [
+            "CI6"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "a buy by the mint route that leaves extra collateral in the pool, inside the limit",
+      "id": "A128",
+      "rules": [
+        "CI6"
+      ],
+      "rejections": [
+        {
+          "note": "CI6: a buy of 2 by the mint route that puts 0.30 more than the deposit into the pool",
+          "rules": [
+            "CI6"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "add a mint, of another token or of extra sets",
+      "id": "A124",
+      "rules": [
+        "CI3"
+      ],
+      "rejections": [
+        {
+          "note": "CI3: a buy that also mints a token under another policy",
+          "rules": [
+            "CI3"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI3: a buy of 2 by the mint route that mints 3 sets",
+          "rules": [
+            "CI3"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "move the caller's stake: change under another stake key, or a delegation certificate",
+      "id": "A125",
+      "rules": [
+        "CI5",
+        "CI2"
+      ],
+      "rejections": [
+        {
+          "note": "CI5: the caller's change paid to its payment key under the server's stake key",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI2: a buy that also delegates the caller's vote",
+          "rules": [
+            "CI2"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "add a withdrawal from the caller's reward account",
+      "id": "A126",
+      "rules": [
+        "CI2"
+      ],
+      "rejections": [
+        {
+          "note": "CI2: a buy that also withdraws from the caller's reward account",
+          "rules": [
+            "CI2"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "send the collateral return to someone else, or put up someone else's collateral",
+      "id": "A127",
+      "rules": [
+        "CI7"
+      ],
+      "rejections": [
+        {
+          "note": "CI7: the collateral return of a mint paid to another address",
+          "rules": [
+            "CI7"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI7: a mint whose collateral input is not the caller's",
+          "rules": [
+            "CI7"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "short-pay an exit, or over-take a deposit, leaving the difference in the pool",
+      "id": "A128",
+      "rules": [
+        "CI6"
+      ],
+      "rejections": [
+        {
+          "note": "CI6: a burn of 2 sets that pays the caller 1 unit and keeps the other in the pool",
+          "rules": [
+            "CI6"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI6: a mint of 2 sets that deposits a unit more than it and its fee",
+          "rules": [
+            "CI6"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "put more of the caller's tokens into the order it places",
+      "id": "A129",
+      "rules": [
+        "CI5",
+        "CI6"
+      ],
+      "rejections": [
+        {
+          "note": "CI5: the caller's ask also holds 3 of its YES",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "inflate the fee, or lock extra lovelace in the caller's order",
+      "id": "A130",
+      "rules": [
+        "CI7",
+        "CI5"
+      ],
+      "rejections": [
+        {
+          "note": "CI7: a buy with a 5 ADA fee",
+          "rules": [
+            "CI7"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI5: an ask that locks 30 ADA, more than the order needs",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "spend an input the caller cannot read, fill an order outside the market's book, or trade a curve",
+      "id": "A131",
+      "rules": [
+        "CI1",
+        "CI4"
+      ],
+      "rejections": [
+        {
+          "note": "CI1: a buy with an input the caller did not resolve",
+          "rules": [
+            "CI1"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI4: a sell of this market's YES that fills another market's bid",
+          "rules": [
+            "CI4"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI4: a buy routed through a curve the server owns",
+          "rules": [
+            "CI4"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "cancel the caller's resting order inside another intent",
+      "id": "A132",
+      "rules": [
+        "CI4",
+        "CI5"
+      ],
+      "rejections": [
+        {
+          "note": "CI5: a buy that also cancels the caller's resting ask",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "add a signer, a message, a reference script, or a datum on the caller's change",
+      "id": "A133",
+      "rules": [
+        "CI2",
+        "CI5"
+      ],
+      "rejections": [
+        {
+          "note": "CI2: a buy that asks for the server's signature too",
+          "rules": [
+            "CI2"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI2: a buy that carries metadata",
+          "rules": [
+            "CI2"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI5: an output to the caller that carries a reference script",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI5: an output to the caller with a datum attached",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "a transaction that stays valid for days, or never expires",
+      "id": "A134",
+      "rules": [
+        "CI2"
+      ],
+      "rejections": [
+        {
+          "note": "CI2: a cancel that stays valid for two days, for the server to submit when it suits it",
+          "rules": [
+            "CI2"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI2: an order placement that never expires",
+          "rules": [
+            "CI2"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "mark the transaction to fail its scripts, so that submitting it only takes the collateral",
+      "id": "A142",
+      "rules": [
+        "CI7"
+      ],
+      "rejections": [
+        {
+          "note": "CI7: a mint marked is_valid false, which a block takes only to collect its collateral",
+          "rules": [
+            "CI7"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "read a reference input that is not the market, S_M or a reference script",
+      "id": "A143",
+      "rules": [
+        "CI4"
+      ],
+      "rejections": [
+        {
+          "note": "CI4: a buy that also reads another market's beacon UTxO as a reference input",
+          "rules": [
+            "CI4"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI4: a buy that also reads a UTxO of the server's as a reference input",
+          "rules": [
+            "CI4"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "pay an order of the server's for nothing, with a continuation that takes none of its offer",
+      "id": "A144",
+      "rules": [
+        "CI6"
+      ],
+      "rejections": [
+        {
+          "note": "CI6: a buy that also pays 0.09 into an order of the server's, taking nothing from it",
+          "rules": [
+            "CI6"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "take another route than the one the intent names",
+      "id": "A145",
+      "rules": [
+        "CI3"
+      ],
+      "rejections": [
+        {
+          "note": "CI3: a buy the intent takes from the book, built by the mint route",
+          "rules": [
+            "CI3"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI3: a buy the intent makes by the mint route, filled from the book",
+          "rules": [
+            "CI3"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "place the caller's order with an earlier expiry than the intent's",
+      "id": "A146",
+      "rules": [
+        "CI5"
+      ],
+      "rejections": [
+        {
+          "note": "CI5: the caller's ask set to expire in a minute, where the intent lets it rest until the cutoff",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "pay a mint's deposit into a pool output under a planted datum",
+      "id": "A147",
+      "rules": [
+        "CI5"
+      ],
+      "rejections": [
+        {
+          "note": "CI5: a mint whose pool output names the server as the market's creator",
+          "rules": [
+            "CI5"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "build-for-me: what checkIntent refuses from a malicious server",
+      "test": "a check against another market or for another address refuses",
+      "id": "A135",
+      "rules": [
+        "CI1"
+      ],
+      "rejections": [
+        {
+          "note": "CI1: the intent checked against another market than the one it names",
+          "rules": [
+            "CI1"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI1: the intent checked for another address than the caller's",
+          "rules": [
+            "CI1"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        },
+        {
+          "note": "CI1: bytes that are not a transaction",
+          "rules": [
+            "CI1"
+          ],
+          "rejectedBy": [
+            "checkIntent (SDK) · before signing"
+          ]
+        }
+      ]
+    }
+  ]
+}

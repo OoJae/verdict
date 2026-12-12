@@ -2861,3 +2861,219 @@ details.collect-order[open] summary {
 .card + .card.collect-orders {
   margin-top: var(--space-6);
 }
+
+/* ------------------------------------------------------------------ data group: trade tape, price cover, build API */
+
+/* The trade tape (components/data/TradeTape.tsx): a hand-drawn chart of the
+   YES price the fills imply, over a ledger of events. The SVG stretches to its
+   box; strokes keep their width (non-scaling), and a dot is a zero-length
+   stroke with a round cap, so it stays round. */
+.tape-chart {
+  margin: var(--space-4) 0 var(--space-5);
+}
+.tape-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.tape-chart-head .mono {
+  color: var(--vellum);
+}
+.tape-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  height: 168px;
+}
+.tape-y {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  font-size: var(--step--2);
+  line-height: 1;
+  color: var(--ash);
+  /* the labels' centres sit on the 100%, 50% and 0% lines */
+  margin: -0.5em 0;
+}
+.tape-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.tape-grid {
+  stroke: var(--rule);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.tape-line,
+.tape-tail {
+  fill: none;
+  stroke: var(--verdigris);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* After the last fill the price still stands, drawn lighter: nothing has traded since. */
+.tape-tail {
+  opacity: 0.45;
+}
+.tape-dot {
+  fill: none;
+  stroke: var(--verdigris);
+  stroke-width: 7;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.tape-x {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  /* under the plot, past the y labels' column */
+  padding-left: calc(4ch + var(--space-2));
+  margin-top: var(--space-2);
+  font-size: var(--step--2);
+  color: var(--ash);
+}
+.tape-none {
+  margin: var(--space-3) 0;
+  font-size: var(--step--1);
+  color: var(--ash);
+}
+.tape-table .tape-time {
+  white-space: nowrap;
+  color: var(--ash);
+}
+.tape-table .tape-what {
+  min-width: 9rem;
+}
+.tape-table td.num {
+  white-space: nowrap;
+}
+.tape-table .tag.yes {
+  color: var(--verdigris);
+  border-color: var(--verdigris);
+}
+/* The side is a column on wide screens and a tag beside the event on a phone. */
+.tape-side-inline {
+  display: none;
+}
+.tape-more {
+  margin-top: var(--space-4);
+}
+
+/* Price cover (pages/Cover.tsx): the holder's form, the markets that match, the quote and its payoff ladder. */
+.cover-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  column-gap: var(--space-4);
+}
+.cover-matches {
+  margin: var(--space-4) 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.cover-matches legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+}
+.cover-match {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-3) 0;
+  border-top: var(--hairline);
+  cursor: pointer;
+}
+.cover-match:last-child {
+  border-bottom: var(--hairline);
+}
+.cover-match input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0.15rem 0 0;
+  padding: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.cover-match input[type="radio"]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--verdigris);
+  transform: scale(0);
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.cover-match input[type="radio"]:checked {
+  border-color: var(--verdigris);
+}
+.cover-match input[type="radio"]:checked::before {
+  transform: scale(1);
+}
+.cover-match-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.cover-match-title {
+  font-family: var(--font-mono);
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+  color: var(--vellum);
+}
+.cover-ladder-head {
+  margin: var(--space-5) 0 var(--space-2);
+}
+.cover-ladder th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+.cover-ladder td {
+  white-space: nowrap;
+}
+.cover-link a {
+  font-size: var(--step--1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cover-match input[type="radio"]::before {
+    transition: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .tape-plot {
+    height: 132px;
+  }
+  .tape-side-col {
+    display: none;
+  }
+  .tape-side-inline {
+    display: inline;
+  }
+  .tape-table th,
+  .tape-table td {
+    padding-inline: 0.35rem;
+  }
+  .tape-table .tape-what {
+    min-width: 7rem;
+  }
+  .tape-table .tape-day {
+    display: block;
+  }
+  .tape-tx-more {
+    display: none;
+  }
+}
