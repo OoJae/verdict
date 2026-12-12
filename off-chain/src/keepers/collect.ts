@@ -2,9 +2,9 @@
 // redeems their tokens in the same transaction (spec §5, "Collect orders",
 // CO2). It keeps the difference between the payout and what the orders ask.
 //
-// Markets are taken in claim-deadline order, earliest first, since those are
-// the winnings closest to the sweep. A market whose step fails is reported
-// and the round goes on with the next.
+// Markets are taken in claim-deadline order, the soonest deadline ahead of
+// the rest, since those are the winnings closest to the sweep. A market
+// whose step fails is reported and the round goes on with the next.
 
 import type { Role, VerdictRuntime } from "../deploy-node.js";
 import {

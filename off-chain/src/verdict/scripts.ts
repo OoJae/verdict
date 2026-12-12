@@ -431,12 +431,20 @@ export function curveScript(
 /** wADA asset name, hex of "wADA". */
 export const WADA_NAME = "77414441";
 
+// Computed once per network: the order owner check asks for its hash on every order.
+const wrappedAdaByNetwork = new Map<number, ScriptInfo & { address: string; unit: string }>();
+
 /**
  * `wrapped_ada`: the wADA policy and the vault behind it. It takes no
  * parameters, so its hash is the same on every network; the vault address
  * differs by network id. `unit` is the wADA asset unit.
  */
 export function wrappedAdaScript(networkId: 0 | 1 = 0): ScriptInfo & { address: string; unit: string } {
-  const s = plutus(applyCborEncoding(blueprintCode("wrapped_ada.wrapped_ada")));
-  return { ...s, address: scriptAddr(s.script, networkId), unit: s.hash + WADA_NAME };
+  let w = wrappedAdaByNetwork.get(networkId);
+  if (!w) {
+    const s = plutus(applyCborEncoding(blueprintCode("wrapped_ada.wrapped_ada")));
+    w = { ...s, address: scriptAddr(s.script, networkId), unit: s.hash + WADA_NAME };
+    wrappedAdaByNetwork.set(networkId, w);
+  }
+  return w;
 }

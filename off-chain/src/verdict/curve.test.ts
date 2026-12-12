@@ -81,15 +81,15 @@ describe("curves on the TxEmulator", () => {
     });
   }
 
-  /** A legal trade of `c` to (x2, y2) whose continuation is then replaced by `value`/`datum`/`address`. */
+  /** A valid trade of `c` to (x2, y2) whose continuation is then replaced by `value`/`datum`/`address`. */
   function forced(
     w: World,
     c: CurveUtxo,
     m: MarketUtxo,
-    legal: { yes: bigint; no: bigint },
+    valid: { yes: bigint; no: bigint },
     next: { value: Record<string, bigint>; datum?: CurveDatum; address?: string; lovelace?: bigint },
   ) {
-    const trade = curveTradeParts(w.ctx, { curve: c, market: m, ...legal, now: w.now(), ttlMs: TTL });
+    const trade = curveTradeParts(w.ctx, { curve: c, market: m, ...valid, now: w.now(), ttlMs: TTL });
     const datum = next.datum ?? { ...c.datum, prevInput: c.utxo.input };
     return swap(trade, curveNextLabel(c.utxo), [
       output({
@@ -215,18 +215,18 @@ describe("curves on the TxEmulator", () => {
   it("A47 (CV5): taking one token more than the product allows, or one token for one at an even price, is rejected", async () => {
     const { w, m, c } = await withCurve({ priceBps: 5000, feeBps: 0 });
     const q = curveBuy(c, "Yes", 10n)!;
-    const legal = { yes: c.yes - q.got, no: c.no + q.sets };
+    const valid = { yes: c.yes - q.got, no: c.no + q.sets };
     const u = units(w);
     // The least YES the curve may keep for these NO in; one fewer breaks CV5.
-    let floor = legal.yes;
-    while (curveAccepts(c.yes, c.no, floor - 1n, legal.no, 0)) floor -= 1n;
-    const greedy = forced(w, c, m, legal, { value: { [u.yes]: floor - 1n, [u.no]: legal.no } });
+    let floor = valid.yes;
+    while (curveAccepts(c.yes, c.no, floor - 1n, valid.no, 0)) floor -= 1n;
+    const greedy = forced(w, c, m, valid, { value: { [u.yes]: floor - 1n, [u.no]: valid.no } });
     expect((await w.reject(taker(), greedy, "CV5: one YES more than the product allows")).map((f) => f.label)).toContain(curveLabel(c.utxo));
     // At 100/100 one NO in for one YES out ends at 99·101 < 100·100.
-    const even = forced(w, c, m, legal, { value: { [u.yes]: c.yes - 1n, [u.no]: c.no + 1n } });
+    const even = forced(w, c, m, valid, { value: { [u.yes]: c.yes - 1n, [u.no]: c.no + 1n } });
     expect((await w.reject(taker(), even, "CV5: a dust trade of one for one")).map((f) => f.label)).toContain(curveLabel(c.utxo));
     // The boundary itself is accepted.
-    await w.send(taker(), forced(w, c, m, legal, { value: { [u.yes]: floor, [u.no]: legal.no } }));
+    await w.send(taker(), forced(w, c, m, valid, { value: { [u.yes]: floor, [u.no]: valid.no } }));
   });
 
   it("A48 (CV4): trading after the cutoff, or with no upper bound, is rejected", async () => {
@@ -243,11 +243,11 @@ describe("curves on the TxEmulator", () => {
     const { w, m, c } = await withCurve();
     const steal = closeCurveParts(w.ctx, { curves: c, auth: { kind: "key", keyHash: thief().pkh } });
     expect((await w.reject(thief(), steal, "CV1: closed by another key")).map((f) => f.label)).toContain(curveLabel(c.utxo));
-    const legal = { yes: c.yes - 1n, no: c.no + 2n };
+    const valid = { yes: c.yes - 1n, no: c.no + 2n };
     const u = units(w);
-    const takeover = forced(w, c, m, legal, { value: { [u.yes]: legal.yes, [u.no]: legal.no }, datum: { ...c.datum, owner: keyCred(thief()), prevInput: c.utxo.input } });
+    const takeover = forced(w, c, m, valid, { value: { [u.yes]: valid.yes, [u.no]: valid.no }, datum: { ...c.datum, owner: keyCred(thief()), prevInput: c.utxo.input } });
     expect((await w.reject(thief(), takeover, "CV2: a continuation naming the thief")).map((f) => f.label)).toContain(curveLabel(c.utxo));
-    const elsewhere = forced(w, c, m, legal, { value: { [u.yes]: legal.yes, [u.no]: legal.no }, address: thief().address });
+    const elsewhere = forced(w, c, m, valid, { value: { [u.yes]: valid.yes, [u.no]: valid.no }, address: thief().address });
     expect((await w.reject(thief(), elsewhere, "CV2: a continuation at the thief's address")).map((f) => f.label)).toContain(curveLabel(c.utxo));
   });
 
@@ -255,13 +255,13 @@ describe("curves on the TxEmulator", () => {
     const { w, m, c } = await withCurve();
     const u = units(w);
     const o = units(w, otherId);
-    const legal = { yes: c.yes - 2n, no: c.no + 4n };
-    const otherNo = forced(w, c, m, legal, { value: { [u.yes]: legal.yes, [u.no]: c.no, [o.no]: 4n }, lovelace: c.lovelace + 1_000_000n });
+    const valid = { yes: c.yes - 2n, no: c.no + 4n };
+    const otherNo = forced(w, c, m, valid, { value: { [u.yes]: valid.yes, [u.no]: c.no, [o.no]: 4n }, lovelace: c.lovelace + 1_000_000n });
     expect((await w.reject(taker(), otherNo, "CV3: paid in another market's NO")).map((f) => f.label)).toContain(curveLabel(c.utxo));
-    const junk = forced(w, c, m, legal, { value: { [u.yes]: legal.yes, [u.no]: legal.no, [w.scripts.testUsd.unit]: 1n }, lovelace: c.lovelace + 1_000_000n });
+    const junk = forced(w, c, m, valid, { value: { [u.yes]: valid.yes, [u.no]: valid.no, [w.scripts.testUsd.unit]: 1n }, lovelace: c.lovelace + 1_000_000n });
     expect((await w.reject(taker(), junk, "CV3: a junk token added")).map((f) => f.label)).toContain(curveLabel(c.utxo));
     // The taker holds 50 NO: pay the curve all of it but take every YES.
-    const emptied = forced(w, c, m, legal, { value: { [u.no]: c.no + 50n } });
+    const emptied = forced(w, c, m, valid, { value: { [u.no]: c.no + 50n } });
     expect((await w.reject(taker(), emptied, "CV5: the YES reserve emptied")).map((f) => f.label)).toContain(curveLabel(c.utxo));
   });
 
@@ -300,7 +300,7 @@ describe("curves on the TxEmulator", () => {
       label: curveLabel(b!.utxo),
     });
     const double = { ...trade, parts: [...trade.parts, second] };
-    expect((await w.reject(thief(), double, "CV2: the second curve's continuation is the first's")).map((f) => f.label)).toContain(curveLabel(b!.utxo));
+    expect((await w.reject(thief(), double, "CV2: the second curve paying into the other's continuation")).map((f) => f.label)).toContain(curveLabel(b!.utxo));
     expect([a, b].map((x) => x!.utxo.input)).toContainEqual(c.utxo.input);
   });
 

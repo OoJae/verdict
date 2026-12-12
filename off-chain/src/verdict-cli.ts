@@ -528,6 +528,15 @@ async function inAdaFor(rt: VerdictRuntime, collateral: AssetClass, p: { pay?: b
   return inAda(rt.ctx, collateral, { ...p, vault: await listVault(rt.provider, rt.scripts.params.networkId) });
 }
 
+/**
+ * `action` with the wrap or unwrap of inAdaFor in the same transaction. Those
+ * need no window of their own, so the action keeps its window; with none, it
+ * is `action` itself.
+ */
+function withAda<A extends Action>(action: A, ada: Action[]): A {
+  return ada.length === 0 ? action : { ...action, parts: [...action.parts, ...ada.flatMap((a) => a.parts)] };
+}
+
 /** A market's book, with exact asset classes against its own collateral. */
 async function marketOrders(rt: VerdictRuntime, m: MarketUtxo): Promise<OrderUtxo[]> {
   return listOrders(rt.provider, rt.scripts, { marketId: m.datum.marketId, collateral: m.datum.collateral });
@@ -871,7 +880,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         }
         ada = await inAdaFor(rt, m.datum.collateral, { receive: k * m.datum.unit });
       }
-      const built = await rt.send(who, [action, ...ada]);
+      const built = await rt.send(who, withAda(action, ada));
       printTx(`${command === "market-mint" ? "Minted" : "Burned"} ${k} set(s) of ${m.datum.marketId} as ${who}.`, built.txHash);
       return;
     }
@@ -925,7 +934,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         now: await rt.now(),
         ttlMs,
       });
-      const built = await rt.send(who, [action, ...(await inAdaFor(rt, m.datum.collateral, { receive: action.payout }))]);
+      const built = await rt.send(who, withAda(action, await inAdaFor(rt, m.datum.collateral, { receive: action.payout })));
       printTx(`Redeemed ${held.yes} YES + ${held.no} NO for ${amountText(rt, m.datum.collateral, action.payout)} as ${who}.`, built.txHash);
       return;
     }
@@ -1274,7 +1283,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         kind === "ask"
           ? placeOrderParts(rt.ctx, { ...common, offer: token, amount: qty, ask: md.collateral, price: { num: price, den: 1n }, minFill })
           : placeOrderParts(rt.ctx, { ...common, offer: md.collateral, amount: qty * price, ask: token, price: { num: 1n, den: price }, minFill: minFill * price });
-      const built = await rt.send(who, expiring(rt.ctx, action, now, ttlMs));
+      // A bid on a wADA market locks wADA: wrap it from ADA in the same transaction.
+      const ada = kind === "bid" ? await inAdaFor(rt, md.collateral, { pay: qty * price }) : [];
+      const built = await rt.send(who, withAda(expiring(rt.ctx, action, now, ttlMs), ada));
       const ix = built.outputs.findIndex((o) => o.label === "order");
       printTx(`Placed a ${side} ${kind}: ${qty} at ${fmtPrice(price)} ${assetLabel(m.datum.collateral)} as ${who} (order ${built.txHash}#${ix}).`, built.txHash);
       console.log(`  min fill ${minFill} token(s); valid until ${action.datum.validUntil === null ? "cancelled" : fmtTime(action.datum.validUntil)}; ${fmtAda(action.lovelace)} locked`);
@@ -1290,8 +1301,18 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       if (order.datum.owner.kind !== "key" || order.datum.owner.hash !== rt.wallets[who].pkh) {
         throw new Error(`${args[0]} belongs to ${roleName(rt, order)}, not ${who}`);
       }
-      const built = await rt.send(who, expiring(rt.ctx, cancelOrderParts(rt.ctx, { orders: order }), await rt.now(), ttlMs));
       const d = order.datum;
+      // wADA coming back (a bid's remainder, an ask's proceeds) is unwrapped to ADA when the vault can pay it out.
+      const wadaBack = (isWada(d.offer) ? order.offered : 0n) + (isWada(d.ask) ? order.proceeds : 0n);
+      let ada: Action[] = [];
+      if (wadaBack > 0n) {
+        try {
+          ada = await inAdaFor(rt, wadaClass(), { receive: wadaBack });
+        } catch (e) {
+          console.log(`  (the wADA stays wADA: ${e instanceof Error ? e.message : String(e)}; unwrap it later)`);
+        }
+      }
+      const built = await rt.send(who, withAda(expiring(rt.ctx, cancelOrderParts(rt.ctx, { orders: order }), await rt.now(), ttlMs), ada));
       printTx(`Cancelled ${args[0]} as ${who}: ${amountText(rt, d.offer, order.offered)} offered and ${amountText(rt, d.ask, order.proceeds)} of proceeds returned.`, built.txHash);
       return;
     }
@@ -1333,7 +1354,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         throw plainRouteError(e, symbol, floor ? floorText : undefined);
       }
       const ada = await inAdaFor(rt, m.datum.collateral, command === "buy" ? { pay: action.collateral } : { receive: action.collateral });
-      const built = await rt.send(who, [action, ...ada]);
+      const built = await rt.send(who, withAda(action, ada));
       printTx(`${command === "buy" ? "Bought" : "Sold"} ${qty} ${side} of ${m.datum.marketId} as ${who}.`, built.txHash);
       printQuote(rt, action, symbol, command);
       if (floor) console.log(`  (${floorText})`);
@@ -1373,6 +1394,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           placeOrderParts(rt.ctx, { owner, market: md, now, offer: md.collateral, amount: size * p.bid, ask: token, price: { num: 1n, den: p.bid }, label: `${side}-bid` }),
         );
       }
+      // On a wADA market, wrap what the bids lock and the sets cost, in the same transaction.
+      const bids = size * (prices.Yes.bid + prices.No.bid);
+      actions.push(...(await inAdaFor(rt, md.collateral, { pay: bids + (short > 0n ? quoteMint(md, short).deposit : 0n) })));
       const built = await rt.send(who, actions);
       printTx(`Quoted ${md.marketId} as ${who}${short > 0n ? ` (minted ${short} set(s))` : ""}:`, built.txHash);
       for (const side of ["Yes", "No"] as const) {

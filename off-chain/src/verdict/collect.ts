@@ -114,8 +114,8 @@ function redeemFrom(md: MarketDatum, now: number): number | null {
 }
 
 /**
- * The market's asks that redeem for more than they cost, whole, best profit
- * first (CO2): only once the effective resolution is final at the redeem's
+ * The market's asks that redeem for more than they cost, whole, from the
+ * most profitable down (CO2): only once the effective resolution is final at the redeem's
  * lower bound, and only orders that can still be filled. Every order must
  * trade this market's exact YES or NO against its exact collateral, as in
  * the router's book; anything else is skipped.

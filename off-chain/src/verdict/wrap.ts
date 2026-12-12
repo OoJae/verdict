@@ -53,7 +53,7 @@ export function asVault(u: UTxO, networkId: 0 | 1): VaultUtxo | null {
   return { utxo: u, lovelace: quantityOf(u, "lovelace") };
 }
 
-/** Every vault output on the network, largest first. */
+/** Every vault output on the network, from the largest down. */
 export async function listVault(fetcher: IFetcher, networkId: 0 | 1): Promise<VaultUtxo[]> {
   let utxos: UTxO[];
   try {
@@ -120,7 +120,7 @@ export function wrapParts(ctx: VerdictContext, p: { amount: bigint; vault?: Vaul
 }
 
 /**
- * The vault outputs an unwrap of `amount` spends: largest first, until they
+ * The vault outputs an unwrap of `amount` spends: from the largest down, until they
  * cover it and leave either nothing or at least the vault minimum behind.
  */
 export function selectVault(vault: VaultUtxo[], amount: bigint, minimum: bigint): { spent: VaultUtxo[]; remainder: bigint } {
@@ -133,9 +133,6 @@ export function selectVault(vault: VaultUtxo[], amount: bigint, minimum: bigint)
     const rest = sum - amount;
     if (rest === 0n || rest >= minimum) return { spent, remainder: rest };
   }
-  // Largest first may overshoot by less than the minimum; an exact match among the rest still pays out.
-  const exact = sorted.find((v) => v.lovelace === amount);
-  if (exact) return { spent: [exact], remainder: 0n };
   const total = vaultTotal(vault);
   throw new Error(
     total < amount

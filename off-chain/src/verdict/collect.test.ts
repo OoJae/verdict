@@ -101,8 +101,8 @@ describe("collect orders on the TxEmulator", () => {
     for (const bad of [0, -1, 5001, 1.5]) expect(() => collectPrice({ unit: 1n }, bad)).toThrow(/tip/);
   });
 
-  /** The keeper's legal fill and redeem, for the mutations below. */
-  async function legal(w: World, marketId: string) {
+  /** The keeper's own fill and redeem, for the mutations below. */
+  async function valid(w: World, marketId: string) {
     const m = await market(w, marketId);
     const [c] = collectables(w.ctx, m.datum, await orders(w, marketId), w.now());
     return { m, c: c!, action: collectFillParts(w.ctx, { market: m, pools: await pools(w, marketId), picks: [c!], now: w.now(), ttlMs: TTL }) };
@@ -111,7 +111,7 @@ describe("collect orders on the TxEmulator", () => {
   it("A57 (F1, F2, F3, CO3): paying the holder less than the price, or paying the proceeds anywhere but the order, is rejected", async () => {
     const { w, marketId, order } = await withOrder();
     await resolve(w, marketId, "Yes");
-    const { c, action } = await legal(w, marketId);
+    const { c, action } = await valid(w, marketId);
     const label = orderNextLabel(order.utxo);
     const short = swap(action, label, [orderNext(order, c.take, c.give - 1n)]);
     expect((await w.reject(keeper(), short, "F3: one base unit short")).map((f) => f.label)).toContain(orderLabel(order.utxo));
