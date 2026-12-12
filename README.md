@@ -237,6 +237,12 @@ Built and tested. On preprod: a 10 tADA ContractsLibrary linear vesting grant to
 
 Spec: [`when_verdict`](spec/verdict.md#when_verdict-results-as-credentials). Tests: 17 Aiken tests and 3 scenarios on the TxEmulator ([`when-verdict.test.ts`](off-chain/src/verdict/when-verdict.test.ts)). SDK: [`when-verdict.ts`](off-chain/src/verdict/when-verdict.ts).
 
+## Practice mode and live attack checks
+
+Practice mode runs the app on a private copy of preprod held in the browser tab. It opens a snapshot of the live deployment ([`deployments/practice/preprod.json`](deployments/practice/preprod.json), written by `just practice-snapshot` from public Koios) and gives a throwaway wallet test ADA and tUSD that exist only there. Its clock moves only when asked: to the moment a market's trading closes, a result may be proposed, the result is final, or the claim deadline passes. The same SDK builds every transaction, and the same compiled validators check it by Plutus evaluation (Scalus). Nothing reaches a network. Rules PM1–PM6 are in [spec §9](spec/verdict.md#9-practice-mode-and-live-attack-checks-off-chain). The engine is in [`frontend/src/data/practice/`](frontend/src/data/practice) and [`practice.ts`](off-chain/src/verdict/practice.ts). Its screens are not built yet.
+
+The live attack checks build attacks from the attack report against live preprod markets and ask the chain's evaluator which script refuses each. Nothing is signed or submitted. `just live-attacks` asks through public Koios's Ogmios; the app's engine ([`frontend/src/data/attacks-live/`](frontend/src/data/attacks-live)) asks the provider, through the hosted site's `/chain` proxy (`utils/txs/evaluate`), or puts the same attacks to the practice ledger. [`reports/live-attacks/preprod.json`](reports/live-attacks/preprod.json) holds the latest run, each attack next to what the attack report recorded: 12 of the 15 attacks were refused on preprod by the script the report names, and the other 3 need a market state preprod does not have now. In [`preprod.proof.json`](reports/live-attacks/preprod.proof.json), three transactions built on the practice ledger were evaluated unchanged by the practice ledger and by the chain, and both named the same redeemer and script.
+
 ## Security model
 
 - **Solvency.** Until the claim deadline, the pools for a market hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee; burns and redemptions may remove at most what they pay out.
@@ -245,7 +251,7 @@ Spec: [`when_verdict`](spec/verdict.md#when_verdict-results-as-credentials). Tes
 - **Roles.** Every resolver differs from the guardian, and neither may be the outcome script. Resolvers, the guardian and the creator are checked to be well-formed. A creator may name itself as resolver. Every resolver key co-signs market creation. The pool's own credential, which anyone can satisfy with a pure burn, can never hold a role in a market with positions (K16).
 - **Inherited trust.** The resolver is trusted, within the challenge window and the guardian's veto. A guardian majority can misdecide a disputed market: once any proposal exists, the guardian alone can veto it and arbitrate any outcome. Any `t` attestors of a group can sign any outcome; fewer than `t` learn nothing about the group's key. A real stablecoin issuer can freeze pool assets. On preprod one operator holds all guardian, committee and admin keys and all five attestor shares. The full list is in [spec §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
 
-**Tests.** [`reports/attacks/`](reports/attacks) holds the 433 paired Aiken validator tests in eight modules (a valid base transaction accepted, single-field mutations rejected) and the 47 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
+**Tests.** [`reports/attacks/`](reports/attacks) holds the 433 paired Aiken validator tests in eight modules (a valid base transaction accepted, single-field mutations rejected) and the 52 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
 
 **Review.** The author reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition): [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the author's own review, not an audit; `dispute` and `when_verdict` came after it. No critical or high findings. Two medium, both fixed: a DAO poll not bound to its market's options or event time (RE4, on-chain) and a sweeper that trusted a planted pool datum (in the SDK). Three low and nine informational, each fixed in the SDK or stated in §7. CI reruns the review's 40 proof tests on every push (`just review-proofs`).
 
@@ -352,8 +358,8 @@ off-chain/src/         command line, deployment records, keepers, stage-demo, sm
 frontend/              Vite + React app (CIP-30 via Mesh BrowserWallet)
 devnet/                Yaci DevKit devnet for the integration tests
 spec/verdict.md        protocol specification: rules, case table, invariants, limitations
-deployments/           preprod records; the generated tables are built from them
-reports/               attack report, transaction budgets, the 2026-12-11 review and its proofs
+deployments/           preprod records (the generated tables are built from them) and practice mode's snapshot
+reports/               attack report, live attack checks, transaction budgets, the 2026-12-11 review and its proofs
 docs/                  preprod evidence, command line, tests
 scripts/               table and report generators, the review-proof runner
 ```
