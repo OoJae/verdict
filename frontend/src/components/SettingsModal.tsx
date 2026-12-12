@@ -84,7 +84,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       <form onSubmit={(e) => { e.preventDefault(); if (canSave) { save(draft); onClose(); } }}>
       <label className="field">
         <span>Provider type</span>
-        <select value={kind} onChange={(e) => { setKind(e.target.value as ProviderKind); setTest(null); }}>
+        <select data-autofocus value={kind} onChange={(e) => { setKind(e.target.value as ProviderKind); setTest(null); }}>
           {(Object.keys(KIND_LABEL) as ProviderKind[]).map((k) => (
             <option key={k} value={k}>{KIND_LABEL[k]}</option>
           ))}

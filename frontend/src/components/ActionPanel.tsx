@@ -2,8 +2,13 @@ import { useState } from "react";
 import { useClient } from "../data/ClientContext";
 import { allowedActions, claimableOf, feeOf, payoutOf, type PhaseInfo } from "../data/phase";
 import type { AssetClass, Market, Position } from "../data/types";
-import { collateralSymbol, formatBps, formatCollateral, formatCount, isFaucetAsset, parseCount } from "../lib/format";
+import { deployment } from "../deployments";
+import { NETWORK } from "../env";
+import { freshPoolLovelace } from "../lib/deposit";
+import { TUSD_FAUCET_HREF } from "../lib/faucet";
+import { collateralSymbol, formatAda, formatBps, formatCollateral, formatCount, isFaucetAsset, parseCount } from "../lib/format";
 import { useActor } from "../wallet/useActor";
+import { Tabs } from "./Tabs";
 import { useRunner } from "./useRunner";
 
 type Tab = "mint" | "burn" | "redeem" | "merge";
@@ -23,11 +28,20 @@ export function Quote({ rows }: { rows: [string, string, boolean?][] }) {
   );
 }
 
+/** The quote row every action shows: Verdict does not compute the fee, the wallet does. */
+export const NETWORK_FEE_ROW: [string, string] = ["Network fee", "shown by your wallet"];
+
 /** Not enough collateral for this action. */
 export function LowBalance({ asset }: { asset: AssetClass }) {
   return (
     <p className="warn small">
-      Your {collateralSymbol(asset)} balance is lower than this.{isFaucetAsset(asset) ? " Use the faucet on the Protocol page." : ""}
+      Your {collateralSymbol(asset)} balance is lower than this.
+      {isFaucetAsset(asset) && (
+        <>
+          {" "}
+          <a href={TUSD_FAUCET_HREF}>Get tUSD from the faucet on the Protocol page.</a>
+        </>
+      )}
     </p>
   );
 }
@@ -61,7 +75,7 @@ export function ActionPanel({
   const [mergeIn, setMergeIn] = useState("2");
 
   const disabledReason = (t: Tab): string | null => {
-    if (info.phase === "Expired") return "The claim deadline has passed and the pools have been swept.";
+    if (info.phase === "Expired") return "The claim deadline has passed. Claims are closed; what is left can be swept.";
     switch (t) {
       case "mint":
         return allowed.mint ? null : "Minting closes at the cutoff.";
@@ -75,6 +89,8 @@ export function ActionPanel({
   };
 
   const blocked = disabledReason(tab) ?? actor.blocked;
+  // A mint into a market with no pool opens one, and the pool must hold the ledger's minimum ADA.
+  const opensPool = market.pools.length === 0;
 
   let body: React.ReactNode = null;
   if (tab === "mint") {
@@ -83,6 +99,9 @@ export function ActionPanel({
     const fee = valid ? feeOf(k!, d.unit, d.mintFeeBps) : 0n;
     const total = valid ? k! * d.unit + fee : 0n;
     const short = valid && collateralBalance !== null && collateralBalance < total;
+    const poolLovelace = opensPool
+      ? freshPoolLovelace(d, valid ? total : d.unit, deployment?.addresses.pool, NETWORK === "mainnet" ? 1 : 0)
+      : null;
     body = (
       <>
         <label className="field">
@@ -94,9 +113,19 @@ export function ActionPanel({
             ["Collateral", valid ? formatCollateral(k! * d.unit, d.collateral) : "—"],
             [`Mint fee (${formatBps(d.mintFeeBps)}, rounded up)`, valid ? formatCollateral(fee, d.collateral) : "—"],
             ["You pay", valid ? formatCollateral(total, d.collateral) : "—", true],
+            ...(opensPool
+              ? [["ADA deposit (freed on merge or sweep)", poolLovelace !== null ? `about ${formatAda(((poolLovelace + 9_999n) / 10_000n) * 10_000n)}` : "the ledger minimum"] as [string, string]]
+              : []),
             ["You receive", valid ? `${formatCount(k!)} YES + ${formatCount(k!)} NO` : "—"],
+            NETWORK_FEE_ROW,
           ]}
         />
+        {opensPool && (
+          <p className="muted small">
+            No set has been minted here yet, so this mint opens the pool that holds the collateral. Every output on
+            Cardano holds some ADA; whoever later merges or sweeps the pool takes that deposit back out.
+          </p>
+        )}
         {short && <LowBalance asset={d.collateral} />}
         <button
           type="button"
@@ -123,6 +152,7 @@ export function ActionPanel({
           rows={[
             ["You burn", k !== null ? `${formatCount(k)} YES + ${formatCount(k)} NO` : "—"],
             ["You receive", k !== null ? formatCollateral(k * d.unit, d.collateral) : "—", true],
+            NETWORK_FEE_ROW,
           ]}
         />
         <p className="muted small">A complete set always pays one unit, whatever the outcome, until the claim deadline.</p>
@@ -160,6 +190,7 @@ export function ActionPanel({
               ? info.effective.outcome === "Void" ? "Void: every token pays unit/2" : `${info.effective.outcome} wins: pays unit, loser 0`
               : info.effective.type === "TimedOut" ? "Timed out: every token pays unit/2" : "Pending: only complete sets pay"],
             ["You receive", pay !== null ? formatCollateral(pay, d.collateral) : "—", true],
+            NETWORK_FEE_ROW,
           ]}
         />
         <button
@@ -227,25 +258,16 @@ export function ActionPanel({
         <p className="muted small">Wallet: {formatCollateral(collateralBalance, d.collateral)}</p>
       )}
 
-      <div className="tabs" role="tablist">
-        {(Object.keys(TAB_LABEL) as Tab[]).map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            className={`tab ${tab === t ? "active" : ""} ${disabledReason(t) ? "dim" : ""}`}
-            onClick={() => setTab(t)}
-          >
-            {TAB_LABEL[t]}
-          </button>
-        ))}
-      </div>
-      <div className="tab-body">
+      <Tabs
+        label="Position actions"
+        items={(Object.keys(TAB_LABEL) as Tab[]).map((t) => ({ id: t, label: TAB_LABEL[t], dim: !!disabledReason(t) }))}
+        selected={tab}
+        onSelect={setTab}
+      >
         {body}
         {blocked && <p className="muted small">{blocked}</p>}
         {!blocked && actor.note && <p className="muted small">{actor.note}</p>}
-      </div>
+      </Tabs>
     </div>
   );
 }

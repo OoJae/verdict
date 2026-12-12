@@ -7,11 +7,15 @@ import { useMemo, useState } from "react";
 import { useClient } from "../data/ClientContext";
 import type { PhaseInfo } from "../data/phase";
 import type { Market, OrderBook, OrderKind, Position, Side, TradeAction, VenueStatus } from "../data/types";
-import { describeQuote, formatPrice, parsePrice, sideLabel } from "../data/venue";
-import { collateralSymbol, formatAda, formatCollateral, formatCount, formatDateTime, formatPercent, parseCount } from "../lib/format";
+import { describeQuote, formatPrice, parsePrice, perToken, sideLabel } from "../data/venue";
+import { TUSD_FAUCET_HREF } from "../lib/faucet";
+import { collateralSymbol, formatAda, formatCollateral, formatCount, formatDateTime, isFaucetAsset, parseCount } from "../lib/format";
 import { useDebounced, useQuery } from "../lib/hooks";
+import { defaultLimitPrice, formatImplied } from "../lib/price";
+import { routeNotice } from "../lib/quote";
 import { useActor } from "../wallet/useActor";
-import { LowBalance, Quote } from "./ActionPanel";
+import { LowBalance, NETWORK_FEE_ROW, Quote } from "./ActionPanel";
+import { RadioChips, Tabs } from "./Tabs";
 import { useRunner } from "./useRunner";
 
 type Tab = "buy" | "sell" | "limit";
@@ -26,24 +30,16 @@ const EXPIRY: { label: string; ms: number | null }[] = [
   { label: "In 1 week", ms: 7 * 24 * HOUR },
 ];
 
+const SIDES = (["Yes", "No"] as const).map((s) => ({ id: s, label: sideLabel(s) }));
+
 function SidePicker({ side, onChange }: { side: Side; onChange: (s: Side) => void }) {
-  return (
-    <div className="chips seg" role="radiogroup" aria-label="Side">
-      {(["Yes", "No"] as const).map((s) => (
-        <button
-          key={s}
-          type="button"
-          role="radio"
-          aria-checked={side === s}
-          className={`chip ${side === s ? "active" : ""}`}
-          onClick={() => onChange(s)}
-        >
-          {sideLabel(s)}
-        </button>
-      ))}
-    </div>
-  );
+  return <RadioChips label="Side" items={SIDES} value={side} onChange={onChange} />;
 }
+
+const KINDS: { id: OrderKind; label: string }[] = [
+  { id: "bid", label: "Bid (buy)" },
+  { id: "ask", label: "Ask (sell)" },
+];
 
 function MarketTrade({
   market,
@@ -82,6 +78,19 @@ function MarketTrade({
   const short = action === "sell" && valid && qty! > holding;
   const cost = summary?.limit && action === "buy" && q.data?.chosen ? q.data.chosen.collateral : null;
   const poor = cost !== null && collateralBalance !== null && collateralBalance < cost;
+  const notice = summary ? routeNotice(summary, !!q.data?.chosen) : null;
+  // The chosen route's average price as a share of the unit, beside "Per token".
+  const rows: [string, string, boolean?][] = [];
+  if (summary && fresh && q.data?.chosen) {
+    const implied = formatImplied(perToken(q.data.chosen.collateral, q.data.qty), market.datum.unit);
+    const impliedRow: [string, string] = ["Implied probability", implied];
+    for (const r of summary.rows) {
+      rows.push([r.label, r.value, r.strong]);
+      if (r.label === "Per token" && implied) rows.push(impliedRow);
+    }
+    if (implied && !rows.includes(impliedRow)) rows.push(impliedRow);
+    rows.push(NETWORK_FEE_ROW);
+  }
 
   return (
     <>
@@ -102,13 +111,19 @@ function MarketTrade({
       </label>
       {q.error && <p className="err small">{q.error}</p>}
       {valid && !summary && !q.error && <p className="muted small">Quoting…</p>}
-      {summary && summary.rows.length > 0 && (
-        <Quote rows={summary.rows.map((r) => [r.label, r.value, r.strong] as [string, string, boolean?])} />
-      )}
-      {summary?.error && <p className="warn small">No route can fill this now: {summary.error}.</p>}
-      {summary && summary.alternatives.length > 0 && (
+      {rows.length > 0 && <Quote rows={rows} />}
+      {notice && <p className="warn small">{notice.warning}</p>}
+      {notice && notice.reasons.length > 0 && (
         <div className="alts small">
-          <div className="muted">Alternative</div>
+          <div className="muted">Why each route cannot fill it</div>
+          {notice.reasons.map((a) => (
+            <div key={a}>{a}</div>
+          ))}
+        </div>
+      )}
+      {summary && !notice && summary.alternatives.length > 0 && (
+        <div className="alts small">
+          <div className="muted">{summary.alternatives.length === 1 ? "Alternative" : "Alternatives"}</div>
           {summary.alternatives.map((a) => (
             <div key={a}>{a}</div>
           ))}
@@ -162,11 +177,11 @@ function LimitOrder({
   const [minIn, setMinIn] = useState("");
   const [expiry, setExpiry] = useState(0);
   const sideBook = book ? (side === "Yes" ? book.yes : book.no) : null;
-  // Default price: just inside the spread on the order's own side.
+  // Default price: the best price on the order's own side, else half the unit (an even chance).
   const placeholder = useMemo(() => {
     const p = kind === "bid" ? sideBook?.bid?.price : sideBook?.ask?.price;
-    return p ? formatPrice(p) : side === "Yes" ? "0.50" : "0.50";
-  }, [sideBook, kind, side]);
+    return p ? formatPrice(p) : defaultLimitPrice(d.unit);
+  }, [sideBook, kind, d.unit]);
   const qty = parseCount(qtyIn);
   const price = parsePrice(priceIn || placeholder);
   const minFill = minIn.trim() === "" ? undefined : parseCount(minIn);
@@ -177,7 +192,7 @@ function LimitOrder({
   const errors: string[] = [];
   if (qty === null || qty <= 0n) errors.push("Enter a whole number of tokens.");
   if (price === null) errors.push(`Enter a price in ${symbol} per token (at most 6 decimals).`);
-  else if (price >= d.unit) errors.push(`The price must be below the unit (${formatCollateral(d.unit, d.collateral)}): a complete set always pays one unit.`);
+  else if (price >= d.unit) errors.push(`The price must be below the unit (${formatCollateral(d.unit, d.collateral)}): a complete set always pays one unit until the claim deadline.`);
   if (minFill === null) errors.push("The minimum fill is a whole number of tokens.");
   else if (minFill !== undefined && qty !== null && (minFill < 1n || minFill > qty)) errors.push("The minimum fill must be between 1 and the quantity.");
   const valid = errors.length === 0;
@@ -201,20 +216,14 @@ function LimitOrder({
   return (
     <>
       <SidePicker side={side} onChange={setSide} />
-      <div className="chips seg" role="radiogroup" aria-label="Order kind">
-        {(["bid", "ask"] as const).map((k) => (
-          <button key={k} type="button" role="radio" aria-checked={kind === k} className={`chip ${kind === k ? "active" : ""}`} onClick={() => setKind(k)}>
-            {k === "bid" ? "Bid (buy)" : "Ask (sell)"}
-          </button>
-        ))}
-      </div>
+      <RadioChips label="Order kind" items={KINDS} value={kind} onChange={setKind} />
       <div className="grid2">
         <label className="field">
           <span>Quantity ({sideLabel(side)})</span>
           <input inputMode="numeric" value={qtyIn} onChange={(e) => setQtyIn(e.target.value)} />
         </label>
         <label className="field">
-          <span>Price ({symbol} per token)</span>
+          <span>Price ({symbol} per token{price !== null && price < d.unit ? `, ${formatImplied(price, d.unit)}` : ""})</span>
           <input inputMode="decimal" placeholder={placeholder} value={priceIn} onChange={(e) => setPriceIn(e.target.value)} />
         </label>
         <label className="field">
@@ -240,9 +249,10 @@ function LimitOrder({
               kind === "bid" ? formatCollateral(qty! * price!, d.collateral) : `${formatCount(qty!)} ${sideLabel(side)}`,
               true,
             ],
-            ["Price", `${formatPrice(price!)} ${symbol}${d.unit === 1_000_000n ? ` (${formatPercent(Number(price!) / 1e6)})` : ""}`],
+            ["Price", `${formatPrice(price!)} ${symbol} (${formatImplied(price!, d.unit)} of the ${formatCollateral(d.unit, d.collateral)} unit)`],
             ["ADA locked (returned on cancel)", pv.data ? formatAda(pv.data.lovelace) : "…"],
             ["Expires", pv.data ? (pv.data.validUntil === null ? "never" : formatDateTime(pv.data.validUntil)) : "…"],
+            NETWORK_FEE_ROW,
           ]}
         />
       )}
@@ -258,7 +268,17 @@ function LimitOrder({
         </p>
       )}
       {short && <p className="warn small">An ask locks the tokens it sells; you hold {formatCount(holding)} {sideLabel(side)}.</p>}
-      {poor && <p className="warn small">A bid locks its {symbol}; your balance is lower than {formatCollateral(cost!, d.collateral)}.</p>}
+      {poor && (
+        <p className="warn small">
+          A bid locks its {symbol}; your balance is lower than {formatCollateral(cost!, d.collateral)}.
+          {isFaucetAsset(d.collateral) && (
+            <>
+              {" "}
+              <a href={TUSD_FAUCET_HREF}>Get tUSD from the faucet on the Protocol page.</a>
+            </>
+          )}
+        </p>
+      )}
       <button
         type="button"
         className="btn primary block"
@@ -326,21 +346,12 @@ export function TradePanel({
   return (
     <div className="card">
       <h2>Trade</h2>
-      <div className="tabs" role="tablist">
-        {(Object.keys(TAB_LABEL) as Tab[]).map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            className={`tab ${tab === t ? "active" : ""}`}
-            onClick={() => setTab(t)}
-          >
-            {TAB_LABEL[t]}
-          </button>
-        ))}
-      </div>
-      <div className="tab-body">
+      <Tabs
+        label="Trade"
+        items={(Object.keys(TAB_LABEL) as Tab[]).map((t) => ({ id: t, label: TAB_LABEL[t] }))}
+        selected={tab}
+        onSelect={setTab}
+      >
         {tab === "limit" ? (
           <LimitOrder market={market} book={book} held={held} collateralBalance={collateralBalance} blocked={blocked} />
         ) : (
@@ -348,7 +359,7 @@ export function TradePanel({
         )}
         {blocked && <p className="muted small">{blocked}</p>}
         {!blocked && actor.note && <p className="muted small">{actor.note}</p>}
-      </div>
+      </Tabs>
     </div>
   );
 }

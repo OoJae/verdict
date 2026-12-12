@@ -4,7 +4,26 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useClient } from "../data/ClientContext";
 import { NETWORK } from "../env";
+import { ADA_FAUCET_URL, TUSD_FAUCET_HREF, faucetHints } from "../lib/faucet";
 import { shortHex, txUrl } from "../lib/format";
+
+/** Links to the faucets an error message calls for (test networks only). */
+function FaucetLinks({ detail }: { detail: string }) {
+  if (NETWORK === "mainnet") return null;
+  const h = faucetHints(detail);
+  if (!h.ada && !h.tusd) return null;
+  return (
+    <div className="notice-detail">
+      {h.ada && (
+        <a href={ADA_FAUCET_URL} target="_blank" rel="noreferrer">
+          Get test ADA from the Cardano testnet faucet
+        </a>
+      )}
+      {h.ada && h.tusd && " · "}
+      {h.tusd && <a href={TUSD_FAUCET_HREF}>Get tUSD from the faucet on the Protocol page</a>}
+    </div>
+  );
+}
 
 export interface Notice {
   id: number;
@@ -74,6 +93,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
             </div>
             {n.pending && <div className="notice-detail">Submitted. Waiting for a block, usually a minute or so…</div>}
             {n.detail && <div className="notice-detail">{n.detail}</div>}
+            {n.detail && n.kind === "error" && <FaucetLinks detail={n.detail} />}
             {n.txHash &&
               (n.simulated ? (
                 <div className="notice-detail mono">Simulated tx {shortHex(n.txHash)} (demo data, not on chain)</div>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
 import { useNotices } from "../components/Notices";
@@ -7,6 +7,7 @@ import { VerdictError } from "../data/client";
 import type { AssetClass, Credential, MarketConfig } from "../data/types";
 import { deployment, deploymentSourceLabel, faucetMax, hashRows } from "../deployments";
 import { DATA_MODE, NETWORK } from "../env";
+import { ADA_FAUCET_URL } from "../lib/faucet";
 import {
   formatAda,
   formatBps,
@@ -251,8 +252,16 @@ function AttestorSection() {
   );
 }
 
-function Faucet() {
+function Faucet({ focus }: { focus: boolean }) {
   const { client, invalidate } = useClient();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Opened from a "get tUSD" link: bring the faucet into view and put focus on it.
+  useEffect(() => {
+    if (!focus) return;
+    const h = heading.current;
+    h?.scrollIntoView({ block: "center" });
+    h?.focus({ preventScroll: true });
+  }, [focus]);
   const { notify } = useNotices();
   const actor = useActor();
   const [amount, setAmount] = useState("100");
@@ -276,8 +285,10 @@ function Faucet() {
   };
 
   return (
-    <div className="card">
-      <h2>tUSD faucet</h2>
+    <div className="card" id="faucet">
+      <h2 ref={heading} tabIndex={-1}>
+        tUSD faucet
+      </h2>
       <p className="muted small">
         tUSD is a {NETWORK} test asset with no value, used as market collateral. Anyone can mint up to{" "}
         {formatCollateral(max)} per transaction.
@@ -292,13 +303,22 @@ function Faucet() {
         </button>
       </div>
       {v !== null && v > max && <p className="warn small">At most {formatCollateral(max)} per transaction.</p>}
+      {NETWORK !== "mainnet" && (
+        <p className="muted small">
+          Minting is a transaction, so the wallet also needs some test ADA for the network fee.{" "}
+          <a href={ADA_FAUCET_URL} target="_blank" rel="noreferrer">
+            Get test ADA from the Cardano testnet faucet
+          </a>
+          .
+        </p>
+      )}
       {actor.blocked && <p className="muted small">{actor.blocked}</p>}
       {!actor.blocked && actor.note && <p className="muted small">{actor.note}</p>}
     </div>
   );
 }
 
-export function ProtocolPage() {
+export function ProtocolPage({ section }: { section?: "faucet" }) {
   const { client, version } = useClient();
   const now = useNow(1000);
   const q = useQuery(() => client.readConfig(), [client, version]);
@@ -318,7 +338,24 @@ export function ProtocolPage() {
         </div>
       </div>
 
-      <div className="detail-grid">
+      {/* The faucet column comes first in the page, so on a phone it is near the
+          top; on a wide screen it sits on the right. */}
+      <div className="detail-grid side-first">
+        <div className="stack sticky">
+          <Faucet focus={section === "faucet"} />
+          <div className="card">
+            <h2>About this build</h2>
+            <dl className="kv">
+              <div><dt>Network</dt><dd>{NETWORK}</dd></div>
+              <div><dt>Data</dt><dd>{DATA_MODE === "mock" ? "Demo fixtures (simulated)" : "On-chain"}</dd></div>
+            </dl>
+            <p className="muted small">
+              Experimental and not audited; ContractsLibrary is a 0.x preview and is not audited either. Test deployments only. The preprod guardian, committee and
+              settings-admin keys are held by one operator: the M-of-N structure is real, the independence is not.
+            </p>
+          </div>
+        </div>
+
         <div className="stack">
           <div className="card">
             <div className="row between wrap">
@@ -413,21 +450,6 @@ export function ProtocolPage() {
 
           <DaoSection />
           <AttestorSection />
-        </div>
-
-        <div className="stack sticky">
-          <Faucet />
-          <div className="card">
-            <h2>About this build</h2>
-            <dl className="kv">
-              <div><dt>Network</dt><dd>{NETWORK}</dd></div>
-              <div><dt>Data</dt><dd>{DATA_MODE === "mock" ? "Demo fixtures (simulated)" : "On-chain"}</dd></div>
-            </dl>
-            <p className="muted small">
-              Experimental and not audited; ContractsLibrary is a 0.x preview and is not audited either. Test deployments only. The preprod guardian, committee and
-              settings-admin keys are held by one operator: the M-of-N structure is real, the independence is not.
-            </p>
-          </div>
         </div>
       </div>
     </section>

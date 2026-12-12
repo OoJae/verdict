@@ -81,8 +81,9 @@ export function PortfolioPage() {
         <div>
           <h1>Portfolio</h1>
           <p className="muted">
-            {actor.isDemoAccount ? "Demo account. " : ""}Complete sets are always worth one unit; unpaired tokens are worth
-            their payout once the market is final. Nothing is payable after a market's claim deadline.
+            {actor.isDemoAccount ? "Demo account. " : ""}Complete sets are always worth one unit until the claim deadline;
+            unpaired tokens are worth their payout once the market is final. Nothing is payable after a market's claim
+            deadline.
           </p>
         </div>
       </div>
@@ -121,7 +122,9 @@ export function PortfolioPage() {
                 <th className="num">NO</th>
                 <th className="num">Claimable now</th>
                 <th>Claim deadline</th>
-                <th />
+                <th className="num">
+                  <span className="sr-only">Action</span>
+                </th>
               </tr>
             </thead>
             <tbody>

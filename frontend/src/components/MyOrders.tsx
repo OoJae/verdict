@@ -5,6 +5,7 @@
 import { useClient } from "../data/ClientContext";
 import type { Market, OrderView } from "../data/types";
 import { formatPrice, sideLabel } from "../data/venue";
+import { priceWithImplied } from "../lib/price";
 import { formatCollateral, formatCount, formatDateTime, shortHex } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
 import { href } from "../lib/router";
@@ -77,7 +78,9 @@ export function MyOrders({ ctx, markets }: { ctx: ActionContext; markets: Map<st
               <th className="num">Left</th>
               <th className="num">Proceeds</th>
               <th>State</th>
-              <th />
+              <th className="num">
+                <span className="sr-only">Action</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -99,7 +102,7 @@ export function MyOrders({ ctx, markets }: { ctx: ActionContext; markets: Map<st
                     {o.kind === "ask" ? `Sell ${side}` : o.kind === "bid" ? `Buy ${side}` : "Other"}
                     {o.minFill > 1n && <div className="muted small">min fill {formatCount(o.minFill)}</div>}
                   </td>
-                  <td className="num mono">{o.price ? formatPrice(o.price) : "—"}</td>
+                  <td className="num mono">{o.price ? (m ? priceWithImplied(o.price, m.datum.unit) : formatPrice(o.price)) : "—"}</td>
                   <td className="num mono">
                     {o.kind === "bid" ? (
                       <>

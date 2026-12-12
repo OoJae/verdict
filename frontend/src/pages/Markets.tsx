@@ -46,7 +46,7 @@ export function MarketsPage() {
           <h1>Markets</h1>
           <p className="muted">
             Binary markets settled as conditional tokens. Lock one unit of collateral to mint 1 YES + 1 NO; a complete set
-            always burns back for one unit.
+            always burns back for one unit until the claim deadline.
           </p>
         </div>
         <a className="btn primary" href={href.create}>
@@ -54,14 +54,20 @@ export function MarketsPage() {
         </a>
       </div>
 
-      <div className="chips" role="tablist">
-        <button type="button" className={`chip ${filter === "All" ? "active" : ""}`} onClick={() => setFilter("All")}>
+      <div className="chips" role="group" aria-label="Show markets by phase">
+        <button
+          type="button"
+          aria-pressed={filter === "All"}
+          className={`chip ${filter === "All" ? "active" : ""}`}
+          onClick={() => setFilter("All")}
+        >
           All <span className="count">{rows.length}</span>
         </button>
         {PHASES.map((p) => (
           <button
             key={p}
             type="button"
+            aria-pressed={filter === p}
             className={`chip ${filter === p ? "active" : ""}`}
             onClick={() => setFilter(p)}
             disabled={!counts.get(p)}
@@ -102,7 +108,7 @@ export function MarketsPage() {
                   <WarningTags m={m} />
                   {nd ? <Countdown at={nd.at} now={now} label={nd.label} /> : <span className="muted small">Closed for claims</span>}
                 </div>
-                <h3>{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h3>
+                <h2 className="market-title">{m.question?.title ?? `Market ${m.datum.marketId.slice(0, 12)}…`}</h2>
               </div>
               <div className="market-stats">
                 <div>
@@ -136,8 +142,9 @@ export function MarketsPage() {
         })}
       </div>
       <p className="muted small">
-        Implied YES is the mid of a market's YES book, shown only when it has both a bid and an ask of at least{" "}
-        {MIN_IMPLIED_SIZE.toString()} tokens. It is indicative; Verdict itself sets no prices.
+        Implied YES is indicative: the middle of the best YES bid and ask in Verdict's own order book, divided by the
+        market's unit. It shows only when that book has both a bid and an ask of at least {MIN_IMPLIED_SIZE.toString()}{" "}
+        tokens; Verdict itself sets no prices.
       </p>
     </section>
   );

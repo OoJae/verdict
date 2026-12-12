@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { ActionPanel } from "../components/ActionPanel";
 import { AttestorPanel } from "../components/AttestorPanel";
 import { DaoPollPanel } from "../components/DaoPollPanel";
@@ -13,6 +14,7 @@ import { groupLabel } from "../data/attestor";
 import { useClient } from "../data/ClientContext";
 import { nextDeadline, phaseOf } from "../data/phase";
 import type { Credential, DaoInfo, Market, Resolver } from "../data/types";
+import { NETWORK } from "../env";
 import {
   credentialKind,
   formatBps,
@@ -20,12 +22,17 @@ import {
   formatCollateral,
   formatCount,
   formatDateTime,
+  formatRelative,
   formatWindow,
   shortAddress,
   shortHex,
+  txUrl,
 } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
-import { href } from "../lib/router";
+import { noPoolsNote } from "../lib/market";
+import { useDocumentTitle, useStickyTop } from "../lib/page";
+import { forgetPending, pendingMarket } from "../lib/pending";
+import { href, pageTitle } from "../lib/router";
 import { useActor } from "../wallet/useActor";
 
 function Cred({ c }: { c: Credential }) {
@@ -101,11 +108,26 @@ function Terms({ m }: { m: Market }) {
   );
 }
 
+/** Where the sticky side column sits below the header when it fits in the viewport. */
+const SIDE_TOP_PX = 76;
+/** How often a market just created from this browser is looked for while its transaction is not in a block. */
+const PENDING_POLL_MS = 5_000;
+
 export function MarketDetailPage({ id }: { id: string }) {
   const { client, version } = useClient();
   const now = useNow(1000);
   const actor = useActor();
-  const mq = useQuery(() => client.getMarket(id), [client, id, version]);
+  // A market created here a moment ago may not be in a block yet: look for it more often until it is.
+  const pending = pendingMarket(id, now);
+  const [waiting, setWaiting] = useState(false);
+  const mq = useQuery(() => client.getMarket(id), [client, id, version, waiting], waiting ? PENDING_POLL_MS : 20_000);
+  useEffect(() => {
+    setWaiting(mq.data === null && pending !== null);
+    if (mq.data) forgetPending(id);
+  }, [mq.data, pending !== null, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [side, setSide] = useState<HTMLDivElement | null>(null);
+  const sideTop = useStickyTop(side, SIDE_TOP_PX);
+  useDocumentTitle(pageTitle({ page: "market", id }, mq.data?.question?.title ?? (mq.data === null ? "Market not found" : null)));
   // Read through the action context: every address of the connected account, not only its change address.
   const pq = useQuery(
     () => (actor.ctx ? client.positionsOf(actor.ctx) : Promise.resolve([])),
@@ -124,14 +146,39 @@ export function MarketDetailPage({ id }: { id: string }) {
   const isDao = !!mq.data?.dao;
   const daoQ = useQuery(() => (isDao ? client.daoInfo() : Promise.resolve(null)), [client, version, isDao]);
 
-  if (mq.error) return <div className="card err">{mq.error}</div>;
-  if (mq.loading && !mq.data) return <div className="card muted">Loading market…</div>;
+  if (mq.data === undefined) {
+    return mq.error ? <div className="card err">{mq.error}</div> : <div className="card muted">Loading market…</div>;
+  }
   const m = mq.data;
+  if (!m && pending) {
+    return (
+      <section>
+        <a href={href.markets} className="back">← Markets</a>
+        <h1>Waiting for the market to appear on chain…</h1>
+        <div className="card" aria-live="polite">
+          <p>
+            You created this market {formatRelative(pending.at, now)} in transaction{" "}
+            <a href={txUrl(NETWORK, pending.txHash)} target="_blank" rel="noreferrer" className="mono">
+              {shortHex(pending.txHash)}
+            </a>
+            . It shows here once that transaction is in a block, usually within a minute. This page checks again every
+            few seconds.
+          </p>
+          {mq.error && <p className="muted small">The last check could not read the chain ({mq.error}); trying again.</p>}
+        </div>
+      </section>
+    );
+  }
+  if (!m && mq.error) return <div className="card err">{mq.error}</div>;
   if (!m) {
     return (
-      <div className="card">
-        Market not found. <a href={href.markets}>Back to markets</a>
-      </div>
+      <section>
+        <a href={href.markets} className="back">← Markets</a>
+        <h1>Market not found</h1>
+        <div className="card">
+          No market with this id was found. <a href={href.markets}>Back to markets</a>
+        </div>
+      </section>
     );
   }
   const d = m.datum;
@@ -150,6 +197,8 @@ export function MarketDetailPage({ id }: { id: string }) {
   const book = (
     <OrderBookCard
       symbol={collateralSymbol(m.datum.collateral)}
+      unit={m.datum.unit}
+      collateral={m.datum.collateral}
       venue={venue}
       book={bookQ.data}
       error={bookQ.error}
@@ -171,25 +220,43 @@ export function MarketDetailPage({ id }: { id: string }) {
           <div className="muted small">
             Market <Copy value={d.marketId} display={shortHex(d.marketId, 10, 8)} />
           </div>
+          {mq.error && <p className="warn small">Could not refresh this market ({mq.error}); showing the last read.</p>}
         </div>
       </div>
 
-      <div className="detail-grid">
-        <div className="stack">
-          <MarketWarningsCard m={m} />
-          {info.phase === "Trading" ? (
-            <>
-              {book}
-              {question}
-              {poll}
-            </>
-          ) : (
-            <>
-              {question}
-              {poll}
-              {book}
-            </>
-          )}
+      {/* On a narrow screen the columns stack in this order: while trading the
+          book leads, then the position and trade panels, then the rest. */}
+      <div className="detail-grid ordered">
+        {(info.phase === "Trading" || (m.warnings?.length ?? 0) > 0) && (
+          <div className="stack lead">
+            <MarketWarningsCard m={m} />
+            {info.phase === "Trading" && book}
+          </div>
+        )}
+
+        <div ref={setSide} className="stack side-col sticky" style={{ top: sideTop }}>
+          <ActionPanel
+            key={d.marketId}
+            market={m}
+            info={info}
+            position={position}
+            collateralBalance={bq.data?.collateral ?? null}
+          />
+          <TradePanel
+            key={`trade:${d.marketId}`}
+            market={m}
+            info={info}
+            position={position}
+            collateralBalance={bq.data?.collateral ?? null}
+            book={bookQ.data}
+            venue={venue}
+          />
+        </div>
+
+        <div className="stack rest">
+          {question}
+          {poll}
+          {info.phase !== "Trading" && book}
 
           <div className="card">
             <h2>Resolver, guardian and timeline</h2>
@@ -244,28 +311,9 @@ export function MarketDetailPage({ id }: { id: string }) {
                 </tbody>
               </table>
             ) : (
-              <p className="muted small">No pools: the market has been swept.</p>
+              <p className="muted small">{noPoolsNote(info.phase, m.supply)}</p>
             )}
           </div>
-        </div>
-
-        <div className="stack sticky side-col">
-          <ActionPanel
-            key={d.marketId}
-            market={m}
-            info={info}
-            position={position}
-            collateralBalance={bq.data?.collateral ?? null}
-          />
-          <TradePanel
-            key={`trade:${d.marketId}`}
-            market={m}
-            info={info}
-            position={position}
-            collateralBalance={bq.data?.collateral ?? null}
-            book={bookQ.data}
-            venue={venue}
-          />
         </div>
       </div>
     </section>
