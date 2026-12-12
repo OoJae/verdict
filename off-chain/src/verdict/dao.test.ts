@@ -7,7 +7,7 @@
 // its own market, can be proposed.
 
 import { writeAttackReport } from "./attacks.testkit.js";
-import { guard, mConStr0, withdrawal } from "@meshsdk/core";
+import { guard, mConStr0, pubKeyAddress, scriptAddress, serializeAddressObj, withdrawal } from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -377,6 +377,48 @@ describe("DAO-resolved markets on the TxEmulator (L2)", () => {
     await w.send(w.deployer, closePollParts(w.ctx, w.dao, { poll: p, market: m, now: w.now() }));
     expect(await listPolls(w.em, w.dao)).toHaveLength(0);
     expect((await market(w, marketId)).datum.status).toEqual({ kind: "Open" });
+  });
+});
+
+describe("tallying votes", () => {
+  it("refunds a script-owned vote to its script's enterprise address, as it does a key's", () => {
+    // The vote validator checks only the refund's payment credential (stake_owner).
+    const id = "dd".repeat(32);
+    const utxo = (i: number, address: string) => ({
+      input: { txHash: String(i).padStart(64, "e"), outputIndex: 0 },
+      output: { address, amount: [{ unit: "lovelace", quantity: "3000000" }] },
+    });
+    const poll = {
+      utxo: utxo(0, base.dao.proposal.address),
+      id,
+      datum: {
+        thresholds: RULES.thresholds,
+        // In its tally window now.
+        timingConfig: { draftLength: 1, votingLength: 1, tallyLength: 3_600_000 },
+        startTime: base.now() - 10_000,
+        status: { kind: "Tally", votes: [0n, 0n, 0n] },
+        results: [],
+      },
+    } as unknown as PollUtxo;
+    const key = "11".repeat(28);
+    const script = "22".repeat(28);
+    const vote = (i: number, stakeOwner: { kind: "key" | "script"; hash: string }) => ({
+      utxo: utxo(i, base.dao.vote.address),
+      datum: { stakeOwner, proposal: id, votedOption: 0, stake: 100n },
+    });
+    const settings = { utxo: utxo(9, base.dao.settings.address), settings: {} } as never;
+    const a = tallyPollParts(base.ctx, base.dao, {
+      poll,
+      votes: [vote(1, { kind: "key", hash: key }), vote(2, { kind: "script", hash: script })],
+      settings,
+      now: base.now(),
+    });
+    type Out = { kind?: string; label?: string; output?: { address: string } };
+    const refunds = (a.parts as unknown[]).flat(4) as Out[];
+    expect(refunds.filter((p) => p?.kind === "output" && p.label?.startsWith("refund-")).map((p) => p.output!.address)).toEqual([
+      serializeAddressObj(pubKeyAddress(key), 0),
+      serializeAddressObj(scriptAddress(script), 0),
+    ]);
   });
 });
 

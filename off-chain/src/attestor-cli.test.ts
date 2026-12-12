@@ -1,26 +1,37 @@
 // The attestor commands of verdict-cli.ts on the TxEmulator, run exactly as
 // from the shell: attest-deploy, market-create --attestor, attest-sign and
 // attest-propose; then the attestor keeper round, with stubbed price sources
-// that let the attestors disagree. `runtimeFromEnv` is an emulator runtime,
-// and the record goes to a temporary directory, so nothing is written under
-// deployments/.
+// that let the attestors disagree, fail to read them, or meet a market whose
+// proposal fails. `runtimeFromEnv` is an emulator runtime, and the record
+// goes to a temporary directory, so nothing is written under deployments/.
 
 import { ready } from "@cardano-sdk/crypto";
-import { MeshWallet, TxBuilder } from "@meshsdk/core";
+import { MeshWallet, minCoin, output, TxBuilder } from "@meshsdk/core";
 import { TxEmulator } from "@meshsdk/tx-emulator";
 import { describe, expect, it, vi } from "vitest";
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { attestorRound, requireAttestor } from "./attestor-node.js";
-import { type Connection, DEPLOYMENTS_DIR as dir, deployOn, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
+import { attestorRound, deployAttestor, requireAttestor } from "./attestor-node.js";
+import { type Connection, DEPLOYMENTS_DIR as dir, deployOn, roleWallets, runtimeFromEnv, runtimeOn, type VerdictRuntime } from "./deploy-node.js";
 import { adaUsdQuestion, type Observation } from "./keepers/ada-usd.js";
 import { questionsByHash } from "./keepers/watch.js";
 import type { ChainProvider } from "./node.js";
 import { runVerdictCommand } from "./verdict-cli.js";
-import { getMarket, listMarkets, questionText } from "./verdict/index.js";
+import {
+  attestorResolver,
+  createMarketParts,
+  getMarket,
+  listMarkets,
+  marketDatumToData,
+  marketTimeline,
+  questionText,
+  readConfig,
+  TUSD_NAME,
+} from "./verdict/index.js";
 
 vi.mock("./deploy-node.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./deploy-node.js")>();
@@ -117,5 +128,121 @@ describe("attestor commands (emulator)", () => {
     expect((await getMarket(em, rt.scripts, open.datum.marketId))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "Yes" });
     // Nothing left to do.
     expect(await attestorRound(rt, attestor, questions, { observe: seen([0.35]) })).toEqual([]);
+  }, 180_000);
+});
+
+async function world() {
+  await ready();
+  const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+  const provider = em as unknown as ChainProvider;
+  const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
+  const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+  em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+  for (const r of ["creator", "resolver"] as const) em.fund(wallets[r].address, { lovelace: 300_000_000n });
+  const conn: Connection = { network: "devnet", provider, networkInput: "preprod", builder, wallets, now: async () => em.time, waitFor: async () => {} };
+  const { record } = await deployOn(conn);
+  const rt = await runtimeOn(conn, record);
+  // A record of its own: the attestor group is dealt and registered on this emulator.
+  const own = mkdtempSync(`${tmpdir()}/verdict-attestor-`);
+  await deployAttestor(rt, { threshold: 3, size: 5 }, own);
+  return { em, rt, attestor: requireAttestor(rt, own) };
+}
+
+/** An attested ADA/USD market at or above 0.1250 at its cutoff, holding `lovelace` when given. */
+async function attestedMarket(rt: VerdictRuntime, em: TxEmulator, hash: string, opts: { lovelace?: bigint; resolutionMs?: number } = {}) {
+  const settings = (await readConfig(em, rt.scripts))!;
+  const tl = marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 2 * 60_000 });
+  const cutoff = Math.ceil(tl.cutoff / 60_000) * 60_000;
+  const doc = adaUsdQuestion("0.1250", cutoff);
+  const resolution = opts.resolutionMs ?? 30 * 60_000;
+  const create = createMarketParts(rt.ctx, {
+    seed: (await rt.wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!,
+    settings,
+    terms: {
+      questionHash: createHash("sha256").update(questionText(doc)).digest("hex"),
+      collateral: { policy: rt.scripts.testUsd.hash, name: TUSD_NAME },
+      unit: 1_000_000n,
+      ...tl,
+      cutoff,
+      resolveAfter: cutoff,
+      resolutionTimeout: cutoff + resolution,
+      claimDeadline: cutoff + resolution + 2 * settings.datum.current.challengeWindow + 60 * 60_000,
+      resolver: attestorResolver(hash),
+      creator: rt.wallets.creator.address,
+    },
+    now: em.time,
+    ttlMs: 60_000,
+    knownScriptResolvers: [hash],
+    marketLovelace: opts.lovelace,
+  });
+  await rt.send("creator", create);
+  return { id: create.marketId, doc, observeAt: cutoff, datum: create.datum };
+}
+
+describe("attestor keeper round (emulator)", () => {
+  it("attestors whose sources did not answer abstain instead of voting Void", async () => {
+    const { em, rt, attestor } = await world();
+    const m = await attestedMarket(rt, em, attestor.hash);
+    // Past the 10-minute grace period, when a missing close would count as none.
+    em.advanceTo({ time: m.observeAt + 11 * 60_000 });
+    let n = 0;
+    const flaky = async (): Promise<Observation> =>
+      n++ < 3 ? { kraken: null, coinbase: 0.13, errors: { kraken: "HTTP 429" } } : { kraken: 0.13, coinbase: 0.13 };
+    expect(await attestorRound(rt, attestor, questionsByHash([m.doc]), { observe: flaky })).toEqual([
+      { marketId: m.id, action: "wait", note: "3 of 5 must agree (Yes 2, 3 abstain: a source did not answer (Kraken: HTTP 429))" },
+    ]);
+    expect((await getMarket(em, rt.scripts, m.id))!.datum.status.kind).toBe("Open");
+    // With the sources back, the group proposes what they show.
+    const r = await attestorRound(rt, attestor, questionsByHash([m.doc]), { observe: async () => ({ kraken: 0.13, coinbase: 0.13 }) });
+    expect(r.map((e) => [e.action, e.outcome])).toEqual([["propose", "Yes"]]);
+  }, 180_000);
+
+  it("a market whose proposal fails (one holding too little ada for its Proposed state) is reported, and the others are proposed", async () => {
+    const { em, rt, attestor } = await world();
+    // Lovelace just above the Open datum's minimum: the chain accepts the market, but the larger Proposed datum may need more.
+    const probe = await attestedMarket(rt, em, attestor.hash, { lovelace: 5_000_000n });
+    const min = minCoin(
+      output({
+        address: rt.scripts.outcome.address,
+        value: { lovelace: 1n, [rt.scripts.outcome.hash + probe.id]: 1n },
+        datum: { type: "inline", data: marketDatumToData(probe.datum) },
+      }),
+      { coinsPerUtxoSize: 4310 },
+    );
+    const poison = await attestedMarket(rt, em, attestor.hash, { lovelace: min + 20_000n });
+    const honest = await attestedMarket(rt, em, attestor.hash);
+    const questions = questionsByHash([probe.doc, poison.doc, honest.doc]);
+    em.advanceTo({ time: honest.observeAt + 2 * 60_000 });
+    const seen = async () => ({ kraken: 0.13, coinbase: 0.13 });
+    const r = await attestorRound(rt, attestor, questions, { observe: seen });
+    const of = (id: string) => r.find((e) => e.marketId === id);
+    expect(of(honest.id)).toMatchObject({ action: "propose", outcome: "Yes" });
+    expect(of(probe.id)).toMatchObject({ action: "propose", outcome: "Yes" });
+    // Proposed, or (while the Proposed state needs more ada than the market holds) reported as an alert.
+    const p = of(poison.id)!;
+    if (p.action !== "propose") expect(p).toMatchObject({ action: "failed", level: "alert", note: expect.stringMatching(/^propose: /) });
+    expect((await getMarket(em, rt.scripts, honest.id))!.datum.status.kind).toBe("Proposed");
+  }, 180_000);
+
+  it("takes markets in the order their resolution windows close, so a failing one does not hold back an earlier one", async () => {
+    const { em, rt, attestor } = await world();
+    const later = await attestedMarket(rt, em, attestor.hash, { resolutionMs: 40 * 60_000 });
+    const sooner = await attestedMarket(rt, em, attestor.hash, { resolutionMs: 20 * 60_000 });
+    em.advanceTo({ time: sooner.observeAt + 2 * 60_000 });
+    const send = rt.send;
+    let first = true;
+    rt.send = async (...a) => {
+      if (first) {
+        first = false;
+        throw new Error("Transaction refused: BabbageOutputTooSmallUTxO");
+      }
+      return send(...a);
+    };
+    const r = await attestorRound(rt, attestor, questionsByHash([later.doc]), { observe: async () => ({ kraken: 0.13, coinbase: 0.13 }) });
+    expect(r.map((e) => [e.marketId, e.action, e.level ?? null])).toEqual([
+      [sooner.id, "failed", "alert"],
+      [later.id, "propose", null],
+    ]);
+    expect(r[0]!.note).toBe("propose: Transaction refused: BabbageOutputTooSmallUTxO");
   }, 180_000);
 });

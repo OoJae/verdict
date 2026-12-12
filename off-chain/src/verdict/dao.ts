@@ -23,6 +23,7 @@ import {
   resolveScriptHash,
   serializeAddressObj,
   pubKeyAddress,
+  scriptAddress,
   serializePlutusScript,
   type UTxO,
 } from "@meshsdk/core";
@@ -575,7 +576,10 @@ export function endVotingParts(ctx: VerdictContext, dao: DaoScripts, p: { poll: 
 /**
  * Count `votes` into the tally and refund each vote's ada to its staker
  * (anyone, before `tallyEnd`). `addressOf` maps a staker to the address to
- * refund; the default is the key's enterprise address.
+ * refund; the default is the staker's enterprise address, a key's or a
+ * script's: the vote validator checks only the refund's payment credential,
+ * so a script-owned vote is refunded to its script. Tally many votes in
+ * several transactions (the tally adds to the counts already there).
  */
 export function tallyPollParts(
   ctx: VerdictContext,
@@ -598,8 +602,7 @@ export function tallyPollParts(
   }
   const net = dao.params.networkId;
   const refund = (c: Credential) =>
-    p.addressOf?.(c) ??
-    (c.kind === "key" ? serializeAddressObj(pubKeyAddress(c.hash), net) : undefined);
+    p.addressOf?.(c) ?? serializeAddressObj(c.kind === "key" ? pubKeyAddress(c.hash) : scriptAddress(c.hash), net);
   return {
     window: { until: upperBound(ctx, p.now, DEFAULT_TTL_MS, pollTimes(d).tallyEnd) },
     parts: tallyParts({
@@ -609,11 +612,7 @@ export function tallyPollParts(
       datum: d,
       continuationDatum: { ...d, status: { kind: "Tally", votes: totals } },
       voteScript: dao.vote.script,
-      votes: p.votes.map((v) => {
-        const ownerAddress = refund(v.datum.stakeOwner);
-        if (!ownerAddress) throw new Error("No refund address for a script-owned vote");
-        return { voteUtxo: v.utxo, ownerAddress };
-      }),
+      votes: p.votes.map((v) => ({ voteUtxo: v.utxo, ownerAddress: refund(v.datum.stakeOwner) })),
     }),
   };
 }

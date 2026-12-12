@@ -17,6 +17,7 @@ import {
   createPollParts,
   type DaoParams,
   daoScripts,
+  type DaoSettingsUtxo,
   type DaoScripts,
   endVotingParts,
   getMarket,
@@ -33,6 +34,7 @@ import {
   pollPhase,
   pollsForMarket,
   POLL_START_MS,
+  pollTimes,
   pollWinner,
   type PollUtxo,
   readDaoSettings,
@@ -229,7 +231,24 @@ export async function castVote(rt: VerdictRuntime, dao: DaoScripts, who: Role, m
   return built.txHash;
 }
 
-export type DaoEvent = { pollId: string; marketId?: string; action: string; outcome?: Outcome; txHash?: string; note?: string };
+export type DaoEvent = {
+  pollId: string;
+  marketId?: string;
+  action: string;
+  outcome?: Outcome;
+  txHash?: string;
+  note?: string;
+  /** "alert": a step that failed, for an operator to look at. */
+  level?: "alert";
+};
+
+/**
+ * The most votes one tally transaction counts. Each vote runs the vote
+ * validator, whose cost grows with the number of votes spent beside it: on
+ * the emulator's preprod limits 10 votes take 44% of the memory and 77% of
+ * the size a transaction may use, and 17 do not fit.
+ */
+export const TALLY_BATCH = 10;
 
 /** The market each poll is about (among this deployment's markets). */
 async function marketsByPoll(rt: VerdictRuntime, dao: DaoScripts, polls: PollUtxo[]): Promise<Map<string, MarketUtxo>> {
@@ -241,70 +260,134 @@ async function marketsByPoll(rt: VerdictRuntime, dao: DaoScripts, polls: PollUtx
 }
 
 /**
- * One keeper round over every poll: accept a draft, end voting, tally, then
- * end the poll and propose its winner (or close it when it has none, or
- * when its market can no longer take a proposal). Each step is
- * permissionless; `payer` pays the fees.
+ * One keeper round over every poll, the earliest deadline first: accept a
+ * draft, end voting, tally (in batches of `tallyBatch` votes), then end the
+ * poll and propose its winner (or close it when it has none, or when its
+ * market can no longer take a proposal). Each step is permissionless;
+ * `payer` pays the fees. A poll whose step fails is reported (an alert) and
+ * the round goes on with the next.
  */
-export async function daoRound(rt: VerdictRuntime, dao: DaoScripts, payer: Role): Promise<DaoEvent[]> {
+export async function daoRound(
+  rt: VerdictRuntime,
+  dao: DaoScripts,
+  payer: Role,
+  opts: { tallyBatch?: number } = {},
+): Promise<DaoEvent[]> {
   const events: DaoEvent[] = [];
   const polls = await listPolls(rt.provider, dao);
   const markets = await marketsByPoll(rt, dao, polls);
   const settings = await readDaoSettings(rt.provider, dao);
-  for (const poll of polls) {
-    const now = await rt.now();
-    const d = poll.datum;
-    const market = markets.get(poll.id);
-    const base = { pollId: poll.id, marketId: market?.datum.marketId };
-    switch (pollPhase(d, now)) {
-      case "Draft": {
-        if (d.status.kind === "Draft" && d.status.cosigningStake >= d.thresholds.accept) {
-          const b = await rt.send(payer, acceptPollParts(rt.ctx, dao, { poll, now }));
-          events.push({ ...base, action: "accept", txHash: b.txHash });
-        }
-        break;
-      }
-      case "VotingClosed": {
-        const b = await rt.send(payer, endVotingParts(rt.ctx, dao, { poll, now }));
-        events.push({ ...base, action: "end-voting", txHash: b.txHash });
-        break;
-      }
-      case "Tally": {
-        const votes = await listVotes(rt.provider, dao, poll.id);
-        if (votes.length === 0 || !settings) break;
-        const addressOf = (c: { kind: string; hash: string }) => {
-          const r = c.kind === "key" ? roleOfKey(rt, c.hash) : undefined;
-          return r ? rt.wallets[r].address : undefined;
-        };
-        const b = await rt.send(payer, tallyPollParts(rt.ctx, dao, { poll, votes, settings, now, addressOf }));
-        events.push({ ...base, action: "tally", note: `${votes.length} vote(s)`, txHash: b.txHash });
-        break;
-      }
-      case "Ended": {
-        const w = pollWinner(d);
-        if (!w) {
-          const b = await rt.send(payer, closePollParts(rt.ctx, dao, { poll, now }));
-          events.push({ ...base, action: "close", note: "no winner", txHash: b.txHash });
-          break;
-        }
-        if (!market) {
-          events.push({ ...base, action: "skip", note: "its market is not on chain" });
-          break;
-        }
-        const md = market.datum;
-        if (md.status.kind === "Open" && now <= md.resolutionTimeout) {
-          const r = resolveByPollParts(rt.ctx, dao, { market, poll, now });
-          const b = await rt.send(payer, r);
-          events.push({ ...base, action: "end+propose", outcome: r.outcome, txHash: b.txHash });
-        } else {
-          const b = await rt.send(payer, closePollParts(rt.ctx, dao, { poll, market, now }));
-          events.push({ ...base, action: "close", outcome: w.outcome, note: "the market can no longer take a proposal", txHash: b.txHash });
-        }
-        break;
-      }
+  const start = await rt.now();
+  // When each poll's next step stops being possible.
+  const deadline = (poll: PollUtxo): number => {
+    const t = pollTimes(poll.datum);
+    switch (pollPhase(poll.datum, start)) {
+      case "Draft":
+        return t.draftEnd;
+      case "VotingClosed":
+      case "Tally":
+        return t.tallyEnd;
+      case "Ended":
+        return markets.get(poll.id)?.datum.resolutionTimeout ?? Number.MAX_SAFE_INTEGER;
       default:
-        break;
+        return Number.MAX_SAFE_INTEGER;
+    }
+  };
+  const ordered = [...polls].sort((a, b) => deadline(a) - deadline(b));
+  for (const poll of ordered) {
+    const base = { pollId: poll.id, marketId: markets.get(poll.id)?.datum.marketId };
+    try {
+      await pollStep(rt, dao, payer, poll, markets.get(poll.id), settings, opts.tallyBatch ?? TALLY_BATCH, events);
+    } catch (e) {
+      const why = (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 300);
+      events.push({ ...base, action: "failed", level: "alert", note: why });
     }
   }
   return events;
+}
+
+/** Take the step one poll is due for (see `daoRound`), pushing what it did to `events`. */
+async function pollStep(
+  rt: VerdictRuntime,
+  dao: DaoScripts,
+  payer: Role,
+  poll: PollUtxo,
+  market: MarketUtxo | undefined,
+  settings: DaoSettingsUtxo | null,
+  tallyBatch: number,
+  events: DaoEvent[],
+): Promise<void> {
+  const now = await rt.now();
+  const d = poll.datum;
+  const base = { pollId: poll.id, marketId: market?.datum.marketId };
+  switch (pollPhase(d, now)) {
+    case "Draft": {
+      if (d.status.kind === "Draft" && d.status.cosigningStake >= d.thresholds.accept) {
+        const b = await rt.send(payer, acceptPollParts(rt.ctx, dao, { poll, now }));
+        events.push({ ...base, action: "accept", txHash: b.txHash });
+      }
+      break;
+    }
+    case "VotingClosed": {
+      const b = await rt.send(payer, endVotingParts(rt.ctx, dao, { poll, now }));
+      events.push({ ...base, action: "end-voting", txHash: b.txHash });
+      break;
+    }
+    case "Tally": {
+      if (!settings) break;
+      // A role's own key is refunded to its wallet; any other staker (a script too) to its enterprise address.
+      const addressOf = (c: { kind: string; hash: string }) => {
+        const r = c.kind === "key" ? roleOfKey(rt, c.hash) : undefined;
+        return r ? rt.wallets[r].address : undefined;
+      };
+      let current = poll;
+      let votes = await listVotes(rt.provider, dao, poll.id);
+      let size = Math.max(1, tallyBatch);
+      while (votes.length > 0) {
+        const batch = votes.slice(0, size);
+        let b;
+        try {
+          b = await rt.send(payer, tallyPollParts(rt.ctx, dao, { poll: current, votes: batch, settings, now: await rt.now(), addressOf }));
+        } catch (e) {
+          // Votes that do not fit one transaction (its size or budget): try half as many.
+          if (batch.length === 1) throw e;
+          size = Math.ceil(batch.length / 2);
+          continue;
+        }
+        events.push({ ...base, action: "tally", note: `${batch.length} vote(s)`, txHash: b.txHash });
+        if (batch.length === votes.length) break;
+        // The next batch spends the poll this one wrote; if the provider does not show it yet, the next round goes on.
+        const next = (await listPolls(rt.provider, dao)).find((p) => p.id === poll.id);
+        const same = next && next.utxo.input.txHash === current.utxo.input.txHash && next.utxo.input.outputIndex === current.utxo.input.outputIndex;
+        if (!next || same) break;
+        current = next;
+        votes = await listVotes(rt.provider, dao, poll.id);
+      }
+      break;
+    }
+    case "Ended": {
+      const w = pollWinner(d);
+      if (!w) {
+        const b = await rt.send(payer, closePollParts(rt.ctx, dao, { poll, now }));
+        events.push({ ...base, action: "close", note: "no winner", txHash: b.txHash });
+        break;
+      }
+      if (!market) {
+        events.push({ ...base, action: "skip", note: "its market is not on chain" });
+        break;
+      }
+      const md = market.datum;
+      if (md.status.kind === "Open" && now <= md.resolutionTimeout) {
+        const r = resolveByPollParts(rt.ctx, dao, { market, poll, now });
+        const b = await rt.send(payer, r);
+        events.push({ ...base, action: "end+propose", outcome: r.outcome, txHash: b.txHash });
+      } else {
+        const b = await rt.send(payer, closePollParts(rt.ctx, dao, { poll, market, now }));
+        events.push({ ...base, action: "close", outcome: w.outcome, note: "the market can no longer take a proposal", txHash: b.txHash });
+      }
+      break;
+    }
+    default:
+      break;
+  }
 }

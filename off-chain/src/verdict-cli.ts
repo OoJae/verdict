@@ -146,7 +146,7 @@ import {
 import { smoke } from "./smoke.js";
 import { nodeStageDeps, stageDemo, stagePath, stageProfileFor } from "./stage-demo.js";
 import { guardianRound, type KeeperEvent, questionsByHash, resolverRound } from "./keepers/watch.js";
-import { txMessage, withChainQuestions } from "./keepers/questions.js";
+import { beaconMintTx, txMessage, withChainQuestions } from "./keepers/questions.js";
 import {
   castVote,
   daoPath,
@@ -381,14 +381,21 @@ function loadQuestions(network: string): Map<string, QuestionDoc> {
   return questionsByHash(JSON.parse(readFileSync(path, "utf-8")) as (string | QuestionDoc)[]);
 }
 
+/** Questions found on chain in earlier rounds, by hash (a hash names one text for good). */
+const chainQuestions = new Map<string, QuestionDoc>();
+
 /**
  * The listed questions, plus those of markets created elsewhere (the browser,
  * another machine) that their transactions' CIP-20 messages name and their
- * question hashes confirm (keepers/questions.ts).
+ * question hashes confirm: the market's last transaction, or else the one
+ * that minted its beacon (keepers/questions.ts).
  */
 async function keeperQuestions(rt: VerdictRuntime): Promise<Map<string, QuestionDoc>> {
   const markets = await listMarkets(rt.provider, rt.scripts);
-  return withChainQuestions(markets, loadQuestions(rt.network), (h) => txMessage(rt.provider, h));
+  return withChainQuestions(markets, loadQuestions(rt.network), (h) => txMessage(rt.provider, h), {
+    mintTx: (m) => beaconMintTx(rt.provider, rt.scripts.outcome.hash + m.datum.marketId),
+    found: chainQuestions,
+  });
 }
 
 function printEvents(who: string, events: KeeperEvent[]): void {
@@ -397,7 +404,8 @@ function printEvents(who: string, events: KeeperEvent[]): void {
   for (const e of events) {
     const outcome = e.outcome ? ` ${e.outcome}` : "";
     const note = e.note ? ` (${e.note})` : "";
-    console.log(`${stamp}  ${who}: ${e.action}${outcome} on ${e.marketId.slice(0, 16)}…${note}`);
+    const alert = e.level === "alert" ? "ALERT " : "";
+    console.log(`${stamp}  ${alert}${who}: ${e.action}${outcome} on ${e.marketId.slice(0, 16)}…${note}`);
     if (e.txHash) console.log(`  tx: ${e.txHash}`);
   }
 }
@@ -858,7 +866,8 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         if (events.length === 0) console.log(`${stamp}  dao keeper (${who}): nothing to do`);
         for (const e of events) {
           const on = e.marketId ? ` on ${e.marketId.slice(0, 16)}…` : "";
-          console.log(`${stamp}  dao keeper (${who}): ${e.action}${e.outcome ? ` ${e.outcome}` : ""} poll ${e.pollId.slice(0, 16)}…${on}${e.note ? ` (${e.note})` : ""}`);
+          const alert = e.level === "alert" ? "ALERT " : "";
+          console.log(`${stamp}  ${alert}dao keeper (${who}): ${e.action}${e.outcome ? ` ${e.outcome}` : ""} poll ${e.pollId.slice(0, 16)}…${on}${e.note ? ` (${e.note})` : ""}`);
           if (e.txHash) console.log(`  tx: ${e.txHash}`);
         }
       });
