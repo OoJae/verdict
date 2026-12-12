@@ -21,7 +21,7 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 |---|---|---|
 | Creator | Opens a market and chooses its terms within the governed config. Receives the creator share of the residual. Retires the beacon after the claim deadline | Terms are immutable after creation |
 | Resolver | Any `Credential`: a key, a native multisig, the `committee` script, or a DAO effect. Proposes the outcome inside `[resolve_after, resolution_timeout]` | Public challenge window. The guardian can veto. If no proposal arrives, the market times out |
-| Guardian | Native-script M-of-N, snapshotted per market. Can Veto a live proposal, which makes the market Disputed, then Arbitrate before `decide_by` | Acts only on a proposal and only inside its windows. Inaction after a veto leads to Void |
+| Guardian | Native-script M-of-N, or the `dispute` script with an arbiter (any holder may then veto with a bond); snapshotted per market. Can Veto a live proposal, which makes the market Disputed, then Arbitrate before `decide_by` | Acts only on a proposal and only inside its windows. Inaction after a veto leads to Void |
 | Committee | M-of-N credential (`committee`) that governs the market config (S_M) | CF1–CF11 bounds, the Settings `apply_delay`, and the fact that live markets use snapshots |
 | Holders | Mint, burn, redeem, merge | Can always exit without admin, resolver or Settings cooperation (I7) |
 
@@ -38,8 +38,10 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | `order` (L1 venue) | spend | `nonce` |
 | `resolve_effect` (L2) | withdraw, publish | DAO proposal policy, outcome policy, market id, side (`Outcome`) |
 | `bls_attestor` (L3) | withdraw, publish | outcome policy, group public key (96-byte compressed G2), network tag |
+| `dispute` (open disputes) | withdraw (guardian), mint (bond token), spend (bonds), publish | outcome policy, arbiter `Credential`, bond (lovelace) |
+| `when_verdict` | withdraw, publish | outcome policy, market id, side (`Outcome`), `then` (`Credential`) |
 
-The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script.
+The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script. `dispute` and `when_verdict` also depend on `outcome` alone. A market names its guardian as a plain credential snapshotted from S_M, so `dispute` becomes the guardian of new markets through a committee config change, with no other script rebuilt.
 
 ## 4. State
 
@@ -227,6 +229,42 @@ Signatures use the minimal-signature-size variant: a 48-byte compressed G1 signa
 
 A signature authorizes one proposal: that outcome, on that market, for this deployment (the outcome policy) and this network (the tag). Anyone may submit it, as for any attested answer. Once the market is proposed it is no longer `Open`, so the same signature cannot be used again. Being a resolver changes nothing else: the challenge window, the guardian's veto and the timeout apply as for any resolver. The chain checks one signature against one key whatever `t` and `n` are, so the cost does not grow with the group: about 1.15 billion CPU steps and 163,000 memory units, under an eighth of the 10 billion steps a transaction may use.
 
+### dispute (open disputes)
+
+A guardian credential that opens the veto to everyone. A market whose guardian is `Script(dispute)` can be disputed by any holder who locks a bond in ADA; an `arbiter`, the credential that would otherwise be the guardian, then decides. One instance serves every market that names it. Nothing in `outcome` or `pool` knows about bonds: the market moves through the same Veto and Arbitrate arcs as with any guardian.
+
+A **bond** is a UTxO at the script's own address (no stake part, no reference script) holding at least `bond` lovelace and one bond token named after the market (`policy = dispute`), with an inline `Bond { market_id, challenger, proposed, claim_deadline }`.
+
+**withdraw** (the guardian acting). In every case exactly one input sits at the outcome address; it holds its beacon, its guardian is this script, and it is spent with `Veto` or `Arbitrate`. This script's withdrawal authorizes anything that names `Script(dispute)`, so a second market in the same transaction could otherwise be proposed or retired under it.
+- **DG1 Rule.** The arbiter authorizes. No bond token is minted or burned, and no bond is spent. With it the arbiter vetoes any proposal or arbitrates a disputed market, as a guardian would.
+- **DG2 Challenge.** Anyone vetoes a `Proposed` market by locking a bond: exactly one bond token for that market is minted, the indexed output is a well-formed bond whose `proposed` is the proposal's outcome and whose `claim_deadline` is the market's, holding at least `bond` lovelace; no bond is spent.
+- **DG3 Stand.** If the arbiter has not decided by the last `1/3` of the decision window (`lo ≥ decide_by − challenge_window/3`), anyone arbitrates the disputed market to the outcome that was proposed, spends its one bond, burns its token, and returns the whole bond to the challenger. A market the arbiter vetoed itself has no bond and cannot be let stand.
+
+**mint.** **DB1** One bond token at a time: `+1` only with this script's withdrawal (which checks DG2), `−1` always (each spend checks its own burn).
+
+**spend** (a bond). One bond per transaction, and its token is burned.
+- **DB2 Stood.** Only with this script's withdrawal, which only DG3 passes with a bond spent.
+- **DB3 Settle, decided.** With the market read by reference: decided as proposed, the bond, less a 2 ADA tip for the settler, is donated to the Cardano treasury (`treasury_donation`); decided otherwise, including Void, the whole bond goes back to the challenger in an output tagged with the bond's reference.
+- **DB4 Settle, lapsed.** The market is still `Disputed` at `lo ≥ decide_by`, so it is effectively Void: the bond is donated as in DB3. Disputing therefore cannot be used to turn a loss into a Void for free.
+- **DB5 Expire.** After the market's claim deadline any bond goes back to its challenger, so no bond outlives its market (a retired market can no longer be read to settle it).
+
+**publish:** **DG4** registration only.
+
+Nobody in the protocol earns from turning a dispute down: a confirmed bond goes to the treasury. The arbiter is trusted to decide (§7); the bond only prices a frivolous challenge.
+
+### when_verdict (results as credentials)
+
+A credential that authorizes only after a market has resolved a chosen side, so another contract can wait on a Verdict result without knowing anything about Verdict. Each instance is bound by its parameters to one market, one side and one `then` credential, so it can be written into a datum before the market resolves. The example the tests run is a ContractsLibrary linear vesting grant whose beneficiary is `when_verdict(m, Yes, holder)`: it vests to the holder only once market `m` is finally Yes, and whatever never vests goes back to the locker after the grant's recovery time.
+
+**withdraw** (anyone may submit):
+- **WV1** A reference input at the outcome address holds exactly one beacon `market_id`, and its inline datum is a `MarketDatum` naming that market.
+- **WV2** Its effective resolution at the transaction's lower bound is `Final(side)` (the same `effective` the pool uses for payouts): decided as `side`; or proposed as `side` with the challenge window over; or, for `side = Void`, disputed past `decide_by`.
+- **WV3** `then` authorizes (a signature, or its own withdraw-0).
+
+**publish:** **WV4** registration only.
+
+It holds nothing and changes nothing. A result can be proven while the market UTxO exists, which is until its creator retires it after the claim deadline; a market that times out `Open` has no result here.
+
 ## 6. Invariants
 
 - **I1 Solvency.** Until the claim deadline, `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
@@ -256,6 +294,8 @@ A signature authorizes one proposal: that outcome, on that market, for this depl
   - An attestor-resolved market trusts any `t` of the group's `n` attestors. `t` colluding attestors can sign any outcome, and the first proposal submitted stands unless the guardian vetoes it. Fewer than `t` learn nothing about the key. How the shares were dealt is outside the protocol (a dealer, or a distributed key generation). The chain does not check the group key itself: with the G2 identity as the key, every message verifies. The SDK refuses such a key (`assertGroupKey`, called by `attestorScripts`).
   - A market from another deployment may name this deployment's attestor instance as its resolver. BA1 counts only proposals at its own outcome address, so a transaction carrying this group's real attestation for one of its markets can also propose that foreign market. Only creators who name a foreign instance are exposed; the SDK derives the instance from its own deployment.
   - Whoever submits an attestation or a winning poll chooses the transaction's upper bound `h`, and with it `finalize_after = h + challenge_window`. A front-runner can delay finality by up to `resolution_timeout + challenge_window`; the guardian always keeps at least a full challenge window.
+- **Open disputes.** On a market whose guardian is `dispute`, the arbiter decides every dispute and can veto any proposal itself (DG1), so the arbiter is trusted as a guardian is. What changes is who can start a dispute: any holder with the bond. A challenger the arbiter ignores gets the bond back only if the proposal is let stand (DG3) or the market expires (DB5); if nobody lets it stand, the market lapses to Void and the bond is donated (DB4). Bond size is fixed per instance, and a large holder may find it cheap.
+- **Results as credentials.** `when_verdict` can only prove a result while the market UTxO exists. A contract that waits on it should allow for the market being retired after its claim deadline (the vesting example does: the locker recovers after the recovery time). A market that times out has no result, so neither side's credential ever authorizes.
 - **Consent.** CreateMarket requires the signatures of resolver keys only (C11). A script resolver (committee, `bls_attestor`, `resolve_effect`) is named without its consent, and the creator need not sign. This affects attribution and the right to Retire, not funds.
 - **Term ceilings.** Market windows have floors (C8) but no ceilings. A creator can set a resolution timeout or claim deadline centuries away. Complete sets still burn at any time, but unpaired positions wait for that timeout, and the protocol's share of that market's mint fees cannot be swept before its claim deadline.
   - A poll whose winner is the effect of a market that has since been retired can no longer end, because RE2 needs that market as an input or a reference input. Its proposal deposit stays at the proposal address. Retiring comes after the claim deadline, long after the market's resolution window.

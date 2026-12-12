@@ -1,0 +1,79 @@
+{
+  "suite": "when_verdict",
+  "source": "off-chain/src/verdict/when-verdict.test.ts",
+  "cases": [
+    {
+      "group": "when_verdict on the TxEmulator",
+      "test": "a grant gated on a market vests to its holder once the market resolves Yes",
+      "rules": [
+        "WV2"
+      ],
+      "rejections": [
+        {
+          "note": "WV2: claiming before the market has a result",
+          "rules": [
+            "WV2"
+          ],
+          "rejectedBy": [
+            "when_verdict · withdraw"
+          ]
+        },
+        {
+          "note": "WV2: claiming while the proposed Yes can still be vetoed",
+          "rules": [
+            "WV2"
+          ],
+          "rejectedBy": [
+            "when_verdict · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "when_verdict on the TxEmulator",
+      "test": "a No result never vests: the claim is refused and the locker takes the grant back after the recovery time",
+      "rules": [
+        "WV2"
+      ],
+      "rejections": [
+        {
+          "note": "WV2: claiming a Yes grant after a No result",
+          "rules": [
+            "WV2"
+          ],
+          "rejectedBy": [
+            "when_verdict · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "when_verdict on the TxEmulator",
+      "test": "the result alone is not enough: the holder must sign, and the market read must be the named one",
+      "rules": [
+        "WV3",
+        "WV1"
+      ],
+      "rejections": [
+        {
+          "note": "WV3: a final Yes claimed without the holder's signature",
+          "rules": [
+            "WV3"
+          ],
+          "rejectedBy": [
+            "when_verdict · withdraw"
+          ]
+        },
+        {
+          "note": "WV1: proving the result with another market",
+          "rules": [
+            "WV1"
+          ],
+          "rejectedBy": [
+            "when_verdict · withdraw"
+          ]
+        }
+      ]
+    }
+  ]
+}

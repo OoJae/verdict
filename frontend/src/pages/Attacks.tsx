@@ -11,6 +11,7 @@ const SUITE_LABEL: Record<string, string> = {
   dao: "DAO-resolved",
   attestor: "Attestor-resolved",
   dispute: "Open disputes",
+  when_verdict: "Results as credentials",
 };
 
 const EXPECTS = { accept: "accepted", reject: "rejected", both: "one accepted, one rejected" } as const;

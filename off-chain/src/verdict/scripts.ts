@@ -390,6 +390,23 @@ export function disputeScript(
   return { ...s, address: scriptAddr(s.script, networkId), rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
 }
 
+/**
+ * `when_verdict`: a credential that authorizes only while market `marketId`
+ * has finally resolved `side` and `then` authorizes too. Each (market, side,
+ * then) is its own script, so it can be named in a datum before the market
+ * resolves.
+ */
+export function whenVerdictScript(
+  outcomePolicy: string,
+  marketId: string,
+  side: Outcome,
+  then: Credential,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { rewardAddress: string } {
+  const s = applyExact("when_verdict.when_verdict", [outcomePolicy.toLowerCase(), marketId.toLowerCase(), outcomeToData(side), credentialToData(then)]);
+  return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
+}
+
 /** The resolver of a market the attestor group `attestorHash` resolves. */
 export function attestorResolver(attestorHash: string): Resolver {
   return { kind: "single", credential: { kind: "script", hash: attestorHash.toLowerCase() } };
