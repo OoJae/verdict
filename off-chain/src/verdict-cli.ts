@@ -33,7 +33,8 @@
 // Resolution as a service (src/keepers/watch.ts). Each reads the question
 // documents in deployments/<network>.questions.json and fetches the sources
 // itself. One round by default; --every 1m keeps watching.
-//   resolver-run [--dry-run] [--every 1m]  the resolver proposes the answer on its open markets
+//   resolver-run [--dry-run] [--every 1m]  the resolver proposes the answer on its open markets, then
+//                                          proposes every derived market whose legs decide it
 //   guardian-watch [--veto] [--arbitrate] [--every 1m]   g1 + g2 check every live proposal
 //
 // DAO-resolved markets (L2, src/dao-node.ts): a ContractsLibrary DAO whose
@@ -47,6 +48,15 @@
 //                                          of those that can propose and the role has not voted in)
 //   dao-polls                              every poll, its phase and tally
 //   dao-advance [--every 1m] [--as role]   accept, end voting, tally, then end + propose (or close)
+//
+// Derived markets (src/derived-node.ts): resolved by other markets' final
+// results through a `derived` instance, which anyone may run. The question
+// is written from the legs. Record: deployments/<network>.derived.json.
+//   market-create --combo <id>[:yes|no],<id>[:yes|no],…   Yes when every leg ends on its side (default yes)
+//   market-create --range <aboveLowId>,<aboveHighId>     Yes when the lower threshold's market ends Yes and the higher one's No
+//   market-create --given <id>[:yes|no] --then <id>      if the --given market ends on its side, as the --then market ends;
+//                                          otherwise Void
+//   derived-propose <marketId> [--as role] propose the outcome its legs give (any role pays)
 //
 // Attestor-resolved markets (L3, src/attestor-node.ts): a t-of-n BLS
 // attestor group whose one combined signature proposes. Attestors are
@@ -109,6 +119,18 @@ import {
   createMarketParts,
   creatorAuth,
   atStakeVariant,
+  checkFormula,
+  comboFormula,
+  createDerivedMarketParts,
+  derivedQuestion,
+  derivedScripts,
+  derivedTimeline,
+  type Formula,
+  formulaMarketIds,
+  givenFormula,
+  isRegistered,
+  type Leg,
+  rangeFormula,
   listPolls,
   pollCannotPropose,
   pollPhase,
@@ -189,6 +211,8 @@ import {
 import { formatStats, ordersOnEveryBook, statsOf } from "./stats.js";
 import { DISPUTE_COMMANDS, runDisputeCommand } from "./dispute-cli.js";
 import { disputeOrNull } from "./dispute-node.js";
+import { findDerived, loadDerivedRecord, proposeDerived, recordDerived } from "./derived-node.js";
+import { derivedRound } from "./keepers/derived.js";
 
 export const VERDICT_COMMANDS = [
   "deploy",
@@ -226,6 +250,7 @@ export const VERDICT_COMMANDS = [
   "attest-sign",
   "attest-propose",
   "attestor-run",
+  "derived-propose",
   ...DISPUTE_COMMANDS,
 ] as const;
 
@@ -242,7 +267,7 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   faucet: ["to"],
   markets: [],
   stats: ["json"],
-  "market-create": ["doc", "ada-usd", "trading", "resolution", "claim", "unit", "collateral", "resolver", "dao", "attestor"],
+  "market-create": ["doc", "ada-usd", "trading", "resolution", "claim", "unit", "collateral", "resolver", "dao", "attestor", "combo", "range", "given", "then"],
   "market-mint": [],
   "market-burn": [],
   "market-propose": [],
@@ -273,6 +298,7 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   "attest-sign": ["signers"],
   "attest-propose": ["signers"],
   "attestor-run": ["signers", "dry-run", "every"],
+  "derived-propose": [],
   "dispute-deploy": ["bond", "min-claim"],
   bonds: [],
   "market-dispute": [],
@@ -338,6 +364,39 @@ export function parseDuration(s: string): number {
   const n = Number(m[1]);
   const mult = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[(m[2] ?? "ms") as "ms"];
   return n * mult;
+}
+
+/**
+ * A derived market's formula from market-create's options: `--combo
+ * id[:yes|no],…` (each leg's side, Yes by default), `--range low,high` (two
+ * market ids) or `--given id[:yes|no] --then id`. Null without any of them.
+ */
+export function formulaOfFlags(flags: Flags): Formula | null {
+  const leg = (s: string, sided: boolean): Leg => {
+    const m = /^([0-9a-fA-F]{64})(?::(yes|no))?$/i.exec(s.trim());
+    if (!m || (!sided && m[2] !== undefined)) {
+      throw new Error(`Not a leg: ${s} (a market id, 64 hex digits${sided ? ", optionally followed by :yes or :no" : ""})`);
+    }
+    return { marketId: m[1]!.toLowerCase(), side: m[2]?.toLowerCase() === "no" ? "No" : "Yes" };
+  };
+  const given = [flags.combo, flags.range, flags.given].filter((f) => f !== undefined).length;
+  if (flags.then !== undefined && flags.given === undefined) throw new Error("--then goes with --given");
+  if (given === 0) return null;
+  if (given > 1) throw new Error("A derived market has one formula: --combo, --range or --given");
+  let f: Formula;
+  if (typeof flags.combo === "string") {
+    f = comboFormula(flags.combo.split(",").map((l) => leg(l, true)));
+  } else if (typeof flags.range === "string") {
+    const ids = flags.range.split(",");
+    if (ids.length !== 2) throw new Error("--range takes two market ids: the lower threshold's, then the higher one's");
+    f = rangeFormula(leg(ids[0]!, false).marketId, leg(ids[1]!, false).marketId);
+  } else {
+    if (typeof flags.then !== "string") throw new Error("--given needs --then <marketId>, the market whose outcome it takes");
+    const c = leg(String(flags.given), true);
+    f = givenFormula(c.marketId, leg(flags.then, false).marketId, c.side);
+  }
+  checkFormula(f);
+  return f;
 }
 
 function outcomeOf(s: string | undefined): Outcome {
@@ -611,6 +670,82 @@ function printEvents(who: string, events: KeeperEvent[]): void {
   }
 }
 
+/** Where the derived keeper finds formulas of markets created elsewhere: their creation's CIP-20 message. */
+function formulaSources(rt: VerdictRuntime) {
+  return {
+    read: (h: string) => txMessage(rt.provider, h),
+    mintTx: (m: MarketUtxo) => beaconMintTx(rt.provider, rt.scripts.outcome.hash + m.datum.marketId),
+  };
+}
+
+/**
+ * market-create with --combo, --range or --given: a market resolved by its
+ * legs. The question is written from them (derivedQuestion), so none may be
+ * given, and the resolver is the formula's instance, so no --resolver, --dao
+ * or --attestor. The instance is registered in the same transaction unless a
+ * market already registered it.
+ */
+async function createDerivedMarket(rt: VerdictRuntime, formula: Formula, args: string[], flags: Flags, creator: Role, ttlMs: number): Promise<void> {
+  if (args.length > 0 || flags.doc !== undefined || flags["ada-usd"] !== undefined) {
+    throw new Error("A derived market's question is written from its legs: give no question, --doc or --ada-usd");
+  }
+  if (flags.resolver !== undefined || flags.dao !== undefined || flags.attestor !== undefined) {
+    throw new Error("A derived market's resolver is its formula: --resolver, --dao and --attestor do not apply");
+  }
+  const settings = await readConfig(rt.provider, rt.scripts);
+  if (!settings) throw new Error("S_M is not on chain: deploy before this");
+  const d = derivedScripts(rt.ctx, formula);
+  const markets = await listMarkets(rt.provider, rt.scripts);
+  const legs = formulaMarketIds(formula).map((id) => {
+    const l = markets.find((m) => m.datum.marketId === id);
+    if (!l) throw new Error(`No market ${id} on ${rt.network} to use as a leg`);
+    return l;
+  });
+  const questions = await keeperQuestions(rt);
+  const question = derivedQuestion(
+    formula,
+    legs.map((l) => ({ marketId: l.datum.marketId, question: questions.get(l.datum.questionHash) ?? null })),
+    d.hash,
+  );
+  const now = await rt.now();
+  const timeline = derivedTimeline(settings.datum.current, now, legs.map((l) => l.datum), {
+    ttlMs,
+    tradingMs: typeof flags.trading === "string" ? parseDuration(flags.trading) : undefined,
+    resolutionMs: typeof flags.resolution === "string" ? parseDuration(flags.resolution) : undefined,
+    claimMs: typeof flags.claim === "string" ? parseDuration(flags.claim) : undefined,
+  });
+  const utxos = await rt.wallets[creator].wallet.getUtxos();
+  const seed = utxos.find((u) => u.output.amount.length === 1 && !u.output.scriptRef);
+  if (!seed) throw new Error(`${creator} has no ADA-only UTxO to use as the market seed`);
+  const registered =
+    loadDerivedRecord(rt.network).markets.some((e) => e.hash === d.hash) || (await isRegistered(rt.provider, d.rewardAddress));
+  const questionHash = createHash("sha256").update(questionText(question)).digest("hex");
+  const action = createDerivedMarketParts(rt.ctx, d, {
+    seed,
+    settings,
+    terms: {
+      questionHash,
+      collateral: typeof flags.collateral === "string" ? collateralOf(rt, flags.collateral) : tusdClass(rt.scripts),
+      unit: BigInt(typeof flags.unit === "string" ? flags.unit : "2000000"),
+      ...timeline,
+      // createDerivedMarketParts sets the resolver to the instance.
+      resolver: { kind: "single", credential: { kind: "script", hash: d.hash } },
+      creator: rt.wallets[creator].address,
+    },
+    now,
+    ttlMs,
+    legs,
+    registered,
+  });
+  const built = await rt.send(creator, action);
+  recordQuestion(rt.network, question);
+  recordDerived(rt.network, { marketId: action.marketId, formula, hash: d.hash, rewardAddress: d.rewardAddress, txs: { create: built.txHash } });
+  printTx(`Created derived market ${action.marketId}.`, built.txHash);
+  console.log(`  ${question.title}`);
+  console.log(`  resolver: derived ${d.hash}${registered ? " (already registered)" : " (registered in this transaction)"}`);
+  console.log(`  trading until ${fmtTime(timeline.cutoff)}; resolution by ${fmtTime(timeline.resolutionTimeout)}; claim by ${fmtTime(timeline.claimDeadline)}`);
+}
+
 /** Without --min-price a sell takes at least the unit over this per token. */
 const SELL_FLOOR_SHARE = 20n;
 
@@ -706,7 +841,13 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
 
     case "market-create": {
       const usage =
-        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--collateral usdcx|<unit>] [--resolver role | --dao | --attestor]";
+        "market-create <question> | --doc <file.json> | --ada-usd <threshold> [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--collateral usdcx|<unit>] [--resolver role | --dao | --attestor]" +
+        " | --combo <id>[:yes|no],… | --range <lowId>,<highId> | --given <id>[:yes|no] --then <id>";
+      const formula = formulaOfFlags(flags);
+      if (formula) {
+        await createDerivedMarket(rt, formula, args, flags, as("creator"), ttlMs);
+        return;
+      }
       let question: string | QuestionDoc | null = null;
       const adaUsd = typeof flags["ada-usd"] === "string" ? flags["ada-usd"] : undefined;
       if (adaUsd !== undefined) {
@@ -988,9 +1129,29 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const who = as("resolver");
       const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
       await keeperLoop(every, async () => {
-        const events = await resolverRound(rt, await keeperQuestions(rt), { as: who, dryRun: flags["dry-run"] === true, ttlMs });
+        const dryRun = flags["dry-run"] === true;
+        const events = await resolverRound(rt, await keeperQuestions(rt), { as: who, dryRun, ttlMs });
         printEvents(`resolver (${who})`, events);
+        printEvents(`derived (${who} pays)`, await derivedRound(rt, { as: who, dryRun, ttlMs, ...formulaSources(rt) }));
       });
+      return;
+    }
+
+    case "derived-propose": {
+      need(args, 1, "derived-propose <marketId> [--as role]");
+      const who = as("resolver");
+      const m = await marketOf(rt, args[0]!);
+      const d = await findDerived(rt, m, formulaSources(rt));
+      if (d === undefined) throw new Error(`The provider did not say how ${m.datum.marketId} was created; try again`);
+      if (d === null) {
+        throw new Error(`${m.datum.marketId} is not a derived market (or its formula is in neither ${rt.network}.derived.json nor its creation's message)`);
+      }
+      const done = await proposeDerived(rt, d, m, { payer: who, ttlMs });
+      printTx(
+        `Proposed ${done.outcome} for derived market ${m.datum.marketId} from ${done.legsRead.length} leg(s); final after ${fmtTime(done.finalizeAfter)}.`,
+        done.txHash,
+      );
+      for (const l of done.legsRead) console.log(`  read leg ${l}`);
       return;
     }
 

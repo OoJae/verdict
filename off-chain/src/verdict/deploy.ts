@@ -226,6 +226,11 @@ function recordOf(cfg: DeployConfig, s: VerdictScripts, prev?: DeploymentRecord)
   };
 }
 
+/** Whether the stake credential of `rewardAddress` is registered (false when the provider cannot say). */
+export async function isRegistered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
+  return registered(fetcher, rewardAddress);
+}
+
 async function registered(fetcher: IFetcher, rewardAddress: string): Promise<boolean> {
   // A Blockfrost-compatible account says whether it is registered with
   // `active` (or `active_epoch`). Yaci Store answers 200 for any credential

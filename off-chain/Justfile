@@ -205,6 +205,16 @@ attest-propose id outcome *args: _install
 attestor-run *args: _install
     npx tsx src/cli.ts attestor-run {{args}}
 
+# ------------------------------------------------------- derived markets
+# Markets resolved by other markets' final results: `just market-create
+# --combo <id>:yes,<id>:yes`, `--range <lowId>,<highId>` or `--given <id>
+# --then <id>`. Record: ../deployments/<network>.derived.json. resolver-run
+# also proposes every derived market whose legs decide it.
+
+# Propose <id>'s outcome from its legs (anyone may: `--as alice` pays).
+derived-propose id *args: _install
+    npx tsx src/cli.ts derived-propose {{id}} {{args}}
+
 # Open disputes (src/dispute-cli.ts). Register the dispute guardian, then the committee makes it
 # the guardian of new markets; rerun after the apply delay to apply.
 dispute-deploy *args: _install
@@ -241,7 +251,7 @@ grant-recover id *args: _install
 # Rerun the end-to-end rejection suites and write ../reports/attacks/*.json
 # (every attack tried and the script that rejected it; the frontend's Attacks page).
 attack-report: _install
-    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts
+    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts src/verdict/when-verdict.test.ts src/verdict/derived.test.ts
 
 clean:
     @rm -rf node_modules dist
