@@ -40,7 +40,7 @@ import {
 } from "verdict-off-chain";
 
 import { type LoadedAttestor, loadAttestor } from "../chain/attestor";
-import { ChainClient, CLAIM_MS } from "../chain/ChainClient";
+import { ChainClient, CLAIM_MS, PRACTICE_WALLET_ONLY } from "../chain/ChainClient";
 import { type LoadedDispute, loadDispute } from "../chain/dispute";
 import { questionIndex, sha256Hex } from "../chain/questions";
 import { type ActionContext, type CreatedMarket, type CreateMarketRequest, VerdictError } from "../client";
@@ -102,14 +102,24 @@ export interface PracticeAccount {
 }
 
 export class PracticeSession {
+  private readonly made: PracticeAccount[];
+
   private constructor(
     readonly ledger: PracticeLedger,
     readonly client: ChainClient,
+    /** The wallet the session starts with. */
     readonly account: PracticeAccount,
     readonly snapshot: PracticeSnapshot,
     readonly deployment: DeploymentRecord,
     private readonly options: PracticeOptions,
-  ) {}
+  ) {
+    this.made = [account];
+  }
+
+  /** Every wallet of the session, oldest to newest: the accounts the app can act as. */
+  get accounts(): readonly PracticeAccount[] {
+    return this.made;
+  }
 
   /** Open the ledger, fund a fresh wallet, and mint its tUSD through the real faucet. */
   static async start(options: PracticeOptions): Promise<PracticeSession> {
@@ -139,6 +149,8 @@ export class PracticeSession {
       attestor: () => (attestor ??= r.attestor ? loadAttestor(r.attestor, network, outcome) : null),
       dispute: () => (dispute ??= r.dispute ? loadDispute(r.dispute, network, outcome) : null),
       onSettled: options.onSettled,
+      // Only the session's own wallets sign: never a connected wallet.
+      acceptsWallet: (w) => w instanceof PracticeWallet,
     });
     const session = new PracticeSession(ledger, client, await PracticeSession.account(ledger, options.ada ?? DEFAULT_ADA, options.key), snapshot, deployment, options);
     const tusd = options.tusd ?? DEFAULT_TUSD;
@@ -162,6 +174,7 @@ export class PracticeSession {
     const a = await PracticeSession.account(this.ledger, opts.ada ?? DEFAULT_ADA);
     const tusd = opts.tusd ?? DEFAULT_TUSD;
     if (tusd > 0n) await this.client.faucet(a.ctx, { amount: tusd });
+    this.made.push(a);
     return a;
   }
 
@@ -295,7 +308,7 @@ export class PracticeSession {
   }
 
   private walletOf(ctx: ActionContext): PracticeWallet {
-    if (!(ctx.wallet instanceof PracticeWallet)) throw new VerdictError("Practice steps are signed by a practice wallet.");
+    if (!(ctx.wallet instanceof PracticeWallet)) throw new VerdictError(PRACTICE_WALLET_ONLY);
     return ctx.wallet;
   }
 }

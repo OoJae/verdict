@@ -11,7 +11,8 @@ import { type LoadedDispute, loadDispute } from "./chain/dispute";
 import { questionIndex } from "./chain/questions";
 import type { VerdictClient } from "./client";
 import { MockClient } from "./mock/MockClient";
-import { type PracticeOptions, type PracticeSession, startPractice } from "./practice";
+import { type PracticeAccount, type PracticeOptions, type PracticeSession, startPractice } from "./practice";
+import { clientOf, PRACTICE_OFF, type PracticeState, PracticeSwitch } from "./practice/switch";
 import { parseStage } from "./stage";
 import { useWallet } from "../wallet/WalletContext";
 
@@ -25,13 +26,21 @@ interface ClientApi {
   /**
    * Practice mode's session while it is on, else null. While it is on,
    * `client` is the session's: every read and action goes to the practice
-   * ledger, and actions are signed by `practice.account`'s wallet.
+   * ledger, and `useActor` acts as `practiceAccount`, never as the
+   * connected wallet.
    */
   practice: PracticeSession | null;
-  /** Turn practice mode on (its engine loads now), or start it again from the snapshot. */
+  /** The practice wallet actions are signed with (one of `practice.accounts`), or null. */
+  practiceAccount: PracticeAccount | null;
+  /**
+   * Turn practice mode on (its engine loads now), or start it again from the
+   * snapshot. A later call, or `leavePractice`, supersedes one still opening.
+   */
   enterPractice: (options?: Partial<PracticeOptions>) => Promise<PracticeSession>;
   /** Back to the chain (or the demo); everything done in practice is gone. */
   leavePractice: () => void;
+  /** Act as another wallet of the practice session (see `PracticeSession.newAccount`). */
+  actAs: (account: PracticeAccount) => void;
 }
 
 /** When to read the chain again after a transaction is in a block. */
@@ -126,29 +135,36 @@ export function ClientProvider({ children }: { children: ReactNode }) {
   const walletRefreshRef = useRef(wallet.refresh);
   walletRefreshRef.current = wallet.refresh;
 
-  const [practice, setPractice] = useState<PracticeSession | null>(null);
-  const enterPractice = useCallback(
-    async (options: Partial<PracticeOptions> = {}) => {
-      const session = await startPractice({
-        ...options,
-        onSettled: (txHash) => {
-          invalidate();
-          setSettled((s) => new Set(s).add(txHash));
-          options.onSettled?.(txHash);
+  // Practice mode (./practice/switch.ts): a new session, or none, starts the
+  // settled set afresh; any change, a switch of acting wallet too, rereads.
+  const [practiceState, setPracticeState] = useState<PracticeState>(PRACTICE_OFF);
+  const practiceSettledRef = useRef<(txHash: string) => void>(() => undefined);
+  practiceSettledRef.current = (txHash: string) => {
+    invalidate();
+    setSettled((s) => new Set(s).add(txHash));
+  };
+  const practiceSwitch = useMemo(
+    () =>
+      new PracticeSwitch(
+        (next, prev) => {
+          setPracticeState(next);
+          if (next.session !== prev.session) setSettled(new Set());
+          setVersion((v) => v + 1);
         },
-      });
-      setPractice(session);
-      setSettled(new Set());
-      setVersion((v) => v + 1);
-      return session;
-    },
-    [invalidate],
+        (options) =>
+          startPractice({
+            ...options,
+            onSettled: (txHash) => {
+              practiceSettledRef.current(txHash);
+              options.onSettled?.(txHash);
+            },
+          }),
+      ),
+    [],
   );
-  const leavePractice = useCallback(() => {
-    setPractice(null);
-    setSettled(new Set());
-    setVersion((v) => v + 1);
-  }, []);
+  const enterPractice = useCallback((options: Partial<PracticeOptions> = {}) => practiceSwitch.enter(options), [practiceSwitch]);
+  const leavePractice = useCallback(() => practiceSwitch.leave(), [practiceSwitch]);
+  const actAs = useCallback((account: PracticeAccount) => practiceSwitch.actAs(account), [practiceSwitch]);
 
   const chainClient = useMemo<VerdictClient>(() => {
     if (DATA_MODE === "chain") {
@@ -175,10 +191,12 @@ export function ClientProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider]);
 
-  const client = practice?.client ?? chainClient;
+  const client = clientOf(practiceState, chainClient);
+  const practice = practiceState.session;
+  const practiceAccount = practiceState.account;
   const api = useMemo(
-    () => ({ client, version, invalidate, settled, practice, enterPractice, leavePractice }),
-    [client, version, invalidate, settled, practice, enterPractice, leavePractice],
+    () => ({ client, version, invalidate, settled, practice, practiceAccount, enterPractice, leavePractice, actAs }),
+    [client, version, invalidate, settled, practice, practiceAccount, enterPractice, leavePractice, actAs],
   );
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
 }

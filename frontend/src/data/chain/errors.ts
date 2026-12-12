@@ -109,6 +109,26 @@ function fromSdk(msg: string): string | null {
 
 export type Stage = "build" | "sign" | "submit";
 
+/**
+ * A failed submission in practice mode, where the "network" is the practice
+ * ledger in this tab: its refusal (a PracticeRejection, which Mesh wraps)
+ * names the ledger rule, and nothing was sent anywhere.
+ */
+export function practiceSubmitError(e: unknown): VerdictError {
+  if (e instanceof VerdictError) return e;
+  // Mesh wraps what the ledger threw: read the innermost error.
+  let x: unknown = e;
+  let inner: unknown = e;
+  for (let i = 0; i < 5 && x instanceof Error; i++) {
+    if (x.name === "PracticeRejection") return new VerdictError(`The practice ledger refused the transaction: ${cut(x.message, 300)}`);
+    inner = x;
+    x = (x as { cause?: unknown }).cause;
+  }
+  if (x !== undefined && !(x instanceof Error)) inner = x;
+  const msg = inner instanceof Error ? inner.message : String(inner);
+  return new VerdictError(`The practice ledger could not apply the transaction: ${cut(msg, 300)}`);
+}
+
 /** `opts` says how to word provider failures (see `describeProviderError`). */
 export function friendlyChainError(e: unknown, stage: Stage = "build", opts: DescribeOptions = {}): VerdictError {
   if (e instanceof VerdictError) return e;

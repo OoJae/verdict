@@ -155,7 +155,7 @@ import type {
 import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
 import { daoEffectsOf, DaoResolvers, daoInfoOf, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
-import { friendlyChainError, type Stage } from "./errors";
+import { friendlyChainError, practiceSubmitError, type Stage } from "./errors";
 import { castVotesOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
 import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
@@ -199,7 +199,16 @@ export interface ChainClientOptions {
   evaluator?: IEvaluator;
   /** "practice" when `provider` is practice mode's in-memory ledger. Default "chain". */
   mode?: "chain" | "practice";
+  /**
+   * Which wallets may sign this client's actions. Practice mode accepts only
+   * its own throwaway wallets, so a connected wallet is never asked to sign
+   * a transaction built on practice state. Default: any.
+   */
+  acceptsWallet?: (wallet: ActionWallet) => boolean;
 }
+
+/** Why practice mode refuses a connected wallet's context. */
+export const PRACTICE_WALLET_ONLY = "Practice mode signs with its own throwaway wallet, not your connected wallet.";
 
 export function notDeployedMessage(network: string): string {
   return (
@@ -578,7 +587,15 @@ export class ChainClient implements VerdictClient {
   }
 
   private friendly(e: unknown, stage: Stage = "build"): VerdictError {
+    if (this.mode === "practice" && stage === "submit") return practiceSubmitError(e);
     return friendlyChainError(e, stage, this.errorOptions);
+  }
+
+  /** The wallet that signs for `ctx`, when this client accepts it. */
+  private walletOf(ctx: ActionContext): ActionWallet {
+    const wallet = requireWallet(ctx);
+    if (this.options.acceptsWallet && !this.options.acceptsWallet(wallet)) throw new VerdictError(PRACTICE_WALLET_ONLY);
+    return wallet;
   }
 
   /** The deployment and its scripts; throws "not deployed" without a record. */
@@ -1164,7 +1181,7 @@ export class ChainClient implements VerdictClient {
 
   /** Build with the wallet as payer, sign with wallet.signTx, submit, return the hash. */
   private async send(ctx: ActionContext, action: Action): Promise<TxHash> {
-    const wallet = requireWallet(ctx);
+    const wallet = this.walletOf(ctx);
     const builder = this.txBuilder();
 
     // The wallet's designated collateral, when it has one; otherwise the
@@ -1202,8 +1219,9 @@ export class ChainClient implements VerdictClient {
       await built.submit();
     } catch (e) {
       // The provider may be unreachable from the browser: send the same bytes through the wallet.
+      // Never in practice mode, whose provider is the practice ledger: the bytes stay in this tab.
       const code = (e as { code?: string }).code;
-      if (code === "REJECTED") throw this.friendly(e, "submit");
+      if (code === "REJECTED" || this.mode === "practice") throw this.friendly(e, "submit");
       try {
         await built.submit({ submitter: wallet });
       } catch (e2) {
@@ -1253,7 +1271,7 @@ export class ChainClient implements VerdictClient {
   }
 
   private async act(ctx: ActionContext, needs: (keyof ScriptRefs)[], make: (v: VerdictContext, now: number) => Promise<Action> | Action): Promise<TxHash> {
-    await this.checkAccount(ctx, requireWallet(ctx));
+    await this.checkAccount(ctx, this.walletOf(ctx));
     const v = await this.context(needs);
     const now = await chainTime(this.provider);
     let action: Action;
@@ -1344,7 +1362,7 @@ export class ChainClient implements VerdictClient {
     if (!THRESHOLD.test(threshold) || Number(threshold) <= 0) {
       throw new VerdictError("Enter the threshold in USD per ADA, like 0.4500.");
     }
-    const wallet = requireWallet(ctx);
+    const wallet = this.walletOf(ctx);
     const b = this.resolve();
     const group = this.attestorFor(b);
     if (!group) {
