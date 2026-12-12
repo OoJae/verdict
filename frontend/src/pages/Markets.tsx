@@ -193,11 +193,15 @@ export function MarketsPage() {
           </ul>
         </>
       )}
-      <p className="muted small docket-note">
-        Implied YES is indicative: the middle of the best YES bid and ask in Verdict's own order book, divided by the
-        market's unit. It shows only when that book has both a bid and an ask of at least {MIN_IMPLIED_SIZE.toString()}{" "}
-        tokens; Verdict itself sets no prices.
-      </p>
+      {/* The note on the price column waits for the list, so it does not sit
+          under the loading line and then jump away. */}
+      {q.data && (
+        <p className="muted small docket-note">
+          Implied YES is indicative: the middle of the best YES bid and ask in Verdict's own order book, divided by the
+          market's unit. It shows only when that book has both a bid and an ask of at least{" "}
+          {MIN_IMPLIED_SIZE.toString()} tokens; Verdict itself sets no prices.
+        </p>
+      )}
     </section>
   );
 }
