@@ -422,12 +422,12 @@ function submitOutcome(err: unknown): { outcome: "refused" | "unknown"; status?:
  * taken, so running the command again is safe. A submit whose outcome is
  * unknown (no answer, a timeout, a server error: the transaction may be on its
  * way) is not a failure: building again would make a second transaction that
- * can land beside the first. So its hash is logged at once and waited for, the
- * same bytes resent while it is not visible; a timeout names it. A resend that
- * the node refuses because the same bytes are already in (Yaci: "All inputs
- * are spent. Transaction has probably already been included") does not end
- * the wait: Mesh knows those bytes were sent, and the wait reports a resend's
- * error only if it times out.
+ * can land beside the one already sent. So its hash is logged at once and
+ * waited for, the same bytes resent while it is not visible; a timeout names
+ * it. A resend that the node refuses because the same bytes are already in
+ * (Yaci: "All inputs are spent. Transaction has probably already been
+ * included") does not end the wait: Mesh knows those bytes were sent, and the
+ * wait reports a resend's error only if it times out.
  */
 async function submitAndWait(conn: Connection, built: BuiltTx): Promise<void> {
   try {
@@ -605,7 +605,7 @@ export async function runtimeFromEnv(
   const conn = await connectFromEnv(networkArg, log, opts);
   const record = loadRecord(conn.network);
   if (record === null) {
-    throw new Error(`No deployment for ${conn.network} (${deploymentPath(conn.network)}). Run \`just deploy\` first.`);
+    throw new Error(`No deployment for ${conn.network} (${deploymentPath(conn.network)}). Run \`just deploy\` to make one.`);
   }
   return runtimeOn(conn, record);
 }

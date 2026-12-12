@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ready } from "@cardano-sdk/crypto";
-import { type IFetcher, MeshWallet, TxBuilder, type UTxO } from "@meshsdk/core";
+import { type IFetcher, MeshWallet, ProviderError, TxBuilder, type UTxO } from "@meshsdk/core";
 import { TxEmulator } from "@meshsdk/tx-emulator";
 import { describe, expect, it, vi } from "vitest";
 
@@ -105,7 +105,7 @@ describe("provider precedence", () => {
 });
 
 describe("network selection", () => {
-  // As connectFromEnv does: the default network first, then the rest of the configuration.
+  // As connectFromEnv does: the default network, then the rest of the configuration.
   const chosen = () => {
     const network = defaultNetwork();
     const env = loadEnv();
@@ -351,7 +351,7 @@ describe("a submit whose outcome is unknown (emulator)", () => {
     await ready();
     const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
     const provider = em as unknown as ChainProvider;
-    // The first submit after `lose` is set is lost on the way: no answer, nothing sent.
+    // The next submit after `lose` is set is lost on the way: no answer, nothing sent.
     let lose = false;
     const sent: string[] = [];
     const submitter = {
@@ -442,7 +442,7 @@ describe("a submit the provider refused fails at once; one whose outcome is unkn
     return { em, runtime, tusd };
   }
 
-  it("a ledger or script rejection (400), a wrong or missing key, a rate limit or a body too large: an error at once, nothing waited for", async () => {
+  it("a ledger or script rejection (400), a wrong or missing key, a rate limit or a body too large, also when named with no status: an error at once, nothing waited for", async () => {
     const { runtime, tusd } = await deployed();
     const cases: [string, unknown, RegExp][] = [
       ["a ledger rejection", answered(400, { status_code: 400, error: "Bad Request", message: "ShelleyTxValidationError ... (ValueNotConservedUTxO ...)" }), /ValueNotConservedUTxO/],
@@ -451,6 +451,9 @@ describe("a submit the provider refused fails at once; one whose outcome is unkn
       ["no key", answered(401, "Unauthorized"), /\(HTTP 401\); it was not submitted/],
       ["a rate limit", answered(429, { status_code: 429, error: "Project Over Limit", message: "Usage is over limit." }), /\(HTTP 429\); it was not submitted/],
       ["a body too large", answered(413, "Payload Too Large"), /\(HTTP 413\); it was not submitted/],
+      // Mesh reads a reason but no status from these: a provider's own error of a kind, and a gRPC code (UTxO RPC).
+      ["a wrong key, named with no status", new ProviderError("Invalid project token.", { kind: "unauthorized" }), /^The provider refused [0-9a-f]{64}; it was not submitted\.\n {2}provider: Invalid project token\.$/],
+      ["a rate limit, named with no status", Object.assign(new Error("[resource_exhausted] quota exceeded"), { name: "ConnectError", code: 8 }), /^The provider refused [0-9a-f]{64}; it was not submitted\.\n {2}provider: \[resource_exhausted\] quota exceeded$/],
     ];
     const before = await tusd();
     for (const [what, error, says] of cases) {
@@ -463,12 +466,13 @@ describe("a submit the provider refused fails at once; one whose outcome is unkn
     expect(await tusd()).toBe(before);
   }, 60_000);
 
-  it("no answer, a timeout, a server error or an error that says nothing: the hash is waited for and the same bytes resent", async () => {
+  it("no answer, a timeout, a 425, a server error or an error that says nothing: the hash is waited for and the same bytes resent", async () => {
     const { em, runtime, tusd } = await deployed();
     const cases: [string, unknown][] = [
       ["no answer", unanswered("ECONNRESET", "socket hang up")],
       ["a timeout", unanswered("ECONNABORTED", "timeout of 30000ms exceeded")],
       ["a request timeout (408)", answered(408, "Request Timeout")],
+      ["too early (425)", answered(425, "Too Early")],
       ["a server error", answered(500, { status_code: 500, error: "Internal Server Error" })],
       ["a gateway that did not answer", answered(502, "Bad Gateway")],
       ["an error that says nothing", new Error("boom")],
