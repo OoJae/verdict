@@ -1,0 +1,16 @@
+{
+  "network": "preprod",
+  "arbiter": {
+    "kind": "script",
+    "hash": "09d55433a09fbcfda2920b20f75cba1511708dd7f354c45db4ae2862"
+  },
+  "bond": "50000000",
+  "hash": "2298c080be20a5d46b103d367327b400c9c5b4d100a24ee11f779be8",
+  "address": "addr_test1wq3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdn2w8y",
+  "rewardAddress": "stake_test17q3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdm5ksw",
+  "txs": {
+    "register": "351a1afc7e8be71c51cb8e9a397e3a7880f1eba4bdb2f705dc960f03ca62ccd5",
+    "propose": "f57c4f3de8b7d668d6c8040d15867e314dc8e7c02bed0b55b63cd547b3602a53",
+    "apply": "3c1266f1c903e2a68e06ba72410b575f70eaf507a7a2d9379d7f273ff2935fdd"
+  }
+}
