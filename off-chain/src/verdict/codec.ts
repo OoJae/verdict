@@ -31,6 +31,7 @@ import type {
 import type {
   AccountRedeemer,
   AssetClass,
+  Bond,
   ConfigBounds,
   Credential,
   MarketConfig,
@@ -511,6 +512,18 @@ export function decodeOutRef(v: PlutusJson, what = "OutputReference"): OutRef {
   const r = constr(v, what, 2);
   if (r.index !== 0) throw new DecodeError(what);
   return { txHash: bytes(r.fields[0]!, `${what}.transaction_id`), outputIndex: num(r.fields[1]!, `${what}.output_index`) };
+}
+
+/** The datum of a bond locked by a dispute (see dispute.ts). */
+export function decodeBond(v: PlutusJson | string): Bond {
+  const { index, fields } = constr(toJson(v), "Bond", 4);
+  if (index !== 0) throw new DecodeError("Bond");
+  return {
+    marketId: bytes(fields[0]!, "market_id"),
+    challenger: decodePlutusAddress(fields[1]!, "challenger"),
+    proposed: decodeOutcome(fields[2]!, "proposed"),
+    claimDeadline: num(fields[3]!, "claim_deadline"),
+  };
 }
 
 export function decodeOrderDatum(v: PlutusJson | string): OrderDatum {

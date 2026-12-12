@@ -10,7 +10,8 @@
 //   which depends on nothing (adding it changed no other hash), and
 //   resolve_effect, one instance per DAO-resolved market and side, which
 //   depends on outcome and a DAO's proposal validator (nothing depends on it),
-//   and bls_attestor, one per attestor group, which depends on outcome.
+//   and bls_attestor, one per attestor group, which depends on outcome, and
+//   dispute, one per (arbiter, bond), which depends on outcome.
 //
 // Pure and browser-safe: no I/O. The blueprint is bundled at build time from
 // ../blueprint/plutus.json; without it every function here throws a clear
@@ -372,6 +373,21 @@ export function blsAttestorScript(
   // The 96-byte group key is longer than one Data chunk (see applyExact).
   const s = applyExact("bls_attestor.bls_attestor", [outcomePolicy.toLowerCase(), groupKey.toLowerCase(), networkTagHex.toLowerCase()]);
   return { ...s, rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
+}
+
+/**
+ * An open-dispute guardian (`dispute`): anyone can veto with a bond of
+ * `bond` lovelace, and `arbiter` decides. One instance serves every market
+ * whose guardian names it; bonds sit at `address`.
+ */
+export function disputeScript(
+  outcomePolicy: string,
+  arbiter: Credential,
+  bond: bigint,
+  networkId: 0 | 1 = 0,
+): ScriptInfo & { address: string; rewardAddress: string } {
+  const s = applyExact("dispute.dispute", [outcomePolicy.toLowerCase(), credentialToData(arbiter), bond]);
+  return { ...s, address: scriptAddr(s.script, networkId), rewardAddress: serializeRewardAddress(s.hash, true, networkId) };
 }
 
 /** The resolver of a market the attestor group `attestorHash` resolves. */

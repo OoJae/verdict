@@ -12,3 +12,4 @@ export * from "./dao.js";
 export * from "./attest.js";
 export * from "./attestor.js";
 export * from "./provider.js";
+export * from "./dispute.js";

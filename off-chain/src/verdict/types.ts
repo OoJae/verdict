@@ -138,3 +138,13 @@ export type OrderDatum = {
 
 /** `venue.OrderRedeemer`: Fill (F1-F5, `outIx` is the continuation) or Cancel (F6). */
 export type OrderRedeemer = { kind: "Fill"; outIx: number } | { kind: "Cancel" };
+
+/** A bond locked by whoever disputes a proposed result (`dispute`). */
+export type Bond = {
+  marketId: string;
+  /** Where the bond goes back to. */
+  challenger: PlutusAddress;
+  /** The proposed outcome it disputes. */
+  proposed: Outcome;
+  claimDeadline: number;
+};
