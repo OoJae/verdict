@@ -9,18 +9,25 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="description" content="Verdict: binary event markets settled as conditional tokens on Cardano." />
     <title>Verdict</title>
+    <!-- A theme saved in the app (light or dark) is set on <html> before the first paint, so the loading
+         screen and the app open in the same colours. An external, blocking script: the page allows no inline
+         script (hosting.mjs, CONTENT_SECURITY_POLICY). -->
+    <script src="/theme-boot.js"></script>
     <!-- The loading screen below, shown until the app's script has loaded and React replaces it: the seal on
-         the ink ground, its seam slowly opening and closing. CSS only (the page allows no inline script). -->
+         the ink ground, its seam slowly opening and closing. Its colours follow the same rule as tokens.css:
+         a saved theme (data-theme) wins, else the system's scheme. -->
     <style>
       @media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}
       html,body{margin:0;background:#0E0D0B}
+      html{color-scheme:dark}
       .boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.4rem;background:#0E0D0B;color:#9D9587;font:400 .9rem/1.5 "Public Sans Variable","Helvetica Neue",Arial,system-ui,sans-serif;letter-spacing:.005em}
       .boot-seal{width:64px;height:64px;overflow:visible}
       .boot-outer{fill:#EEE7D8}.boot-wedge{fill:#43B3AE}
       .boot-wedge{animation:boot-seam 3.2s ease-in-out infinite alternate;transform-box:view-box;transform-origin:32px 32px}
       @keyframes boot-seam{from{transform:translateY(0)}to{transform:translateY(-1.6px)}}
       .boot-note{margin:0}
-      @media (prefers-color-scheme:light){html,body,.boot{background:#F2ECDF}.boot{color:#5F584C}.boot-outer{fill:#1A1814}.boot-wedge{fill:#1F6E6A}}
+      @media (prefers-color-scheme:light){html:not([data-theme=dark]){color-scheme:light}html:not([data-theme=dark]),html:not([data-theme=dark]) body,html:not([data-theme=dark]) .boot{background:#F2ECDF}html:not([data-theme=dark]) .boot{color:#5F584C}html:not([data-theme=dark]) .boot-outer{fill:#1A1814}html:not([data-theme=dark]) .boot-wedge{fill:#1F6E6A}}
+      html[data-theme=light]{color-scheme:light}html[data-theme=light],html[data-theme=light] body,html[data-theme=light] .boot{background:#F2ECDF}html[data-theme=light] .boot{color:#5F584C}html[data-theme=light] .boot-outer{fill:#1A1814}html[data-theme=light] .boot-wedge{fill:#1F6E6A}
       @media (prefers-reduced-motion:reduce){.boot-wedge{animation:none}}
     </style>
   </head>
