@@ -146,6 +146,42 @@ export interface Market {
   dao: MarketDao | null;
   /** Attestor resolution (L3): the group, when the resolver is this build's attestor group's credential, else null. */
   attestor: AttestorInfo | null;
+  /** Open disputes: set when the market's guardian is this build's dispute script, else null. */
+  dispute?: MarketDispute | null;
+}
+
+/** The dispute guardian this build knows (deployments/<network>.dispute.json, checked). */
+export interface DisputeInfo {
+  /** Lovelace a challenger locks. */
+  bond: bigint;
+  hash: Hex;
+  /** Where bonds are locked. */
+  address: string;
+  arbiter: Credential;
+  /** "2-of-3 guardian multisig", when the arbiter is one the deployment names. */
+  arbiterLabel: string | null;
+  registerTx: TxHash | null;
+  source: string;
+}
+
+/** A bond locked by a dispute. */
+export interface BondView {
+  ref: OutRef;
+  lovelace: bigint;
+  /** Where the bond goes back to (bech32). */
+  challenger: string;
+  proposed: Outcome;
+  claimDeadline: PosixMs;
+  /** What settling it would do now. */
+  fate: "returned" | "forfeited" | "pending";
+}
+
+export interface MarketDispute {
+  info: DisputeInfo;
+  /** The bond of this market's dispute: null when nobody disputed it, or the arbiter vetoed on its own. */
+  bond: BondView | null;
+  /** From when anyone may let a disputed proposal stand (POSIX ms), while disputed. */
+  standFrom: PosixMs | null;
 }
 
 /** A holder's YES / NO balance in one market. */

@@ -1,0 +1,90 @@
+{
+  "suite": "dispute",
+  "source": "off-chain/src/verdict/dispute.test.ts",
+  "cases": [
+    {
+      "group": "open disputes on the TxEmulator",
+      "test": "the arbiter stays silent: in the last third of the window anyone lets the proposal stand, and the bond goes back",
+      "rules": [
+        "DG3"
+      ],
+      "rejections": [
+        {
+          "note": "DG3: letting a proposal stand while the arbiter still has time",
+          "rules": [
+            "DG3"
+          ],
+          "rejectedBy": [
+            "dispute · withdraw"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "open disputes on the TxEmulator",
+      "test": "the arbiter can still veto on its own, and then no bond exists to let the proposal stand",
+      "rules": [
+        "VT2",
+        "AR2"
+      ],
+      "rejections": [
+        {
+          "note": "VT2/AR2: the arbiter without the dispute script",
+          "rules": [
+            "VT2",
+            "AR2"
+          ],
+          "rejectedBy": [
+            "outcome · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "open disputes on the TxEmulator",
+      "test": "disputing takes a full bond with its token, and only the challenger can get it back",
+      "rules": [
+        "DG2",
+        "DB3"
+      ],
+      "rejections": [
+        {
+          "note": "DG2: a bond one lovelace short",
+          "rules": [
+            "DG2"
+          ],
+          "rejectedBy": [
+            "dispute · withdraw"
+          ]
+        },
+        {
+          "note": "DG2: a bond without its token",
+          "rules": [
+            "DG2"
+          ],
+          "rejectedBy": [
+            "dispute · withdraw"
+          ]
+        },
+        {
+          "note": "DG2: minting two bond tokens",
+          "rules": [
+            "DG2"
+          ],
+          "rejectedBy": [
+            "dispute · mint"
+          ]
+        },
+        {
+          "note": "DB3: an overturned bond paid to someone else",
+          "rules": [
+            "DB3"
+          ],
+          "rejectedBy": [
+            "dispute · spend"
+          ]
+        }
+      ]
+    }
+  ]
+}

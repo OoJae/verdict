@@ -206,7 +206,7 @@ attestor-run *args: _install
 # Rerun the end-to-end rejection suites and write ../reports/attacks/*.json
 # (every attack tried and the script that rejected it; the frontend's Attacks page).
 attack-report: _install
-    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts
+    VERDICT_ATTACK_REPORT=1 npx vitest run src/verdict/must-reject.test.ts src/verdict/attestor.test.ts src/verdict/dao.test.ts src/verdict/lifecycle.test.ts src/verdict/dispute.test.ts
 
 clean:
     @rm -rf node_modules dist

@@ -94,7 +94,7 @@ const expireSpend = (returnIx: number): Data => mConStr2([returnIx]);
  * Every genuine bond: it holds the token a challenge minted. Anything else at
  * the address was planted there and can never be spent.
  */
-export async function listBonds(fetcher: IFetcher, d: DisputeScripts, marketId?: string): Promise<BondUtxo[]> {
+export async function listBonds(fetcher: IFetcher, d: Pick<DisputeScripts, "address" | "hash">, marketId?: string): Promise<BondUtxo[]> {
   const out: BondUtxo[] = [];
   for (const utxo of await fetcher.fetchAddressUTxOs(d.address)) {
     if (utxo.output.address !== d.address || !utxo.output.plutusData) continue;

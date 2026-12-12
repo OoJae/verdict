@@ -10,6 +10,7 @@ const SUITE_LABEL: Record<string, string> = {
   lifecycle: "Creation and pause",
   dao: "DAO-resolved",
   attestor: "Attestor-resolved",
+  dispute: "Open disputes",
 };
 
 const EXPECTS = { accept: "accepted", reject: "rejected", both: "one accepted, one rejected" } as const;

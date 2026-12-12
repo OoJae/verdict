@@ -61,6 +61,7 @@ import {
   listPositions,
   listVotes,
   type MarketDatum as SdkMarketDatum,
+  type BondUtxo,
   type MarketUtxo,
   mergePoolsParts,
   mintSetParts,
@@ -85,7 +86,18 @@ import {
   type VerdictContext,
   type VerdictScripts,
   yesName,
+  bondFate,
+  challengeParts,
+  disputeScripts,
+  type DisputeScripts,
+  isDisputable,
+  listBonds,
+  plutusAddressToBech32,
+  settleBondParts,
+  standFrom,
+  standParts,
 } from "verdict-off-chain";
+import { disputeInfoOf, type LoadedDispute } from "./dispute";
 import type { BrowserWallet } from "@meshsdk/core";
 
 import { describeProviderError } from "../../provider/mesh";
@@ -111,6 +123,8 @@ import type {
   AssetClass,
   AttestationEvidence,
   AttestorInfo,
+  DisputeInfo,
+  MarketDispute,
   Balances,
   DaoInfo,
   Evidence,
@@ -133,7 +147,7 @@ import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
 import { daoEffectsOf, DaoResolvers, daoInfoOf, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
 import { friendlyChainError } from "./errors";
-import { castVotesOf, marketOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
+import { castVotesOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
 import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
 import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
@@ -157,6 +171,8 @@ export interface ChainClientOptions {
   dao?: () => LoadedDao | null;
   /** The attestor group that resolves attestor markets (deployments/<network>.attestor.json, checked), when there is one. */
   attestor?: () => LoadedAttestor | null;
+  /** The open-dispute guardian (deployments/<network>.dispute.json, checked), when there is one. */
+  dispute?: () => LoadedDispute | null;
   /** Fetches both sources' closes (default: the SDK's `observe`, from the browser). */
   observe?: (observeAt: number) => Promise<Observation>;
   /** Called once a submitted transaction is seen in a block. */
@@ -355,6 +371,56 @@ export class ChainClient implements VerdictClient {
   private daoLoaded: LoadedDao | null | undefined = undefined;
   private daoBase: DaoBase | null = null;
   private attestorLoaded: { attestor: LoadedAttestor; info: AttestorInfo } | null | undefined = undefined;
+  private disputeLoaded: { loaded: LoadedDispute; info: DisputeInfo } | null | undefined = undefined;
+
+  /** The build's dispute guardian, loaded once; null without one, or for another outcome policy. */
+  private disputeFor(b: Base): { loaded: LoadedDispute; info: DisputeInfo } | null {
+    if (this.disputeLoaded === undefined) {
+      let d: LoadedDispute | null = null;
+      try {
+        d = this.options.dispute?.() ?? null;
+      } catch {
+        d = null;
+      }
+      const a = d?.record.arbiter;
+      const label =
+        a?.kind === "script" && a.hash === b.record.hashes.gNs
+          ? `${b.record.params.guardian.threshold}-of-${b.record.params.guardian.keys.length} guardian multisig`
+          : null;
+      this.disputeLoaded = d && d.outcomePolicy === b.scripts.outcome.hash ? { loaded: d, info: disputeInfoOf(d, label, `deployments/${this.options.network}.dispute.json`) } : null;
+    }
+    return this.disputeLoaded;
+  }
+
+  /** The dispute side of a market: null unless its guardian is this build's dispute script. `bonds` when read. */
+  private disputeOf(b: Base, m: MarketUtxo, bonds: BondUtxo[] | null, now: number): MarketDispute | null {
+    const d = this.disputeFor(b);
+    if (!d || !isDisputable(m.datum, d.info)) return null;
+    const mine = bonds?.find((x) => x.bond.marketId === m.datum.marketId) ?? null;
+    return {
+      info: d.info,
+      standFrom: standFrom(m.datum),
+      bond: mine && {
+        ref: outRefOf(mine.utxo),
+        lovelace: mine.lovelace,
+        challenger: plutusAddressToBech32(mine.bond.challenger, b.networkId),
+        proposed: mine.bond.proposed,
+        claimDeadline: mine.bond.claimDeadline,
+        fate: bondFate(mine.bond, m.datum, now),
+      },
+    };
+  }
+
+  /** The bonds of one market: null when they cannot be read. */
+  private async bondsOf(b: Base, marketId: string): Promise<BondUtxo[] | null> {
+    const d = this.disputeFor(b);
+    if (!d) return null;
+    try {
+      return await listBonds(this.provider, d.info, marketId);
+    } catch (e) {
+      return isNotFound(e) ? [] : null;
+    }
+  }
   /** Resolution transactions read for attestations, by hash (a transaction never changes). */
   private readonly resolutionTxs = new Map<string, ResolutionTx>();
 
@@ -558,7 +624,10 @@ export class ChainClient implements VerdictClient {
       const now = Date.now();
       await this.findQuestions(markets);
       const out = await Promise.all(
-        markets.map((m) => this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now))),
+        markets.map(async (m) => ({
+          ...(await this.toMarket(b, m, pools, supply, orders, this.daoOf(d, m, polls, now))),
+          dispute: this.disputeOf(b, m, null, now),
+        })),
       );
       return out.sort((x, y) => y.datum.cutoff - x.datum.cutoff);
     } catch (e) {
@@ -580,7 +649,11 @@ export class ChainClient implements VerdictClient {
         this.marketDao(d, m),
         this.findQuestions([m]),
       ]);
-      return await this.toMarket(b, m, pools, supply, orders, dao);
+      const market = await this.toMarket(b, m, pools, supply, orders, dao);
+      if (this.disputeFor(b) && isDisputable(m.datum, this.disputeFor(b)!.info)) {
+        market.dispute = this.disputeOf(b, m, await this.bondsOf(b, m.datum.marketId), Date.now());
+      }
+      return market;
     } catch (e) {
       throw readError(e);
     }
@@ -1183,6 +1256,47 @@ export class ChainClient implements VerdictClient {
    * following the market input those steps spent back to the proposal. Its
    * withdrawal at the group's reward address carries the signature.
    */
+  // ------------------------------------------------------------- disputes
+
+  /** The dispute script with its code, inside an action. */
+  private disputeScriptsIn(v: VerdictContext, b: Base): DisputeScripts {
+    const d = this.disputeFor(b);
+    if (!d) throw new VerdictError(`This build has no dispute guardian (deployments/${this.options.network}.dispute.json).`);
+    return disputeScripts(v, { arbiter: d.loaded.record.arbiter, bond: d.loaded.record.bond });
+  }
+
+  async disputeResult(ctx: ActionContext, req: { marketId: string }): Promise<TxHash> {
+    const b = this.resolve();
+    return this.act(ctx, ["outcome"], async (v, now) => {
+      const m = await this.readMarket(b, req.marketId);
+      return challengeParts(v, this.disputeScriptsIn(v, b), { market: m, challenger: ctx.address, now });
+    });
+  }
+
+  async letResultStand(ctx: ActionContext, req: { marketId: string }): Promise<TxHash> {
+    const b = this.resolve();
+    return this.act(ctx, ["outcome"], async (v, now) => {
+      const m = await this.readMarket(b, req.marketId);
+      const [bond] = (await this.bondsOf(b, req.marketId)) ?? [];
+      if (!bond) throw new VerdictError("No bond was found for this dispute.");
+      return standParts(v, this.disputeScriptsIn(v, b), { market: m, bond, now });
+    });
+  }
+
+  async settleBond(ctx: ActionContext, req: { marketId: string }): Promise<TxHash> {
+    const b = this.resolve();
+    return this.act(ctx, ["outcome"], async (v, now) => {
+      const [bond] = (await this.bondsOf(b, req.marketId)) ?? [];
+      if (!bond) throw new VerdictError("No bond was found for this market.");
+      const m = now > bond.bond.claimDeadline ? null : await this.readMarket(b, req.marketId);
+      return settleBondParts(v, this.disputeScriptsIn(v, b), { bond, market: m, now });
+    });
+  }
+
+  async disputeInfo(): Promise<DisputeInfo | null> {
+    return this.disputeFor(this.resolve())?.info ?? null;
+  }
+
   async attestorInfo(): Promise<AttestorInfo | null> {
     if (!this.options.deployment) return null;
     const a = this.attestorFor(this.resolve());

@@ -139,6 +139,347 @@
       ]
     },
     {
+      "module": "tests/dispute_test",
+      "source": "on-chain/validators/tests/dispute_test.ak",
+      "tests": [
+        {
+          "title": "dg1_arbiter_decides",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dg1_arbiter_vetoes_without_a_bond",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dg1_rule_without_the_arbiter_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg1_rule_may_not_mint_a_bond_token",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg1_rule_may_not_spend_a_bond",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_anyone_disputes_with_a_bond",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dg2_a_larger_bond_is_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dg2_bond_one_lovelace_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_bond_without_its_token_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_bond_with_other_assets_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_token_not_minted_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_second_token_minted_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_token_for_another_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_bond_naming_another_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_bond_disputing_another_outcome_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_bond_with_another_deadline_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_challenger_address_nobody_can_pay_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_bond_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_bond_under_somebody_elses_stake_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_bond_with_a_reference_script_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_challenge_cannot_decide_a_market",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_a_challenge_must_veto",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg2_challenge_recycling_an_old_bond_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg_two_guarded_markets_at_once_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg_market_with_another_guardian_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg_lookalike_market_without_the_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg_retiring_a_market_is_not_a_dispute",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg3_silent_arbiter_proposal_stands",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dg3_from_the_last_third_of_the_window",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "dg3_while_the_arbiter_still_has_time_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg3_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg3_only_the_proposal_can_stand",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg3_after_the_arbiters_own_veto_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg3_with_a_planted_bond_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg3_keeping_the_token_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg3_bond_not_returned_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db1_burn_is_allowed",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "db1_minting_without_the_withdrawal_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db1_minting_two_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db2_stood_needs_the_guardian_to_run",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_overturned_the_bond_goes_back",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "db3_overturned_one_lovelace_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_overturned_paid_to_somebody_else_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_overturned_untagged_return_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_overturned_cannot_be_donated",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_confirmed_the_bond_goes_to_the_treasury",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "db3_confirmed_donation_one_lovelace_short_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_confirmed_bond_cannot_go_back",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_still_proposed_or_open_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_another_markets_decision_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_forged_decision_without_the_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db3_beacon_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db4_lapsed_the_bond_goes_to_the_treasury",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "db4_lapsed_bond_cannot_go_back",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db4_before_the_deadline_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db5_after_the_claim_deadline_the_bond_goes_back",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "db5_at_the_claim_deadline_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db5_expired_bond_to_somebody_else_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db_two_bonds_at_once_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "db_token_not_burned_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "dg4_registers_and_nothing_else",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "composed_challenge_moves_the_market",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "composed_arbiter_overturns",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "composed_stand_confirms",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "composed_market_needs_the_guardian_to_run",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "composed_challenge_after_finality_rejected",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "composed_arbiter_alone_no_longer_moves_the_market",
+          "status": "pass",
+          "expects": "reject"
+        }
+      ]
+    },
+    {
       "module": "tests/order_test",
       "source": "on-chain/validators/tests/order_test.ak",
       "tests": [
