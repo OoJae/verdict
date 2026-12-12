@@ -7,12 +7,27 @@ import { TxEmulator } from "@meshsdk/tx-emulator";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ChainProvider } from "./node.js";
-import { type Connection, deployOn, roleWallets, runtimeOn } from "./deploy-node.js";
-import { smoke } from "./smoke.js";
-import { createMarketParts, faucetParts, marketTimeline, readConfig } from "./verdict/index.js";
+import { type Connection, deployOn, type Role, roleWallets, runtimeOn, type VerdictRuntime } from "./deploy-node.js";
+import { smoke, SMOKE_MAX_UNIT } from "./smoke.js";
+import { loadStage, type StageRecord } from "./stage-demo.js";
+import { compose, createMarketParts, faucetParts, marketTimeline, readConfig } from "./verdict/index.js";
 
 vi.mock("./dao-node.js", async (orig) => ({ ...(await orig<typeof import("./dao-node.js")>()), loadDaoRecord: () => null }));
 vi.mock("./attestor-node.js", async (orig) => ({ ...(await orig<typeof import("./attestor-node.js")>()), loadAttestorRecord: () => null }));
+vi.mock("./stage-demo.js", async (orig) => ({ ...(await orig<typeof import("./stage-demo.js")>()), loadStage: vi.fn(() => null) }));
+
+async function emulatorRuntime(roles: Role[]): Promise<{ em: TxEmulator; rt: VerdictRuntime }> {
+  await ready();
+  const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+  const provider = em as unknown as ChainProvider;
+  const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
+  const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+  em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+  for (const r of roles) em.fund(wallets[r].address, { lovelace: 300_000_000n });
+  const conn: Connection = { network: "devnet", provider, networkInput: "preprod", builder, wallets, now: async () => em.time, waitFor: async () => {} };
+  const { record } = await deployOn(conn);
+  return { em, rt: await runtimeOn(conn, record) };
+}
 
 describe("smoke", () => {
   it("passes on a live deployment, trades when asked, and reports what is wrong", async () => {
@@ -72,5 +87,80 @@ describe("smoke", () => {
     const bad = (await smoke(wrong, { site: "https://app.example", fetchImpl: down })).filter((r) => !r.ok);
     expect(bad.map((r) => r.name)).toEqual(["reference scripts are unspent and as recorded", "hosted app"]);
     expect(bad[0]!.detail).toMatch(/^pool: carries [0-9a-f]{56}, not abab/);
+  }, 120_000);
+});
+
+describe("smoke --tx", () => {
+  it("trades on a market of this deployment, never on one a stranger opens to close last, and not above the unit cap", async () => {
+    const { em, rt } = await emulatorRuntime(["creator", "alice"]);
+    const w = rt.wallets;
+    // Someone who holds none of the deployment's keys.
+    const stranger = (await roleWallets(MeshWallet.brew() as string[], 0, em, em as unknown as ChainProvider)).deployer;
+    em.fund(stranger.address, { lovelace: 300_000_000n });
+    await rt.send("alice", faucetParts(rt.ctx, { amount: 100_000_000n }));
+    /** A tUSD market opened by the creator role (or the stranger), trading for `tradingMs`, naming `creator`. */
+    const open = async (tradingMs: number, o: { byStranger?: boolean; creator?: string; unit?: bigint } = {}) => {
+      const payer = o.byStranger ? stranger : w.creator;
+      const resolver = o.byStranger ? stranger : w.resolver;
+      const settings = (await readConfig(em, rt.scripts))!;
+      const seed = (await payer.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+      const create = createMarketParts(rt.ctx, {
+        seed,
+        settings,
+        terms: {
+          questionHash: "cd".repeat(32),
+          collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+          unit: o.unit ?? 1_000_000n,
+          ...marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs }),
+          resolver: { kind: "single", credential: { kind: "key", hash: resolver.pkh } },
+          creator: o.creator ?? payer.address,
+        },
+        now: em.time,
+        ttlMs: 60_000,
+      });
+      const built = await rt.builder.build(compose(create), { payer: payer.wallet });
+      await built.sign({ signers: [payer.wallet, resolver.wallet] });
+      await built.submit();
+      return create.marketId;
+    };
+    const traded = async () => (await smoke(rt, { trader: "alice", ttlMs: 60_000 })).find((x) => x.name.startsWith("mint 1 set"))!;
+
+    const ours = await open(600_000);
+    // The stranger's markets close later: one of its own, and one naming our creator (that needs no signature).
+    await open(900_000, { byStranger: true });
+    await open(1_200_000, { byStranger: true, creator: w.creator.address });
+    const first = await traded();
+    expect(first.ok).toBe(true);
+    expect(first.detail.startsWith(ours.slice(0, 10))).toBe(true);
+
+    // The staged M-OPEN comes first, even when another of ours closes later. (A fresh market:
+    // each is traded once here.)
+    const staged = await open(650_000);
+    await open(700_000);
+    vi.mocked(loadStage).mockReturnValue({ markets: [{ label: "M-OPEN", marketId: staged, target: "open", txs: {} }] } as unknown as StageRecord);
+    expect((await traded()).detail.startsWith(staged.slice(0, 10))).toBe(true);
+    vi.mocked(loadStage).mockReturnValue(null);
+
+    // Ours, closing last, but its unit is above what a smoke trade mints at.
+    const big = await open(1_500_000, { unit: SMOKE_MAX_UNIT * 2n });
+    const capped = await traded();
+    expect(capped.ok).toBe(false);
+    expect(capped.detail).toMatch(new RegExp(`^${big.slice(0, 10)}…: its unit ${SMOKE_MAX_UNIT * 2n} is above`));
+  }, 180_000);
+
+  it("checks the reference scripts from their transactions when address reads mark scripts by hash", async () => {
+    const { em, rt } = await emulatorRuntime([]);
+    // An address read as the strict provider gives it: a reference script by its hash only.
+    const marked = async (address: string, asset?: string) =>
+      (await em.fetchAddressUTxOs(address, asset)).map((u) => (u.output.scriptRef ? { ...u, output: { ...u.output, scriptRef: "ab".repeat(28) } } : u));
+    const provider = new Proxy(em, {
+      get: (t, k) => {
+        if (k === "fetchAddressUTxOs") return marked;
+        const v: unknown = Reflect.get(t, k, t);
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    }) as unknown as ChainProvider;
+    const r = (await smoke({ ...rt, provider })).find((x) => x.name === "reference scripts are unspent and as recorded")!;
+    expect(r).toMatchObject({ ok: true });
   }, 120_000);
 });

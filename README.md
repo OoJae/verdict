@@ -109,7 +109,7 @@ Connect a CIP-30 wallet (Lace, Eternl, …) on **preprod** with collateral set, 
 
 ### Command line (preprod)
 
-Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](off-chain/.env.example). Then run the commands from `off-chain/`:
+Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](off-chain/.env.example). The commands that only read (`markets`, `stats`, `orders`, `dao-polls`, and `smoke` without `--tx`) run without `MNEMONIC`. Then run the commands from `off-chain/`:
 
 ```bash
 just markets                                    # list markets and their phase
@@ -580,7 +580,7 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 
 **Review proofs.** `just review-proofs` reruns the 40 proof tests of the [2026-12-11 review](reports/review/2026-12-11.md) against the current validators. The four proofs of findings fixed on-chain must be refused, and every other proof must behave as recorded.
 
-**Smoke test.** `just smoke-preprod` checks the live deployment against this repository: the README's tables, every reference script's hash, the market config and committee, the DAO, the markets, the order book and the hosted app. With `--tx` it also mints a set and burns it. It needs `off-chain/.env.local` (see [Command line](#command-line-preprod)).
+**Smoke test.** `just smoke-preprod` checks the live deployment against this repository: the README's tables, every reference script's hash, the market config and committee, the DAO, the markets, the order book and the hosted app. With `--tx` it also mints a set and burns it, on the staged M-OPEN or another market the creator role made, and only if the market's unit is at most 10 tUSD; that needs `MNEMONIC` in `off-chain/.env.local` (see [Command line](#command-line-preprod)).
 
 CI runs `just build` and `CARDANO_INIT_REQUIRE_DEVNET=1 just test` on every push, then checks the attack report and the review proofs. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 

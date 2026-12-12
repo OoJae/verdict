@@ -6,26 +6,27 @@
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { KOIOS_BATCH_MAX, KOIOS_BODY_MAX, RETRY_MS, retryRateLimited, strictAddressUtxos } from "./provider.js";
+import { KOIOS_BATCH_MAX, KOIOS_BODY_MAX, redactedHttpError, RETRY_MS, retryRateLimited, strictAddressUtxos } from "./provider.js";
 
 const ADDR = "addr_test1wz0000000000000000000000000000000000000000000000000000";
 const ADDR2 = "addr_test1wz1111111111111111111111111111111111111111111111111111";
 const POLICY = "ab".repeat(28);
 const TX = "cd".repeat(32);
 
-type Reply = { data: unknown; status: number } | { error: number };
+type Reply = { data: unknown; status: number } | { error: number } | { thrown: unknown };
 const httpError = (status: number) => Object.assign(new Error(`Request failed with status code ${status}`), { response: { status } });
 
-/** Point a provider at a scripted HTTP client: `replies` answer the calls in order. */
-function scripted<P extends object>(p: P, replies: Reply[]): { p: P; urls: string[]; bodies: unknown[] } {
+/** Point a provider at a scripted HTTP client: `replies` answer the calls in order (or each call, as a function). */
+function scripted<P extends object>(p: P, replies: Reply[] | ((url: string) => Reply)): { p: P; urls: string[]; bodies: unknown[] } {
   const urls: string[] = [];
   const bodies: unknown[] = [];
   const next = async (url: string, body?: unknown) => {
     urls.push(url);
     bodies.push(body);
-    const r = replies.shift();
+    const r = typeof replies === "function" ? replies(url) : replies.shift();
     if (!r) throw new Error(`unexpected request ${url}`);
     if ("error" in r) throw httpError(r.error);
+    if ("thrown" in r) throw r.thrown;
     return r;
   };
   (p as unknown as { _axiosInstance: unknown })._axiosInstance = { get: next, post: next };
@@ -148,6 +149,84 @@ describe("strict address reads", () => {
     await expect(strict.fetchAddressUTxOs(ADDR)).rejects.toThrow(/429/);
     const late = strictAddressUtxos(scripted(blockfrost(), [{ data: [bfRow(0)], status: 200 }, { error: 500 }]).p, "blockfrost");
     await expect(late.fetchAddressUTxOs(ADDR)).rejects.toThrow(/500/); // a failed second page is not a short list
+  });
+
+  it("Koios: a UTxO with a native reference script (bytes null) is read with its script marked by hash, and every read sharing the call settles", async () => {
+    // What db-sync serves for a timelock: a hash, a JSON value, no bytes. Mesh's own conversion throws on it.
+    const timelock = { hash: POLICY, bytes: null, value: { type: "sig", keyHash: "cd".repeat(28) }, type: "timelock", size: null };
+    const answer = {
+      data: [
+        { address: ADDR, utxo_set: [koiosRow(0, false), { ...koiosRow(1, false), reference_script: timelock }] },
+        { address: ADDR2, utxo_set: [koiosRow(2, false)] },
+      ],
+      status: 200,
+    };
+    const escaped: unknown[] = [];
+    const onEscape = (e: unknown) => void escaped.push(e);
+    process.on("unhandledRejection", onEscape);
+    try {
+      const p = strictAddressUtxos(scripted(koios(), [answer]).p, "koios");
+      const late = new Promise<"still waiting">((r) => setTimeout(() => r("still waiting"), 1000));
+      const [a, b] = await Promise.all([p.fetchAddressUTxOs(ADDR), p.fetchAddressUTxOs(ADDR2)].map((r) => Promise.race([r, late])));
+      expect(a).not.toBe("still waiting");
+      expect(b).not.toBe("still waiting");
+      const [plain, scripted_] = a as Awaited<ReturnType<typeof p.fetchAddressUTxOs>>;
+      expect(plain!.output.scriptRef).toBeUndefined();
+      expect([scripted_!.output.scriptRef, scripted_!.output.scriptHash]).toEqual([POLICY, POLICY]);
+      expect((b as unknown[]).length).toBe(1);
+
+      // A row that cannot be read at all fails the reads of its address, and only those.
+      const broken = { data: [{ address: ADDR, utxo_set: [{ tx_hash: TX, tx_index: 0 }] }, { address: ADDR2, utxo_set: [koiosRow(2, false)] }], status: 200 };
+      const q = strictAddressUtxos(scripted(koios(), [broken]).p, "koios");
+      const both = [q.fetchAddressUTxOs(ADDR), q.fetchAddressUTxOs(ADDR2)].map((r) => Promise.race([r, late]));
+      await expect(both[0]).rejects.toThrow();
+      expect(((await both[1]) as unknown[]).length).toBe(1);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(escaped).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onEscape);
+    }
+  });
+
+  it("Koios: a row without its UTxO list is an error, not an empty address", async () => {
+    const p = strictAddressUtxos(scripted(koios(), [{ data: [{ address: ADDR }], status: 200 }]).p, "koios");
+    await expect(p.fetchAddressUTxOs(ADDR)).rejects.toThrow(/unexpected answer/);
+  });
+
+  it("Blockfrost: reference scripts are marked by hash and cost no requests", async () => {
+    const page = Array.from({ length: 100 }, (_, i) => ({ ...bfRow(i), reference_script_hash: POLICY }));
+    const s = scripted(blockfrost(), (url) => (url.endsWith("?page=1") ? { data: page, status: 200 } : url.includes("?page=") ? { data: [], status: 200 } : { error: 500 }));
+    const utxos = await strictAddressUtxos(s.p, "blockfrost").fetchAddressUTxOs(ADDR);
+    expect(s.urls).toEqual([`addresses/${ADDR}/utxos?page=1`, `addresses/${ADDR}/utxos?page=2`]);
+    expect(utxos).toHaveLength(100);
+    expect(utxos.every((u) => u.output.scriptRef === POLICY && u.output.scriptHash === POLICY)).toBe(true);
+  });
+
+  it("Blockfrost: a 404 after the first page is an error, not the whole address", async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => bfRow(i));
+    const p = strictAddressUtxos(scripted(blockfrost(), [{ data: page1, status: 200 }, { error: 404 }]).p, "blockfrost");
+    await expect(p.fetchAddressUTxOs(ADDR)).rejects.toThrow(/404/);
+  });
+
+  it("a failed read's error keeps its status and code, never the request's host or key", async () => {
+    const key = "dmtr_blockfrost1fakekeyfakekeyfakekey";
+    const host = `${key}.cardano-preprod.blockfrost-m1.dmtr.host`;
+    // What axios throws when DNS fails: the message names the host, the config holds the URL.
+    const dns = Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), {
+      code: "ENOTFOUND",
+      isAxiosError: true,
+      config: { baseURL: `https://${host}/api/v0`, url: `addresses/${ADDR}/utxos?page=1` },
+      request: { _currentUrl: `https://${host}/api/v0/addresses` },
+    });
+    for (const p of [strictAddressUtxos(scripted(blockfrost(), [{ thrown: dns }]).p, "blockfrost"), strictAddressUtxos(scripted(koios(), [{ thrown: dns }]).p, "koios")]) {
+      const e = (await p.fetchAddressUTxOs(ADDR).catch((x: unknown) => x)) as Error & { code?: string };
+      expect(e.message).toBe("Request failed: ENOTFOUND");
+      expect(e.code).toBe("ENOTFOUND");
+      expect(`${e.message} ${e.stack} ${JSON.stringify(e)}`).not.toMatch(/fakekey/i);
+    }
+    const limited = redactedHttpError(Object.assign(httpError(429), { response: { status: 429, data: "Exceeded Tier Limit, count was 5437" } }));
+    expect(limited.message).toMatch(/status code 429: Koios's daily limit/);
+    expect((limited as Error & { response?: unknown }).response).toEqual({ status: 429, data: "Exceeded Tier Limit, count was 5437" });
   });
 
   it("leaves a provider without the expected internals unchanged", () => {

@@ -10,7 +10,9 @@ import { deserializeScriptRef } from "@meshsdk/core-cst";
 
 import { loadAttestorRecord } from "./attestor-node.js";
 import { loadDaoRecord, requireDao } from "./dao-node.js";
-import type { Role, VerdictRuntime } from "./deploy-node.js";
+import { ROLES, type Role, type VerdictRuntime } from "./deploy-node.js";
+import { safeErrorText } from "./node.js";
+import { loadStage } from "./stage-demo.js";
 import {
   assetLabel,
   assetUnit,
@@ -23,12 +25,14 @@ import {
   type MarketUtxo,
   mintSetParts,
   phaseOf,
+  plutusAddressFromBech32,
   positionsOf,
   quantityOf,
   readCommittee,
   readConfig,
   readDaoSettings,
   sameAssetClass,
+  samePlutusAddress,
   tusdClass,
 } from "./verdict/index.js";
 
@@ -44,6 +48,31 @@ export type SmokeOptions = {
 /** How far the provider's tip may lag this machine's clock. */
 const MAX_TIP_LAG_MS = 10 * 60_000;
 
+/** The largest market unit `--tx` mints a set at (a set costs one unit of tUSD, plus the fee). */
+export const SMOKE_MAX_UNIT = 10_000_000n;
+
+/**
+ * The market `--tx` trades on: one this deployment made, never one a stranger
+ * can put in front. The staged M-OPEN (deployments/<network>.stage.json) when it
+ * is trading, else the tUSD market that closes last among those the creator role
+ * made with a role's key as resolver (a resolver key signs its market's
+ * creation, so no one else can make one that names it).
+ */
+function ownMarket(rt: VerdictRuntime, open: MarketUtxo[]): MarketUtxo | undefined {
+  const tusd = open.filter((m) => sameAssetClass(m.datum.collateral, tusdClass(rt.scripts)));
+  const staged = loadStage(rt.network)?.markets.find((m) => m.label === "M-OPEN")?.marketId;
+  const stagedOpen = tusd.find((m) => staged !== undefined && m.datum.marketId === staged);
+  if (stagedOpen) return stagedOpen;
+  const creator = plutusAddressFromBech32(rt.wallets.creator.address);
+  const keys = new Set(ROLES.map((r) => rt.wallets[r].pkh));
+  return tusd
+    .filter((m) => {
+      const r = m.datum.resolver;
+      return samePlutusAddress(m.datum.creator, creator) && r.kind === "single" && r.credential.kind === "key" && keys.has(r.credential.hash);
+    })
+    .sort((a, b) => b.datum.cutoff - a.datum.cutoff)[0];
+}
+
 /** Every check runs, whatever the others find; `report` sees each result as it comes. */
 export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report: (r: SmokeResult) => void = () => {}): Promise<SmokeResult[]> {
   const results: SmokeResult[] = [];
@@ -52,7 +81,7 @@ export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report:
     try {
       r = { name, ok: true, detail: await fn() };
     } catch (e) {
-      r = { name, ok: false, detail: e instanceof Error ? e.message : String(e) };
+      r = { name, ok: false, detail: safeErrorText(e) };
     }
     results.push(r);
     report(r);
@@ -83,9 +112,10 @@ export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report:
         live = there.find((u) => u.input.txHash === ref.txHash && u.input.outputIndex === ref.outputIndex);
       }
       if (!live) throw new Error(`${name}: ${ref.txHash}#${ref.outputIndex} is spent`);
-      if (!live.output.scriptRef) throw new Error(`${name}: the output carries no script`);
+      // The script from the transaction's output: an address read gives its hash only.
+      if (!created.output.scriptRef) throw new Error(`${name}: the output carries no script`);
       // Computed from the script itself: not every provider returns its hash.
-      const hash = deserializeScriptRef(live.output.scriptRef).hash().toString();
+      const hash = deserializeScriptRef(created.output.scriptRef).hash().toString();
       if (hash !== record.hashes[name]) throw new Error(`${name}: carries ${hash}, not ${record.hashes[name]}`);
     }
     return names.join(", ");
@@ -135,10 +165,10 @@ export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report:
   if (opts.trader) {
     const who = opts.trader;
     await check(`mint 1 set and burn it (${who})`, async () => {
-      // The open market that closes last, in tUSD.
-      const m = open.filter((x) => sameAssetClass(x.datum.collateral, tusdClass(scripts))).sort((a, b) => b.datum.cutoff - a.datum.cutoff)[0];
-      if (!m) throw new Error("no tUSD market is trading");
+      const m = ownMarket(rt, open);
+      if (!m) throw new Error("no tUSD market of this deployment is trading (the staged M-OPEN, or one the creator role made)");
       const { marketId, unit, mintFeeBps, collateral } = m.datum;
+      if (unit > SMOKE_MAX_UNIT) throw new Error(`${marketId.slice(0, 10)}…: its unit ${unit} is above the ${SMOKE_MAX_UNIT} a smoke trade mints at`);
       const held = async () => {
         const utxos = await rt.wallets[who].wallet.getUtxos();
         return { ...positionsOf(utxos, scripts, marketId), money: utxos.reduce((s, u) => s + quantityOf(u, assetUnit(collateral)), 0n) };

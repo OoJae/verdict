@@ -1,7 +1,8 @@
 // The Verdict commands of src/cli.ts. Every command takes `--network
 // devnet|preview|preprod` (default: devnet when ../.env has INDEXER_URL, else
 // CARDANO_NETWORK) and acts as a role of MNEMONIC (see ROLE_ACCOUNTS in
-// ./deploy-node.ts) chosen with `--as <role>`.
+// ./deploy-node.ts) chosen with `--as <role>`. The commands that only read
+// (markets, stats, smoke without --tx, orders, dao-polls) need no MNEMONIC.
 //
 //   deploy [--vault]                       deploy or resume; writes deployments/<network>.json
 //   faucet [amount] [--to role|addr]       mint tUSD (base units, 6 decimals)
@@ -75,6 +76,7 @@ import {
   runtimeFromEnv,
   type VerdictRuntime,
 } from "./deploy-node.js";
+import { safeErrorText } from "./node.js";
 import {
   type Action,
   adaUsdQuestion,
@@ -165,7 +167,7 @@ import {
   proposeAttested,
   requireAttestor,
 } from "./attestor-node.js";
-import { formatStats, statsOf } from "./stats.js";
+import { formatStats, ordersOnEveryBook, statsOf } from "./stats.js";
 
 export const VERDICT_COMMANDS = [
   "deploy",
@@ -401,13 +403,15 @@ function printEvents(who: string, events: KeeperEvent[]): void {
 }
 
 /** Run `round` once, or every `--every` until interrupted. A failed round is reported and retried. */
+const READ_ONLY_COMMANDS = ["markets", "stats", "smoke", "orders", "dao-polls"];
+
 async function keeperLoop(every: number | undefined, round: () => Promise<void>): Promise<void> {
   for (;;) {
     try {
       await round();
     } catch (e) {
       if (every === undefined) throw e;
-      console.log(`round failed: ${e instanceof Error ? e.message : String(e)}`);
+      console.log(`round failed: ${safeErrorText(e)}`);
     }
     if (every === undefined) return;
     await new Promise((r) => setTimeout(r, every));
@@ -428,7 +432,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
     return;
   }
 
-  const rt = await runtimeFromEnv(network, log);
+  // Commands that only read run without MNEMONIC (smoke trades with --tx).
+  const readOnly = READ_ONLY_COMMANDS.includes(command) && !(command === "smoke" && flags.tx === true);
+  const rt = await runtimeFromEnv(network, log, { readOnly });
   const as = (fallback: Role) => roleOf(flags.as, fallback);
   const ttlMs = typeof flags.ttl === "string" ? parseDuration(flags.ttl) : 120_000;
 
@@ -463,11 +469,14 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
 
     case "stats": {
       const now = await rt.now();
-      const [markets, pools, orders] = await Promise.all([
-        listMarkets(rt.provider, rt.scripts),
-        listPools(rt.provider, rt.scripts),
-        rt.scripts.order ? listOrders(rt.provider, rt.scripts) : Promise.resolve(null),
-      ]);
+      const [markets, pools] = await Promise.all([listMarkets(rt.provider, rt.scripts), listPools(rt.provider, rt.scripts)]);
+      // Each collateral has its own books, and listOrders classifies against one.
+      const collaterals = [tusdClass(rt.scripts), ...markets.map((m) => m.datum.collateral)].filter(
+        (c, i, all) => all.findIndex((x) => sameAssetClass(x, c)) === i,
+      );
+      const orders = rt.scripts.order
+        ? ordersOnEveryBook(await Promise.all(collaterals.map((collateral) => listOrders(rt.provider, rt.scripts, { collateral }))))
+        : null;
       const s = statsOf({ markets, pools, orders, scripts: rt.scripts, attestorHash: loadAttestorRecord(rt.network)?.hash ?? null, now });
       if (flags.json === true) {
         console.log(JSON.stringify({ network: rt.network, at: new Date(now).toISOString(), ...s, locked: s.locked.toString() }, null, 2));

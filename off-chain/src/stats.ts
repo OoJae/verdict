@@ -36,6 +36,21 @@ export type Stats = {
   orders: { live: number; asks: number; bids: number } | null;
 };
 
+/**
+ * The orders of every book. `lists` are the order address read once per
+ * collateral (`listOrders` puts an order on a book only against the collateral
+ * it is given); each order keeps the reading that puts it on one.
+ */
+export function ordersOnEveryBook(lists: OrderUtxo[][]): OrderUtxo[] {
+  const byRef = new Map<string, OrderUtxo>();
+  for (const o of lists.flat()) {
+    const ref = `${o.utxo.input.txHash}#${o.utxo.input.outputIndex}`;
+    const seen = byRef.get(ref);
+    if (!seen || (seen.book === null && o.book !== null)) byRef.set(ref, o);
+  }
+  return [...byRef.values()];
+}
+
 export function resolverKind(m: MarketUtxo, attestorHash: string | null): ResolverKind {
   const r = m.datum.resolver;
   if (r.kind === "perOutcome") return "dao";

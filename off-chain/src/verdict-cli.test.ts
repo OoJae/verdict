@@ -19,16 +19,22 @@ import { adaUsdTerms } from "./keepers/ada-usd.js";
 import type { ChainProvider } from "./node.js";
 import { fmtPrice, parseOutRef, parsePrice, runVerdictCommand } from "./verdict-cli.js";
 import {
+  applyConfigParts,
   bestBidAsk,
   createMarketParts,
   faucetParts,
   getMarket,
   listOrders,
   marketTimeline,
+  mintSetParts,
+  placeOrderParts,
   positionsOf,
+  proposeConfigParts,
   type QuestionDoc,
   questionText,
+  readCommittee,
   readConfig,
+  yesName,
 } from "./verdict/index.js";
 
 vi.mock("./deploy-node.js", async (importOriginal) => {
@@ -158,6 +164,67 @@ describe("venue commands (emulator)", () => {
     expect(await listOrders(em, rt.scripts, { marketId: id })).toHaveLength(4);
     await expect(run("order-cancel", ref)).rejects.toThrow(/not an open order/);
     expect((await getMarket(em, rt.scripts, id))?.datum.status.kind).toBe("Open");
+  }, 120_000);
+});
+
+describe("stats (emulator)", () => {
+  it("counts the live orders of every collateral, and reads without MNEMONIC", async () => {
+    await ready();
+    const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+    const provider = em as unknown as ChainProvider;
+    const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
+    const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+    em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+    em.fund(wallets.creator.address, { lovelace: 500_000_000n });
+    // A second collateral, held by mm.
+    const usdc = { policy: "ab".repeat(28), name: "55534443" };
+    em.fund(wallets.mm.address, { lovelace: 500_000_000n });
+    em.fund(wallets.mm.address, { lovelace: 5_000_000n, [usdc.policy + usdc.name]: 100_000_000n });
+    const conn: Connection = { network: "devnet", provider, networkInput: "preprod", builder, wallets, now: async () => em.time, waitFor: async () => {} };
+    const { record } = await deployOn(conn);
+    const rt = await runtimeOn(conn, record);
+    vi.mocked(runtimeFromEnv).mockResolvedValue(rt);
+
+    // The committee allows it (propose, wait out the delay, apply).
+    const signers = [wallets.c1.pkh, wallets.c2.pkh];
+    const sc = (await readCommittee(em, rt.scripts))!;
+    let settings = (await readConfig(em, rt.scripts))!;
+    const next = { ...settings.datum.current, allowedCollateral: [...settings.datum.current.allowedCollateral, usdc] };
+    const proposal = proposeConfigParts(rt.ctx, { settings, next, scUtxo: sc.utxo, signers, now: em.time });
+    await rt.send("deployer", proposal, ["c1", "c2"]);
+    em.advanceTo({ time: proposal.nextApply + 61_000 });
+    settings = (await readConfig(em, rt.scripts))!;
+    await rt.send("deployer", applyConfigParts(rt.ctx, { settings, scUtxo: sc.utxo, signers, now: em.time }), ["c1", "c2"]);
+
+    // A market in it, and mm's YES ask on its book.
+    settings = (await readConfig(em, rt.scripts))!;
+    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const create = createMarketParts(rt.ctx, {
+      seed,
+      settings,
+      terms: {
+        questionHash: "cd".repeat(32),
+        collateral: usdc,
+        unit: 1_000_000n,
+        ...marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 600_000 }),
+        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
+        creator: wallets.creator.address,
+      },
+      now: em.time,
+      ttlMs: 60_000,
+    });
+    await rt.send("creator", create, ["resolver"]);
+    const md = (await getMarket(em, rt.scripts, create.marketId))!;
+    await rt.send("mm", mintSetParts(rt.ctx, { market: md, settings: settings.utxo, pools: [], k: 1n, now: em.time, ttlMs: 60_000 }));
+    const yes = { policy: rt.scripts.pool.hash, name: yesName(create.marketId) };
+    const owner = { kind: "key" as const, hash: wallets.mm.pkh };
+    await rt.send("mm", placeOrderParts(rt.ctx, { owner, offer: yes, amount: 1n, ask: usdc, price: { num: 500_000n, den: 1n }, market: md.datum, now: em.time }));
+
+    const out: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void out.push(a.map(String).join(" ")));
+    await runVerdictCommand("stats", ["--json"]);
+    expect(JSON.parse(out.join("\n")).orders).toEqual({ live: 1, asks: 1, bids: 0 });
+    expect(vi.mocked(runtimeFromEnv)).toHaveBeenLastCalledWith(undefined, expect.any(Function), { readOnly: true });
   }, 120_000);
 });
 
