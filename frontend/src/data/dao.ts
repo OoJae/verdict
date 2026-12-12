@@ -47,9 +47,10 @@ export function pollDeadline(p: Pick<PollView, "times">, phase: PollPhase): { la
 
 /**
  * Whether a poll opened too early to ever propose on its market. The current
- * effects take only a poll whose draft ends at or after the market's
+ * effects take only a poll whose draft is set to end at or after the market's
  * resolve_after (RE4: start_time + draft_length >= resolve_after), so voting
- * follows the event. The original build ("v1") takes any poll.
+ * cannot close until a whole voting stage after the event. Voting can open
+ * earlier, once the draft is accepted. The original build ("v1") takes any poll.
  */
 export function opensBeforeEvent(version: MarketDao["version"], p: Pick<PollView, "times">, resolveAfter: PosixMs): boolean {
   return version === "current" && p.times.draftEnd < resolveAfter;

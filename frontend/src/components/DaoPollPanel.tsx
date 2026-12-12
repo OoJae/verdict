@@ -3,7 +3,7 @@
 // moved along by anyone (the off-chain keeper does it on preprod); this panel
 // only reads them.
 
-import { POLL_START_MS } from "verdict-off-chain";
+import { POLL_START_MS, stakePartOf } from "verdict-off-chain";
 
 import { noWinnerReason, POLL_OPTIONS, POLL_PHASE_LABEL, pollDeadline, pollPhaseAt, splitPolls, voteTotal, votesFor } from "../data/dao";
 import type { DaoInfo, Market, PollPhase, PollView, VoteTotals } from "../data/types";
@@ -20,6 +20,9 @@ const PHASE_CLASS: Record<PollPhase, string> = {
   Tally: "phase-challenge",
   Ended: "phase-final",
 };
+
+/** The kind of stake part a stake-variant address has, worded as the CLI words it. */
+const STAKE_PART = { key: "a stake key", script: "a stake script", pointer: "a stake pointer" } as const;
 
 const NEXT =
   "When the tally window ends, anyone can end the poll; the same transaction proposes the winner on this market. " +
@@ -47,6 +50,12 @@ function VoteRows({ totals, token, lead }: { totals: VoteTotals; token: string; 
       })}
     </div>
   );
+}
+
+/** The stake part of `address` for the caution; "a stake part" when its header cannot be read. */
+function stakePartText(address: string): string {
+  const part = stakePartOf(address);
+  return part ? STAKE_PART[part] : "a stake part";
 }
 
 function phaseText(p: PollView, phase: PollPhase, token: string): string {
@@ -96,8 +105,8 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
   const deadline = pollDeadline(p, phase);
   const d = m.datum;
   /**
-   * The current effects check when a poll was voted on (RE4), and a poll that
-   * fails the check is shown apart (EarlyPoll); v1 effects take any poll.
+   * The current effects check a poll's scheduled draft end (RE4), and a poll
+   * that fails the check is shown apart (EarlyPoll); v1 effects take any poll.
    */
   const checked = m.dao?.version === "current";
   return (
@@ -109,7 +118,7 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
       <p>{phaseText(p, phase, token)}</p>
       {p.stakeVariantAddress && (
         <p className="warn small">
-          This poll sits at the proposal script with a stake key attached (
+          This poll sits at the proposal script with {stakePartText(p.stakeVariantAddress)} attached (
           <Copy value={p.stakeVariantAddress} display={shortAddress(p.stakeVariantAddress)} />), not at the DAO's poll address.
           The DAO and this market's effect scripts count it like any other poll, so it can decide this market. Tools that read
           only the DAO's address do not show it.
@@ -171,10 +180,12 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
           </dd>
         </div>
         <div>
+          <dt>Draft</dt>
+          <dd>until {formatDateTime(p.times.draftEnd)}</dd>
+        </div>
+        <div>
           <dt>Voting</dt>
-          <dd>
-            {formatDateTime(p.times.draftEnd)} to {formatDateTime(p.times.votingEnd)}
-          </dd>
+          <dd>until {formatDateTime(p.times.votingEnd)}</dd>
         </div>
         <div>
           <dt>Tally</dt>
@@ -196,13 +207,14 @@ function EarlyPoll({ p, m, now }: { p: PollView; m: Market; now: number }) {
   return (
     <div className="stack tight poll">
       <div className="row gap wrap">
-        <span className="badge phase-expired">Cannot propose: opened before the event</span>
+        <span className="badge phase-expired">Cannot propose: draft ends before the event</span>
         <span className={`badge ${PHASE_CLASS[phase]}`}>{POLL_PHASE_LABEL[phase]}</span>
       </div>
       <p className="small muted">
-        This poll lists this market's three options, but its draft runs until {formatDateTime(p.times.draftEnd)}, before
-        the market's event time ({formatDateTime(m.datum.resolveAfter)}). The market's effect scripts accept only a poll
-        whose voting opens at or after the event, so ending this one proposes nothing, whatever its votes.
+        This poll lists this market's three options, but its draft is set to end at {formatDateTime(p.times.draftEnd)},
+        before the market's event time ({formatDateTime(m.datum.resolveAfter)}). The market's effect scripts accept only a
+        poll whose draft is set to end at or after the event, however early it is accepted, so ending this one proposes
+        nothing, whatever its votes.
       </p>
       <dl className="kv small">
         <div>
@@ -213,9 +225,7 @@ function EarlyPoll({ p, m, now }: { p: PollView; m: Market; now: number }) {
         </div>
         <div>
           <dt>Voting</dt>
-          <dd>
-            {formatDateTime(p.times.draftEnd)} to {formatDateTime(p.times.votingEnd)}
-          </dd>
+          <dd>until {formatDateTime(p.times.votingEnd)}</dd>
         </div>
       </dl>
     </div>
@@ -259,7 +269,7 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
         <p className="warn small">
           This market names the original build of the effect scripts. They accept any winning poll that lists them, including
           one with a single option or one voted on before the event; the guardian's veto is the check. Markets created
-          since name effects that require all three options and voting after the event.
+          since name effects that require all three options and a draft set to end at or after the event.
         </p>
       )}
 
@@ -285,8 +295,9 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
           )}
           {dao && md.version === "current" && (
             <p className="muted small">
-              Voting must open at or after the event time ({formatDateTime(m.datum.resolveAfter)}), so a poll must start at or
-              after {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength)}. <code>dao-poll</code> starts a poll{" "}
+              A poll's draft must be set to end at or after the event time ({formatDateTime(m.datum.resolveAfter)}), even if
+              it is accepted earlier, so a poll must start at or after{" "}
+              {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength)}. <code>dao-poll</code> starts a poll{" "}
               {formatWindow(POLL_START_MS)} after opening it, so it can open one from{" "}
               {formatDateTime(m.datum.resolveAfter - dao.timings.draftLength - POLL_START_MS)}.
             </p>

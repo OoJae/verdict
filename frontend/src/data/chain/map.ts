@@ -195,7 +195,7 @@ export function castVotesOf(votes: readonly VoteUtxo[]): { totals: VoteTotals; v
 /**
  * A poll as the UI sees it, its phase at `now`; `uncounted` when its ballots
  * were read. With the DAO's `proposal` script, a poll at that script with a
- * stake key attached is marked (`stakeVariantAddress`).
+ * stake part attached is marked (`stakeVariantAddress`).
  */
 export function pollOf(
   p: PollUtxo,

@@ -23,6 +23,7 @@ import {
   daoScripts,
   dealSharing,
   type DeploymentRecord,
+  KOIOS_BODY_MAX,
   marketDatumToData,
   marketSettingsDatumToData,
   noName,
@@ -44,7 +45,16 @@ import { checkAttestation } from "../attestor";
 import { VerdictError } from "../client";
 import type { LoadedAttestor } from "./attestor";
 import { hexBytes, scriptRewardAddress, testTxCbor } from "./attestor.testkit";
-import { ChainClient, type ChainProvider, fetchTxCbor, INDEX_LAG_MS, NOT_INDEXED, policySupply } from "./ChainClient";
+import {
+  ChainClient,
+  type ChainProvider,
+  fetchTxCbor,
+  INDEX_LAG_MS,
+  KOIOS_LIST_MAX,
+  koiosRuns,
+  NOT_INDEXED,
+  policySupply,
+} from "./ChainClient";
 import { checkDaoRecord, type LoadedDao } from "./dao";
 import { questionIndex, sha256Hex } from "./questions";
 import { hasVenue, recordScripts, scriptsFor } from "./scripts";
@@ -1161,6 +1171,19 @@ describe("questions from the chain", () => {
 });
 
 
+describe("Koios list requests", () => {
+  it("cut a list at KOIOS_LIST_MAX entries, or sooner when the body would be too long", () => {
+    const items = Array.from({ length: 250 }, (_, i) => i);
+    expect(koiosRuns(items, (run) => ({ n: run })).map((r) => r.length)).toEqual([100, 100, 50]);
+    const long = items.map((i) => String(i).padStart(300, "0"));
+    const runs = koiosRuns(long, (run) => ({ n: run }));
+    expect(runs.flat()).toEqual(long);
+    for (const r of runs) expect(JSON.stringify({ n: r }).length).toBeLessThanOrEqual(KOIOS_BODY_MAX);
+    expect(koiosRuns(["x".repeat(2 * KOIOS_BODY_MAX), "y"], (run) => run)).toEqual([["x".repeat(2 * KOIOS_BODY_MAX)], ["y"]]);
+    expect(koiosRuns([], (run) => run)).toEqual([]);
+  });
+});
+
 describe("questions from a market's creation, and from a provider still indexing it", () => {
   const at = Date.parse("2026-12-11T18:30:00Z");
   const terms = { threshold: "0.1240", observeAt: at };
@@ -1249,6 +1272,8 @@ describe("questions from a market's creation, and from a provider still indexing
       },
       async post(url: string, body: { _tx_hashes?: string[]; _asset_list?: [string, string][] }) {
         reads.push(`${url} ${JSON.stringify(body)}`);
+        // Koios's public tier refuses a long body.
+        if (JSON.stringify(body).length > KOIOS_BODY_MAX) throw httpError(413, "Request body too large");
         if (url === "tx_metadata") {
           // A row for every transaction Koios knows, with or without a message.
           return (body._tx_hashes ?? [])
@@ -1418,6 +1443,46 @@ describe("questions from a market's creation, and from a provider still indexing
     clock.now += INDEX_LAG_MS + 1_000;
     unindexed.add(last);
     expect((await client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);
+  });
+
+  for (const koios of [false, true]) {
+    it(`times a transaction's and a beacon's 404s from the same read, not one after the other (${koios ? "Koios" : "Blockfrost"})`, async () => {
+      const { hash, id } = await fixture();
+      const last = tx("d");
+      // Neither the market's last transaction nor its beacon is known, and no block time either.
+      const { client } = await world({ markets: [{ id, last, hash }], messages: {}, unindexed: new Set([last, OUTCOME + id]), koios });
+      expect((await client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);
+      // Both runs of 404s began at that read, so both have lasted INDEX_LAG_MS now.
+      clock.now += INDEX_LAG_MS + 1_000;
+      const late = (await client.listMarkets())[0]!;
+      expect(late.questionError).toBeNull();
+      expect(late.warnings?.map((w) => w.code)).toContain("question-unknown");
+    });
+  }
+
+  it("reads many markets from Koios in requests it takes, so none reads as unread or not indexed", async () => {
+    // 40 markets the question list lacks, each created by a transaction without a message.
+    const markets = Array.from({ length: 40 }, (_, i) => {
+      const n = i.toString(16).padStart(2, "0");
+      return { id: n.repeat(32), last: `${n}d`.repeat(21) + "d", hash: h32("7") };
+    });
+    const { client, reads } = await world({ markets, messages: {}, koios: true });
+    const ms = await client.listMarkets();
+    expect(ms.length).toBe(40);
+    for (const m of ms) {
+      expect(m.questionError).toBeNull();
+      expect(m.warnings?.map((w) => w.code)).toContain("question-unknown");
+    }
+    const bodies = (url: string) => reads.filter((r) => r.startsWith(`${url} `)).map((r) => r.slice(url.length + 1));
+    const units = bodies("asset_info").map((b) => (JSON.parse(b)._asset_list as string[][]).map((u) => u[0]! + u[1]!));
+    const hashes = bodies("tx_metadata").map((b) => JSON.parse(b)._tx_hashes as string[]);
+    expect(units.length).toBeGreaterThan(1);
+    expect(hashes.length).toBeGreaterThan(1);
+    for (const b of [...bodies("asset_info"), ...bodies("tx_metadata")]) expect(b.length).toBeLessThanOrEqual(KOIOS_BODY_MAX);
+    for (const run of [...units, ...hashes]) expect(run.length).toBeLessThanOrEqual(KOIOS_LIST_MAX);
+    // Each beacon and each transaction asked for once.
+    expect(units.flat().sort()).toEqual(markets.map((m) => OUTCOME + m.id).sort());
+    expect(hashes.flat().sort()).toEqual(markets.map((m) => m.last).sort());
   });
 
   for (const koios of [false, true]) {

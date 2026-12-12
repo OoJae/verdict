@@ -3,18 +3,24 @@
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { bech32Of } from "verdict-off-chain";
 import { describe, expect, it } from "vitest";
 
 import { demoDaoInfo, demoMarketId, demoMarkets } from "../data/mock/fixtures";
 import type { Market, PollView } from "../data/types";
-import { shortAddress } from "../lib/format";
+import { formatDateTime, shortAddress } from "../lib/format";
 import { DaoPollPanel } from "./DaoPollPanel";
 
 const NOW = Date.UTC(2026, 11, 11, 12, 0, 0);
 const HOUR = 3_600_000;
 const base = demoMarkets(NOW).find((m) => m.datum.marketId === demoMarketId("dao-voting"))!;
 const voting = base.dao!.polls![0]!;
-const VARIANT = `addr_test1z${"q".repeat(90)}variant1`; // only shown, never parsed
+const SCRIPT = "ab".repeat(28);
+const STAKE = "cd".repeat(28);
+// The proposal script's payment credential with each kind of stake part (CIP-19 header types 1, 3 and 5).
+const VARIANT = bech32Of("addr_test", `10${SCRIPT}${STAKE}`);
+const WITH_STAKE_SCRIPT = bech32Of("addr_test", `30${SCRIPT}${STAKE}`);
+const WITH_POINTER = bech32Of("addr_test", `50${SCRIPT}010203`);
 
 const withPolls = (polls: PollView[], version: "current" | "v1" = "current"): Market => ({
   ...base,
@@ -41,17 +47,36 @@ function early(id = "ee".repeat(32)): PollView {
   };
 }
 
-const CAUTION = "This poll sits at the proposal script with a stake key attached";
-const EARLY = "Cannot propose: opened before the event";
+const CAUTION = "This poll sits at the proposal script with a stake";
+const EARLY = "Cannot propose: draft ends before the event";
 const VOTING = "Stakers vote Yes, No or Void with their whole stake.";
 
 describe("the DAO poll panel", () => {
   it("cautions about a poll at the proposal script with a stake key attached, and only about that one", () => {
     const t = text(withPolls([{ ...voting, stakeVariantAddress: VARIANT }]));
-    expect(t).toContain(CAUTION);
+    expect(t).toContain("This poll sits at the proposal script with a stake key attached (");
     expect(t).toContain(shortAddress(VARIANT));
     expect(t).toContain("so it can decide this market. Tools that read only the DAO's address do not show it.");
     expect(text(withPolls([voting]))).not.toContain(CAUTION);
+  });
+
+  it("names the kind of stake part in the caution, as the CLI does: a stake key, a stake script or a stake pointer", () => {
+    const with_ = (a: string) => text(withPolls([{ ...voting, stakeVariantAddress: a }]));
+    expect(with_(WITH_STAKE_SCRIPT)).toContain("with a stake script attached (");
+    expect(with_(WITH_STAKE_SCRIPT)).not.toContain("stake key");
+    expect(with_(WITH_POINTER)).toContain("with a stake pointer attached (");
+    expect(with_(WITH_POINTER)).not.toContain("stake key");
+  });
+
+  it("says the effects check the poll's scheduled draft end, not when voting opens, which can be earlier", () => {
+    const t = text(withPolls([early()]));
+    expect(t).toContain("accept only a poll whose draft is set to end at or after the event, however early it is accepted");
+    expect(t).not.toMatch(/voting opens at or after/i);
+    // The no-poll hint says the same, and a voting window is not shown as starting at the draft's end.
+    expect(t).toContain("A poll's draft must be set to end at or after the event time");
+    const own = text(withPolls([voting]));
+    expect(own).toContain(`Draft until ${formatDateTime(voting.times.draftEnd)} Voting until ${formatDateTime(voting.times.votingEnd)}`);
+    expect(own).not.toContain(`${formatDateTime(voting.times.draftEnd)} to `);
   });
 
   it("marks a current-build market's poll whose draft ends before the event, instead of showing it as the market's poll", () => {

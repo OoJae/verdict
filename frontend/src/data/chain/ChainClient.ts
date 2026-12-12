@@ -94,6 +94,7 @@ import {
   disputeScripts,
   type DisputeScripts,
   isDisputable,
+  KOIOS_BODY_MAX,
   listBonds,
   plutusAddressToBech32,
   settleBondParts,
@@ -389,6 +390,32 @@ export const INDEX_LAG_MS = 5 * 60_000;
 
 /** The question error of a market whose transaction the provider has not served yet. */
 export const NOT_INDEXED = "the provider has not indexed this new market's transaction yet";
+
+/**
+ * Most entries in one Koios list request (asset_info, tx_metadata). Koios
+ * answers at most 1000 rows, and a row left out of a long answer would read
+ * as "not indexed yet". On the public tier the body limit is the one that binds.
+ */
+export const KOIOS_LIST_MAX = 100;
+
+/**
+ * `items` cut into runs for Koios list requests: at most KOIOS_LIST_MAX each,
+ * and a body (`body` of the run) of at most KOIOS_BODY_MAX bytes, since the
+ * public tier refuses a longer one. An item too long on its own goes alone.
+ */
+export function koiosRuns<T>(items: readonly T[], body: (run: T[]) => unknown): T[][] {
+  const runs: T[][] = [];
+  let run: T[] = [];
+  for (const item of items) {
+    const next = [...run, item];
+    if (run.length > 0 && (next.length > KOIOS_LIST_MAX || JSON.stringify(body(next)).length > KOIOS_BODY_MAX)) {
+      runs.push(run);
+      run = [item];
+    } else run = next;
+  }
+  if (run.length > 0) runs.push(run);
+  return runs;
+}
 
 /** The CIP-20 messages of a batch of transactions (see `txMessagesSettled`). */
 interface SettledMessages {
@@ -773,11 +800,13 @@ export class ChainClient implements VerdictClient {
       let lagging = false;
       if (error === undefined) {
         try {
+          // Every key is timed, not only those up to one that may be lagging,
+          // so each run of 404s starts at the read that saw it. A block time
+          // is read once per transaction.
+          const times = new Map<string, number | null>();
           for (const u of l.unindexed) {
-            if (await this.stillIndexing(u.key, u.tx)) {
-              lagging = true;
-              break;
-            }
+            if (!times.has(u.tx)) times.set(u.tx, await this.blockTime(u.tx));
+            if (this.stillIndexing(u.key, u.tx, times.get(u.tx) ?? null)) lagging = true;
           }
         } catch (e) {
           error = e;
@@ -814,9 +843,9 @@ export class ChainClient implements VerdictClient {
    * The transactions that minted `units` (for a market's beacon, its
    * creation), by unit. A unit the provider does not know yet is in neither
    * map; one whose read failed is in `failed`. Koios takes the units still
-   * unread in one asset_info request (`minting_tx_hash` per row), Blockfrost
-   * one assets/{unit} each (`initial_mint_tx_hash`). Answers are kept: a
-   * beacon is minted once.
+   * unread in asset_info requests of a few units each (`koiosRuns`,
+   * `minting_tx_hash` per row), Blockfrost one assets/{unit} each
+   * (`initial_mint_tx_hash`). Answers are kept: a beacon is minted once.
    */
   private async beaconMintTxs(units: string[]): Promise<SettledMints> {
     const minted = new Map<string, string>();
@@ -836,20 +865,26 @@ export class ChainClient implements VerdictClient {
     if (todo.length === 0) return { minted, failed };
     const p = this.provider;
     if (p instanceof KoiosProvider && p.post) {
-      try {
-        const rows = (await p.post("asset_info", { _asset_list: todo.map((u) => [u.slice(0, 56), u.slice(56)]) })) as Array<{
-          policy_id?: unknown;
-          asset_name?: unknown;
-          minting_tx_hash?: unknown;
-        }>;
-        const wanted = new Set(todo);
-        for (const r of Array.isArray(rows) ? rows : []) {
-          const unit = `${String(r.policy_id ?? "")}${String(r.asset_name ?? "")}`;
-          if (wanted.has(unit)) found(unit, r.minting_tx_hash);
-        }
-      } catch (e) {
-        for (const u of todo) failed.set(u, e);
-      }
+      const post = p.post.bind(p);
+      const body = (run: string[]) => ({ _asset_list: run.map((u) => [u.slice(0, 56), u.slice(56)]) });
+      await Promise.all(
+        koiosRuns(todo, body).map(async (run) => {
+          try {
+            const rows = (await post("asset_info", body(run))) as Array<{
+              policy_id?: unknown;
+              asset_name?: unknown;
+              minting_tx_hash?: unknown;
+            }>;
+            const wanted = new Set(run);
+            for (const r of Array.isArray(rows) ? rows : []) {
+              const unit = `${String(r.policy_id ?? "")}${String(r.asset_name ?? "")}`;
+              if (wanted.has(unit)) found(unit, r.minting_tx_hash);
+            }
+          } catch (e) {
+            for (const u of run) failed.set(u, e);
+          }
+        }),
+      );
       return { minted, failed };
     }
     await Promise.all(
@@ -867,12 +902,12 @@ export class ChainClient implements VerdictClient {
   /**
    * Whether a 404 for `key` (a market's transaction, or its beacon) may still
    * be the indexer catching up. Its age is at least that of `tx` (see
-   * `Lookup`), and at least how long its 404s have lasted. Under INDEX_LAG_MS
-   * by both, it may; after that a 404 means nothing is there.
+   * `Lookup`), whose block time is `t` (null when unknown), and at least how
+   * long its 404s have lasted. Under INDEX_LAG_MS by both, it may; after that
+   * a 404 means nothing is there.
    */
-  private async stillIndexing(key: string, tx: string): Promise<boolean> {
+  private stillIndexing(key: string, tx: string, t: number | null): boolean {
     const now = Date.now();
-    const t = await this.blockTime(tx);
     if (t !== null && now - t >= INDEX_LAG_MS) return false;
     // A transaction's own block time is its age; a beacon's floor is only a floor, so its 404s are timed too.
     if (t !== null && key === tx) return true;
@@ -1546,7 +1581,8 @@ export class ChainClient implements VerdictClient {
    * Like `txMessages`, but a read that fails is reported in `failed` (by
    * hash, with its error) instead of failing them all. A transaction the
    * provider does not know (404) has no message: null in `messages`, and
-   * listed in `unknown`, as is one Koios has no row for.
+   * listed in `unknown`, as is one Koios has no row for. Koios takes the
+   * hashes in tx_metadata requests of a few each (`koiosRuns`).
    */
   private async txMessagesSettled(hashes: string[]): Promise<SettledMessages> {
     const messages = new Map<string, string[] | null>();
@@ -1555,13 +1591,19 @@ export class ChainClient implements VerdictClient {
     if (hashes.length === 0) return { messages, failed, unknown };
     const p = this.provider;
     if (p instanceof KoiosProvider && p.post) {
-      try {
-        const rows = (await p.post("tx_metadata", { _tx_hashes: hashes })) as Array<{ tx_hash?: string; metadata?: unknown }>;
-        for (const r of Array.isArray(rows) ? rows : []) if (r.tx_hash) messages.set(r.tx_hash, cip20Lines(r.metadata ?? null));
-        for (const h of hashes) if (!messages.has(h)) unknown.add(h);
-      } catch (e) {
-        for (const h of hashes) failed.set(h, e);
-      }
+      const post = p.post.bind(p);
+      const body = (run: string[]) => ({ _tx_hashes: run });
+      await Promise.all(
+        koiosRuns(hashes, body).map(async (run) => {
+          try {
+            const rows = (await post("tx_metadata", body(run))) as Array<{ tx_hash?: string; metadata?: unknown }>;
+            for (const r of Array.isArray(rows) ? rows : []) if (r.tx_hash) messages.set(r.tx_hash, cip20Lines(r.metadata ?? null));
+            for (const h of run) if (!messages.has(h)) unknown.add(h);
+          } catch (e) {
+            for (const h of run) failed.set(h, e);
+          }
+        }),
+      );
       return { messages, failed, unknown };
     }
     for (const h of hashes) {
