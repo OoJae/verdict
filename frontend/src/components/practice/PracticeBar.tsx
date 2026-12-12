@@ -1,6 +1,7 @@
 // Practice mode's banner, under the header on every page while practice is
 // on: what this is (PRACTICE_NOTE), when the snapshot was taken, the practice
-// clock with a way to move it forward, and Reset and Leave. Always mounted:
+// clock with a way to move it forward, the practice keeper's switch and a way
+// to run it now (spec §10, PM8–PM11), and Reset and Leave. Always mounted:
 // it also points the app's clock (`useNow`) at the ledger's while practice is
 // on, and turns explorer links off, since nothing here is on chain.
 
@@ -12,6 +13,7 @@ import { clockMoved, setClock, useNow } from "../../lib/hooks";
 import { PRACTICE_NOTE } from "../../wallet/actor";
 import "../../practice.css";
 import { usePracticeEntry } from "./entry";
+import { keeperStatus } from "./keeperView";
 import { fromInput, inputValue, utcMinute, utcSecond } from "./time";
 
 /** Leave practice; from the practice page, go to the market list, which then reads the chain. */
@@ -27,6 +29,7 @@ export function PracticeBar() {
   const [when, setWhen] = useState("");
   const [jumpError, setJumpError] = useState<string | null>(null);
   const [jumping, setJumping] = useState(false);
+  const [running, setRunning] = useState(false);
 
   // While practice is on, every page reads the ledger's clock, and links to no explorer.
   useLayoutEffect(() => {
@@ -40,6 +43,28 @@ export function PracticeBar() {
   }, [practice]);
 
   if (!practice) return null;
+  const keeper = practice.keeper;
+  const status = keeperStatus(practice.keeperRuns, practice.keeperCut);
+
+  /** The keeper's switch: on, it runs whenever the clock moves. */
+  const toggle = () => {
+    keeper.enabled = !keeper.enabled;
+    invalidate();
+  };
+
+  /** One pass now, whether the switch is on or off. */
+  const runNow = async () => {
+    setRunning(true);
+    try {
+      await practice.runKeeper();
+      setJumpError(null);
+    } catch (err) {
+      setJumpError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunning(false);
+      invalidate();
+    }
+  };
 
   const jump = async (e: FormEvent) => {
     e.preventDefault();
@@ -88,10 +113,27 @@ export function PracticeBar() {
               aria-describedby={jumpError ? "practice-jump-error" : undefined}
             />
           </label>
-          <button type="submit" className="btn small" disabled={jumping || when === ""}>
+          <button type="submit" className="btn small" disabled={jumping || running || when === ""}>
             {jumping ? "Moving…" : "Jump"}
           </button>
         </form>
+        <div className="practice-keeper" role="group" aria-label="Practice keeper">
+          <button
+            type="button"
+            className="btn small practice-keeper-switch"
+            aria-pressed={keeper.enabled}
+            title="On, the practice keeper runs the hosted keeper's pass whenever the clock moves"
+            onClick={toggle}
+          >
+            <span>Keeper</span>
+            <span className="practice-keeper-state" aria-hidden="true">
+              {keeper.enabled ? "On" : "Off"}
+            </span>
+          </button>
+          <button type="button" className="btn small" onClick={() => void runNow()} disabled={running || jumping}>
+            {running ? "Running…" : "Run the keeper"}
+          </button>
+        </div>
         <div className="practice-actions">
           <button type="button" className="btn small" onClick={() => void enter()} disabled={busy}>
             {busy ? "Starting again…" : "Reset"}
@@ -101,6 +143,11 @@ export function PracticeBar() {
           </button>
         </div>
       </div>
+      {status && (
+        <p className="practice-keeper-status small" role="status">
+          {status}
+        </p>
+      )}
       {(jumpError || error) && (
         <p className="practice-bar-error err small" id="practice-jump-error" role="alert">
           {jumpError ?? error}

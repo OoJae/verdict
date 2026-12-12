@@ -2660,3 +2660,119 @@ html.route-transition::view-transition-new(market-question) {
     white-space: nowrap;
   }
 }
+
+/* ==================================================================
+ * Practice keepers (spec §10, PM8–PM11): the keeper's switch and its
+ * last pass in the practice bar, its rows in the activity list, its
+ * wallet among the practice wallets, the resolver choice of the
+ * practice market form. Tokens only. Ochre and cinnabar mark only an
+ * action's warning and alert flags; the switch shows its state in
+ * vellum or ash, not in a pigment.
+ * ================================================================== */
+
+.practice-keeper {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.practice-keeper-switch.btn {
+  gap: 0.55rem;
+}
+.practice-keeper-state {
+  font-family: var(--font-mono);
+  font-size: var(--step--2);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  padding: 0.1em 0.45em;
+  border: 1px solid var(--ash);
+  border-radius: 2px;
+  color: var(--ash);
+}
+.practice-keeper-switch[aria-pressed="true"] .practice-keeper-state {
+  color: var(--vellum);
+  border-color: var(--vellum);
+}
+.practice-keeper-status {
+  margin: var(--space-2) 0 0;
+  max-width: var(--measure);
+  color: var(--vellum);
+}
+
+.practice-keeper-job {
+  font-family: var(--font-mono);
+  font-size: var(--step--2);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vellum);
+}
+.practice-keeper-flag {
+  font-weight: 600;
+}
+.practice-keeper-flag.alert {
+  color: var(--cinnabar);
+}
+.practice-keeper-flag.warn {
+  color: var(--ochre);
+}
+.practice-txs li.practice-keeper-row {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--edge);
+}
+.practice-keeper-last {
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.practice-keeper-wallet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.15rem var(--space-3);
+  width: 100%;
+  margin-top: calc(-1 * var(--space-3));
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  font-size: var(--step--1);
+  border-bottom: var(--hairline);
+  border-left: 2px dashed var(--edge);
+}
+.practice-keeper-wallet-note {
+  grid-column: 1 / -1;
+}
+
+.practice-resolver {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.practice-resolver legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+}
+.practice-resolver .check-row {
+  display: flex;
+  min-height: 44px;
+}
+.practice-resolver-note {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--edge);
+}
+.practice-resolver-note p {
+  margin: 0 0 var(--space-2);
+}
+.practice-resolver > p {
+  margin: var(--space-2) 0 0;
+}
+
+@media (max-width: 640px) {
+  .practice-keeper {
+    flex-wrap: wrap;
+  }
+  .practice-keeper .btn {
+    flex: 1;
+    min-height: 44px;
+  }
+}

@@ -41,11 +41,11 @@ export function usePracticeEntry() {
   const { practice, enterPractice, leavePractice } = useClient();
   const s = useSyncExternalStore(subscribe, () => state);
 
-  /** Start practice mode, or start it again from the snapshot (Reset). */
+  /** Start practice mode, or start it again from the snapshot (Reset), the keeper's switch as it was. */
   const enter = useCallback(async (): Promise<boolean> => {
     set({ busy: true, error: null });
     try {
-      await enterPractice();
+      await enterPractice(practice ? { keeper: { enabled: practice.keeper.enabled } } : {});
       set({ busy: false, error: null });
       return true;
     } catch (e) {
@@ -54,7 +54,7 @@ export function usePracticeEntry() {
       if (error !== null) set({ busy: false, error });
       return false;
     }
-  }, [enterPractice]);
+  }, [enterPractice, practice]);
 
   /** Back to the chain: everything done in practice is gone. */
   const leave = useCallback(() => {
