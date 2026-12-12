@@ -58,6 +58,8 @@ Both keepers read the question documents in `deployments/<network>.questions.jso
 | `just guardian-watch [--every 1m]` | Check every live proposal against the guardian's own answer and report; submits nothing | Anyone |
 | `just guardian-watch --veto [--arbitrate]` | The same, and the guardian (g1 + g2) vetoes a proposal that differs from its answer; `--arbitrate` decides disputed markets. On markets whose guardian is `G_ns` or the `dispute` script | Deployment operator only |
 
+`guardian-watch` prints `ALERT` only where it is expected to check and cannot: an ADA/USD question whose sources did not answer, or a question it could not look up because the provider did not answer. A market whose question is of another kind (a DAO question such as "Did CI pass on commit …?"), or whose transactions name no question, is reported as a plain `skip` line. Past Kraken's 12 hours of 1-minute candles it takes Kraken's close from the evidence on chain: its own veto's, else the proposal's, reading back through the market's last few transactions. A dispute's message is not read, since anyone can open one.
+
 ### The L1 venue
 
 Prices are in the market's collateral per token (6 decimals). For a market whose unit is 1 tUSD, that is the probability.

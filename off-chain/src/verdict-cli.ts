@@ -499,13 +499,16 @@ const chainQuestions = new Map<string, QuestionDoc>();
  * The listed questions, plus those of markets created elsewhere (the browser,
  * another machine) that their transactions' CIP-20 messages name and their
  * question hashes confirm: the market's last transaction, or else the one
- * that minted its beacon (keepers/questions.ts).
+ * that minted its beacon (keepers/questions.ts). The question hashes the
+ * provider's silence left unknown go to `unanswered`: the guardian alerts on
+ * those.
  */
-async function keeperQuestions(rt: VerdictRuntime): Promise<Map<string, QuestionDoc>> {
+async function keeperQuestions(rt: VerdictRuntime, unanswered?: Set<string>): Promise<Map<string, QuestionDoc>> {
   const markets = await listMarkets(rt.provider, rt.scripts);
   return withChainQuestions(markets, loadQuestions(rt.network), (h) => txMessage(rt.provider, h), {
     mintTx: (m) => beaconMintTx(rt.provider, rt.scripts.outcome.hash + m.datum.marketId),
     found: chainQuestions,
+    unanswered,
   });
 }
 
@@ -896,11 +899,13 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
     case "guardian-watch": {
       const every = typeof flags.every === "string" ? parseDuration(flags.every) : undefined;
       await keeperLoop(every, async () => {
-        const events = await guardianRound(rt, await keeperQuestions(rt), {
+        const unanswered = new Set<string>();
+        const events = await guardianRound(rt, await keeperQuestions(rt, unanswered), {
           veto: flags.veto === true,
           arbitrate: flags.arbitrate === true,
           ttlMs,
           dispute: disputeOrNull(rt),
+          unanswered,
         });
         printEvents("guardian (g1+g2)", events);
       });

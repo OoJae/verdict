@@ -2,7 +2,7 @@
 // `runtimeFromEnv` is replaced by an emulator runtime (deployed by `deployOn`),
 // so the commands run exactly as from the shell, with no network access and
 // nothing written under deployments/ (the keepers read a temporary questions
-// file and a stubbed price source).
+// file, or the chain through a stubbed `get`, and a stubbed price source).
 
 import { ready } from "@cardano-sdk/crypto";
 import { MeshWallet, TxBuilder } from "@meshsdk/core";
@@ -14,7 +14,17 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type Connection, deployOn, questionsPath, recordQuestion, type Role, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
+import {
+  type Connection,
+  deployOn,
+  questionsPath,
+  recordQuestion,
+  type Role,
+  roleWallets,
+  runtimeFromEnv,
+  runtimeOn,
+  type VerdictRuntime,
+} from "./deploy-node.js";
 import { adaUsdTerms } from "./keepers/ada-usd.js";
 import type { ChainProvider } from "./node.js";
 import { fmtPrice, parseArgs, parseOutRef, parsePrice, runVerdictCommand } from "./verdict-cli.js";
@@ -111,6 +121,21 @@ async function emulatorRuntime(funded: Role[]) {
     return out.join("\n");
   };
   return { em, rt, wallets, run };
+}
+
+/** The CIP-20 lines of every transaction `rt` sends from now on, by hash, as a provider serves them. */
+function recordMessages(rt: VerdictRuntime): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const send = rt.send;
+  rt.send = async (payer, actions, signers) => {
+    const built = await send(payer, actions, signers);
+    const parts = ([actions].flat() as unknown[]).flatMap((a) => (a && typeof a === "object" && "parts" in a ? (a as { parts: unknown[] }).parts : [a]));
+    for (const p of parts.flat(4) as { kind?: string; metadataLabel?: string; value?: { value: [unknown, { value: { value: string }[] }][] } }[]) {
+      if (p?.kind === "metadata" && p.metadataLabel === "674") out.set(built.txHash, p.value!.value[0]![1].value.map((x) => x.value));
+    }
+    return built;
+  };
+  return out;
 }
 
 describe("venue commands (emulator)", () => {
@@ -421,5 +446,50 @@ describe("keeper commands (emulator)", () => {
     expect((await getMarket(em, rt.scripts, id))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "Yes" });
     // The guardian sees the same prices and agrees.
     expect(await run("guardian-watch", "--veto")).toMatch(/guardian \(g1\+g2\): agrees Yes on /);
+  }, 120_000);
+
+  it("guardian-watch keeps a question it found on chain for later rounds, and finds another through its beacon's minting transaction", async () => {
+    const { em, rt, run } = await emulatorRuntime(["creator", "resolver", "g1"]);
+    // No questions file: the guardian finds the questions on chain.
+    vi.mocked(questionsPath).mockReturnValue(join(mkdtempSync(join(tmpdir(), "verdict-q-")), "devnet.questions.json"));
+    const messages = recordMessages(rt);
+    const minted = new Map<string, string>();
+    const urls: string[] = [];
+    // The provider serves each transaction's CIP-20 message, and which transaction minted the beacons in `minted`.
+    Object.assign(em, {
+      get: async (url: string) => {
+        urls.push(url);
+        const meta = /^txs\/([0-9a-f]{64})\/metadata$/.exec(url);
+        if (meta) return messages.has(meta[1]!) ? [{ label: "674", json_metadata: { msg: messages.get(meta[1]!) } }] : [];
+        const asset = /^assets\/([0-9a-f]+)$/.exec(url);
+        if (asset && minted.has(asset[1]!)) return { asset: asset[1], initial_mint_tx_hash: minted.get(asset[1]!) };
+        throw Object.assign(new Error("Request failed with status code 404"), { response: { status: 404 } });
+      },
+    });
+    const create = async (threshold: string) => {
+      const out = await run("market-create", "--ada-usd", threshold, "--trading", "2m", "--resolution", "10m", "--unit", "1000000");
+      return { id: /Created market ([0-9a-f]{64})/.exec(out)![1]!, tx: /tx: ([0-9a-f]{64})/.exec(out)![1]! };
+    };
+
+    // Round 1: market A is open, written last by its creation, whose message names its question.
+    const a = await create("0.1250");
+    expect(await run("guardian-watch")).toMatch(/guardian \(g1\+g2\): nothing to do/);
+    expect(urls).toContain(`txs/${a.tx}/metadata`);
+    // Market B, whose beacon's minting transaction the provider serves (it does not for A).
+    const b = await create("0.1200");
+    minted.set(rt.scripts.outcome.hash + b.id, b.tx);
+    em.advanceTo({ time: (await getMarket(em, rt.scripts, b.id))!.datum.cutoff + 2 * 60_000 });
+    // Both proposed No with no message: neither market's last transaction names its question now.
+    for (const m of [a, b]) await run("market-propose", m.id, "no");
+
+    // Round 2: A's question is the one round 1 kept; B's is read from its creation, found through the beacon.
+    urls.length = 0;
+    const out = await run("guardian-watch", "--veto");
+    expect(out).not.toMatch(/ALERT|skip/);
+    for (const m of [a, b]) expect(out).toMatch(new RegExp(`guardian \\(g1\\+g2\\): veto Yes on ${m.id.slice(0, 16)}`));
+    expect(urls).toContain(`assets/${rt.scripts.outcome.hash}${b.id}`);
+    expect(urls).toContain(`txs/${b.tx}/metadata`);
+    expect(urls).not.toContain(`assets/${rt.scripts.outcome.hash}${a.id}`);
+    for (const m of [a, b]) expect((await getMarket(em, rt.scripts, m.id))!.datum.status).toMatchObject({ kind: "Disputed", proposed: "No" });
   }, 120_000);
 });
