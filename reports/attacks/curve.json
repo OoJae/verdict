@@ -1,0 +1,157 @@
+{
+  "suite": "curve",
+  "source": "off-chain/src/verdict/curve.test.ts",
+  "cases": [
+    {
+      "group": "curves on the TxEmulator",
+      "test": "taking one token more than the product allows, or one token for one at an even price, is rejected",
+      "id": "A47",
+      "rules": [
+        "CV5"
+      ],
+      "rejections": [
+        {
+          "note": "CV5: one YES more than the product allows",
+          "rules": [
+            "CV5"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        },
+        {
+          "note": "CV5: a dust trade of one for one",
+          "rules": [
+            "CV5"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "curves on the TxEmulator",
+      "test": "trading after the cutoff, or with no upper bound, is rejected",
+      "id": "A48",
+      "rules": [
+        "CV4"
+      ],
+      "rejections": [
+        {
+          "note": "CV4: no upper bound",
+          "rules": [
+            "CV4"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        },
+        {
+          "note": "CV4: after the cutoff",
+          "rules": [
+            "CV4"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "curves on the TxEmulator",
+      "test": "closing without the owner, or trading the curve into a continuation with a new owner, is rejected",
+      "id": "A49",
+      "rules": [
+        "CV1",
+        "CV2"
+      ],
+      "rejections": [
+        {
+          "note": "CV1: closed by another key",
+          "rules": [
+            "CV1"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        },
+        {
+          "note": "CV2: a continuation naming the thief",
+          "rules": [
+            "CV2"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        },
+        {
+          "note": "CV2: a continuation at the thief's address",
+          "rules": [
+            "CV2"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "curves on the TxEmulator",
+      "test": "another market's tokens, a junk token, or an emptied reserve is rejected",
+      "id": "A50",
+      "rules": [
+        "CV3",
+        "CV5"
+      ],
+      "rejections": [
+        {
+          "note": "CV3: paid in another market's NO",
+          "rules": [
+            "CV3"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        },
+        {
+          "note": "CV3: a junk token added",
+          "rules": [
+            "CV3"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        },
+        {
+          "note": "CV5: the YES reserve emptied",
+          "rules": [
+            "CV5"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "curves on the TxEmulator",
+      "test": "two curves paying into one continuation is rejected",
+      "id": "A51",
+      "rules": [
+        "CV2"
+      ],
+      "rejections": [
+        {
+          "note": "CV2: the second curve paying into the other's continuation",
+          "rules": [
+            "CV2"
+          ],
+          "rejectedBy": [
+            "curve · spend"
+          ]
+        }
+      ]
+    }
+  ]
+}

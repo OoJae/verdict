@@ -1,0 +1,57 @@
+{
+  "suite": "collect",
+  "source": "off-chain/src/verdict/collect.test.ts",
+  "cases": [
+    {
+      "group": "collect orders on the TxEmulator",
+      "test": "paying the holder less than the price, or paying the proceeds anywhere but the order, is rejected",
+      "id": "A57",
+      "rules": [
+        "F1",
+        "F2",
+        "F3",
+        "CO3"
+      ],
+      "rejections": [
+        {
+          "note": "F3: one base unit short",
+          "rules": [
+            "F3"
+          ],
+          "rejectedBy": [
+            "order · spend"
+          ]
+        },
+        {
+          "note": "F1: the proceeds paid to the keeper",
+          "rules": [
+            "F1"
+          ],
+          "rejectedBy": [
+            "order · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "collect orders on the TxEmulator",
+      "test": "redeeming the order's tokens while the result can still be vetoed is rejected",
+      "id": "A58",
+      "rules": [
+        "K9",
+        "CO2"
+      ],
+      "rejections": [
+        {
+          "note": "K9: an unpaired burn during the challenge window",
+          "rules": [
+            "K9"
+          ],
+          "rejectedBy": [
+            "pool · withdraw (accountant)"
+          ]
+        }
+      ]
+    }
+  ]
+}

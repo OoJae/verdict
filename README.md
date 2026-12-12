@@ -36,7 +36,7 @@ CreateMarket ──▶ Trading ──cutoff──▶ Closed ──Propose(resolv
 - one staged market in each phase of the lifecycle, and exits while the protocol was paused;
 - markets resolved through to the winners' redemption by a resolver key with keepers, by a ContractsLibrary DAO poll (L2), and by a 3-of-5 attestor group signing with shares of one BLS12-381 key (L3), including a market opened through the app's Create page code.
 
-**Added last:** [open disputes](#open-disputes), which let any holder veto a proposal by locking a bond, on markets whose guardian is `dispute`; and [results as credentials](#results-as-credentials), which turn a market's final result into a `Credential` that other contracts can require. Both are built and tested; their sections say what of each is on preprod.
+**Added last:** [curves](#curves-always-on-quotes), one UTxO of a maker's YES and NO that quotes both sides at every size; [ADA-settled markets](#ada-settled-markets), through wADA, ADA wrapped one for one; and [collect orders](#collect-orders), which let a keeper collect a holder's winnings before the claim deadline. All three are built and tested on the TxEmulator and are not on preprod yet. Before them: [open disputes](#open-disputes), which let any holder veto a proposal by locking a bond, on markets whose guardian is `dispute`; and [results as credentials](#results-as-credentials), which turn a market's final result into a `Credential` that other contracts can require. Their sections say what of each is on preprod.
 
 Verdict implements the conditional-token design that ContractsLibrary explored and planned to build (issues #7 and #26; the library team's `26-implement-conditional-token-settlement-prediction-market` branch holds validators whose bodies return `True`). It uses the library's Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities; [How ContractsLibrary is used](#how-contractslibrary-is-used) lists where.
 
@@ -49,6 +49,9 @@ Verdict implements the conditional-token design that ContractsLibrary explored a
 | `Credential` | A key hash or a script hash. A script credential authorizes when its script passes |
 | withdraw-0 | A withdrawal of 0 ADA from a script's reward address, so the script runs once for the whole transaction. The accountant and Verdict's script credentials work this way |
 | beacon | The one-shot token that marks a market's UTxO. Its name is the market id |
+| curve | One UTxO of a maker's YES and NO of one market, traded along a constant product with a fee until the market's cutoff |
+| wADA | ADA as a native token: lock N lovelace at the `wrapped_ada` vault to mint N wADA, burn N to take N back |
+| collect order | An ask of a winning side at just under the unit, valid until the claim deadline, for a keeper to fill and redeem |
 | resolver | The credential that proposes Yes, No or Void inside the resolution window: a key, a native multisig, the `committee` script, a DAO poll (L2) or an attestor group (L3) |
 | guardian | The credential, snapshotted into each market at creation, that can veto a live proposal and then decide: a native script such as `G_ns`, or the `dispute` script |
 | arbiter | The credential that decides disputes when a market's guardian is the `dispute` script |
@@ -199,6 +202,20 @@ Every reference script sits at `reference_vault`, a script that always fails, so
 
 The validator knows nothing about markets, so the SDK reads only orders whose tokens are the exact pool policy and market id and whose collateral is the exact asset class. The must-reject suite shows a look-alike order that fills on chain but never reaches the book. When placing an order, the SDK also refuses an owner whose cancel anyone could authorize (the pool, the attestor group, DAO effects or dispute guardian of the order's market, or a script the caller names in `openScripts`) or nobody could, needs `allowScriptOwner` for any other script, and caps a position order's expiry at the market's cutoff. "Buy YES" is one signature: `buyParts` in [`parts.ts`](off-chain/src/verdict/parts.ts) compares filling the asks with minting complete sets and selling the NO into the bids, the mint fee and the ADA left in outputs included, and builds the cheaper route as one transaction. `sellParts` does the reverse. On preprod: [the venue, live](docs/preprod-evidence.md#the-venue-and-the-keepers-live).
 
+## Curves: always-on quotes
+
+[`curve.ak`](on-chain/validators/curve.ak) holds one maker's YES and NO of one market and quotes both at every size ([spec](spec/verdict.md#curve-always-on-quotes)). A trade moves the reserves from `x` YES and `y` NO to `x'` and `y'`, and is accepted when `(10⁴·x' − f·in_x)(10⁴·y' − f·in_y) ≥ 10⁸·x·y`, where `f` is the curve's fee in basis points (at most 10%) and `in_x`, `in_y` are what came in: a constant product with the fee kept in the curve, in exact integers with no division, so no rounding can drain it (CV5). YES costs `y / (x + y)` of the unit and NO `x / (x + y)`, and every trade moves the price. The continuation names the spent curve, so two curves can never share it, and only the market's own YES and NO may change (CV2, CV3). A trade reads the market by its beacon and must end by the cutoff, which is before any proposal can exist, so a curve stops trading when the market closes (CV4). The owner closes it whenever they like, or closes it and opens another at a new price in one transaction (CV1).
+
+The router treats a curve as one more source. Buying YES through a curve mints `k` complete sets and sells the `k` NO to it for the rest of the YES; selling gives it part of the YES for NO and burns those sets. `buyParts` and `sellParts` take the cheapest of the book, the sets and the market's curves, still in one signature, and quote exactly as before when a market has no curve. The SDK quotes by bisection on the validator's own inequality, so it never offers a trade the chain refuses. CLI: `just curve-open <id> <sets> --price 0.6 --fee 30`, `just curves`, `just curve-close <ref>`; `buy` and `sell` use curves on their own.
+
+## ADA-settled markets
+
+The market config lists native tokens only (CF2), so a market priced in ADA uses wADA: [`wrapped_ada.ak`](on-chain/validators/wrapped_ada.ak) mints N wADA only when the transaction locks N more lovelace at its vault than it takes out, and lets a vault UTxO be spent only in a transaction that mints or burns wADA, so the same check covers every vault input ([spec](spec/verdict.md#wrapped_ada-ada-as-a-native-token)). It takes no parameters and has no admin key and no fee. Lovelace sent to the vault with a datum, a stake part, a token or a reference script is not counted as locked. The committee adds wADA to the collateral list as it added USDCx (`just collateral-allow wada`). For a wADA market the SDK wraps what a mint or a buy pays and unwraps what a burn, a sell or a redeem receives, in the same transaction (`inAda`), so a holder of ADA alone trades and is paid in ADA. CLI: `just wrap 10`, `just unwrap 10`, `just vault`; every market command on a wADA market pays and is paid in ADA.
+
+## Collect orders
+
+A holder who will not be around when a market resolves can leave a collect order: an ordinary ask of their YES or NO at 0.99 of the unit, valid until the claim deadline (`just collect-order <id> yes`). Once the result is final, the collect keeper (`just collect-run`) fills every collect order whose tokens redeem for more than it asks and redeems them in the same transaction, keeping the 1%. It uses the order validator unchanged, which keeps a fill's proceeds in the order's own continuation, so the holder still cancels the order once to receive them; what the keeper changes is that the payout leaves the pools before the claim deadline, after which it would be swept. A collect order is never filled on a Void market, where a token redeems for half the unit, and can be filled before the result by anyone who pays its price. Spec: [Collect orders](spec/verdict.md#order-l1-venue) (CO1–CO3).
+
 ## Resolution
 
 A market's `question_hash` is the SHA-256 of its question: plain text, or a document `{title, description, sources, voidRule}` as canonical JSON. So the rules a resolver must follow are committed on chain when the market is created, and the app shows a document only if it reproduces the hash. Whatever the resolver, a proposal is final after the challenge window unless the guardian vetoes it.
@@ -242,12 +259,13 @@ Spec: [`when_verdict`](spec/verdict.md#when_verdict-results-as-credentials). Tes
 - **Solvency.** Until the claim deadline, the pools for a market hold at least `unit × max(YES supply, NO supply)` while the outcome is pending, and at least the exact payout liability once it is final. Mints must add `k × unit` plus the fee; burns and redemptions may remove at most what they pay out.
 - **Exits.** Burning complete sets and redeeming never depend on the admin, the resolver or Settings.
 - **Authenticity.** Positions mint only against an authentic market beacon. Collateral is counted by its exact asset class, and pool outputs must be clean: the exact address, the canonical datum, no reference script, and only lovelace plus the exact collateral (AC3). Fee and sweep outputs carry `(market, role)` tags, so one output cannot satisfy two obligations.
+- **Curves and wrapped ADA.** A curve cannot be drained by rounding (CV5), though its maker can lose to better-informed traders, as any market maker can. Every wADA is backed by a lovelace in the vault (I20): a mint needs lovelace locked in the same transaction, and a vault UTxO moves only beside a wADA mint or burn that counts it.
 - **Roles.** Every resolver differs from the guardian, and neither may be the outcome script. Resolvers, the guardian and the creator are checked to be well-formed. A creator may name itself as resolver. Every resolver key co-signs market creation. The pool's own credential, which anyone can satisfy with a pure burn, can never hold a role in a market with positions (K16).
 - **Inherited trust.** The resolver is trusted, within the challenge window and the guardian's veto. A guardian majority can misdecide a disputed market: once any proposal exists, the guardian alone can veto it and arbitrate any outcome. Any `t` attestors of a group can sign any outcome; fewer than `t` learn nothing about the group's key. A real stablecoin issuer can freeze pool assets. On preprod one operator holds all guardian, committee and admin keys and all five attestor shares. The full list is in [spec §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
 
-**Tests.** [`reports/attacks/`](reports/attacks) holds the 433 paired Aiken validator tests in eight modules (a valid base transaction accepted, single-field mutations rejected) and the 47 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
+**Tests.** [`reports/attacks/`](reports/attacks) holds the 498 paired Aiken validator tests in ten modules (a valid base transaction accepted, single-field mutations rejected) and the 72 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
 
-**Review.** The author reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition): [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the author's own review, not an audit; `dispute` and `when_verdict` came after it. No critical or high findings. Two medium, both fixed: a DAO poll not bound to its market's options or event time (RE4, on-chain) and a sweeper that trusted a planted pool datum (in the SDK). Three low and nine informational, each fixed in the SDK or stated in §7. CI reruns the review's 40 proof tests on every push (`just review-proofs`).
+**Review.** The author reviewed the deployed validators on 2026-12-11 in three adversarial passes (kernel, resolvers, composition): [`reports/review/2026-12-11.md`](reports/review/2026-12-11.md). This is the author's own review, not an audit; `dispute`, `when_verdict`, `curve` and `wrapped_ada` came after it. No critical or high findings. Two medium, both fixed: a DAO poll not bound to its market's options or event time (RE4, on-chain) and a sweeper that trusted a planted pool datum (in the SDK). Three low and nine informational, each fixed in the SDK or stated in §7. CI reruns the review's 40 proof tests on every push (`just review-proofs`).
 
 ## Transaction budgets
 
@@ -258,7 +276,7 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 |---|---|---|---|---|
 | **Market lifecycle** | | | | |
 | tUSD faucet (preprod test asset) | 462 (2.8%) | 0.1% | 0.1% | 0.181 ADA |
-| Create a market (resolver key consents) | 1,181 (7.2%) | 1.9% | 2.8% | 0.335 ADA |
+| Create a market (resolver key consents) | 1,181 (7.2%) | 2.0% | 2.9% | 0.337 ADA |
 | Mint 5 sets into a new pool | 1,050 (6.4%) | 2.4% | 3.8% | 0.348 ADA |
 | Mint 3 sets, topping up the pool | 1,102 (6.7%) | 2.9% | 4.6% | 0.362 ADA |
 | Burn 2 complete sets | 1,066 (6.5%) | 2.0% | 3.3% | 0.341 ADA |
@@ -270,20 +288,33 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Retire the market (creator) | 505 (3.1%) | 0.6% | 1.1% | 0.278 ADA |
 | **Order venue** | | | | |
 | Place a YES ask and a NO bid | 849 (5.2%) | 0.0% | 0.0% | 0.193 ADA |
-| Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 4.2% | 6.4% | 0.436 ADA |
-| Buy 3 YES from the ask (partial fill) | 894 (5.5%) | 1.0% | 1.6% | 0.248 ADA |
+| Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 4.1% | 6.4% | 0.435 ADA |
+| Buy 3 YES from the ask (partial fill) | 894 (5.5%) | 1.1% | 1.7% | 0.248 ADA |
 | Cancel an order | 520 (3.2%) | 0.1% | 0.2% | 0.210 ADA |
 | **Resolution by an attestor group** | | | | |
 | Register the group's credential | 2,428 (14.8%) | 0.8% | 0.1% | 0.269 ADA |
-| Create an attestor-resolved market (creator signs alone) | 1,045 (6.4%) | 1.9% | 2.8% | 0.328 ADA |
+| Create an attestor-resolved market (creator signs alone) | 1,045 (6.4%) | 2.0% | 2.9% | 0.330 ADA |
 | Propose with the group's signature (3 of 5) | 3,024 (18.5%) | 12.4% | 2.2% | 0.486 ADA |
+| **Curves** | | | | |
+| Open a curve (100 sets, YES at 0.6) | 535 (3.3%) | 0.0% | 0.0% | 0.179 ADA |
+| Buy 10 YES: mint sets and sell the NO to the curve | 4,288 (26.2%) | 4.3% | 6.9% | 0.536 ADA |
+| Sell 10 YES: give the curve part for NO and burn the sets | 4,252 (26.0%) | 3.4% | 5.6% | 0.514 ADA |
+| Close a curve (owner) | 3,337 (20.4%) | 0.1% | 0.2% | 0.305 ADA |
+| **Wrapped ADA** | | | | |
+| Wrap 20 ADA | 1,348 (8.2%) | 0.3% | 0.5% | 0.222 ADA |
+| Unwrap 5 ADA (one vault UTxO, remainder kept) | 1,400 (8.5%) | 0.5% | 0.8% | 0.229 ADA |
+| Mint 5 sets of a wADA market, paying in ADA | 1,993 (12.2%) | 2.9% | 4.5% | 0.400 ADA |
+| Redeem 5 YES and 5 NO of a wADA market, paid in ADA | 2,065 (12.6%) | 2.9% | 4.5% | 0.403 ADA |
 | **Scaling** | | | | |
+| Collect 1 collect order and redeem | 1,327 (8.1%) | 3.4% | 5.4% | 0.413 ADA |
+| Collect 2 collect orders and redeem | 1,688 (10.3%) | 4.5% | 7.2% | 0.455 ADA |
+| Collect 4 collect orders and redeem | 2,408 (14.7%) | 6.9% | 10.7% | 0.539 ADA |
 | Merge 2 pools into one | 819 (5.0%) | 2.5% | 3.9% | 0.339 ADA |
 | Merge 4 pools into one | 923 (5.6%) | 3.6% | 5.5% | 0.368 ADA |
-| Merge 8 pools into one | 1,133 (6.9%) | 6.3% | 9.1% | 0.434 ADA |
+| Merge 8 pools into one | 1,133 (6.9%) | 6.2% | 9.1% | 0.433 ADA |
 | Buy 2 YES across 1 ask | 828 (5.1%) | 1.0% | 1.6% | 0.244 ADA |
 | Buy 6 YES across 3 asks | 1,534 (9.4%) | 3.1% | 4.8% | 0.323 ADA |
-| Buy 10 YES across 5 asks | 2,240 (13.7%) | 5.3% | 8.3% | 0.405 ADA |
+| Buy 10 YES across 5 asks | 2,240 (13.7%) | 5.2% | 8.2% | 0.403 ADA |
 <!-- budget:end -->
 
 ## How ContractsLibrary is used
@@ -345,8 +376,10 @@ on-chain/validators/
   bls_attestor.ak      L3: a t-of-n attestor group's BLS signature proposes one market's outcome
   dispute.ak           open disputes: a guardian any holder can trigger with a bond
   when_verdict.ak      a market's final result as a Credential
+  curve.ak             a maker's YES and NO on a constant product with a fee
+  wrapped_ada.ak       wADA: ADA as a native token, one for one
   tests/               paired validator tests
-on-chain/lib/verdict/  pure modules: types, tokens, phase, config, accountant, venue, attest, dispute
+on-chain/lib/verdict/  pure modules: types, tokens, phase, config, accountant, venue, attest, dispute, curve, wrap
 off-chain/src/verdict/ the SDK (browser-safe) and the TxEmulator suites
 off-chain/src/         command line, deployment records, keepers, stage-demo, smoke test
 frontend/              Vite + React app (CIP-30 via Mesh BrowserWallet)

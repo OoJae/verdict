@@ -139,6 +139,214 @@
       ]
     },
     {
+      "module": "tests/curve_test",
+      "source": "on-chain/validators/tests/curve_test.ak",
+      "tests": [
+        {
+          "title": "cv5_buy_yes_at_the_curve_price",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cv5_sell_yes_at_the_curve_price",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cv5_fee_stays_with_the_curve",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "trade_better_than_the_curve_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "trade_adds_lovelace_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cv4_trade_ending_at_the_cutoff_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "trade_of_a_traded_curve_accepted",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cv1_owner_closes",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "cv1_script_owner_closes_by_its_withdrawal",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a47_rounding_drain_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a47_dust_trade_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a47_sell_one_more_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a50_reserve_emptied_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a50_empty_curve_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv5_fee_above_the_cap_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv5_negative_fee_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a48_trade_after_the_cutoff_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a48_trade_without_an_upper_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv4_market_not_read_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv4_lookalike_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv4_beacon_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv4_market_datum_naming_another_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a49_close_without_the_owner_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a49_close_signed_by_another_key_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a49_close_without_the_script_owner_running_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a49_trade_that_takes_the_curve_over_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv2_trade_that_raises_the_fee_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv2_trade_that_renames_the_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv2_continuation_not_chained_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv2_continuation_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv2_continuation_with_a_reference_script_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a51_two_curves_one_continuation",
+          "status": "pass",
+          "expects": "both"
+        },
+        {
+          "title": "a50_another_markets_tokens_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a50_junk_token_added_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a50_lookalike_yes_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv3_lovelace_taken_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "curve_missing_continuation",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "curve_without_datum",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "cv5_accepted_trades_never_shrink_the_product",
+          "status": "pass",
+          "expects": "accept",
+          "kind": "property"
+        },
+        {
+          "title": "cv5_a_split_trade_never_beats_the_whole",
+          "status": "pass",
+          "expects": "accept",
+          "kind": "property"
+        }
+      ]
+    },
+    {
       "module": "tests/dispute_test",
       "source": "on-chain/validators/tests/dispute_test.ak",
       "tests": [
@@ -2213,6 +2421,138 @@
           "title": "vesting_funder_recovers_after_a_no",
           "status": "pass",
           "expects": "accept"
+        }
+      ]
+    },
+    {
+      "module": "tests/wrapped_ada_test",
+      "source": "on-chain/validators/tests/wrapped_ada_test.ak",
+      "tests": [
+        {
+          "title": "wa2_wrap_locks_what_it_mints",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "wa2_unwrap_takes_what_it_burns",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "wa2_unwrap_of_part_leaves_the_rest",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "wa2_wrap_into_a_vault_utxo_already_there",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "wa2_unwrap_across_two_vault_utxos",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "wa2_locking_more_than_minted_is_a_gift",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "a52_mint_without_a_lock_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a52_mint_more_than_locked_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a54_unwrap_takes_more_than_it_burns_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a54_unwrap_takes_the_min_ada_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a54_staked_vault_input_still_counts",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a55_two_wraps_one_lock_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a55_wrap_counted_against_an_unwrap_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a56_lock_with_a_datum_hash_not_counted",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a56_lock_with_an_inline_datum_not_counted",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a56_lock_at_a_staked_vault_address_not_counted",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a56_lock_carrying_a_token_not_counted",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a56_lock_with_a_reference_script_not_counted",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wa1_another_name_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wa1_two_names_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a53_unlock_without_a_burn_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "a53_unlock_beside_another_policys_mint_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wa3_spend_of_an_input_not_in_the_transaction",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wa3_spend_of_an_input_held_by_a_key",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wa2_mint_accepted_exactly_when_backed",
+          "status": "pass",
+          "expects": "accept",
+          "kind": "property"
         }
       ]
     }
