@@ -1,0 +1,40 @@
+{
+  "network": "preprod",
+  "note": "Two staged disputes. The resolver key proposed D1's answer wrong on purpose; D2's proposal was right and was disputed anyway.",
+  "markets": [
+    {
+      "label": "D1 overturned",
+      "marketId": "08ab1c58554135c1b3e6aaff8920063a5f87fed28a22c2e9bd974b0cfba7ecf6",
+      "question": "ADA/USD above 0.12 at 2026-12-12T03:46Z",
+      "observed": "Yes",
+      "proposed": "No",
+      "decided": "Yes",
+      "challenger": "bob",
+      "bond": "returned",
+      "txs": {
+        "create": "a6ccaae605718e878fc113b17a5b39cc66503408540bb860e47029f67eed7b67",
+        "propose": "f7d087ffa4a8fd53df29af385c17c16180225ddb4f8826b397964c790e10847e",
+        "dispute": "032ae21e0277c3cc34f4c6c4a53b84df38499e6b0f29522d3cce26b8917b07eb",
+        "decide": "f0a887771d7bc6e8e23e9abe465fb161b33cfb21c291144e907567c7bcb9324a",
+        "settle": "06264dd3d70dadca09f1b8c855bf9644d76db0e551f77b559c3841d66ac88296"
+      }
+    },
+    {
+      "label": "D2 confirmed",
+      "marketId": "be8be5144fe6a2b40eaaeb306ae9ed6e0b736e8eabe06af663ad36cfd2464999",
+      "question": "ADA/USD above 0.13 at 2026-12-12T03:47Z",
+      "observed": "No",
+      "proposed": "No",
+      "decided": "No",
+      "challenger": "alice",
+      "bond": "forfeited: 48 tADA donated to the Cardano treasury, 2 tADA tip to the settler",
+      "txs": {
+        "create": "fbbf9d705287526ca121cd24fb3a82d21b6b3a07865fc1d3a429a933c6a835a0",
+        "propose": "136c8a2dd599b1e8fc4b34808c36033b99d181b284ee39c5feff8b378976fe3c",
+        "dispute": "c5a123dad7be83df9c581ef2787b37601a3455fffd3bf219dcad27caf4a5236c",
+        "decide": "8035f7c363a6088f1cfc2e7aa5104f7a33ed5478c453e3280117f41e5ed64cff",
+        "settle": "c0baca1ab656e480a77d79d7eb63e91b8c0366b39c79b1263cf0e657c271d8e5"
+      }
+    }
+  ]
+}
