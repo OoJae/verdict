@@ -119,6 +119,9 @@ describe("liquidity commands", () => {
     const ref = /order ([0-9a-f]{64}#\d+)/.exec(bid)![1]!;
     expect(await run("order-cancel", ref, "--as", "alice")).toMatch(/Cancelled [0-9a-f]+#\d+ as alice: 0.8 wADA offered/);
     expect(await run("vault")).toMatch(/The vault holds 9.015 ADA/);
+    // A curve on a wADA market mints its sets in ADA: 2 units and the fee are wrapped.
+    expect(await run("curve-open", adaId, "2")).toMatch(/Opened a curve on [0-9a-f]+ as mm \(minted 2 set\(s\)\)[\s\S]*2 YES \+ 2 NO/);
+    expect(await run("vault")).toMatch(/The vault holds 11.025 ADA/);
 
     // A collect order of alice's 5 YES, collected by bob once Yes is final.
     expect(await run("collect-order", id, "yes", "--tip", "200", "--as", "alice")).toMatch(/Left a collect order of 5 Yes at 0.98 tUSD per token as alice[\s\S]*order-cancel [0-9a-f]+#\d+ --as alice/);

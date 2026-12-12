@@ -36,7 +36,9 @@ import {
   type CurveUtxo,
   DEFAULT_COLLECT_TIP_BPS,
   getMarket,
+  inAda,
   isCanonicalPool,
+  isWada,
   listCurves,
   listMarkets,
   listPools,
@@ -47,6 +49,7 @@ import {
   openCurveParts,
   openingReserves,
   positionsOf,
+  quoteMint,
   readConfig,
   type Side,
   unwrapParts,
@@ -180,6 +183,11 @@ export async function runLiquidityCommand(rt: VerdictRuntime, command: string, a
         if (!settings) throw new Error("S_M is not on chain");
         const pools = (await listPools(rt.provider, rt.scripts, md.marketId)).filter((p) => isCanonicalPool(p, md, rt.scripts));
         actions.push(mintSetParts(rt.ctx, { market: m, settings: settings.utxo, pools, k: short, now, ttlMs }));
+        // On a wADA market the sets are paid in ADA, wrapped in the same transaction.
+        if (isWada(md.collateral)) {
+          const vault = await listVault(rt.provider, rt.scripts.params.networkId);
+          actions.push(...inAda(rt.ctx, md.collateral, { pay: quoteMint(md, short).deposit, vault }));
+        }
       }
       const open = openCurveParts(rt.ctx, { owner, market: md, yes, no, feeBps, now });
       actions.push(expiring(rt, open, now, ttlMs));

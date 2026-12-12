@@ -33,7 +33,7 @@ Then run the commands from `off-chain/`. Each takes:
 | `just markets` | List markets and their phase | Anyone |
 | `just stats [--json]` | Markets by phase and resolver, collateral locked, live orders | Anyone |
 | `just faucet [amount] [--to role\|addr]` | Mint tUSD test collateral (base units, 6 decimals). The tUSD policy lets anyone mint up to a per-transaction limit | Anyone |
-| `just market-create "<question>" [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]` | Open a market. The creator and the resolver key are accounts of your mnemonic, and both sign. `--doc <file.json>` takes a question document, `--ada-usd <threshold>` the standard ADA/USD question, `--collateral usdcx\|wada\|<unit>` an allowed asset other than tUSD. On a `wada` market every command below pays and is paid in ADA, wrapping and unwrapping in the same transaction | Anyone |
+| `just market-create "<question>" [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]` | Open a market. The creator and the resolver key are accounts of your mnemonic, and both sign. `--doc <file.json>` takes a question document, `--ada-usd <threshold>` the standard ADA/USD question, `--collateral usdcx\|wada\|<unit>` an allowed asset other than tUSD. On a `wada` market the trading commands below (mint, burn, redeem, buy, sell, bids and their cancels, `mm-quote`, `curve-open`) pay and are paid in ADA, wrapping and unwrapping in the same transaction. A sweep pays in wADA, and so does a keeper's collect profit | Anyone |
 | `just market-create ... --dao` | The market's resolver is the DAO (no resolver key signs) | Anyone |
 | `just market-create ... --attestor` | The market's resolver is the attestor group (no resolver key signs) | Anyone |
 | `just market-mint <id> <k>` | Mint `k` complete sets | Anyone |
@@ -85,7 +85,7 @@ A curve holds a maker's YES and NO of one market and quotes both at every size a
 
 ### Wrapped ADA
 
-wADA is ADA as a native token, one for one; see `wrapped_ada` in [spec/verdict.md](../spec/verdict.md) §5. Market commands on a wADA market wrap and unwrap on their own, so these are needed only to hold wADA itself.
+wADA is ADA as a native token, one for one; see `wrapped_ada` in [spec/verdict.md](../spec/verdict.md) §5. Trading commands on a wADA market wrap and unwrap on their own, so these are needed only to hold wADA itself or to unwrap what a sweep or a collect paid in wADA.
 
 | Command | What it does | Who |
 |---|---|---|
