@@ -71,7 +71,9 @@ function preloadFonts(): Plugin {
       order: "post",
       handler(_html, ctx) {
         if (!ctx.bundle || !ctx.filename.endsWith("index.html")) return;
-        const files = Object.keys(ctx.bundle).filter((f) => wanted.some((re) => re.test(f)));
+        // In the order of `wanted`, so two builds of one tree write the same HTML.
+        const names = Object.keys(ctx.bundle);
+        const files = wanted.flatMap((re) => names.filter((f) => re.test(f)).sort());
         if (files.length !== wanted.length) throw new Error(`font preload: expected ${wanted.length} files, found ${files.join(", ")}`);
         return files.map((f) => ({
           tag: "link",

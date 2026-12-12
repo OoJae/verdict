@@ -1,7 +1,7 @@
 // The landing page's facts, from the committed records, and the HTML they fill.
 
 import { describe, expect, it } from "vitest";
-import { ada, buildContent, featuredMarkets, fillTemplate, stampAt, utc, type Records } from "./content";
+import { ada, buildContent, featuredMarkets, fillTemplate, questionHtml, stampAt, utc, type Records } from "./content";
 import { readFileSync } from "node:fs";
 import frontendPackage from "../package.json";
 
@@ -74,6 +74,11 @@ describe("the committed records", () => {
     if (doneAt >= 0) expect(c.featured.slice(doneAt).every((m) => m.result !== null)).toBe(true);
     const html = fillTemplate("{{ featuredMarkets }}", c, Date.parse("2026-12-12T00:00:00Z"));
     for (const m of c.featured) expect(html).toContain(`href="/app/#/market/${m.id}"`);
+    for (const m of c.featured) {
+      expect(html).toContain(`Trading until ${utc(m.cutoff)}`);
+      if (m.observeAt !== null) expect(html).toContain(`Observation ${utc(m.observeAt)}`);
+    }
+    expect(html.match(/<a class="market-row"/g)).toHaveLength(3);
   });
 });
 
@@ -134,6 +139,13 @@ describe("the template", () => {
     expect(() => fillTemplate("{{ nope }}", c, 0)).toThrow(/unknown placeholder/);
     const evil = { ...c, featured: [{ ...c.featured[0]!, question: '<script>"x"</script>' }] };
     expect(fillTemplate("{{ featuredMarkets }}", evil, 0)).not.toContain("<script>");
+  });
+
+  it("keeps the pair, the price and the time of a question on one line", () => {
+    expect(questionHtml("Will ADA/USD be at or above 0.1300 USD at 2026-12-31 00:00 UTC?")).toBe(
+      'Will <span class="nowrap">ADA/USD</span> be at or above <span class="nowrap">0.1300&nbsp;USD</span> at <span class="nowrap">2026-12-31&nbsp;00:00&nbsp;UTC</span>?',
+    );
+    expect(questionHtml("Rain in <Lagos>?")).toBe("Rain in &lt;Lagos&gt;?");
   });
 
   it("prints amounts and times as the README does", () => {

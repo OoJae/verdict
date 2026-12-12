@@ -1,7 +1,10 @@
 // The renderer: one canvas, one seal, drawn into whichever page boxes need it
 // (the hero's stage, the #settle stage, or a box gliding between them).
-// Light comes from three's RoomEnvironment through PMREM, plus one warm key
-// and one cool rim light; nothing is downloaded.
+// Light comes from three's RoomEnvironment through PMREM, turned so one soft
+// highlight crosses the face at rest, plus one warm key and one cool rim
+// light; nothing is downloaded. Building it is spread over several frames
+// (the face maps in a worker, then one texture upload per frame, then the
+// shaders compiled in parallel), so the page stays responsive meanwhile.
 
 import {
   AgXToneMapping,
@@ -22,7 +25,8 @@ import {
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { SealState } from "./choreography";
 import { drawFaceMaps } from "./maps";
-import { Seal, THICKNESS } from "./seal";
+import { FOV, THICKNESS } from "./geometry";
+import { Seal } from "./seal";
 
 /** A box on the page in CSS pixels, relative to the viewport. */
 export interface Box {
@@ -34,8 +38,13 @@ export interface Box {
 
 export const LEGEND = "LOCK ONE UNIT · MINT ONE YES AND ONE NO · THE WINNING SIDE REDEEMS THE WHOLE · ";
 
-const FOV = 24;
-const KEY = 62;
+const KEY = 40;
+/** How much the room's light the bronze reflects, and how the room is turned. */
+export const ENV_INTENSITY = 0.7;
+export const ENV_ROTATION = [0.35, -0.95, 0] as const;
+
+/** Let a frame paint before the next step of the build. */
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 // The light pool behind the seal: the same warm radial falloff the page's CSS draws behind the
 // still poster (landing.css, .seal-stage), drawn here so it travels with the seal. Written
@@ -57,6 +66,8 @@ void main() {
   a = max(0.0, a * uStrength + (n - 0.5) / 255.0);
   gl_FragColor = vec4(vec3(226.0, 190.0, 136.0) / 255.0 * a, a);
 }`;
+
+export type AnchorKey = "yes" | "yesOut" | "no" | "noOut" | "unit" | "unitOut" | "bond" | "bondOut";
 
 export interface StageOptions {
   canvas: HTMLCanvasElement;
@@ -101,14 +112,6 @@ export class Stage {
       opts.onLost?.();
     });
 
-    const pmrem = new PMREMGenerator(this.renderer);
-    const room = new RoomEnvironment();
-    this.scene.environment = pmrem.fromScene(room, 0.04).texture;
-    this.scene.environmentIntensity = 0.22;
-    this.scene.environmentRotation.set(0.2, -0.7, 0);
-    room.dispose();
-    pmrem.dispose();
-
     // A warm key close in from the upper left, so its light falls off across the face like a
     // gallery spot; a cool rim from behind on the right.
     this.key = new PointLight(0xffd6a6, KEY, 0, 2);
@@ -131,7 +134,7 @@ export class Stage {
     this.poolScene.add(quad);
   }
 
-  /** Draw the face maps and build the seal. */
+  /** Draw the face maps and build the seal, a step per frame. */
   async build(): Promise<void> {
     if (document.fonts) {
       await Promise.race([
@@ -140,10 +143,24 @@ export class Stage {
       ]).catch(() => undefined);
     }
     const maps = await drawFaceMaps(this.opts.mapSize, LEGEND);
-    this.seal = new Seal(maps, Math.min(8, this.renderer.capabilities.getMaxAnisotropy()));
-    this.scene.add(this.seal.root);
-    // Upload everything now rather than on the opening frame.
-    this.renderer.compile(this.scene, this.camera);
+    await nextFrame();
+    const pmrem = new PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.scene.environment = pmrem.fromScene(room, 0.04).texture;
+    this.scene.environmentIntensity = ENV_INTENSITY;
+    this.scene.environmentRotation.set(...ENV_ROTATION);
+    room.dispose();
+    pmrem.dispose();
+    await nextFrame();
+    const seal = new Seal(maps, Math.min(8, this.renderer.capabilities.getMaxAnisotropy()));
+    // Upload the textures one per frame rather than all on the opening frame.
+    for (const t of seal.textures) {
+      this.renderer.initTexture(t);
+      await nextFrame();
+    }
+    this.scene.add(seal.root);
+    await this.renderer.compileAsync(this.scene, this.camera);
+    this.seal = seal;
   }
 
   get ready(): boolean {
@@ -203,14 +220,14 @@ export class Stage {
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** Screen positions (CSS px) of the label anchors for the pose last drawn in `box`. */
-  anchors(box: Box, state: SealState): Record<"yes" | "no" | "unit" | "bond", { x: number; y: number }> {
-    const out = {} as Record<"yes" | "no" | "unit" | "bond", { x: number; y: number }>;
+  /** Screen positions (CSS px) of the label points for the pose last drawn in `box`. */
+  anchors(box: Box, state: SealState): Record<AnchorKey, { x: number; y: number }> {
+    const out = {} as Record<AnchorKey, { x: number; y: number }>;
     if (!this.seal) return out;
     this.seal.apply(state);
     this.frameCamera(box, state.frame);
     const a = this.seal.labelAnchors(state);
-    for (const k of ["yes", "no", "unit", "bond"] as const) {
+    for (const k of Object.keys(a) as AnchorKey[]) {
       const p = a[k].applyMatrix4(this.seal.frame.matrixWorld).project(this.camera);
       out[k] = { x: box.x + ((p.x + 1) / 2) * box.w, y: box.y + ((1 - p.y) / 2) * box.h };
     }

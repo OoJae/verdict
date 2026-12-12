@@ -1,48 +1,65 @@
-// The bronze seal: a disc (radius 1, thickness 0.18, bevel 0.03) cut by a
-// vertical chord into a YES piece (left) and a NO piece (right). Each piece is
-// the whole disc clipped by a plane at the chord, closed by a flat cut face
-// whose outline is the disc's exact cross-section there. So the pieces are
-// seamless when they touch, the YES piece's face area is exactly its share,
-// and moving the seam costs one small polygon, never a geometry rebuild.
+// The bronze seal: a disc (radius 1, thickness 0.28, bevel 0.03) split along
+// the mark's V (brand/seam.ts) into the YES piece, the wedge inside the V,
+// and the NO piece, the rest. The wedge holds exactly the price's share of the
+// face. Each piece is the whole disc clipped by the V's two arm planes (YES
+// keeps what is inside both, NO what is outside either), closed by flat cut
+// faces whose outlines are the disc's exact sections along the arms. So the
+// pieces are seamless when they touch, and moving the seam costs four small
+// polygons and two planes, never a geometry rebuild.
+//
+// YES is patinated verdigris bronze; NO is raw polished bronze; the cut faces
+// are freshly cut bright metal. Opening lifts the wedge out of the seal.
 
 import {
   BufferGeometry,
-  CanvasTexture,
   CircleGeometry,
+  Color,
+  DataTexture,
   DoubleSide,
   Float32BufferAttribute,
   Group,
   LatheGeometry,
+  LinearFilter,
+  LinearMipmapLinearFilter,
   Mesh,
-  MeshBasicMaterial,
   MeshPhysicalMaterial,
   Plane,
   RepeatWrapping,
-  RingGeometry,
+  RGBAFormat,
   SRGBColorSpace,
+  Uint16BufferAttribute,
+  UnsignedByteType,
   Vector2,
   Vector3,
   type Texture,
 } from "three";
-import { chordFor } from "./chord";
+import { SEAM_MAX, seamArm, seamFor, seamHalfPlanes, type Seam } from "../../brand/seam";
 import type { SealState } from "./choreography";
-import { CPU_2D, FACE_R, type FaceMaps } from "./maps";
+import { FACE_R, type FaceMapData } from "./maps";
 
-export const RADIUS = 1;
-export const THICKNESS = 0.18;
-export const BEVEL = 0.03;
+import { BEVEL, RADIUS, THICKNESS } from "./geometry";
+
+export { BEVEL, RADIUS, THICKNESS } from "./geometry";
 const SEGMENTS = 192;
 const BEVEL_STEPS = 6;
-const RING_R = 1.36;
+/** The challenge-window ring: a thin ochre torus around the pair. */
+export const RING_R = 1.34;
+const RING_TUBE = 0.008;
 const RING_SEGMENTS = 256;
-export const BOND_AT = new Vector3(1.06, -1.14, 0.06);
-const BOND_SCALE = 0.19;
+const RING_SIDES = 8;
+export const BOND_AT = new Vector3(1.22, -1.16, 0.06);
+export const BOND_SCALE = 0.19;
 
 const COLORS = {
+  /** Raw polished bronze (the NO piece's edge). */
   bronze: 0xa9824e,
-  back: 0x86663f,
-  cut: 0xd2a872,
-  verdigris: 0x43b3ae,
+  bronzeBack: 0x7a5c36,
+  /** Patinated bronze (the YES piece's edge and back): verdigris over bronze. */
+  patina: 0x5f7f68,
+  patinaBack: 0x4b6656,
+  /** A fresh cut: bright metal. */
+  cut: 0xd6ac76,
+  ochre: 0xd9a441,
 };
 
 /** The edge profile (radius, height) from the back face's edge round to the front face's edge. */
@@ -61,105 +78,189 @@ export function edgeProfile(): [number, number][] {
   return pts;
 }
 
-/**
- * The disc's cross-section in the plane x = c, as (y, z) points counter-clockwise
- * seen from +x: up the +y side, across the front face, down the -y side. Empty
- * when the plane misses the disc.
- */
-export function crossSection(c: number): [number, number][] {
-  const prof = edgeProfile();
-  const a = Math.abs(c);
-  const side: [number, number][] = [];
-  for (let k = 0; k < prof.length; k++) {
-    const [r, z] = prof[k]!;
-    if (k > 0) {
-      const [r0, z0] = prof[k - 1]!;
-      // Where the profile crosses the plane's reach, add the crossing point.
-      if ((r0 < a) !== (r < a)) side.push([0, z0 + ((a - r0) / (r - r0)) * (z - z0)]);
+/** The front half of the profile as (radius, height), radius rising from the face's edge to the rim. */
+const TOP = edgeProfile()
+  .filter(([, z]) => z >= THICKNESS / 2 - BEVEL - 1e-9)
+  .sort((a, b) => a[0] - b[0]);
+
+/** Half the disc's thickness at radius r (the lathe's polyline, so cut faces meet it exactly). */
+export function halfThickness(r: number): number {
+  if (r <= TOP[0]![0]) return TOP[0]![1];
+  for (let k = 1; k < TOP.length; k++) {
+    const [r1, z1] = TOP[k]!;
+    if (r <= r1) {
+      const [r0, z0] = TOP[k - 1]!;
+      return z0 + ((r - r0) / (r1 - r0)) * (z1 - z0);
     }
-    if (r >= a) side.push([Math.sqrt(r * r - a * a), z]);
   }
-  if (side.length < 2) return [];
-  const mirrored = side.map(([y, z]) => [-y, z] as [number, number]).reverse();
-  return [...side, ...mirrored];
+  return TOP[TOP.length - 1]![1];
 }
 
-/** Room for the cut face's fan: at most two points per profile step and side. */
-const CUT_MAX_TRIS = 64;
+/**
+ * The seam for a share p of the face. Past the most the seam draws, the V keeps
+ * opening and sinking until the wedge is the whole disc, so YES can grow back
+ * whole without a jump. Null is the whole seal (no cut).
+ */
+export function seamAt(p: number): Seam | null {
+  if (!(p < 0.999)) return null;
+  if (p <= SEAM_MAX) return seamFor(p);
+  const end = seamFor(SEAM_MAX);
+  const t = (p - SEAM_MAX) / (0.999 - SEAM_MAX);
+  return { apex: end.apex + (-0.995 - end.apex) * t, halfAngle: end.halfAngle + (Math.PI / 2 - 1e-3 - end.halfAngle) * t };
+}
 
-function cutFace(facing: 1 | -1): BufferGeometry {
+/**
+ * The disc's section along one arm, from the apex to the rim, as (s, z): s
+ * along the arm, z through the thickness. Across the top, then back along the
+ * bottom. Every radius where the profile bends is a vertex, so the face meets
+ * the lathe exactly.
+ */
+export function armSection(seam: Seam, side: -1 | 1): { origin: readonly [number, number]; dir: readonly [number, number]; poly: [number, number][] } {
+  const arm = seamArm(seam, side);
+  const [ox, oy] = arm.origin;
+  const [dx, dy] = arm.dir;
+  const od = ox * dx + oy * dy;
+  const oo = ox * ox + oy * oy;
+  const L = arm.length;
+  const at = new Set<number>([0, L]);
+  for (const [r] of TOP) {
+    // |o + s d| = r: s² + 2(o·d)s + |o|² - r² = 0.
+    const disc = od * od - oo + r * r;
+    if (disc < 0) continue;
+    for (const s of [-od - Math.sqrt(disc), -od + Math.sqrt(disc)]) if (s > 1e-6 && s < L - 1e-6) at.add(s);
+  }
+  const top = [...at].sort((a, b) => a - b).map((s) => [s, halfThickness(Math.hypot(ox + s * dx, oy + s * dy))] as [number, number]);
+  const bottom = top.map(([s, z]) => [s, -z] as [number, number]).reverse();
+  return { origin: arm.origin, dir: arm.dir, poly: [...top, ...bottom] };
+}
+
+/** Room for a cut face's fan. */
+const CUT_MAX_TRIS = 48;
+
+function cutGeometry(): BufferGeometry {
   const geom = new BufferGeometry();
   geom.setAttribute("position", new Float32BufferAttribute(new Float32Array(CUT_MAX_TRIS * 9), 3));
+  geom.setAttribute("normal", new Float32BufferAttribute(new Float32Array(CUT_MAX_TRIS * 9), 3));
   geom.setAttribute("uv", new Float32BufferAttribute(new Float32Array(CUT_MAX_TRIS * 6), 2));
-  const nor = new Float32Array(CUT_MAX_TRIS * 9);
-  for (let k = 0; k < nor.length; k += 3) nor[k] = facing;
-  geom.setAttribute("normal", new Float32BufferAttribute(nor, 3));
   return geom;
 }
 
-/** Rewrite the cut face in place for a chord at c. False when the chord misses the disc. */
-function setCutFace(geom: BufferGeometry, c: number, facing: 1 | -1): boolean {
-  const poly = crossSection(c);
+/** Rewrite a cut face in place: the section along one arm, facing `normal` (x, y). */
+function setCut(geom: BufferGeometry, seam: Seam, side: -1 | 1, normal: readonly [number, number]): boolean {
+  const { origin, dir, poly } = armSection(seam, side);
   if (poly.length < 3) return false;
-  const attr = geom.getAttribute("position") as Float32BufferAttribute;
-  const pos = attr.array as Float32Array;
-  const uvAttr = geom.getAttribute("uv") as Float32BufferAttribute;
-  const uv = uvAttr.array as Float32Array;
-  // u runs along the chord, v across the thickness: the striations lie along the cut.
-  const v = (z: number) => z / THICKNESS + 0.5;
-  const cz = poly.reduce((s, p) => s + p[1], 0) / poly.length;
+  const P = (s: number, z: number): [number, number, number] => [origin[0] + s * dir[0], origin[1] + s * dir[1], z];
+  const cs = poly.reduce((a, p) => a + p[0], 0) / poly.length;
+  const centre = P(cs, 0);
+  const pos = geom.getAttribute("position") as Float32BufferAttribute;
+  const nor = geom.getAttribute("normal") as Float32BufferAttribute;
+  const uv = geom.getAttribute("uv") as Float32BufferAttribute;
+  const pa = pos.array as Float32Array;
+  const na = nor.array as Float32Array;
+  const ua = uv.array as Float32Array;
+  // Wind each triangle so it faces `normal`: (b - a) × (c - a) must point the same way.
+  const cross = (a: number[], b: number[], c: number[]) => {
+    const u = [b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!];
+    const v = [c[0]! - a[0]!, c[1]! - a[1]!, c[2]! - a[2]!];
+    return [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!];
+  };
   const tris = Math.min(CUT_MAX_TRIS, poly.length);
+  const V = (z: number) => z / THICKNESS + 0.5;
   for (let k = 0; k < tris; k++) {
-    const a = poly[k]!;
-    const b = poly[(k + 1) % poly.length]!;
-    // The polygon is counter-clockwise seen from +x; flip the winding for a face looking to -x.
-    const [p, q] = facing === 1 ? [a, b] : [b, a];
-    pos.set([c, 0, cz, c, p[0], p[1], c, q[0], q[1]], k * 9);
-    uv.set([0, v(cz), p[0] * 3, v(p[1]), q[0] * 3, v(q[1])], k * 6);
+    let p = poly[k]!;
+    let q = poly[(k + 1) % poly.length]!;
+    let a = P(p[0], p[1]);
+    let b = P(q[0], q[1]);
+    const c = cross(centre, a, b);
+    if (c[0]! * normal[0] + c[1]! * normal[1] < 0) {
+      [a, b] = [b, a];
+      [p, q] = [q, p];
+    }
+    pa.set([...centre, ...a, ...b], k * 9);
+    for (let v = 0; v < 3; v++) na.set([normal[0], normal[1], 0], k * 9 + v * 3);
+    ua.set([cs * 3, 0.5, p[0] * 3, V(p[1]), q[0] * 3, V(q[1])], k * 6);
   }
-  attr.needsUpdate = true;
-  uvAttr.needsUpdate = true;
+  pos.needsUpdate = nor.needsUpdate = uv.needsUpdate = true;
   geom.setDrawRange(0, tris * 3);
   geom.computeBoundingSphere();
   return true;
 }
 
 /** A normal map of fine file marks along the cut, so the fresh face reads as worked metal. */
-function striations(): HTMLCanvasElement {
+function striations(): DataTexture {
   const w = 4;
   const h = 256;
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext("2d", CPU_2D)!;
-  const img = ctx.createImageData(w, h);
+  const data = new Uint8Array(w * h * 4);
   let seed = 11;
-  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const height = Array.from({ length: h }, () => rand());
   for (let pass = 0; pass < 2; pass++) for (let j = 1; j < h - 1; j++) height[j] = (height[j - 1]! + height[j]! * 2 + height[j + 1]!) / 4;
   for (let j = 0; j < h; j++) {
-    const slope = (height[(j + 1) % h]! - height[(j + h - 1) % h]!) * 3;
+    const slope = (height[(j + 1) % h]! - height[(j + h - 1) % h]!) * 4;
     const inv = 1 / Math.hypot(slope, 1);
-    for (let i = 0; i < w; i++) {
-      const o = (j * w + i) * 4;
-      img.data[o] = 128;
-      img.data[o + 1] = (slope * inv * 0.5 + 0.5) * 255;
-      img.data[o + 2] = (inv * 0.5 + 0.5) * 255;
-      img.data[o + 3] = 255;
+    for (let i = 0; i < w; i++) data.set([128, (slope * inv * 0.5 + 0.5) * 255, (inv * 0.5 + 0.5) * 255, 255], (j * w + i) * 4);
+  }
+  const t = new DataTexture(data, w, h, RGBAFormat, UnsignedByteType);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.magFilter = LinearFilter;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** The challenge-window ring: a thin tube around a circle, its triangles in order round the circle from the top, clockwise, so a draw range draws an arc. */
+function ringGeometry(): BufferGeometry {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= RING_SEGMENTS; i++) {
+    const th = Math.PI / 2 - (i / RING_SEGMENTS) * Math.PI * 2;
+    for (let j = 0; j <= RING_SIDES; j++) {
+      const ph = (j / RING_SIDES) * Math.PI * 2;
+      const nx = Math.cos(th) * Math.cos(ph);
+      const ny = Math.sin(th) * Math.cos(ph);
+      const nz = Math.sin(ph);
+      pos.push(Math.cos(th) * RING_R + nx * RING_TUBE, Math.sin(th) * RING_R + ny * RING_TUBE, nz * RING_TUBE);
+      nor.push(nx, ny, nz);
     }
   }
-  ctx.putImageData(img, 0, 0);
-  return c;
+  const row = RING_SIDES + 1;
+  for (let i = 0; i < RING_SEGMENTS; i++) {
+    for (let j = 0; j < RING_SIDES; j++) {
+      const a = i * row + j;
+      const b = (i + 1) * row + j;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new Float32BufferAttribute(nor, 3));
+  g.setIndex(new Uint16BufferAttribute(idx, 1));
+  return g;
+}
+
+/** A face map as a texture, uploaded as is (rows from the bottom). */
+function mapTexture(data: Uint8Array, n: number, anisotropy: number, srgb = false): DataTexture {
+  const t = new DataTexture(data, n, n, RGBAFormat, UnsignedByteType);
+  if (srgb) t.colorSpace = SRGBColorSpace;
+  t.magFilter = LinearFilter;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = anisotropy;
+  t.needsUpdate = true;
+  return t;
 }
 
 interface Piece {
   group: Group;
   materials: MeshPhysicalMaterial[];
-  cut: Mesh;
-  local: Plane;
-  world: Plane;
-  side: 1 | -1;
-  c: number;
+  /** The cut faces along the left and right arms. */
+  cuts: [Mesh, Mesh];
+  local: [Plane, Plane];
+  world: [Plane, Plane];
+  yes: boolean;
+  p: number;
   hasCut: boolean;
 }
 
@@ -168,79 +269,93 @@ export class Seal {
   private readonly turn = new Group();
   private readonly yes: Piece;
   private readonly no: Piece;
-  private readonly ring: Mesh<RingGeometry, MeshBasicMaterial>;
+  private readonly ring: Mesh<BufferGeometry, MeshPhysicalMaterial>;
   private readonly bond: Group;
   private readonly bondMats: MeshPhysicalMaterial[];
-  private readonly textures: Texture[] = [];
+  readonly textures: Texture[] = [];
   private readonly geometries: BufferGeometry[] = [];
 
-  constructor(maps: FaceMaps, anisotropy: number) {
-    const tex = (canvas: HTMLCanvasElement, srgb = false) => {
-      const t = new CanvasTexture(canvas);
-      if (srgb) t.colorSpace = SRGBColorSpace;
-      t.anisotropy = anisotropy;
-      this.textures.push(t);
-      return t;
-    };
-    const color = tex(maps.color, true);
-    const normal = tex(maps.normal);
-    const orm = tex(maps.orm);
+  constructor(maps: FaceMapData, anisotropy: number) {
+    const keep = <T extends Texture>(t: T) => (this.textures.push(t), t);
+    const normal = keep(mapTexture(maps.normal, maps.n, anisotropy));
+    const filed = keep(striations());
 
     const face = new CircleGeometry(FACE_R, SEGMENTS).translate(0, 0, THICKNESS / 2);
     const back = new CircleGeometry(FACE_R, SEGMENTS).rotateY(Math.PI).translate(0, 0, -THICKNESS / 2);
     const rim = new LatheGeometry(edgeProfile().map(([r, z]) => new Vector2(r, z)), SEGMENTS).rotateX(Math.PI / 2);
     this.geometries.push(face, back, rim);
 
-    const faceMat = new MeshPhysicalMaterial({
-      map: color,
-      normalMap: normal,
-      aoMap: orm,
-      roughnessMap: orm,
-      metalnessMap: orm,
-      roughness: 1,
-      metalness: 1,
-      clearcoat: 0.12,
-      clearcoatRoughness: 0.4,
-    });
-    const rimMat = new MeshPhysicalMaterial({ color: COLORS.bronze, metalness: 1, roughness: 0.27 });
-    const backMat = new MeshPhysicalMaterial({ color: COLORS.back, metalness: 1, roughness: 0.52 });
-    const filed = tex(striations());
-    filed.wrapS = filed.wrapT = RepeatWrapping;
-    const cutMat = new MeshPhysicalMaterial({ color: COLORS.cut, metalness: 1, roughness: 0.34, normalMap: filed });
-
-    const makePiece = (side: 1 | -1): Piece => {
-      const group = new Group();
-      // YES keeps x <= c (side 1, its cut face looks to +x); NO keeps x >= c.
-      const local = new Plane(new Vector3(-side, 0, 0), 0);
-      const world = new Plane();
-      const mats = [faceMat, backMat, rimMat].map((m) => {
-        const k = m.clone();
-        k.clippingPlanes = [world];
-        // NO fades out in chapter 04. Always transparent, so the fade never swaps shaders mid-scroll.
-        k.transparent = side === -1;
-        return k;
+    const faceMaterial = (color: Uint8Array, orm: Uint8Array) => {
+      const ormTex = keep(mapTexture(orm, maps.n, anisotropy));
+      return new MeshPhysicalMaterial({
+        map: keep(mapTexture(color, maps.n, anisotropy, true)),
+        normalMap: normal,
+        aoMap: ormTex,
+        roughnessMap: ormTex,
+        metalnessMap: ormTex,
+        roughness: 1,
+        metalness: 1,
       });
-      group.add(new Mesh(face, mats[0]), new Mesh(back, mats[1]), new Mesh(rim, mats[2]));
-      const cutMaterial = cutMat.clone();
-      cutMaterial.transparent = side === -1;
-      const cut = new Mesh(cutFace(side), cutMaterial);
-      group.add(cut);
-      this.geometries.push(cut.geometry);
-      return { group, materials: [...mats, cutMaterial], cut, local, world, side, c: Number.NaN, hasCut: false };
     };
-    this.yes = makePiece(1);
-    this.no = makePiece(-1);
+    const cutMaterial = () =>
+      new MeshPhysicalMaterial({ color: COLORS.cut, metalness: 1, roughness: 0.2, normalMap: filed, normalScale: new Vector2(1.8, 1.8) });
 
-    const ringGeom = new RingGeometry(RING_R - 0.007, RING_R + 0.007, RING_SEGMENTS, 1, Math.PI / 2, -Math.PI * 2);
+    const makePiece = (yes: boolean): Piece => {
+      const group = new Group();
+      const mats = [
+        yes ? faceMaterial(maps.yesColor, maps.yesOrm) : faceMaterial(maps.noColor, maps.noOrm),
+        yes
+          ? new MeshPhysicalMaterial({ color: COLORS.patinaBack, metalness: 0.5, roughness: 0.62 })
+          : new MeshPhysicalMaterial({ color: COLORS.bronzeBack, metalness: 1, roughness: 0.5 }),
+        yes
+          ? new MeshPhysicalMaterial({ color: COLORS.patina, metalness: 0.55, roughness: 0.5 })
+          : new MeshPhysicalMaterial({ color: COLORS.bronze, metalness: 1, roughness: 0.2 }),
+      ];
+      const cutMats = [cutMaterial(), cutMaterial()];
+      const local: [Plane, Plane] = [new Plane(new Vector3(0, 1, 0), 100), new Plane(new Vector3(0, 1, 0), 100)];
+      const world: [Plane, Plane] = [new Plane(), new Plane()];
+      for (const m of mats) {
+        m.clippingPlanes = world;
+        // YES keeps what is inside both arm planes; NO (planes reversed) what is outside either.
+        m.clipIntersection = !yes;
+      }
+      for (const m of [...mats, ...cutMats]) {
+        // NO fades at the very end of chapter 04: always transparent, so the fade never swaps
+        // shaders mid-scroll. It writes depth and draws its face first (render order below), so
+        // even half-faded its back never shows through its front. (The cut faces lie on the
+        // planes and are exactly the section, so they are never clipped.)
+        m.transparent = !yes;
+      }
+      const meshes = [new Mesh(face, mats[0]), new Mesh(back, mats[1]), new Mesh(rim, mats[2])];
+      const cuts: [Mesh, Mesh] = [new Mesh(cutGeometry(), cutMats[0]), new Mesh(cutGeometry(), cutMats[1])];
+      if (!yes) [meshes[0]!, meshes[2]!, ...cuts, meshes[1]!].forEach((m, i) => (m.renderOrder = 10 + i));
+      group.add(...meshes, ...cuts);
+      this.geometries.push(cuts[0].geometry, cuts[1].geometry);
+      return { group, materials: [...mats, ...cutMats], cuts, local, world, yes, p: Number.NaN, hasCut: false };
+    };
+    this.yes = makePiece(true);
+    this.no = makePiece(false);
+
+    const ringGeom = ringGeometry();
     this.ring = new Mesh(
       ringGeom,
-      new MeshBasicMaterial({ color: COLORS.verdigris, transparent: true, toneMapped: false, side: DoubleSide, depthWrite: false }),
+      new MeshPhysicalMaterial({
+        color: COLORS.ochre,
+        metalness: 1,
+        roughness: 0.32,
+        emissive: new Color(COLORS.ochre).multiplyScalar(0.12),
+        transparent: true,
+        depthWrite: false,
+        side: DoubleSide,
+      }),
     );
     this.geometries.push(ringGeom);
 
-    // The bond: a small token cut from the same die, settling beside the pair.
-    this.bondMats = [faceMat, backMat, rimMat].map((m) => {
+    // The bond: a small token cut from the same die, raw bronze, settling beside the pair.
+    const noMats = this.no.materials;
+    this.bondMats = [noMats[0]!, noMats[1]!, noMats[2]!].map((m) => {
       const k = m.clone();
+      k.clippingPlanes = null;
       k.transparent = true;
       return k;
     });
@@ -248,7 +363,6 @@ export class Seal {
     this.bond.add(new Mesh(face, this.bondMats[0]), new Mesh(back, this.bondMats[1]), new Mesh(rim, this.bondMats[2]));
     this.bond.scale.setScalar(BOND_SCALE);
 
-    for (const m of [faceMat, backMat, rimMat, cutMat]) m.dispose();
     this.turn.add(this.yes.group, this.no.group, this.ring, this.bond);
     this.root.add(this.turn);
   }
@@ -259,22 +373,20 @@ export class Seal {
     this.turn.position.set(0, s.lift, 0);
     this.turn.scale.setScalar(1 - 0.04 * s.press);
 
-    this.setCut(this.yes, s.pYes >= 0.999 ? RADIUS + 0.01 : chordFor(s.pYes) * RADIUS);
-    this.setCut(this.no, s.pNo >= 0.999 ? RADIUS + 0.01 : chordFor(s.pNo) * RADIUS);
+    this.setSeam(this.yes, s.pYes);
+    this.setSeam(this.no, s.pNo);
     // Closed, the cut faces are inside the disc; hiding them keeps the join invisible.
-    const closed = s.open < 0.002 && s.noSink < 0.001;
-    if (closed) this.yes.cut.visible = this.no.cut.visible = false;
-    // The pieces part along the chord's normal; YES moves back to centre as it grows whole.
-    this.yes.group.position.set(-s.open / 2, 0, 0);
-    this.no.group.position.set(s.open / 2, -s.noSink, 0);
+    const closed = s.open < 0.002 && s.noSink < 0.001 && s.noBack > -0.001;
+    for (const p of [this.yes, this.no]) for (const c of p.cuts) c.visible = p.hasCut && !closed;
+    // Opening lifts the wedge out along the V's axis; NO sinks, rolls and steps back in chapter 04.
+    this.yes.group.position.set(0, s.open, 0);
+    this.no.group.position.set(0, -s.noSink, s.noBack);
+    this.no.group.rotation.set(0, 0, -s.noRoll);
     this.no.group.visible = s.noOpacity > 0.002 && s.pNo < 0.999;
-    for (const m of this.no.materials) {
-      m.opacity = s.noOpacity;
-      m.depthWrite = s.noOpacity > 0.5;
-    }
+    for (const m of this.no.materials) m.opacity = s.noOpacity;
 
     const segs = Math.round(RING_SEGMENTS * Math.min(1, Math.max(0, s.ring)));
-    this.ring.geometry.setDrawRange(0, segs * 6);
+    this.ring.geometry.setDrawRange(0, segs * RING_SIDES * 6);
     this.ring.material.opacity = s.ringOpacity;
     this.ring.visible = segs > 0 && s.ringOpacity > 0.002;
 
@@ -285,16 +397,28 @@ export class Seal {
     this.bond.visible = s.bondOpacity > 0.002;
 
     this.root.updateMatrixWorld(true);
-    for (const p of [this.yes, this.no]) p.world.copy(p.local).applyMatrix4(p.group.matrixWorld);
+    for (const p of [this.yes, this.no]) for (let i = 0; i < 2; i++) p.world[i]!.copy(p.local[i]!).applyMatrix4(p.group.matrixWorld);
   }
 
-  private setCut(p: Piece, c: number) {
-    if (c !== p.c) {
-      p.c = c;
-      p.local.constant = p.side * c;
-      p.hasCut = setCutFace(p.cut.geometry, c, p.side);
+  /** Move a piece's seam to share p: its two planes and its two cut faces. */
+  private setSeam(piece: Piece, p: number) {
+    if (p === piece.p) return;
+    piece.p = p;
+    const seam = seamAt(p);
+    if (!seam) {
+      // Whole: planes far outside, so nothing is clipped, and no cut faces.
+      for (const pl of piece.local) pl.set(new Vector3(0, piece.yes ? 1 : -1, 0), piece.yes ? 100 : -100);
+      piece.hasCut = false;
+      return;
     }
-    p.cut.visible = p.hasCut;
+    const { left, right } = seamHalfPlanes(seam);
+    const sign = piece.yes ? 1 : -1;
+    piece.local[0].set(new Vector3(sign * left[0], sign * left[1], 0), sign * left[2]);
+    piece.local[1].set(new Vector3(sign * right[0], sign * right[1], 0), sign * right[2]);
+    // A cut face looks out of its piece: away from the wedge for YES, into it for NO.
+    const okL = setCut(piece.cuts[0].geometry, seam, -1, [-sign * left[0], -sign * left[1]]);
+    const okR = setCut(piece.cuts[1].geometry, seam, 1, [-sign * right[0], -sign * right[1]]);
+    piece.hasCut = okL && okR;
   }
 
   /** The seal's own (unparted) frame, for picking and for placing labels. */
@@ -302,18 +426,25 @@ export class Seal {
     return this.turn;
   }
 
-  /** Where the YES and NO pieces' tops are, in the seal's frame, for the price labels. */
-  labelAnchors(s: SealState): { yes: Vector3; no: Vector3; unit: Vector3; bond: Vector3 } {
-    const top = (x: number) => Math.sqrt(Math.max(0, RADIUS * RADIUS - x * x));
-    const cy = s.pYes >= 0.999 ? RADIUS : chordFor(s.pYes) * RADIUS;
-    const cn = chordFor(Math.min(0.999, s.pNo)) * RADIUS;
-    const xy = s.pYes >= 0.999 ? 0 : (-RADIUS + cy) / 2;
-    const xn = (cn + RADIUS) / 2;
+  /**
+   * Label points in the seal's frame: each piece's edge on the vertical axis (`yes` the top of the
+   * lifted wedge, `no` the bottom of NO) and where its caption starts (`yesOut`, `noOut`, outside
+   * the ring); the unit caption's and the bond's.
+   */
+  labelAnchors(s: SealState): Record<"yes" | "yesOut" | "no" | "noOut" | "unit" | "unitOut" | "bond" | "bondOut", Vector3> {
+    const z = THICKNESS / 2;
+    const top = RADIUS + s.open;
+    const bottom = -RADIUS - s.noSink;
+    const bondY = BOND_AT.y - BOND_SCALE;
     return {
-      yes: new Vector3(xy - s.open / 2, top(xy) + 0.08, THICKNESS / 2),
-      no: new Vector3(xn + s.open / 2, top(xn) + 0.08 - s.noSink, THICKNESS / 2),
-      unit: new Vector3(0, -RADIUS - 0.06, 0),
-      bond: new Vector3(BOND_AT.x, BOND_AT.y - BOND_SCALE - 0.05, BOND_AT.z),
+      yes: new Vector3(0, top + 0.015, z),
+      yesOut: new Vector3(0, Math.max(s.labelR, top + 0.05), z),
+      no: new Vector3(0, bottom - 0.015, z + s.noBack),
+      noOut: new Vector3(0, Math.min(-s.labelR, bottom - 0.05), z + s.noBack),
+      unit: new Vector3(0, -RADIUS - 0.015, z),
+      unitOut: new Vector3(0, -RADIUS - 0.07, z),
+      bond: new Vector3(BOND_AT.x, bondY - 0.01, BOND_AT.z),
+      bondOut: new Vector3(BOND_AT.x, bondY - 0.06, BOND_AT.z),
     };
   }
 

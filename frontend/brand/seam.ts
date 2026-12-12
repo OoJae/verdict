@@ -42,6 +42,9 @@ export function wedgeArea(seam: Seam, steps = 512): number {
   return (sum * h) / 3 / Math.PI;
 }
 
+/** The share of the disc the mark's own wedge holds (about 0.386): at this price the seal is the mark. */
+export const MARK_SHARE = wedgeArea({ apex: MARK_APEX, halfAngle: MARK_HALF_ANGLE });
+
 /** Bisection for a monotone f on [lo, hi]: the x where f(x) = target. */
 function solve(f: (x: number) => number, target: number, lo: number, hi: number): number {
   const rising = f(hi) > f(lo);
@@ -78,6 +81,34 @@ function rimPoint(seam: Seam, side: -1 | 1): Point {
 /** The seam's three points on the unit disc (y up): the apex and where the left and right arms meet the rim. */
 export function seamPoints(seam: Seam): { apex: Point; left: Point; right: Point } {
   return { apex: [0, seam.apex], left: rimPoint(seam, -1), right: rimPoint(seam, 1) };
+}
+
+/** A half-plane a·x + b·y + c >= 0 on the unit disc (y up). */
+export type HalfPlane = readonly [a: number, b: number, c: number];
+
+/**
+ * The wedge as two half-planes, one per arm: a point is in the wedge (the YES
+ * piece) when it is inside both, and in the NO piece otherwise. The normals
+ * (a, b) are unit vectors pointing into the wedge, so a 3D extrusion can clip
+ * by them directly.
+ */
+export function seamHalfPlanes(seam: Seam): { left: HalfPlane; right: HalfPlane } {
+  const s = Math.sin(seam.halfAngle);
+  const c = Math.cos(seam.halfAngle);
+  return { left: [c, s, -seam.apex * s], right: [-c, s, -seam.apex * s] };
+}
+
+/** True when (x, y) lies inside the wedge's V (whether or not it is on the disc). */
+export function inWedge(seam: Seam, x: number, y: number): boolean {
+  const { left, right } = seamHalfPlanes(seam);
+  return left[0] * x + left[1] * y + left[2] >= 0 && right[0] * x + right[1] * y + right[2] >= 0;
+}
+
+/** One arm as a ray from the apex: its unit direction and its length to the rim. */
+export function seamArm(seam: Seam, side: -1 | 1): { origin: Point; dir: Point; length: number } {
+  const dir: Point = [side * Math.sin(seam.halfAngle), Math.cos(seam.halfAngle)];
+  const rim = seamPoints(seam)[side === 1 ? "right" : "left"];
+  return { origin: [0, seam.apex], dir, length: Math.hypot(rim[0], rim[1] - seam.apex) };
 }
 
 const f = (n: number) => (Math.round(n * 100) / 100).toString();

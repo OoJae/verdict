@@ -133,8 +133,7 @@ code {
 .eyebrow,
 .chapter-num,
 .stamp,
-.market-id,
-.stat-label,
+.mr-id,
 .menu-label {
   font-family: var(--font-mono);
   font-size: var(--step--2);
@@ -148,18 +147,26 @@ code {
   margin: 0 0 var(--space-5);
 }
 
+/* Bodoni's display cut (opsz 96) only where the type is large: the hero, the step-4 section titles
+   and the wordmark. At --step-3 and below the font picks its own optical size, so the hairlines of
+   slashes, points and hyphens in data stay visible (DESIGN.md, "Type"). */
 .section-title,
 .chapter-title,
 .hero-title,
 .col-title,
 .market-q,
-.tool-name,
 .wordmark,
 .menu-links {
   font-family: var(--font-display);
+  font-optical-sizing: auto;
+  font-variation-settings: normal;
+  font-weight: 440;
+}
+.hero-title,
+.section-title:not(.section-title--minor),
+.wordmark {
   font-optical-sizing: none;
   font-variation-settings: "opsz" 96;
-  font-weight: 440;
 }
 .section-title {
   margin: 0;
@@ -167,6 +174,13 @@ code {
   line-height: 1;
   letter-spacing: -0.02em;
   text-wrap: balance;
+}
+/* The page's two step-4 headings are "Three ways to decide" and the markets; the others sit a
+   step lower. */
+.section-title--minor {
+  font-size: var(--step-3);
+  line-height: 1.05;
+  letter-spacing: -0.015em;
 }
 em {
   font-style: italic;
@@ -227,8 +241,8 @@ em {
 .wordmark {
   font-style: italic;
   font-weight: 500;
-  /* The wordmark's cap height is 0.62 x the mark's height. */
-  font-size: calc(var(--mark) * 0.62 / 0.66);
+  /* The wordmark's cap height is 0.62 x the mark's height (Bodoni Moda's caps are --cap em tall). */
+  font-size: calc(var(--mark) * 0.62 / var(--cap, 0.75));
   letter-spacing: -0.01em;
   line-height: 1;
 }
@@ -296,6 +310,9 @@ em {
 .menu-button:active {
   transform: scale(0.97);
 }
+.cta-short {
+  display: none;
+}
 
 /* Tablets: the links move into the menu; the primary action stays in the bar.
    Phones: the bar holds the mark and the menu, and the menu holds the action. */
@@ -315,12 +332,16 @@ em {
     margin-left: 0;
   }
 }
+/* Phones: the action shortens to "Markets" and stays in the bar beside the menu. */
 @media (max-width: 479px) {
   .bar .header-cta {
+    padding-inline: 0.8em;
+  }
+  .cta-long {
     display: none;
   }
-  .menu-button {
-    margin-left: auto;
+  .cta-short {
+    display: inline;
   }
 }
 
@@ -438,6 +459,25 @@ em {
     transform: translateX(900%) skewX(-18deg);
   }
 }
+.btn--secondary {
+  padding-inline: 1em;
+  color: var(--vellum);
+  font-weight: 600;
+  /* --edge on ink is 3.75:1, above the 3:1 a control's border needs. */
+  box-shadow: inset 0 0 0 1px var(--edge);
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    box-shadow var(--dur-hover) var(--ease-out);
+}
+.btn--secondary:hover {
+  box-shadow: inset 0 0 0 1px var(--vellum);
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn:active,
+  .menu-button:active {
+    transform: none;
+  }
+}
 .btn--quiet {
   padding-inline: 0.2em;
   color: var(--vellum);
@@ -535,24 +575,34 @@ em {
 
 .seal-stage {
   position: relative;
-  width: min(100%, calc(100svh - var(--header-h) - 8.5rem), 720px);
+  width: min(100%, calc(100svh - var(--header-h) - 8.5rem));
   aspect-ratio: 1;
   touch-action: pan-y;
-  /* The page's one gradient: a soft pool of warm light behind the seal. */
-  background: radial-gradient(closest-side, rgba(226, 190, 136, 0.085), rgba(226, 190, 136, 0.025) 62%, rgba(226, 190, 136, 0) 100%);
 }
-/* Wide screens: the seal sits 12% of its stage right of centre (HERO_SHIFT in
-   scene/controller.ts), so the headline meets its rim rather than its face. The poster, the
-   pool of light and the readout move with it. */
-@media (min-width: 900px) {
+/* The page's one gradient: a soft pool of warm light behind the seal, fading out before its edge. */
+.seal-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(closest-side, rgba(226, 190, 136, 0.085), rgba(226, 190, 136, 0.025) 62%, rgba(226, 190, 136, 0) 100%);
+  pointer-events: none;
+}
+/* Wide screens: main.ts measures how far right of its stage's centre the seal must sit for every
+   headline line to end 0.15em short of its rim, and sets --hero-dx; the live scene reads the same
+   number. The poster, the pool of light and the readout move with it. */
+.seal-stage::before,
+.seal-poster,
+.readout {
+  translate: var(--hero-dx, 0px) 0;
+}
+/* Very wide screens: the seal's column runs out to the window's right edge and the seal grows
+   with the window rather than stopping at the page's measure. */
+@media (min-width: 1600px) {
+  .hero-seal {
+    margin-right: calc((100vw - var(--max)) / -2 - var(--gutter));
+  }
   .seal-stage {
-    background: radial-gradient(50% 50% at 62% 50%, rgba(226, 190, 136, 0.085), rgba(226, 190, 136, 0.025) 62%, rgba(226, 190, 136, 0) 100%);
-  }
-  .seal-poster {
-    translate: 12% 0;
-  }
-  .readout {
-    margin-left: calc(0.24 * min(100%, calc(100svh - var(--header-h) - 8.5rem), 720px));
+    width: min(86svh, 54vw, calc(100svh - var(--header-h) - 8.5rem));
   }
 }
 .scene .seal-stage {
@@ -577,8 +627,8 @@ em {
   transition: opacity 0.3s linear 0.1s;
 }
 /* Once live, the canvas draws the pool around the seal and carries it along. */
-.seal-live .seal-stage {
-  background: none;
+.seal-live .seal-stage::before {
+  content: none;
 }
 
 .readout {
@@ -733,6 +783,11 @@ em {
     animation: fade-in 200ms linear both;
   }
 }
+/* The seal rises only once there is a seal to rise: main.ts adds .poster-ready when the poster
+   has decoded (or after 4 s). Until then the rise holds at its first, dark frame. */
+.js:not(.poster-ready) .seal-poster {
+  animation-play-state: paused;
+}
 @keyframes seal-rise {
   from {
     opacity: 0;
@@ -796,7 +851,7 @@ em {
 .seal-label-text {
   position: absolute;
   left: 0;
-  bottom: 18px;
+  bottom: 6px;
   transform: translateX(-50%);
   font-family: var(--font-mono);
   font-size: var(--step--2);
@@ -805,14 +860,15 @@ em {
   letter-spacing: 0.04em;
   white-space: nowrap;
 }
-/* A hairline leader from the caption down to the piece. */
+/* A hairline leader from the caption to the piece's edge, --lead long (scene/controller.ts), so
+   the caption can stand outside the ring while the leader still touches the piece. */
 .seal-label::after {
   content: "";
   position: absolute;
   left: -0.5px;
-  bottom: 2px;
+  top: 2px;
   width: 1px;
-  height: 12px;
+  height: calc(var(--lead, 16px) - 4px);
   background: currentColor;
   opacity: 0.55;
 }
@@ -821,12 +877,15 @@ em {
 }
 .seal-label--below .seal-label-text {
   bottom: auto;
-  top: 18px;
+  top: 6px;
   color: var(--ash);
 }
+.seal-label--no .seal-label-text {
+  color: var(--vellum);
+}
 .seal-label--below::after {
-  bottom: auto;
-  top: 2px;
+  top: auto;
+  bottom: 2px;
 }
 
 /* ---- sections -------------------------------------------------------------------------- */
@@ -922,7 +981,6 @@ em {
 }
 .void-note em {
   font-family: var(--font-display);
-  font-variation-settings: "opsz" 72;
   font-size: 1.25em;
   color: var(--vellum);
 }
@@ -1005,9 +1063,16 @@ html:not(.scene) .settle-body {
     min-height: calc(100svh - var(--header-h) - var(--stage-h));
   }
 }
-/* The live scene sets each chapter's strength from its distance to the reading line. */
-.scene .chapter-inner {
-  will-change: opacity;
+/* The live scene sets each chapter's strength, --lit, from its distance to the reading line. Away
+   from it the vellum title and body fall to 0.58 (5.7:1 on ink) and the ash numeral and fact line
+   only to 0.86 (5.1:1), so every line stays above 4.5:1. */
+.scene .chapter-title,
+.scene .chapter p:not([class]) {
+  opacity: calc(0.58 + 0.42 * var(--lit, 1));
+}
+.scene .chapter-num,
+.scene .fact {
+  opacity: calc(0.86 + 0.14 * var(--lit, 1));
 }
 
 /* ---- three ways to decide ----------------------------------------------------------------- */
@@ -1026,10 +1091,8 @@ html:not(.scene) .settle-body {
   font-size: var(--step-2);
   line-height: 1.15;
   letter-spacing: -0.01em;
-  font-variation-settings: "opsz" 72;
 }
-.col p,
-.tool p {
+.col p {
   margin: 0;
   color: var(--ash);
   max-width: 44ch;
@@ -1045,84 +1108,29 @@ html:not(.scene) .settle-body {
   margin-bottom: var(--space-3);
 }
 
-/* ---- tools ---------------------------------------------------------------------------------- */
-
-.tool-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-7) var(--gutter);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.tool {
-  padding-top: var(--space-5);
-  border-top: var(--hairline);
-}
-.tool-name {
-  margin: 0 0 var(--space-3);
-  font-size: var(--step-2);
-  line-height: 1.15;
-  font-variation-settings: "opsz" 72;
-}
-.tool-name a {
-  display: inline-block;
-  /* A 44 px target without changing the heading's rhythm. */
-  padding-block: 0.45em;
-  margin-block: -0.45em;
-  text-decoration: underline;
-  text-decoration-color: transparent;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.18em;
-  transition: text-decoration-color var(--dur-hover) var(--ease-out);
-}
-.tool-name a:hover {
-  text-decoration-color: var(--verdigris);
-}
-.version {
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  letter-spacing: 0.02em;
-  color: var(--ash);
-  vertical-align: 0.35em;
-  margin-left: 0.3em;
-}
-
 /* ---- checked in public ------------------------------------------------------------------------ */
 
 .checked-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   column-gap: var(--gutter);
+  align-items: end;
 }
 .checked-grid .section-head {
-  grid-column: 1 / -1;
-}
-.stats {
   grid-column: 1 / span 7;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--gutter);
-  margin: 0;
+  margin-bottom: 0;
+  max-width: none;
 }
-.stat {
-  margin: 0;
-  padding-top: var(--space-4);
-  border-top: var(--hairline);
-}
-.stat-num {
-  margin: var(--space-3) 0 0;
+/* One Bodoni sentence; the two counts are set in the mono face at the same size. */
+.checked-title .num {
   font-family: var(--font-mono);
-  font-size: clamp(3.25rem, 1.6rem + 6.5vw, 8rem);
+  font-size: 0.86em;
   font-weight: 400;
-  line-height: 0.95;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-  color: var(--vellum);
 }
 .checked-copy {
   grid-column: 9 / -1;
-  align-self: end;
 }
 .checked-copy p {
   margin: 0 0 var(--space-4);
@@ -1141,12 +1149,80 @@ html:not(.scene) .settle-body {
   text-decoration: none;
 }
 .link-arrow:hover .arrow,
-.market-link:hover .arrow {
+.market-row:hover .arrow {
   transform: translateX(3px);
 }
 
-/* ---- live markets ------------------------------------------------------------------------------ */
+/* ---- built on: a compact ledger --------------------------------------------------------------- */
 
+.tools {
+  padding-block: var(--space-7);
+}
+.tools-label {
+  margin: 0 0 var(--space-4);
+}
+.credits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: var(--hairline);
+}
+.credit {
+  display: grid;
+  grid-template-columns: 11rem 6rem minmax(0, 1fr);
+  column-gap: var(--gutter);
+  align-items: baseline;
+  padding-block: var(--space-3);
+  border-top: var(--hairline);
+}
+.credit-name {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: calc((44px - 1.6em) / -2);
+  font-weight: 600;
+  color: var(--vellum);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+  transition: text-decoration-color var(--dur-hover) var(--ease-out);
+}
+.credit-name:hover {
+  text-decoration-color: var(--verdigris);
+}
+.credit-version {
+  font-family: var(--font-mono);
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--ash);
+}
+.credit-note {
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--ash);
+  max-width: 72ch;
+}
+
+/* ---- live markets: the app's docket ---------------------------------------------------------- */
+
+.docket-head,
+.market-row {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr) auto;
+  column-gap: var(--space-5);
+  align-items: center;
+}
+.docket-head {
+  padding: 0 0 var(--space-3);
+}
+.docket-head .label {
+  margin: 0;
+}
+.docket-head-go {
+  text-align: right;
+}
 .markets {
   margin: 0;
   padding: 0;
@@ -1156,55 +1232,62 @@ html:not(.scene) .settle-body {
 .market {
   border-top: var(--hairline);
 }
-.market-link {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) auto;
-  grid-template-areas:
-    "meta q go"
-    "meta dates go"
-    "meta how go";
-  gap: var(--space-2) var(--gutter);
-  padding-block: var(--space-6);
+.market-row {
+  position: relative;
+  padding-block: var(--space-5);
+  color: var(--vellum);
   text-decoration: none;
   transition: transform var(--dur-hover) var(--ease-out);
 }
-.market-link:hover {
+.market-row:hover {
   transform: translateX(2px);
 }
-.market-meta {
-  grid-area: meta;
+.mr-ref {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: flex-start;
-  align-content: flex-start;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-2);
+}
+/* A hash reads as the chain writes it: lower case. */
+.mr-id {
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+.mr-main {
+  min-width: 0;
 }
 .market-q {
-  grid-area: q;
-  font-size: var(--step-2);
-  line-height: 1.15;
-  letter-spacing: -0.01em;
-  font-variation-settings: "opsz" 72;
-  text-wrap: balance;
+  margin: 0;
+  font-size: var(--step-1);
+  font-weight: 480;
+  line-height: 1.18;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+  transition: color var(--dur-hover) var(--ease-out);
 }
-.market-dates {
-  grid-area: dates;
+.market-row:hover .market-q {
+  color: var(--verdigris);
+}
+.market-q .nowrap {
+  font-weight: 520;
+}
+.mr-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--space-5);
-  font-family: var(--font-mono);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-5);
+  margin-top: var(--space-2);
   font-size: var(--step--1);
-  font-variant-numeric: tabular-nums;
   color: var(--ash);
+}
+.market-date {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .market-how {
-  grid-area: how;
-  font-size: var(--step--1);
-  color: var(--ash);
+  flex-basis: 100%;
 }
 .market-go {
-  grid-area: go;
-  align-self: center;
   display: inline-flex;
   align-items: center;
   gap: 0.5em;
@@ -1213,17 +1296,15 @@ html:not(.scene) .settle-body {
   font-weight: 600;
   color: var(--verdigris);
 }
-/* A hash reads as the chain writes it: lower case. */
-.market-id {
-  letter-spacing: 0.04em;
-  text-transform: none;
-}
+/* The phase stamp, drawn as the app's badge. */
 .stamp {
-  display: inline-block;
-  padding: 0.2em 0.5em;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2em 0.5em 0.18em;
   border: 1px solid currentColor;
   border-radius: 2px;
-  line-height: 1.3;
+  line-height: 1.35;
+  white-space: nowrap;
 }
 .stamp--trading {
   color: var(--verdigris);
@@ -1291,8 +1372,7 @@ html:not(.scene) .settle-body {
     transform: none;
   }
   .js .cols [data-reveal]:nth-child(2),
-  .js .tool-list [data-reveal]:nth-child(2n),
-  .js .stats [data-reveal]:nth-child(2) {
+  .js .credits [data-reveal]:nth-child(2n) {
     transition-delay: var(--stagger);
   }
   .js .cols [data-reveal]:nth-child(3) {
@@ -1339,29 +1419,39 @@ html:not(.scene) .settle-body {
   .readout {
     margin-top: var(--space-2);
   }
-  .cols,
-  .tool-list {
+  .cols {
     grid-template-columns: minmax(0, 1fr);
   }
-  .stats {
+  .checked-grid .section-head,
+  .checked-copy {
     grid-column: 1 / -1;
   }
   .checked-copy {
-    grid-column: 1 / -1;
-    margin-top: var(--space-7);
+    margin-top: var(--space-6);
   }
-  .market-link {
+  .credit {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
+  }
+  .credit-note {
+    grid-column: 1 / -1;
+  }
+  /* The docket stacks, as the app's does: stamp and id, the question, then the link. */
+  .docket-head {
+    display: none;
+  }
+  .market-row {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "meta"
-      "q"
-      "dates"
-      "how"
-      "go";
-    gap: var(--space-3);
+    row-gap: var(--space-3);
+  }
+  .mr-ref {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
   }
   .market-go {
     justify-self: start;
+    min-height: 24px;
   }
   .footer-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1369,9 +1459,6 @@ html:not(.scene) .settle-body {
 }
 @media (min-width: 600px) and (max-width: 899px) {
   .cols {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .tool-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -1383,15 +1470,17 @@ html:not(.scene) .settle-body {
   .readout-sum {
     flex-basis: 100%;
   }
-  .eyebrow span[aria-hidden="true"] {
-    display: none;
-  }
   .eyebrow {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.15em 1.1em;
+    white-space: nowrap;
+    letter-spacing: 0.06em;
   }
-  .actions .btn--primary {
+  @media (max-width: 359px) {
+    .eyebrow {
+      letter-spacing: 0.02em;
+    }
+  }
+  .actions .btn--primary,
+  .actions .btn--secondary {
     flex: 1 1 100%;
   }
   .actions .btn--quiet {

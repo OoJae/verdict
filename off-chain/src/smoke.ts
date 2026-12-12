@@ -203,20 +203,30 @@ export async function smoke(rt: VerdictRuntime, opts: SmokeOptions = {}, report:
     const site = opts.site.replace(/\/+$/, "");
     const get = opts.fetchImpl ?? fetch;
     await check("hosted app", async () => {
-      // The landing page at the root, the app under /app/, the chain proxy at the root.
+      // The landing page at the root, the app under /app/ with its script, the chain proxy at the root.
+      // Run it after a redeploy: before one, the site still serves the previous build.
       const pages = [
         ["/", 'id="landing"', "the landing page"],
         ["/app/", 'id="root"', "the app"],
       ] as const;
+      let appHtml = "";
       for (const [path, marker, what] of pages) {
         const page = await get(`${site}${path}`, { signal: AbortSignal.timeout(30_000) });
-        if (!page.ok || !(await page.text()).includes(marker)) throw new Error(`${what} (${path}) did not load: answered ${page.status} without ${marker}`);
+        const text = page.ok ? await page.text() : "";
+        if (!text.includes(marker)) throw new Error(`${what} (${path}) did not load: answered ${page.status} without ${marker}`);
+        if (path === "/app/") appHtml = text;
       }
+      // A build with the wrong base names its script outside /app/assets/, and the page stays blank.
+      const script = /<script\b[^>]*\bsrc="(\/app\/assets\/[^"]+\.js)"/.exec(appHtml)?.[1];
+      if (!script) throw new Error("the app's page (/app/) names no script under /app/assets/");
+      const js = await get(`${site}${script}`, { signal: AbortSignal.timeout(30_000) });
+      const type = js.headers.get("content-type") ?? "";
+      if (!js.ok || !/javascript/.test(type)) throw new Error(`the app's script (${script}) did not load: answered ${js.status} ${type || "with no content type"}`);
       const r = await get(`${site}/chain/api/v0/genesis`, { headers: { "sec-fetch-site": "same-origin" }, signal: AbortSignal.timeout(30_000) });
       if (!r.ok) throw new Error(`its chain proxy answered ${r.status}`);
       const magic = ((await r.json()) as { network_magic?: number }).network_magic;
       if (rt.network === "preprod" && magic !== 1) throw new Error(`its chain proxy is on network magic ${magic}`);
-      return `${site}: the landing page and the app are up, and the app reads the chain`;
+      return `${site}: the landing page and the app are up, the app's script loads, and the app reads the chain`;
     });
   }
   return results;
