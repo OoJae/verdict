@@ -16,6 +16,7 @@ import { routeNotice } from "../lib/quote";
 import { useActor } from "../wallet/useActor";
 import { LowBalance, NETWORK_FEE_ROW, Quote } from "./ActionPanel";
 import { RadioChips, Tabs } from "./Tabs";
+import { UnitInput } from "./UnitInput";
 import { useRunner } from "./useRunner";
 
 type Tab = "buy" | "sell" | "limit";
@@ -107,7 +108,13 @@ function MarketTrade({
             </>
           )}
         </span>
-        <input inputMode="numeric" aria-label={`${sideLabel(side)} to ${action}`} value={qtyIn} onChange={(e) => setQtyIn(e.target.value)} />
+        <UnitInput
+          unit={sideLabel(side)}
+          inputMode="numeric"
+          aria-label={`${sideLabel(side)} to ${action}`}
+          value={qtyIn}
+          onChange={(e) => setQtyIn(e.target.value)}
+        />
       </label>
       {q.error && <p className="err small">{q.error}</p>}
       {valid && !summary && !q.error && <p className="muted small">Quoting…</p>}
@@ -220,15 +227,15 @@ function LimitOrder({
       <div className="grid2">
         <label className="field">
           <span>Quantity ({sideLabel(side)})</span>
-          <input inputMode="numeric" value={qtyIn} onChange={(e) => setQtyIn(e.target.value)} />
+          <UnitInput unit={sideLabel(side)} inputMode="numeric" value={qtyIn} onChange={(e) => setQtyIn(e.target.value)} />
         </label>
         <label className="field">
           <span>Price ({symbol} per token{price !== null && price < d.unit ? `, ${formatImplied(price, d.unit)}` : ""})</span>
-          <input inputMode="decimal" placeholder={placeholder} value={priceIn} onChange={(e) => setPriceIn(e.target.value)} />
+          <UnitInput unit={symbol} inputMode="decimal" placeholder={placeholder} value={priceIn} onChange={(e) => setPriceIn(e.target.value)} />
         </label>
         <label className="field">
           <span>Min fill (optional)</span>
-          <input inputMode="numeric" placeholder="1" value={minIn} onChange={(e) => setMinIn(e.target.value)} />
+          <UnitInput unit={sideLabel(side)} inputMode="numeric" placeholder="1" value={minIn} onChange={(e) => setMinIn(e.target.value)} />
         </label>
         <label className="field">
           <span>Expires</span>

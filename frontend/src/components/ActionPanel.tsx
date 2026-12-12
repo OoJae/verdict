@@ -9,11 +9,15 @@ import { TUSD_FAUCET_HREF } from "../lib/faucet";
 import { collateralSymbol, formatAda, formatBps, formatCollateral, formatCount, isFaucetAsset, parseCount } from "../lib/format";
 import { useActor } from "../wallet/useActor";
 import { Tabs } from "./Tabs";
+import { UnitInput } from "./UnitInput";
 import { useRunner } from "./useRunner";
 
 type Tab = "mint" | "burn" | "redeem" | "merge";
 
 const TAB_LABEL: Record<Tab, string> = { mint: "Mint", burn: "Burn set", redeem: "Redeem", merge: "Merge" };
+
+/** A figure ("10.05 tUSD", "about 2.1 ADA", "—") is set in the ledger face; a phrase ("shown by your wallet") is not. */
+const isFigure = (v: string) => /^(about )?[\d.,—−-]/.test(v);
 
 export function Quote({ rows }: { rows: [string, string, boolean?][] }) {
   return (
@@ -21,7 +25,7 @@ export function Quote({ rows }: { rows: [string, string, boolean?][] }) {
       {rows.map(([k, v, strong]) => (
         <div key={k} className={strong ? "strong" : ""}>
           <dt>{k}</dt>
-          <dd className="mono">{v}</dd>
+          <dd className={isFigure(v) ? "mono" : undefined}>{v}</dd>
         </div>
       ))}
     </dl>
@@ -106,7 +110,7 @@ export function ActionPanel({
       <>
         <label className="field">
           <span>Sets to mint</span>
-          <input inputMode="numeric" value={mintIn} onChange={(e) => setMintIn(e.target.value)} />
+          <UnitInput unit="sets" inputMode="numeric" value={mintIn} onChange={(e) => setMintIn(e.target.value)} />
         </label>
         <Quote
           rows={[
@@ -146,7 +150,7 @@ export function ActionPanel({
           <span>
             Sets to burn <button type="button" className="link-btn" onClick={() => setBurnIn(sets.toString())}>max {formatCount(sets)}</button>
           </span>
-          <input inputMode="numeric" placeholder={sets.toString()} value={burnIn} onChange={(e) => setBurnIn(e.target.value)} />
+          <UnitInput unit="sets" inputMode="numeric" placeholder={sets.toString()} value={burnIn} onChange={(e) => setBurnIn(e.target.value)} />
         </label>
         <Quote
           rows={[
@@ -177,11 +181,11 @@ export function ActionPanel({
         <div className="grid2">
           <label className="field">
             <span>YES</span>
-            <input inputMode="numeric" placeholder={yes.toString()} value={redeemYes} onChange={(e) => setRedeemYes(e.target.value)} />
+            <UnitInput unit="YES" inputMode="numeric" placeholder={yes.toString()} value={redeemYes} onChange={(e) => setRedeemYes(e.target.value)} />
           </label>
           <label className="field">
             <span>NO</span>
-            <input inputMode="numeric" placeholder={no.toString()} value={redeemNo} onChange={(e) => setRedeemNo(e.target.value)} />
+            <UnitInput unit="NO" inputMode="numeric" placeholder={no.toString()} value={redeemNo} onChange={(e) => setRedeemNo(e.target.value)} />
           </label>
         </div>
         <Quote
@@ -216,7 +220,7 @@ export function ActionPanel({
         </p>
         <label className="field">
           <span>Pools to merge (of {market.pools.length})</span>
-          <input inputMode="numeric" value={mergeIn} onChange={(e) => setMergeIn(e.target.value)} />
+          <UnitInput unit="pools" inputMode="numeric" value={mergeIn} onChange={(e) => setMergeIn(e.target.value)} />
         </label>
         <button
           type="button"
@@ -237,15 +241,15 @@ export function ActionPanel({
       <h2>Your position</h2>
       <div className="position-grid">
         <div>
-          <div className="muted small">YES</div>
+          <div className="label">YES</div>
           <div className="big mono">{formatCount(yes)}</div>
         </div>
         <div>
-          <div className="muted small">NO</div>
+          <div className="label">NO</div>
           <div className="big mono">{formatCount(no)}</div>
         </div>
         <div>
-          <div className="muted small">Claimable now</div>
+          <div className="label">Claimable now</div>
           <div className="big mono">{formatCollateral(claim.now, d.collateral)}</div>
         </div>
       </div>

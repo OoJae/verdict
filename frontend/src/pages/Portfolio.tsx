@@ -7,6 +7,7 @@ import { useClient } from "../data/ClientContext";
 import { VerdictError } from "../data/client";
 import type { Market } from "../data/types";
 import { formatCollateral, formatCount } from "../lib/format";
+import { NETWORK } from "../env";
 import { useNow, useQuery } from "../lib/hooks";
 import { holdingsOf, summaryOf } from "../lib/portfolio";
 import { href } from "../lib/router";
@@ -28,8 +29,13 @@ export function PortfolioPage() {
   if (!actor.ctx) {
     return (
       <section>
-        <h1>Portfolio</h1>
-        <div className="card">{actor.blocked ?? "Connect a wallet to see your positions."}</div>
+        <div className="page-head">
+          <div>
+            <span className="eyebrow">{NETWORK} · positions and orders</span>
+            <h1>Portfolio</h1>
+            <p className="lede">{actor.blocked ?? "Connect a wallet to see your positions."}</p>
+          </div>
+        </div>
       </section>
     );
   }
@@ -70,8 +76,11 @@ export function PortfolioPage() {
     <section>
       <div className="page-head">
         <div>
+          <span className="eyebrow">
+            {NETWORK} · {actor.isDemoAccount ? "demo account" : "positions and orders"}
+          </span>
           <h1>Portfolio</h1>
-          <p className="muted">
+          <p className="lede">
             {actor.isDemoAccount ? "Demo account. " : ""}Complete sets are always worth one unit until the claim deadline;
             unpaired tokens are worth their payout once the market is final. Nothing is payable after a market's claim
             deadline.
@@ -79,13 +88,13 @@ export function PortfolioPage() {
         </div>
       </div>
 
-      <div className="row gap wrap summary">
-        <div className="card stat">
-          <div className="muted small">Claimable now</div>
+      <div className="figures">
+        <div className="figure">
+          <div className="label">Claimable now</div>
           <div className={`big mono${summary.known ? "" : " muted"}`} title={unknownTitle}>{summary.claimable}</div>
         </div>
-        <div className="card stat">
-          <div className="muted small">Wallet tUSD</div>
+        <div className="figure">
+          <div className="label">Wallet tUSD</div>
           {bq.data ? (
             <div className="big mono">{formatCollateral(bq.data.collateral)}</div>
           ) : (
@@ -94,8 +103,8 @@ export function PortfolioPage() {
             </div>
           )}
         </div>
-        <div className="card stat">
-          <div className="muted small">Markets held</div>
+        <div className="figure">
+          <div className="label">Markets held</div>
           <div className={`big mono${summary.known ? "" : " muted"}`} title={unknownTitle}>{summary.held}</div>
         </div>
       </div>
@@ -103,15 +112,16 @@ export function PortfolioPage() {
       {readErrors.map((e) => (
         <div key={e} className="card err">{e}</div>
       ))}
-      {!rows && readErrors.length === 0 && <div className="card muted">Loading positions…</div>}
+      {!rows && readErrors.length === 0 && <p className="empty">Loading positions…</p>}
       {rows && rows.length === 0 && (
-        <div className="card muted">
+        <p className="empty">
           No positions yet. Mint a set on a <a href={href.markets}>trading market</a>.
-        </div>
+        </p>
       )}
 
       {rows && rows.length > 0 && (
         <div className="card table-wrap">
+          <h2>Positions</h2>
           <table className="table">
             <thead>
               <tr>

@@ -1,11 +1,14 @@
 // Transaction results and errors, shown bottom-right. A submitted transaction
 // stays up until it is in a block, so nobody takes the wait for a failure.
+// When it lands, the seal stamps onto its notice: the app's one celebratory
+// moment (a simulated demo transaction is done at once, and stamps at once).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useClient } from "../data/ClientContext";
 import { NETWORK } from "../env";
 import { ADA_FAUCET_URL, TUSD_FAUCET_HREF, faucetHints } from "../lib/faucet";
 import { shortHex, txUrl } from "../lib/format";
+import { Mark } from "./Mark";
 
 /** Links to the faucets an error message calls for (test networks only). */
 function FaucetLinks({ detail }: { detail: string }) {
@@ -34,13 +37,15 @@ export interface Notice {
   simulated?: boolean;
   /** Submitted, not yet seen in a block. */
   pending?: boolean;
+  /** Seen in a block. */
+  confirmed?: boolean;
 }
 
 /** How long to wait for a block before saying so (ChainClient stops polling at 5 min). */
 const PENDING_MS = 5 * 60_000 + 15_000;
 
 interface NoticeApi {
-  notify: (n: Omit<Notice, "id" | "pending">) => void;
+  notify: (n: Omit<Notice, "id" | "pending" | "confirmed">) => void;
 }
 
 const Ctx = createContext<NoticeApi | null>(null);
@@ -51,7 +56,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Notice[]>([]);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
   const notify = useCallback(
-    (n: Omit<Notice, "id" | "pending">) => {
+    (n: Omit<Notice, "id" | "pending" | "confirmed">) => {
       const id = ++seq;
       const pending = n.kind === "success" && n.txHash !== undefined && !n.simulated;
       setItems((xs) => [...xs.slice(-3), { ...n, id, pending }]);
@@ -75,7 +80,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
     const landed = items.filter((x) => x.pending && x.txHash && settled.has(x.txHash));
     if (landed.length === 0) return;
     const ids = new Set(landed.map((x) => x.id));
-    setItems((xs) => xs.map((x) => (ids.has(x.id) ? { ...x, pending: false, detail: "Confirmed in a block." } : x)));
+    setItems((xs) => xs.map((x) => (ids.has(x.id) ? { ...x, pending: false, confirmed: true, detail: "Confirmed in a block." } : x)));
     for (const id of ids) setTimeout(() => dismiss(id), 8_000);
   }, [items, settled, dismiss]);
   const api = useMemo(() => ({ notify }), [notify]);
@@ -84,7 +89,8 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="notices" aria-live="polite">
         {items.map((n) => (
-          <div key={n.id} className={`notice notice-${n.kind}`}>
+          <div key={n.id} className={`notice notice-${n.kind}${sealed(n) ? " sealed" : ""}`}>
+            {sealed(n) && <Mark size={34} className="notice-seal" />}
             <div className="notice-title">
               <strong>{n.title}</strong>
               <button type="button" className="icon-btn" onClick={() => dismiss(n.id)} aria-label="Dismiss">
@@ -96,10 +102,12 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
             {n.detail && n.kind === "error" && <FaucetLinks detail={n.detail} />}
             {n.txHash &&
               (n.simulated ? (
-                <div className="notice-detail mono">Simulated tx {shortHex(n.txHash)} (demo data, not on chain)</div>
+                <div className="notice-detail">
+                  Simulated tx <span className="mono">{shortHex(n.txHash)}</span> (demo data, not on chain)
+                </div>
               ) : (
-                <a className="notice-detail mono" href={txUrl(NETWORK, n.txHash)} target="_blank" rel="noreferrer">
-                  {shortHex(n.txHash)} on Cardanoscan
+                <a className="notice-detail" href={txUrl(NETWORK, n.txHash)} target="_blank" rel="noreferrer">
+                  <span className="mono">{shortHex(n.txHash)}</span> on Cardanoscan
                 </a>
               ))}
           </div>
@@ -107,6 +115,11 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
       </div>
     </Ctx.Provider>
   );
+}
+
+/** A transaction that is done: confirmed in a block, or simulated on demo data. */
+function sealed(n: Notice): boolean {
+  return n.kind === "success" && !n.pending && n.txHash !== undefined && (n.confirmed === true || n.simulated === true);
 }
 
 export function useNotices(): NoticeApi {

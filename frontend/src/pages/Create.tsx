@@ -8,6 +8,7 @@ import { adaUsdQuestion, adaUsdTimeline } from "verdict-off-chain";
 
 import { Quote } from "../components/ActionPanel";
 import { useNotices } from "../components/Notices";
+import { UnitInput } from "../components/UnitInput";
 import { CLAIM_MS } from "../data/chain/ChainClient";
 import { useClient } from "../data/ClientContext";
 import { type CreatedMarket, VerdictError } from "../data/client";
@@ -119,8 +120,11 @@ export function CreatePage() {
     <section>
       <div className="page-head">
         <div>
+          <span className="eyebrow">
+            {NETWORK} · ADA/USD · attestor group{group.data ? ` ${group.data.threshold} of ${group.data.size}` : ""}
+          </span>
           <h1>Create a market</h1>
-          <p className="muted">
+          <p className="lede">
             Open a market on whether ADA/USD is at or above a price at a set minute. The attestor group resolves it: each
             member reads the same two exchanges at that minute on its own, and the group can propose only when
             {group.data ? ` ${group.data.threshold} of its ${group.data.size}` : " a threshold of its"} members agree.
@@ -170,7 +174,13 @@ export function CreatePage() {
                   </>
                 )}
               </span>
-              <input inputMode="decimal" placeholder={spotText ?? "0.4500"} value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+              <UnitInput
+                unit="USD"
+                inputMode="decimal"
+                placeholder={spotText ?? "0.4500"}
+                value={threshold}
+                onChange={(e) => setThreshold(e.target.value)}
+              />
             </label>
             {typed !== "" && !valid && <p className="warn small">Up to six digits on each side of the point, like 0.4500.</p>}
             <p className="muted small">
@@ -183,9 +193,7 @@ export function CreatePage() {
           {preview && (
             <div className="card">
               <h2>What the market commits to</h2>
-              <p>
-                <strong>{preview.question.title}</strong>
-              </p>
+              <p className="q-title preview-title">{preview.question.title}</p>
               <p className="muted small">{preview.question.description}</p>
               <dl className="kv">
                 <div>

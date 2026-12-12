@@ -66,7 +66,7 @@ export function WalletButton() {
           {w.status === "connected" ? (
             <>
               <div className="menu-section">
-                <div className="muted small">{w.walletName}</div>
+                <div className="label">{w.walletName}</div>
                 <div className="mono small break">{w.address}</div>
                 {w.lovelace !== null && <div>{formatAda(w.lovelace)}</div>}
               </div>
@@ -105,7 +105,7 @@ export function WalletButton() {
             </div>
           ) : (
             <>
-              <div className="menu-section muted small">Choose a wallet ({NETWORK})</div>
+              <div className="menu-section label">Choose a wallet ({NETWORK})</div>
               {w.installed.map((iw) => (
                 <button
                   key={iw.id}
