@@ -32,7 +32,7 @@ describe("attack report", () => {
   });
 
   it("lists every validator's tests from aiken check, all passing", () => {
-    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "dispute", "order", "outcome", "pool", "resolve_effect", "settings"]);
+    expect(r.modules.map((m) => m.validator).sort()).toEqual(["bls_attestor", "dispute", "order", "outcome", "pool", "resolve_effect", "settings", "when_verdict"]);
     const total = r.modules.reduce((n, m) => n + m.tests.length, 0);
     expect(total).toBeGreaterThanOrEqual(261);
     for (const m of r.modules) {

@@ -2124,6 +2124,97 @@
           "expects": "reject"
         }
       ]
+    },
+    {
+      "module": "tests/when_verdict_test",
+      "source": "on-chain/validators/tests/when_verdict_test.ak",
+      "tests": [
+        {
+          "title": "wv_decided_yes",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "wv_proposed_yes_once_final_by_time",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "wv_proposed_yes_still_in_the_challenge_window_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv_without_a_lower_bound_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv_other_side_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv_disputed_rejected_until_it_lapses_to_void",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv_timed_out_is_no_result",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv_market_without_its_beacon_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv_beacon_at_another_address_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv_datum_naming_another_market_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv_market_spent_not_referenced_rejected",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv_then_must_authorize",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "wv4_registers_and_nothing_else",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "vesting_claims_once_the_market_resolves_yes",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "vesting_cannot_claim_when_the_market_resolves_no",
+          "status": "pass",
+          "expects": "accept"
+        },
+        {
+          "title": "vesting_claim_without_the_credential_running_fails",
+          "status": "pass",
+          "expects": "reject"
+        },
+        {
+          "title": "vesting_funder_recovers_after_a_no",
+          "status": "pass",
+          "expects": "accept"
+        }
+      ]
     }
   ]
 }
