@@ -4,13 +4,18 @@ The off-chain package has a command line for the Verdict transactions and for th
 
 ## Setup
 
-Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](../off-chain/.env.example). Use a throwaway test wallet. Every command that submits a transaction needs the mnemonic; the commands that only read (`markets`, `stats`, `orders`, `dao-polls`, and `smoke` without `--tx`) run without it. With no provider set, the commands use keyless Koios, which is rate limited.
+Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](../off-chain/.env.example). Use a throwaway test wallet. Every command that submits a transaction needs the mnemonic. The commands that only read run without it: `markets`, `stats`, `orders`, `dao-polls`, `bonds`, `grants`, `smoke` without `--tx`, `guardian-watch` without `--veto` or `--arbitrate`, and `attestor-run` and `bond-settle` with `--dry-run`. `resolver-run --dry-run` still needs it, to know which markets the resolver key serves. With no provider set, the commands use keyless Koios, which is rate limited.
 
-`npm start` in `off-chain/` needs no mnemonic: it prints the bundled blueprint, the environment and the deployment record, and submits nothing.
+`npm start` in `off-chain/` needs no mnemonic: it prints the bundled blueprint, the environment and the deployment record, and submits nothing. Nor does help: `just help` lists every command with its arguments and default role, and `just help <command>` (or `npx tsx src/cli.ts <command> --help`, or `-h`) shows one in full.
 
 Then run the commands from `off-chain/`. Each takes:
 - `--network devnet|preview|preprod`. The default is devnet when the root `.env` has `INDEXER_URL`, else `CARDANO_NETWORK` (preprod in this repository).
-- `--as <role>`. Each role (deployer, refs, a1–a3, g1–g3, c1–c3, resolver, mm, creator, alice, bob) is an account index of the one mnemonic. With your own mnemonic, "deployer" is your own account 0, not the deployment's deployer.
+- `--as <role>`. Each role (deployer, refs, a1–a3, g1–g3, c1–c3, resolver, mm, creator, alice, bob) is an account index of the one mnemonic. With your own mnemonic, "deployer" is your own account 0, not the deployment's deployer. The Role column below gives the role each command acts as without `--as`. Where it says "fixed", the command always signs with the same keys and refuses `--as`; where it says "reads only", there is nothing to sign.
+- `--ttl <duration>`: how long a transaction stays valid, default 2m. Durations are `90s`, `10m`, `2h`, `1d` or plain milliseconds.
+
+A market id is 64 hex characters. Every command that takes one also takes its start, 8 characters or more (the keepers print 16), when only one market starts that way. An argument past a command's last one is refused, with the option it was likely meant for: `buy <id> yes 1 0.30` asks whether you meant `--max-price 0.30`. Quote a question that has spaces.
+
+Before building, the commands check the market's phase, the role's key and the role's balances, and say what to do and when: `market-propose` during trading gives the time the resolver can propose from, `market-propose --as alice` names the role that holds the market's resolver key, and `market-mint` with too little tUSD gives the `just faucet` line that covers it. Amounts are in tUSD and ADA.
 
 ## Who can run what
 
@@ -19,32 +24,32 @@ Then run the commands from `off-chain/`. Each takes:
 
 ### Deployment and governance
 
-| Command | What it does | Who |
-|---|---|---|
-| `just deploy [--vault]` | Deploy Verdict, or resume a deploy, and write `deployments/<network>.json`. Refuses a public network while `INDEXER_URL` is set. `--vault` publishes the reference scripts to `reference_vault` | Deployment operator only |
-| `just collateral-allow usdcx\|<unit>` | The committee (c1 + c2) adds an asset to the market config's collateral list. One run proposes it; a rerun after the delay applies it | Deployment operator only |
-| `just stage-demo` | Stage the demo markets (one per lifecycle phase, plus a pause episode) and record them in `deployments/<network>.stage.json`. A keeper: it waits for each deadline and resumes when rerun | Deployment operator only |
-| `just smoke [--tx] [--site <url>]` | Check the deployment against the chain: reference scripts, market config, committee, DAO, markets and pools, the order venue. `--tx` also mints a set and burns it; `--site` also checks a hosted copy of the app | Anyone |
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just deploy [--vault]` | Deploy Verdict, or resume a deploy, and write `deployments/<network>.json`. Refuses a public network while `INDEXER_URL` is set. `--vault` publishes the reference scripts to `reference_vault`, where their ADA stays locked for good. On a deployment that exists, `--vault` publishes all six again and the old copies stay where they are; the command says so before it starts | deployer (fixed) | Deployment operator only |
+| `just collateral-allow usdcx\|<unit>` | The committee (c1 + c2) adds an asset to the market config's collateral list. One run proposes it; a rerun after the delay applies it | c1 + c2 sign, deployer pays (fixed) | Deployment operator only |
+| `just stage-demo` | Stage the demo markets (one per lifecycle phase, plus a pause episode) and record them in `deployments/<network>.stage.json`. A keeper: it waits for each deadline and resumes when rerun | each role in turn (fixed) | Deployment operator only |
+| `just smoke [--tx] [--site <url>]` | Check the deployment against the chain: reference scripts, market config, committee, DAO, markets and pools, the order venue. `--tx` also mints a set and burns it; `--site` also checks a hosted copy of the app. It fails while no market is trading, as on a fresh deployment: create one, then rerun | reads only; alice with `--tx` | Anyone |
 
 ### Markets
 
-| Command | What it does | Who |
-|---|---|---|
-| `just markets` | List markets and their phase | Anyone |
-| `just stats [--json]` | Markets by phase and resolver, collateral locked, live orders | Anyone |
-| `just faucet [amount] [--to role\|addr]` | Mint tUSD test collateral (base units, 6 decimals). The tUSD policy lets anyone mint up to a per-transaction limit | Anyone |
-| `just market-create "<question>" [--trading 10m] [--resolution 10m] [--claim 30m] [--unit N] [--resolver role]` | Open a market. The creator and the resolver key are accounts of your mnemonic, and both sign. `--doc <file.json>` takes a question document, `--ada-usd <threshold>` the standard ADA/USD question, `--collateral usdcx\|<unit>` an allowed asset other than tUSD | Anyone |
-| `just market-create ... --dao` | The market's resolver is the DAO (no resolver key signs) | Anyone |
-| `just market-create ... --attestor` | The market's resolver is the attestor group (no resolver key signs) | Anyone |
-| `just market-mint <id> <k>` | Mint `k` complete sets | Anyone |
-| `just market-burn <id> <k>` | Burn `k` complete sets for `k × unit` | Anyone |
-| `just market-propose <id> yes\|no\|void` | The resolver proposes. Works only on a market whose resolver is a key of your mnemonic | Anyone |
-| `just market-veto <id>` | The guardian (g1 + g2) vetoes a proposal: as `G_ns`, or as the arbiter on a market open to disputes | Deployment operator only |
-| `just market-arbitrate <id> yes\|no\|void` | The guardian (g1 + g2) decides a disputed market: as `G_ns`, or as the arbiter on a market open to disputes | Deployment operator only |
-| `just market-redeem <id>` | Redeem every position the role holds once the outcome is final | Anyone |
-| `just market-merge <id>` | Merge the market's pools into one | Anyone |
-| `just market-sweep <id>` | After the claim deadline, split the residual between the protocol's fee address and the creator | Anyone |
-| `just market-retire <id>` | After the claim deadline, the creator burns the beacon. Works only on a market whose creator is an account of your mnemonic | Anyone |
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just markets` | List markets: each one's phase, question and resolver | reads only | Anyone |
+| `just stats [--json]` | Markets by phase and resolver, collateral locked (`lockedTusd` in `--json`), live orders, and expired orders that still hold funds | reads only | Anyone |
+| `just faucet [amount] [--to role\|addr]` | Mint tUSD test collateral to `--to`, or to the paying role. The amount is in base units (6 decimals: 1000000 is 1 tUSD); the default is 1000000000 (1000 tUSD). The tUSD policy lets anyone mint at most 10000 tUSD (10000000000) per transaction | deployer | Anyone |
+| `just market-create "<question>" [--trading d] [--resolution d] [--claim d] [--unit 2000000] [--resolver role]` | Open a market. Each window defaults to the market config's minimum (devnet 10s, 10s and 30s; preprod 5m, 5m and 15m), and trading counts from when the transaction expires; a shorter window is raised to the minimum, with a warning. `--unit` is in base units, even and at least 1000000; the default is 2000000 (2 tUSD). The creator pays the 2 ADA creation fee; the creator and the resolver key (`--resolver`, default resolver) are accounts of your mnemonic, and both sign. `--doc <file.json>` takes a question document, JSON of the form `{"title", "description", "sources", "voidRule"}`; `--ada-usd <threshold>` the standard ADA/USD question; `--collateral usdcx\|<unit>` an allowed asset other than tUSD. The output gives the unit, the fee and each window's end | creator | Anyone |
+| `just market-create ... --dao` | The market's resolver is the DAO (no resolver key signs) | creator | Anyone |
+| `just market-create ... --attestor` | The market's resolver is the attestor group (no resolver key signs) | creator | Anyone |
+| `just market-mint <id> <k>` | Mint `k` complete sets until trading closes, for `k × unit` plus the 0.5% mint fee | alice | Anyone |
+| `just market-burn <id> <k>` | Burn `k` complete sets for `k × unit`, until the claim deadline | alice | Anyone |
+| `just market-propose <id> yes\|no\|void` | The resolver proposes, from the cutoff until the resolution timeout. Works only on a market whose resolver is a key of your mnemonic; with another role, the command names the role that holds it | resolver | Anyone |
+| `just market-veto <id>` | The guardian (g1 + g2) vetoes a proposal: as `G_ns`, or as the arbiter on a market open to disputes | g1 pays; g1 + g2 sign | Deployment operator only |
+| `just market-arbitrate <id> yes\|no\|void` | The guardian (g1 + g2) decides a disputed market: as `G_ns`, or as the arbiter on a market open to disputes | g1 pays; g1 + g2 sign | Deployment operator only |
+| `just market-redeem <id>` | Redeem every position the role holds once the outcome is final, until the claim deadline | alice | Anyone |
+| `just market-merge <id>` | Merge the market's pools into one | deployer | Anyone |
+| `just market-sweep <id>` | After the claim deadline, split the residual between the protocol's fee address and the creator | deployer | Anyone |
+| `just market-retire <id>` | After the claim deadline, the creator burns the beacon. Works only on a market whose creator is an account of your mnemonic. Orders left on its book still hold funds: the command says how many, and `just orders <id>` lists them to cancel | creator | Anyone |
 
 `market-veto`, `market-arbitrate` and `guardian-watch --veto` sign with the `G_ns` keys. On a market whose guardian is `G_ns` they act as the guardian; on a market whose guardian is the `dispute` script (on preprod, every market created after the committee made it the guardian of new markets) they act as its arbiter, through the dispute script.
 
@@ -52,39 +57,39 @@ Then run the commands from `off-chain/`. Each takes:
 
 Both keepers read the question documents in `deployments/<network>.questions.json` (and questions rebuilt from creation messages) and fetch the sources each question names. One round by default; `--every 1m` keeps watching.
 
-| Command | What it does | Who |
-|---|---|---|
-| `just resolver-run [--dry-run] [--every 1m]` | The resolver proposes the answer on every open market its key serves. Works only on markets whose resolver is a key of your mnemonic | Anyone |
-| `just guardian-watch [--every 1m]` | Check every live proposal against the guardian's own answer and report; submits nothing | Anyone |
-| `just guardian-watch --veto [--arbitrate]` | The same, and the guardian (g1 + g2) vetoes a proposal that differs from its answer; `--arbitrate` decides disputed markets. On markets whose guardian is `G_ns` or the `dispute` script | Deployment operator only |
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just resolver-run [--dry-run] [--every 1m]` | The resolver proposes the answer on every open market its key serves. Works only on markets whose resolver is a key of your mnemonic. `--dry-run` submits nothing but still needs the mnemonic. A question that is not an ADA/USD one is a `skip` line; a market within 30 s of its resolution timeout is a `pass over` line, since a proposal could land too late | resolver | Anyone |
+| `just guardian-watch [--every 1m]` | Check every live proposal against the guardian's own answer and report; submits nothing and needs no mnemonic | reads only | Anyone |
+| `just guardian-watch --veto [--arbitrate]` | The same, and the guardian (g1 + g2) vetoes a proposal that differs from its answer; `--arbitrate` decides disputed markets. On markets whose guardian is `G_ns` or the `dispute` script | g1 pays; g1 + g2 sign (fixed) | Deployment operator only |
 
 `guardian-watch` prints `ALERT` only where it is expected to check and cannot: an ADA/USD question whose sources did not answer, or a question it could not look up because the provider did not answer. A market whose question is of another kind (a DAO question such as "Did CI pass on commit …?"), or whose transactions name no question, is reported as a plain `skip` line. Past Kraken's 12 hours of 1-minute candles it takes Kraken's close from the evidence on chain: its own veto's, else the proposal's, reading back through the market's last few transactions. A dispute's message is not read, since anyone can open one.
 
 ### The L1 venue
 
-Prices are in the market's collateral per token (6 decimals). For a market whose unit is 1 tUSD, that is the probability.
+Prices are in the market's collateral per token (6 decimals). For a market whose unit is 1 tUSD, that is the probability. At the default unit of 2 tUSD, a price of 1 is a probability of one half.
 
-| Command | What it does | Who |
-|---|---|---|
-| `just orders <id>` | The YES and NO order books | Anyone |
-| `just order-place <id> yes\|no ask\|bid <qty> <price> [--min-fill n] [--until 1h]` | Place a limit order (default `--as mm`) | Anyone |
-| `just order-cancel <txHash#ix>` | The owner cancels, taking back what is left and the proceeds | Anyone |
-| `just buy <id> yes\|no <qty> [--max-price p]` | Buy by the cheaper route: the asks, or minting sets and selling the other side into its bids, in one transaction | Anyone |
-| `just sell <id> yes\|no <qty> [--min-price p]` | Sell by the better route: the bids, or buying the other side and burning sets, in one transaction. Without `--min-price` it sells at no less than a twentieth of the unit per token (0.05 tUSD for a 1 tUSD unit), so a dust bid is refused; pass `--min-price` to sell lower | Anyone |
-| `just mm-quote <id> [--mid 0.5] [--spread 0.04] [--size 10]` | Quote YES and NO bids and asks in one transaction, minting any missing sets | Anyone |
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just orders <id>` | The YES and NO order books. For a retired market, the orders made on it that still hold funds, each with the ref to cancel it by | reads only | Anyone |
+| `just order-place <id> yes\|no ask\|bid <qty> <price> [--min-fill n] [--until d]` | Place a limit order. `--min-fill` counts tokens. Without `--until` the order lasts until the market's cutoff | mm | Anyone |
+| `just order-cancel <txHash#ix>` | The owner cancels, taking back what is left and the proceeds. Works on a retired market's orders too | mm | Anyone |
+| `just buy <id> yes\|no <qty> [--max-price p]` | Buy by the cheaper route: the asks, or minting sets and selling the other side into its bids, in one transaction | alice | Anyone |
+| `just sell <id> yes\|no <qty> [--min-price p]` | Sell by the better route: the bids, or buying the other side and burning sets, in one transaction. Without `--min-price` it sells at no less than a twentieth of the unit per token (0.05 tUSD for a 1 tUSD unit), so a dust bid is refused; pass `--min-price` to sell lower | alice | Anyone |
+| `just mm-quote <id> [--mid <half the unit>] [--spread 0.04] [--size 10]` | Quote YES and NO bids and asks in one transaction, minting any missing sets. `--mid` defaults to half the unit: 0.5 for a 1 tUSD unit, 1 for the default 2 tUSD | mm | Anyone |
 
 ### DAO-resolved markets (L2)
 
 Record: `deployments/<network>.dao.json`.
 
-| Command | What it does | Who |
-|---|---|---|
-| `just dao-deploy [--execute 150] [--draft 2m] [--voting 6m] [--tally 6m]` | Launch the DAO: VGOV is staked, `A_ns` governs its thresholds and phase lengths | Deployment operator only |
-| `just dao-stake <amount>` | Open a stake position. The deployer's key mints the VGOV in the same transaction | Deployment operator only |
-| `just dao-poll <id> [--start 4m]` | Open and accept a poll on a DAO-resolved market (default `--as creator`). A market of the original effects build is refused: the poll's options are the current build's effects, so it could never propose that market. Opening the poll adds a draft lock to the position's datum; when the position's ADA no longer covers it, the role's wallet adds the difference and the command prints how much. Needs a stake position | Anyone |
-| `just dao-vote <id> yes\|no\|void [--poll <id>\|all]` | Vote the role's whole stake. By default it votes in one poll: of the polls taking votes that can propose and the role has not voted in, the one whose voting ends soonest, since the earliest poll ended with a winner proposes. A poll cannot propose on a market of the current build when its draft ends before the market's `resolve_after`, which the market's effects refuse (RE4). Such a poll always ends before any poll opened after the event. Naming a poll the role voted in, or one that cannot propose, with `--poll` is refused. `--poll` takes a poll id or its start, or `all` for every poll left. Each vote is its own transaction and is printed as it lands, so if a later one fails the earlier ones are listed above the error. Each vote adds a lock to the position's datum; when the position's ADA no longer covers it, the role's wallet adds the difference and the command prints how much. A poll's opener or cosigner can vote in it once the draft is over: the command prunes the draft lock before voting. Needs a stake position | Anyone |
-| `just dao-polls` | Every poll, its phase and tally. A poll at a stake-variant address is marked, and so is a poll that cannot propose, with the reason | Anyone |
-| `just dao-advance [--every 1m]` | Move every poll along: accept, end voting, tally, then end the poll and propose its winner (or close it). Each step is permissionless; the role pays the fees. A poll at a stake-variant address is reported each round. A poll that cannot propose is reported once, and closed once its market can no longer take a proposal | Anyone |
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just dao-deploy [--execute 150] [--draft 2m] [--voting 6m] [--tally 6m]` | Launch the DAO: VGOV is staked, `A_ns` governs its thresholds and phase lengths | deployer (fixed) | Deployment operator only |
+| `just dao-stake <amount>` | Open a stake position. The deployer's key mints the VGOV in the same transaction | alice | Deployment operator only |
+| `just dao-poll <id> [--start 4m]` | Open and accept a poll on a DAO-resolved market. A market of the original effects build is refused: the poll's options are the current build's effects, so it could never propose that market. Opening the poll adds a draft lock to the position's datum; when the position's ADA no longer covers it, the role's wallet adds the difference and the command prints how much, in ADA. Needs a stake position | creator | Anyone |
+| `just dao-vote <id> yes\|no\|void [--poll <id>\|all]` | Vote the role's whole stake. By default it votes in one poll: of the polls taking votes that can propose and the role has not voted in, the one whose voting ends soonest, since the earliest poll ended with a winner proposes. A poll cannot propose on a market of the current build when its draft ends before the market's `resolve_after`, which the market's effects refuse (RE4). Such a poll always ends before any poll opened after the event. Naming a poll the role voted in, or one that cannot propose, with `--poll` is refused. `--poll` takes a poll id or its start, or `all` for every poll left. Each vote is its own transaction and is printed as it lands, so if a later one fails the earlier ones are listed above the error. Each vote adds a lock to the position's datum; when the position's ADA no longer covers it, the role's wallet adds the difference and the command prints how much. A poll's opener or cosigner can vote in it once the draft is over: the command prunes the draft lock before voting. Needs a stake position | alice | Anyone |
+| `just dao-polls` | Every poll, its phase and tally. A poll at a stake-variant address is marked, and so is a poll that cannot propose, with the reason | reads only | Anyone |
+| `just dao-advance [--every 1m]` | Move every poll along: accept, end voting, tally, then end the poll and propose its winner (or close it). Each step is permissionless; the role pays the fees. A poll at a stake-variant address is reported each round. A poll that cannot propose is reported once, and closed once its market can no longer take a proposal | resolver | Anyone |
 
 `dao-poll` and `dao-vote` need no deployment key, but they need a VGOV stake position, and on preprod only the deployer's key mints VGOV. In practice only the operator's roles hold positions there.
 
@@ -98,36 +103,36 @@ Record: `deployments/<network>.attestor.json`. Attestors are numbered 1 to n. Th
 
 Anyone who gets the deployer key to sign that label, for example through a wallet's signData request, learns every share. Never sign it outside these commands.
 
-| Command | What it does | Who |
-|---|---|---|
-| `just attest-deploy [--threshold 3] [--size 5]` | Deal the group and register its credential. A rerun resumes a record whose registration was not saved; if the ledger answers that the credential is registered already, an earlier registration landed, and the error names the stake address to check and the record to put its transaction in | Deployment operator only |
-| `just attest-sign <id> yes\|no\|void [--signers 1,3,5]` | Each attestor's partial signature and the combined one | Deployment operator only |
-| `just attest-propose <id> yes\|no\|void [--signers 1,3,5]` | Propose with the group's signature | Deployment operator only |
-| `just attestor-run --dry-run [--every 1m]` | Each attestor recomputes the answer from the sources, and the command reports what `t` of them would propose; submits nothing | Anyone |
-| `just attestor-run [--signers 1,2,3,4,5] [--every 1m]` | The same, and when `t` agree, their partial signatures combine and the group proposes | Deployment operator only |
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just attest-deploy [--threshold 3] [--size 5]` | Deal the group and register its credential. A rerun resumes a record whose registration was not saved; if the ledger answers that the credential is registered already, an earlier registration landed, and the error names the stake address to check and the record to put its transaction in. `--threshold` and `--size` apply only when a new group is dealt: a rerun with other values is refused | deployer (fixed) | Deployment operator only |
+| `just attest-sign <id> yes\|no\|void [--signers 1,3,5]` | Each attestor's partial signature and the combined one; submits nothing | deployer key (fixed) | Deployment operator only |
+| `just attest-propose <id> yes\|no\|void [--signers 1,3,5]` | Propose with the group's signature, from the cutoff until the resolution timeout | resolver pays | Deployment operator only |
+| `just attestor-run --dry-run [--every 1m]` | Each attestor recomputes the answer from the sources, and the command reports what `t` of them would propose; submits nothing and needs no mnemonic | reads only | Anyone |
+| `just attestor-run [--signers 1,2,3,4,5] [--every 1m]` | The same, and when `t` agree, their partial signatures combine and the group proposes | resolver pays | Deployment operator only |
 
 
 ### Open disputes
 
 Record: `deployments/<network>.dispute.json`. On a market whose guardian is the `dispute` script, any holder can dispute a proposed result by locking the bond; the arbiter (`G_ns` on preprod) decides. See `dispute` in [spec/verdict.md](../spec/verdict.md) §5.
 
-| Command | What it does | Who |
-|---|---|---|
-| `just dispute-deploy [--bond 50] [--min-claim 7d]` | Register the dispute guardian, then the committee (c1 + c2) proposes it as the guardian of new markets, with `--min-claim` as the new minimum claim window; rerun after the apply delay to apply | Deployment operator only |
-| `just bonds [id]` | Every dispute bond, its market and what will happen to it; needs no mnemonic | Anyone |
-| `just market-dispute <id> [--as role]` | Dispute a proposed result by locking the bond. Overturned, it comes back; confirmed, it goes to the Cardano treasury | Anyone |
-| `just bond-settle [--dry-run] [--every 1m] [--as role]` | Let stand the disputes the arbiter left into the last third of their window, and settle every bond whose dispute is over; the payer keeps the 2 ADA tip of a forfeited bond | Anyone |
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just dispute-deploy [--bond 50] [--min-claim d]` | Register the dispute guardian, then, in the same run, the committee (c1 + c2) proposes it as the guardian of new markets, with `--min-claim` as the new minimum claim window (without it, the window stays as it is); rerun after the apply delay to apply. The bond is part of the guardian's script, so `--bond` applies only to a new record, and `--min-claim` goes only into the proposal: a rerun with another bond, or with `--min-claim` once the proposal is made, is refused | deployer, c1 + c2 sign (fixed) | Deployment operator only |
+| `just bonds [id]` | Every dispute bond, its market and what will happen to it | reads only | Anyone |
+| `just market-dispute <id> [--as role]` | Dispute a proposed result by locking the bond. Overturned, it comes back; confirmed, it goes to the Cardano treasury. The output gives the time the arbiter has until, and the time from which anyone may also let the proposal stand | bob | Anyone |
+| `just bond-settle [--dry-run] [--every 1m] [--as role]` | Let stand the disputes the arbiter left into the last third of their window, and settle every bond whose dispute is over; the payer keeps the 2 ADA tip of a forfeited bond. `--dry-run` needs no mnemonic | mm | Anyone |
 
 ### Results as credentials
 
 Record: `deployments/<network>.when-verdict.json`. A ContractsLibrary linear vesting grant whose beneficiary is `when_verdict(market, side, holder)` vests to the holder only once the market is final on that side. See `when_verdict` in [spec/verdict.md](../spec/verdict.md) §5.
 
-| Command | What it does | Who |
-|---|---|---|
-| `just grant-on <id> yes\|no\|void <ada> [--to role] [--as role] [--vest 1m] [--recover 7d]` | Register the credential (once) and lock the grant from `--as` (default deployer) to `--to` (default alice) | Anyone, with your own funds |
-| `just grants` | Every recorded grant and its transactions; needs no mnemonic | Anyone |
-| `just grant-claim <id> [--as role]` | The holder claims once the market is final on the grant's side | Anyone (the grant's holder) |
-| `just grant-recover <id> [--as role]` | After the recovery time, the locker takes back a grant nobody could claim | Anyone (the grant's locker) |
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just grant-on <id> yes\|no\|void <ada> [--to role] [--as role] [--vest 1m] [--recover 7d]` | Register the credential (once) and lock the grant from `--as` to `--to` (default alice) | deployer | Anyone, with your own funds |
+| `just grants` | Every recorded grant and its transactions | reads only | Anyone |
+| `just grant-claim <id> [--as role]` | The holder claims once the market is final on the grant's side | alice | Anyone (the grant's holder) |
+| `just grant-recover <id> [--as role]` | After the recovery time, the locker takes back a grant nobody could claim | deployer | Anyone (the grant's locker) |
 
 ## Example commands on preprod
 
@@ -137,10 +142,10 @@ The guardian (`guardian-watch --veto`), committee (`collateral-allow`), `dao-sta
 just markets                                    # list markets and their phase
 just stats                                      # markets by phase and resolver, collateral locked, live orders (--json)
 just smoke --tx                                 # compare the deployment with its records, then mint and burn a set
-just faucet 100000000 --to alice                # tUSD (6 decimals)
-just market-create "Will ADA/USD close above 1.00 on 2026-12-31?" --trading 1h --resolution 1h --claim 2h
+just faucet 100000000 --to alice                # 100 tUSD (base units, 6 decimals)
+just market-create "Will ADA/USD close above 1.00 on 2026-12-31?" --trading 1h --resolution 1h --claim 2h --unit 1000000
 just market-mint <market-id> 5 --as alice
-just market-propose <market-id> yes --as resolver
+just market-propose <market-id> yes --as resolver   # once trading has closed: before then it says from when
 just market-redeem <market-id> --as alice
 
 just mm-quote <market-id> --mid 0.6 --spread 0.04 --size 10   # market maker: YES and NO bids and asks
