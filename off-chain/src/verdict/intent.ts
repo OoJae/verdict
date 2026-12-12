@@ -349,7 +349,7 @@ export type IntentCheckInput = {
   scripts: VerdictScripts;
   /** The market as the caller read it from the chain. */
   market: MarketDatum;
-  /** Every input and collateral input, resolved by the caller (its wallet's UTxOs, its own provider). */
+  /** Every input, collateral input and reference input, resolved by the caller (its wallet's UTxOs, its own provider: resolveTxInputs). */
   utxos: readonly UTxO[];
   /** The network's slot clock (a Mesh TxBuilder is one): a redemption's payout depends on the lower bound. */
   clock: Clock;
@@ -391,6 +391,7 @@ type CoreBody = {
   withdrawals?: { stakeAddress: string; quantity: bigint }[];
   certificates?: unknown[];
   collaterals?: CoreInput[];
+  referenceInputs?: CoreInput[];
   collateralReturn?: CoreOutput;
   totalCollateral?: bigint;
   requiredExtraSignatures?: string[];
@@ -422,14 +423,17 @@ function add(into: Map<string, bigint>, from: Map<string, bigint>, sign: 1n | -1
   for (const [u, q] of from) into.set(u, (into.get(u) ?? 0n) + sign * q);
 }
 
-/** The transaction body, decoded; null when the bytes are not a transaction. */
-function decodeBody(tx: string): CoreBody | null {
+/** The transaction body, decoded, and its is_valid flag; null when the bytes are not a transaction. */
+function decodeTx(tx: string): { body: CoreBody; isValid: boolean } | null {
   try {
-    return core.deserializeTx(tx).body().toCore() as unknown as CoreBody;
+    const t = core.deserializeTx(tx);
+    return { body: t.body().toCore() as unknown as CoreBody, isValid: t.isValid() };
   } catch {
     return null;
   }
 }
+
+const decodeBody = (tx: string): CoreBody | null => decodeTx(tx)?.body ?? null;
 
 function networkOf(address: string): number | null {
   try {
@@ -443,8 +447,8 @@ function networkOf(address: string): number | null {
 const datumCbor = (o: CoreOutput): string | null => (typeof o.datum?.cbor === "string" ? o.datum.cbor : null);
 
 /**
- * The UTxOs a transaction spends (inputs and collateral inputs), read through
- * the caller's own fetcher. `known` (the wallet's own UTxOs) are used as
+ * The UTxOs a transaction spends or reads (inputs, collateral inputs and
+ * reference inputs), read through the caller's own fetcher. `known` (the wallet's own UTxOs) are used as
  * given; every other one is read by its transaction. A ref that cannot be
  * read is left out, so checkIntent refuses the transaction.
  */
@@ -452,7 +456,7 @@ export async function resolveTxInputs(tx: string, fetcher: IFetcher, known: read
   const body = decodeBody(tx);
   if (!body) return [];
   const have = new Map(known.map((u) => [refKey(u.input.txHash, u.input.outputIndex), u]));
-  const wanted = [...body.inputs, ...(body.collaterals ?? [])].map((i) => refKey(i.txId, i.index));
+  const wanted = [...body.inputs, ...(body.collaterals ?? []), ...(body.referenceInputs ?? [])].map((i) => refKey(i.txId, i.index));
   const missing = [...new Set(wanted.filter((k) => !have.has(k)).map((k) => k.split("#")[0]!))];
   for (const hash of missing) {
     for (const u of await fetcher.fetchUTxOs(hash)) have.set(refKey(u.input.txHash, u.input.outputIndex), u);
@@ -491,8 +495,11 @@ export function checkIntent(tx: string, intent: Intent, address: string, input: 
   }
   if (intent.address !== address) no("CI1: the intent names another address than the caller's");
   if (intent.marketId.toLowerCase() !== md.marketId) no("CI1: the intent names another market than the one the caller read");
-  const body = decodeBody(tx);
-  if (!body) return { ok: false, reasons: [...reasons, "CI1: the bytes are not a Cardano transaction"] };
+  const decoded = decodeTx(tx);
+  if (!decoded) return { ok: false, reasons: [...reasons, "CI1: the bytes are not a Cardano transaction"] };
+  const { body } = decoded;
+  // CI7: a transaction marked invalid (is_valid false) can only fail: submitted, its scripts fail on purpose and the collateral is taken.
+  if (!decoded.isValid) no("CI7: the transaction is marked to fail its scripts (is_valid false): submitted, it would only take the collateral");
 
   const net = scripts.params.networkId;
   if (networkOf(address) !== net) no("CI1: the caller's address is on another network than the deployment");
@@ -523,10 +530,14 @@ export function checkIntent(tx: string, intent: Intent, address: string, input: 
   switch (intent.action) {
     case "buy":
       if (!none && !sets(q)) no(`CI3: a buy of ${q} mints nothing or exactly ${q} sets`);
+      if (intent.route === "book" && !none) no("CI3: the intent buys from the book, and the transaction mints");
+      if (intent.route === "mint" && none) no("CI3: the intent buys by the mint route, and the transaction mints nothing");
       touchesPools = !none;
       break;
     case "sell":
       if (!none && !sets(-q)) no(`CI3: a sell of ${q} burns nothing or exactly ${q} sets`);
+      if (intent.route === "book" && !none) no("CI3: the intent sells into the book, and the transaction burns");
+      if (intent.route === "burn" && none) no("CI3: the intent sells by the burn route, and the transaction burns nothing");
       touchesPools = !none;
       break;
     case "mint":
@@ -637,6 +648,26 @@ export function checkIntent(tx: string, intent: Intent, address: string, input: 
     }
   }
 
+  // CI4 (reference inputs): what the scripts read besides what is spent. Only the market itself (its
+  // beacon at the outcome address), S_M, and the deployment's reference scripts: anything else could
+  // change what a script sees.
+  const beacon = scripts.outcome.hash + md.marketId;
+  for (const r of body.referenceInputs ?? []) {
+    const k = refKey(r.txId, r.index);
+    const x = byRef.get(k);
+    if (!x) {
+      no(`CI1: reference input ${r.txId.slice(0, 8)}…#${r.index} was not resolved by the caller`);
+      continue;
+    }
+    const held = amountOf(x.output.amount);
+    const isMarket = x.output.address === scripts.outcome.address && held.get(beacon) === 1n;
+    const isSettings = x.output.address === scripts.sm.address && held.get(scripts.sm.nftUnit) === 1n;
+    const isScriptRef = x.output.address === scripts.referenceVault.address && !!(x.output.scriptRef || x.output.scriptHash);
+    if (!isMarket && !isSettings && !isScriptRef) {
+      no(`CI4: it reads reference input ${r.txId.slice(0, 8)}…#${r.index} at ${x.output.address.slice(0, 24)}…, which is neither this market, S_M nor one of the deployment's reference scripts`);
+    }
+  }
+
   // CI5: outputs.
   const callerOut = new Map<string, bigint>();
   const scriptLovelaceOut = { pool: 0n, order: 0n };
@@ -700,7 +731,10 @@ export function checkIntent(tx: string, intent: Intent, address: string, input: 
         // or the most it gives for what it is paid (the two differ only by rounding).
         const taken = from.offered - (value.get(assetUnit(d.offer)) ?? 0n);
         const given = (value.get(assetUnit(d.ask)) ?? 0n) - from.proceeds;
-        if (taken > 0n && given !== askFor(d, taken) && taken !== offerFor(d, given)) {
+        if (taken <= 0n) {
+          // F3 refuses it on chain too; a payment for nothing would pass the caller's collateral to the order's owner.
+          no(`CI6: ${where} continues an order without taking anything from it (it pays the order ${given})`);
+        } else if (given !== askFor(d, taken) && taken !== offerFor(d, given)) {
           no(`CI6: ${where} pays the order ${given} for ${taken}, above its own price (it asks ${askFor(d, taken)})`);
         }
         const min = minCoin(
@@ -914,6 +948,8 @@ function placementProblem(
   if (d.minFill !== minFill) return `sets a minimum fill of ${d.minFill}, not ${minFill}`;
   const cap = i.validUntil ? Math.min(i.validUntil, md.cutoff) : md.cutoff;
   if (d.validUntil === null || d.validUntil > cap) return "lets the order be filled after the intent's expiry or the market's cutoff";
+  // Exactly the intent's expiry: an earlier one leaves the caller's tokens in an order nobody can fill until it is cancelled.
+  if (d.validUntil !== cap) return `lets the order expire at ${new Date(d.validUntil).toISOString()}, not at ${new Date(cap).toISOString()} as the intent says`;
   const fullest = minCoin(
     output({
       address: scripts.order.address,
@@ -997,7 +1033,9 @@ export class IntentReadError extends Error {
 async function read<T>(what: string, f: () => Promise<T>): Promise<T> {
   try {
     return await f();
-  } catch {
+  } catch (e) {
+    // A refusal the host words itself (an address too crowded to read) goes through as it is.
+    if (e instanceof IntentError) throw e;
     throw new IntentReadError(what);
   }
 }
@@ -1048,7 +1086,15 @@ export async function buildIntent(s: IntentServer, i: Intent): Promise<BuiltInte
     if (code === "MISSING_PARAMETER" || code === "UTXO_NOT_FOUND") throw new IntentReadError("the protocol parameters");
     throw e;
   }
-  const known = [...utxos, ...chain.pools.map((p) => p.utxo), ...orders.map((o) => o.utxo), ...ownOrders.map((o) => o.utxo)];
+  const known = [
+    ...utxos,
+    m.utxo,
+    ...(settings ? [settings.utxo] : []),
+    ...Object.values(refs).filter((u): u is UTxO => u !== undefined),
+    ...chain.pools.map((p) => p.utxo),
+    ...orders.map((o) => o.utxo),
+    ...ownOrders.map((o) => o.utxo),
+  ];
   const r = checkIntent(built.tx, i, i.address, { scripts, market: md, utxos: known, clock: s.builder, now });
   if (!r.ok) throw new Error(`The built transaction fails its own check: ${r.reasons.join("; ")}`);
   return {

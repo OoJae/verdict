@@ -2,11 +2,13 @@
 // that never carry the provider's address. The build itself (buildIntent) is
 // tested on the TxEmulator in off-chain/src/verdict/intent.test.ts.
 
-import { describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type BuiltIntent, IntentError, IntentReadError } from "verdict-off-chain";
 
 import { type ApiRequest, BUILDS_PER_IP_PER_MINUTE, createBuildHandler, MAX_BODY_BYTES, rateLimiter, scrub } from "./build";
-import { createNodeHandler, upstreamBase } from "./vercel";
+import { createNodeHandler, secretsOf, upstreamBase } from "./vercel";
 
 const ADDR = "addr_test1qz2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3jcu5d8ps7zex2k2xt3uqxgjqnnj83ws8lhrn648jjxtwq2ytjqp";
 const MARKET = "9962d97c599971a55e68ac996b5df1642baa1e35a3221e09b65debf6a4395e45";
@@ -145,5 +147,76 @@ describe("helpers", () => {
     );
     expect(out.status).toBe(503);
     expect(out.body).toMatch(/no chain provider configured|no deployment record/);
+  });
+});
+
+describe("the Node handler on a provider that fails", () => {
+  // A provider whose every answer is a 500, at an address with a key-like first label.
+  const KEY = "dmtrkey0123456789abcdef";
+  let upstream: Server;
+  let base = "";
+  let hits = 0;
+  beforeAll(async () => {
+    upstream = createServer((_req, res) => {
+      hits++;
+      res.writeHead(500, { "content-type": "application/json" }).end('{"error":"boom"}');
+    });
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+    const port = (upstream.address() as { port: number }).port;
+    base = `http://${KEY}.localhost:${port}/api/v0`;
+  });
+  afterAll(() => upstream?.close());
+
+  type Out = { status?: number; headers?: Record<string, string>; body?: string };
+  const call = async (handler: ReturnType<typeof createNodeHandler>, opts: { body?: string; ip?: string; forwarded?: string; never?: boolean } = {}) => {
+    const out: Out = {};
+    const chunks = opts.never ? [] : [new TextEncoder().encode(opts.body ?? JSON.stringify(INTENT))];
+    const body = opts.never
+      ? { [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<Uint8Array>>(() => undefined) }) }
+      : (async function* () {
+          yield* chunks;
+        })();
+    await handler(
+      Object.assign(body, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(opts.forwarded ? { "x-forwarded-for": opts.forwarded } : {}) },
+        socket: { remoteAddress: opts.ip ?? "192.0.2.10" },
+      }),
+      { writeHead: (s: number, h: Record<string, string>) => ((out.status = s), (out.headers = h)), end: (b?: string) => (out.body = b) },
+    );
+    return out;
+  };
+
+  it("says which read failed, and never names the provider, its host or the key in it", async () => {
+    // Served from the loopback address; the key-like label is checked through secretsOf.
+    const h = createNodeHandler({ DEMETER_URL: base.replace(`${KEY}.localhost`, "127.0.0.1") });
+    const r = await call(h);
+    expect(r.status).toBe(502);
+    expect(JSON.parse(r.body!).error).toMatch(/did not answer while reading the market/);
+    expect(r.body).not.toMatch(/127\.0\.0\.1|https?:|api\/v0/);
+    expect(hits).toBeGreaterThan(0);
+    expect(secretsOf(base)).toEqual([base, new URL(base).host, KEY]);
+    expect(secretsOf("https://short.example/api/v0")).toEqual(["https://short.example/api/v0", "short.example"]);
+  });
+
+  it("counts clients by X-Forwarded-For only when told to trust it", async () => {
+    const env = { DEMETER_URL: base.replace(`${KEY}.localhost`, "127.0.0.1") };
+    const spoofed = createNodeHandler(env);
+    const statuses: number[] = [];
+    for (let n = 0; n <= BUILDS_PER_IP_PER_MINUTE; n++) statuses.push((await call(spoofed, { forwarded: `198.51.100.${n}` })).status!);
+    // One socket address: the 11th is refused, whatever the header says.
+    expect(statuses.slice(0, BUILDS_PER_IP_PER_MINUTE).every((s) => s === 502)).toBe(true);
+    expect(statuses.at(-1)).toBe(429);
+    const behindProxy = createNodeHandler(env, { trustForwarded: true });
+    for (let n = 0; n <= BUILDS_PER_IP_PER_MINUTE; n++) expect((await call(behindProxy, { forwarded: `198.51.100.${n}` })).status).toBe(502);
+    expect(createNodeHandler({ ...env, TRUST_PROXY: "true" })).toBeTypeOf("function");
+  });
+
+  it("gives up on a body that never arrives, and refuses one too large", async () => {
+    const h = createNodeHandler({ DEMETER_URL: base.replace(`${KEY}.localhost`, "127.0.0.1") }, { bodyTimeoutMs: 50 });
+    const slow = await call(h, { never: true, ip: "192.0.2.77" });
+    expect([slow.status, JSON.parse(slow.body!).error]).toEqual([408, "The intent took too long to arrive"]);
+    const big = await call(h, { body: "x".repeat(MAX_BODY_BYTES + 1), ip: "192.0.2.78" });
+    expect(big.status).toBe(413);
   });
 });

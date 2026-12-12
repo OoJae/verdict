@@ -6,7 +6,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { core, guard, mint, type NativeScript, output, resolveNativeScriptHash, type UTxO } from "@meshsdk/core";
+import { core, guard, mint, type NativeScript, output, resolveNativeScriptHash, spend, type UTxO } from "@meshsdk/core";
 
 import { type Failure, recordRejection, writeAttackReport } from "./attacks.testkit.js";
 import { marketDatumToData, orderDatumToData } from "./codec.js";
@@ -283,6 +283,51 @@ describe("what the tape leaves out", () => {
     expect(page.events.some((e) => e.txHash === filled.hash)).toBe(false);
     expect(page.events.filter((e) => e.kind === "fill").map((e) => e.pct)).toEqual([40, 55, 62]);
     recordRejection([READ], "TP1: real NO sold at 0.95 into a bid priced in counterfeit tUSD, left off the tape");
+  });
+
+  it("A148 (TP1): a taker overpays an ask to print a price the order never asked; the tape shows the order's own", async () => {
+    const w = await base.fork();
+    const fork = recordLanded(w);
+    const [mm, , bob] = w.traders as [Key, Key, Key];
+    // A fresh market (the suite's own has closed): an ask of 2 YES at 0.62; Bob takes 1 and pays 0.99 for it, which F3 accepts.
+    const fresh = (await createMarket(w, { unit: ONE })).marketId;
+    await mintSets(w, mm, fresh, 2n);
+    const md = (await market(w, fresh)).datum;
+    mds.set(fresh, md);
+    await w.send(mm, placeOrderParts(w.ctx, { owner: keyCred(mm), offer: sides(w, fresh).yes, amount: 2n, ask: w.tusd, price: { num: 620_000n, den: 1n }, market: md, now: w.now() }));
+    const ask = (await orders(w, fresh)).find((o) => o.book?.side === "Yes" && o.book.kind === "ask")!;
+    await w.send(bob, fillOrderParts(w.ctx, { order: ask, take: 1n, give: 990_000n, now: w.now() }));
+    const over = fork.at(-1)!;
+    const page = await readTape(sources(w, [...landed, ...fork], fresh).koios, w.scripts, md, { now: w.now(), limits: { pageTxs: 50 } });
+    const fill = page.events.find((e) => e.txHash === over.hash)!;
+    expect(fill).toMatchObject({ kind: "fill", side: "Yes", taker: "buy", qty: 1n, price: 620_000n, pct: 62, yesPct: 62, collateral: 990_000n });
+    recordRejection([READ], "TP1: an ask of 0.62 paid 0.99 by its taker, shown at the order's price of 62%, not 99%");
+  });
+
+  it("A149 (TP1): a fill of an order selling a look-alike YES (the same name under another policy) for real tUSD", async () => {
+    const w = await base.fork();
+    const fork = recordLanded(w);
+    const [, alice, bob] = w.traders as [Key, Key, Key];
+    const attacker = makeKey();
+    w.em.fund(attacker.address, { lovelace: 100_000_000n });
+    const md = mds.get(marketId)!;
+    const { yes } = sides(w, marketId);
+    const policy: NativeScript = { type: "sig", keyHash: attacker.pkh };
+    const fake = resolveNativeScriptHash(policy);
+    await w.send(attacker, { window: {}, parts: [mint.native({ script: policy, assets: { [yes.name]: 5n } }), guard.pubKey({ keyHash: attacker.pkh })] });
+    // An ask of 5 look-alike YES at 0.99 in real tUSD, built by hand as the attacker would.
+    const datum = orderDatumToData({ owner: keyCred(attacker), offer: { policy: fake, name: yes.name }, ask: w.tusd, priceNum: 990_000n, priceDen: 1n, minFill: 1n, validUntil: null, prevInput: null });
+    await w.send(attacker, { window: {}, parts: [output({ address: w.scripts.order.address, value: { lovelace: 3_000_000n, [fake + yes.name]: 5n }, datum: { type: "inline", data: datum } })] });
+    const [lookAlike] = (await listOrders(w.em, w.scripts, { allowEmpty: true })).filter((o) => o.datum.offer.policy === fake);
+    // Bob fills it with real tUSD, and in the same transaction Alice's real YES moves, so the market's YES list names it.
+    const fill = fillOrderParts(w.ctx, { order: lookAlike!, take: 2n, now: w.now() });
+    const aliceYes = w.em.utxos({ address: alice.address }).find((u) => u.output.amount.some((x) => x.unit === yes.policy + yes.name))!;
+    await w.send(bob, [fill, { window: {}, parts: [spend.pubKey({ utxo: aliceYes }), output({ address: bob.address, value: { lovelace: 2_000_000n, [yes.policy + yes.name]: 1n } })] }], [alice]);
+    const landedFill = fork.at(-1)!;
+    expect(landedFill.inputs.some((u) => u.output.amount.some((x) => x.unit === yes.policy + yes.name))).toBe(true);
+    const page = await readTape(sources(w, [...landed, ...fork], marketId).koios, w.scripts, md, { now: w.now(), limits: { pageTxs: 50 } });
+    expect(page.events.some((e) => e.txHash === landedFill.hash)).toBe(false);
+    recordRejection([READ], "TP1: 2 look-alike YES sold at 0.99 for real tUSD, in a transaction that also moves real YES, left off the tape");
   });
 
   it("A137 (TP2): a forged result, a UTxO paid to the outcome address saying the market is decided", async () => {

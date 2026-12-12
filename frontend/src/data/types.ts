@@ -404,13 +404,17 @@ export interface CoverMatch {
 
 /** One line of a payoff table, in collateral base units. */
 export interface CoverPayoffRow {
-  /** ADA/USD at the observation ("0.2700"), or "void": the market voids and each token pays half a unit. */
+  /**
+   * ADA/USD at the observation ("0.2700"); "void" when the market voids, or
+   * "timeout" when nobody proposes a result before its resolution timeout:
+   * in both, each token pays half a unit.
+   */
   case: string;
-  /** The holding's value then; null for "void". */
+  /** The holding's value then; null for "void" and "timeout". */
   holding: bigint | null;
   /** What the cover pays. */
   coverPays: bigint;
-  /** The holding plus the cover, less the premium; null for "void". */
+  /** The holding plus the cover, less the premium; null for "void" and "timeout". */
   withCover: bigint | null;
 }
 
@@ -446,7 +450,7 @@ export interface WriteCoverPreview {
   /** YES the writer keeps: one per set. */
   keepsYes: bigint;
   /** The writer's net per outcome if every ask fills, and if none does (then cancelled and burnt). */
-  payoff: { case: "above" | "below" | "void" | "unfilled"; writerNet: bigint }[];
+  payoff: { case: "above" | "below" | "void" | "timeout" | "unfilled"; writerNet: bigint }[];
 }
 
 export interface OrderBook {

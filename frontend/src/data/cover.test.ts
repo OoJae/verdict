@@ -139,6 +139,7 @@ describe("writing cover", () => {
       { case: "above", writerNet: 3_800_000n - 50_000n },
       { case: "below", writerNet: 3_800_000n - 10_050_000n },
       { case: "void", writerNet: 3_800_000n + 5_000_000n - 10_050_000n },
+      { case: "timeout", writerNet: 3_800_000n + 5_000_000n - 10_050_000n },
       { case: "unfilled", writerNet: -50_000n },
     ]);
     const held = (await c.positionsOf(w.address)).find((p) => p.marketId === req.marketId) ?? { yes: 0n, no: 0n };

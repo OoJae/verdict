@@ -186,9 +186,14 @@ export function quoteCover(
 }
 
 export type PayoffRow = {
-  /** ADA/USD at the observation, 4 decimals; "void" when the market is void (each token pays half a unit). */
+  /**
+   * ADA/USD at the observation, 4 decimals; "void" when the market voids (a
+   * dispute nobody decides, a void decision, the void rule), "timeout" when
+   * nobody proposes a result before its resolution timeout. In both, each
+   * token pays half a unit (K7, K8).
+   */
   case: string;
-  /** The holding's value then, collateral base units (null for "void": the price is not known). */
+  /** The holding's value then, collateral base units (null for "void" and "timeout": the price is not known). */
   holding: bigint | null;
   /** What the cover pays. */
   coverPays: bigint;
@@ -198,8 +203,11 @@ export type PayoffRow = {
 
 /**
  * The buyer's payoff at a ladder of ADA prices around the threshold (half of
- * it up to a quarter above, the worry price included), and if the market is
- * void. Below the threshold each token pays one unit; at or above, nothing.
+ * it up to a quarter above, the worry price included), if the market voids,
+ * and if nobody proposes a result in time. As the redemption pays (K5–K8,
+ * readers.payoutOf): below the threshold the market ends No and each token
+ * pays one unit; at or above it ends Yes and pays nothing; void and a timeout
+ * pay half a unit each.
  */
 export function coverPayoff(p: { holding: bigint; threshold: string; worry?: string; qty: bigint; unit: bigint; premium: bigint; prices?: string[] }): PayoffRow[] {
   const t = usdPrice(p.threshold);
@@ -213,6 +221,7 @@ export function coverPayoff(p: { holding: bigint; threshold: string; worry?: str
     return { case: usdText(price), holding, coverPays, withCover: holding + coverPays - p.premium };
   });
   rows.push({ case: "void", holding: null, coverPays: (p.qty * p.unit) / 2n, withCover: null });
+  rows.push({ case: "timeout", holding: null, coverPays: (p.qty * p.unit) / 2n, withCover: null });
   return rows;
 }
 
@@ -270,7 +279,7 @@ function mergeWindows(a: Window, b: Window): Window {
   return { ...(from !== undefined ? { from } : {}), ...(until !== undefined ? { until } : {}), ...(a.fixedUntil || b.fixedUntil ? { fixedUntil: true } : {}) };
 }
 
-export type WriterRow = { case: "above" | "below" | "void" | "unfilled"; writerNet: bigint };
+export type WriterRow = { case: "above" | "below" | "void" | "timeout" | "unfilled"; writerNet: bigint };
 
 /**
  * The writer's net result per outcome, if every ask fills (and if none
@@ -284,6 +293,7 @@ export function writerPayoff(p: { sets: bigint; unit: bigint; premium: bigint; m
     { case: "above", writerNet: premiums + p.sets * p.unit - deposit },
     { case: "below", writerNet: premiums - deposit },
     { case: "void", writerNet: premiums + (p.sets * p.unit) / 2n - deposit },
+    { case: "timeout", writerNet: premiums + (p.sets * p.unit) / 2n - deposit },
     { case: "unfilled", writerNet: p.sets * p.unit - deposit },
   ];
 }

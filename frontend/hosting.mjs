@@ -46,7 +46,8 @@ export const IMMUTABLE = "public, max-age=31536000, immutable";
  *   favicon.svg, og.png, …       the landing's public files
  *
  * The Vercel routes (Build Output API v3). Every response gets the security
- * headers; /chain goes to the proxy function; /app is redirected to the app's
+ * headers; /chain goes to the proxy function; /api/build to the build
+ * function (src/api/vercel.ts, and nothing else under /api); /app is redirected to the app's
  * address, /app/ (the Node server keeps the query; whether Vercel's route does
  * is checked only on a deployment: request /app?demo=1 on a preview. Old
  * /?demo=1 links never take this path: hash-redirect.js sends them to
@@ -163,12 +164,17 @@ function serveStatic(root, res, url) {
   createReadStream(file).pipe(res);
 }
 
+/** The answer for /api/build when the server was started without the build API's bundle. */
+const NO_BUILD_API = JSON.stringify({ error: "This server was started without the build API: run npm run build:api, then start it again" });
+
 /**
- * The Node server's request handler: the chain proxy, then dist/ by the same
- * routes as Vercel (route()). `TRUST_PROXY=true` counts clients by
- * X-Forwarded-For; set it only behind a proxy that sets that header.
+ * The Node server's request handler: the chain proxy, the build API
+ * (`api.build`, the bundle `npm run build:api` writes; without it /api/build
+ * answers 503), then dist/ by the same routes as Vercel (route()).
+ * `TRUST_PROXY=true` counts clients by X-Forwarded-For; set it only behind a
+ * proxy that sets that header.
  */
-export function createHandler({ root, env = process.env, fetchImpl = fetch }) {
+export function createHandler({ root, env = process.env, fetchImpl = fetch, api = {} }) {
   const dir = resolve(root);
   const trustForwarded = /^(1|true|yes)$/i.test(env.TRUST_PROXY?.trim() ?? "");
   return async (req, res) => {
@@ -176,6 +182,10 @@ export function createHandler({ root, env = process.env, fetchImpl = fetch }) {
     try {
       if (await handleChain(req, res, { env, fetchImpl, trustForwarded })) return;
       const url = new URL(req.url ?? "/", "http://localhost");
+      if (route(cleanPath(url.pathname), () => false).fn === "/build") {
+        if (api.build) return void (await api.build(req, res));
+        return void res.writeHead(503, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }).end(NO_BUILD_API);
+      }
       if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405).end();
       serveStatic(dir, res, url);
     } catch {

@@ -9,12 +9,15 @@ import {
   certificate,
   collateral,
   collateralReturn,
+  core,
   guard,
   message,
   output,
   pubKeyAddress,
+  referenceInput,
   serializeAddressObj,
   serializeRewardAddress,
+  TxBuilder,
   type TxPart,
   withdrawal,
 } from "@meshsdk/core";
@@ -35,19 +38,20 @@ import {
   parseIntent,
   resolveTxInputs,
 } from "./intent.js";
-import { poolOut, swap } from "./mutate.testkit.js";
+import { fillSpendTo, orderNext, poolOut, swap } from "./mutate.testkit.js";
 import {
   type Action,
   compose,
   faucetParts,
   fillOrderParts,
   mintSetParts,
+  orderNextLabel,
   placeOrderParts,
   proposeResolutionParts,
   upperBound,
 } from "./parts.js";
-import { orderDatumToData } from "./codec.js";
-import { listOrders, type MarketUtxo } from "./readers.js";
+import { orderDatumToData, plutusAddressFromBech32, poolDatumToData } from "./codec.js";
+import { canonical, collateralUnit, listOrders, type MarketUtxo } from "./readers.js";
 import { createMarket, faucet, keyCred, market, mintSets, orders, pools, positions, sides, TTL, tusdOf } from "./scenario.testkit.js";
 
 let base: World;
@@ -148,6 +152,25 @@ const buyIntent = (caller: Key, extra: Partial<Intent> = {}): Intent => ({
   address: caller.address,
   ...extra,
 });
+
+/** The same transaction marked is_valid false: the ledger then only takes its collateral, and only if a script fails. */
+function markInvalid(tx: string): string {
+  const t = core.deserializeTx(tx);
+  const aux = t.auxiliaryData();
+  return `84${t.body().toCbor()}${t.witnessSet().toCbor()}f4${aux ? aux.toCbor() : "f6"}`;
+}
+
+/** A builder that does not run the scripts (every redeemer gets a fixed budget): a server can hand out a transaction the chain would refuse. */
+const unchecked = (w: World) => {
+  const tags = ["SPEND", "MINT", "CERT", "REWARD", "VOTE", "PROPOSE"] as const;
+  const evaluator = {
+    async evaluateTx(tx: string) {
+      const rs = core.deserializeTx(tx).witnessSet().redeemers()?.values() ?? [];
+      return rs.map((r) => ({ tag: tags[Number(r.tag())]!, index: Number(r.index()), budget: { mem: 1_000_000, steps: 400_000_000 } }));
+    },
+  };
+  return new TxBuilder({ network: "preprod", provider: w.em, evaluator: evaluator as unknown as ConstructorParameters<typeof TxBuilder>[0]["evaluator"] });
+};
 
 describe("build-for-me on the TxEmulator: honest servers", () => {
   it("every intent the SDK builds passes checkIntent and lands", async () => {
@@ -509,6 +532,79 @@ describe("build-for-me: what checkIntent refuses from a malicious server", () =>
     const open = placeOrderParts(w.ctx, { owner: keyCred(caller), offer: sides(w, marketId).no, amount: 1n, ask: w.tusd, price: { num: 480_000n, den: 1n }, market: md, now: w.now() });
     const built = await w.build(caller, { parts: open.parts, window: {} });
     refused(await check(w, built.tx, place, caller), "CI2: an order placement that never expires", /CI2: the transaction never expires/);
+  });
+
+  it("A142 (CI7): mark the transaction to fail its scripts, so that submitting it only takes the collateral", async () => {
+    const { w, caller } = await world();
+    const i: Intent = { action: "mint", marketId, quantity: 1n, address: caller.address };
+    const built = await w.build(caller, await serverAction(w, i, caller));
+    expect(await check(w, built.tx, i, caller)).toMatchObject({ ok: true });
+    const invalid = markInvalid(built.tx);
+    expect(core.deserializeTx(invalid).isValid()).toBe(false);
+    refused(await check(w, invalid, i, caller), "CI7: a mint marked is_valid false, which a block takes only to collect its collateral", /CI7: the transaction is marked to fail its scripts/);
+  });
+
+  it("A143 (CI4): read a reference input that is not the market, S_M or a reference script", async () => {
+    const { w, caller, mallory } = await world();
+    const i = buyIntent(caller);
+    const honest = compose(await serverAction(w, i, caller));
+    const theirs = w.em.utxos({ address: mallory.address })[0]!;
+    const another = (await market(w, other)).utxo;
+    for (const [utxo, what] of [
+      [another, "another market's beacon UTxO"],
+      [theirs, "a UTxO of the server's"],
+    ] as const) {
+      const built = await w.build(caller, [...honest, referenceInput({ utxo })]);
+      refused(
+        await check(w, built.tx, i, caller),
+        `CI4: a buy that also reads ${what} as a reference input`,
+        /CI4: it reads reference input .* which is neither this market, S_M nor one of the deployment's reference scripts/,
+      );
+    }
+  });
+
+  it("A144 (CI6): pay an order of the server's for nothing, with a continuation that takes none of its offer", async () => {
+    const { w, caller, mallory } = await world();
+    await faucet(w, mallory, 10_000_000n);
+    await mintSets(w, mallory, marketId, 1n);
+    const md = (await market(w, marketId)).datum;
+    await w.send(mallory, placeOrderParts(w.ctx, { owner: keyCred(mallory), offer: sides(w, marketId).yes, amount: 1n, ask: w.tusd, price: { num: 990_000n, den: 1n }, market: md, now: w.now() }));
+    const theirs = (await orders(w, marketId)).find((o) => o.datum.owner.hash === mallory.pkh)!;
+    const i = buyIntent(caller); // 3 YES at most 0.65: the honest fill takes 3 at 0.62
+    const honest = compose(await serverAction(w, i, caller));
+    // 0.09 more for the server's order, inside the limit; F3 refuses it on chain (taken > 0), so it is built without running the scripts.
+    const built = await unchecked(w).build([...honest, fillSpendTo(w.ctx, theirs, orderNextLabel(theirs.utxo)), orderNext(theirs, 0n, 90_000n)], { payer: caller.address });
+    refused(await check(w, built.tx, i, caller), "CI6: a buy that also pays 0.09 into an order of the server's, taking nothing from it", /CI6: output \d+ continues an order without taking anything from it \(it pays the order 90000\)/);
+  });
+
+  it("A145 (CI3): take another route than the one the intent names", async () => {
+    const { w, caller } = await world();
+    const book = buyIntent(caller, { quantity: 2n, route: "book", price: 700_000n });
+    const minted = await w.build(caller, await serverAction(w, { ...book, route: "mint" }, caller));
+    refused(await check(w, minted.tx, book, caller), "CI3: a buy the intent takes from the book, built by the mint route", /CI3: the intent buys from the book, and the transaction mints/);
+    const mint = { ...book, route: "mint" as const };
+    const fromBook = await w.build(caller, await serverAction(w, book, caller));
+    refused(await check(w, fromBook.tx, mint, caller), "CI3: a buy the intent makes by the mint route, filled from the book", /CI3: the intent buys by the mint route, and the transaction mints nothing/);
+  });
+
+  it("A146 (CI5): place the caller's order with an earlier expiry than the intent's", async () => {
+    const { w, caller } = await world();
+    const i: Intent = { action: "order-place", marketId, side: "No", kind: "ask", quantity: 2n, price: 480_000n, address: caller.address };
+    const soon = await w.build(caller, await serverAction(w, { ...i, validUntil: w.now() + 60_000 }, caller));
+    refused(await check(w, soon.tx, i, caller), "CI5: the caller's ask set to expire in a minute, where the intent lets it rest until the cutoff", /CI5: output \d+ lets the order expire at .* not at .* as the intent says/);
+  });
+
+  it("A147 (CI5): pay a mint's deposit into a pool output under a planted datum", async () => {
+    const { w, caller, mallory } = await world();
+    const md = (await market(w, marketId)).datum;
+    const i: Intent = { action: "mint", marketId, quantity: 1n, address: caller.address };
+    const honest = await serverAction(w, i, caller);
+    const total = (await pools(w, marketId)).reduce((n, p) => n + p.collateral, 0n);
+    // The same market, with the server as creator: the sweep would pay it the residual. The accountant refuses it (A69).
+    const planted = { ...canonical(md), creator: plutusAddressFromBech32(mallory.address) };
+    const out = output({ label: "pool", address: w.scripts.pool.address, value: { [collateralUnit(md.collateral)]: total + ONE + 5_000n }, datum: { type: "inline", data: poolDatumToData(planted) } });
+    const built = await unchecked(w).build(compose(swap(honest, "pool", [out])), { payer: caller.address });
+    refused(await check(w, built.tx, i, caller), "CI5: a mint whose pool output names the server as the market's creator", /CI5: output \d+ pays the pool address without this market's canonical pool datum/);
   });
 
   it("A135 (CI1): a check against another market or for another address refuses", async () => {

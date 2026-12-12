@@ -20,7 +20,7 @@ import {
   writeCoverParts,
   writerPayoff,
 } from "./protect.js";
-import { listOrders } from "./readers.js";
+import { effective, listOrders, payoutOf } from "./readers.js";
 import { adaUsdQuestion } from "./resolution.js";
 import { createMarket, faucet, keyCred, market, orders, pools, positions, sides, tusdOf, TTL } from "./scenario.testkit.js";
 
@@ -118,12 +118,36 @@ describe("the payoff tables", () => {
 
   it("the buyer: below the threshold the cover pays, at or above it does not", () => {
     const rows = coverPayoff({ holding: 1_000n * ONE, threshold: "0.30", worry: "0.28", qty: 30n, unit: ONE, premium: 6n * ONE });
-    expect(rows.map((r) => r.case)).toEqual(["0.1500", "0.2250", "0.2700", "0.2800", "0.2970", "0.3000", "0.3300", "0.3750", "void"]);
+    expect(rows.map((r) => r.case)).toEqual(["0.1500", "0.2250", "0.2700", "0.2800", "0.2970", "0.3000", "0.3300", "0.3750", "void", "timeout"]);
     const at = (c: string) => rows.find((r) => r.case === c)!;
     expect(at("0.2800")).toEqual({ case: "0.2800", holding: 280n * ONE, coverPays: 30n * ONE, withCover: 304n * ONE });
     expect(at("0.3000")).toEqual({ case: "0.3000", holding: 300n * ONE, coverPays: 0n, withCover: 294n * ONE });
     expect(at("0.1500").withCover).toBe(174n * ONE);
     expect(at("void")).toEqual({ case: "void", holding: null, coverPays: 15n * ONE, withCover: null });
+    expect(at("timeout")).toEqual({ case: "timeout", holding: null, coverPays: 15n * ONE, withCover: null });
+  });
+
+  it("the payoff table pays what the redemption pays, in every way the market can end", () => {
+    const unit = 2_000_000n;
+    const qty = 7n;
+    const rows = coverPayoff({ holding: 500n * ONE, threshold: "0.30", qty, unit, premium: 0n, prices: ["0.2999", "0.3000", "0.3001"] });
+    const pays = (c: string) => rows.find((r) => r.case === c)!.coverPays;
+    // The question asks "at or above 0.30?": at 0.2999 it ends No, at 0.3000 and above Yes.
+    expect(pays("0.2999")).toBe(payoutOf({ kind: "Final", outcome: "No" }, unit, 0n, qty));
+    expect(pays("0.3000")).toBe(payoutOf({ kind: "Final", outcome: "Yes" }, unit, 0n, qty));
+    expect(pays("0.3001")).toBe(payoutOf({ kind: "Final", outcome: "Yes" }, unit, 0n, qty));
+    expect(pays("void")).toBe(payoutOf({ kind: "Final", outcome: "Void" }, unit, 0n, qty));
+    // Nobody proposed before the resolution timeout: the market reads as timed out at any later lower bound.
+    const open = { kind: "Open" } as const;
+    expect(pays("timeout")).toBe(payoutOf(effective(open, 1_000, 1_001), unit, 0n, qty));
+    // A dispute nobody decides by decide_by is final Void.
+    expect(pays("void")).toBe(payoutOf(effective({ kind: "Disputed", proposed: "No", disputer: { kind: "key", hash: "00".repeat(28) }, decideBy: 5 } as never, 1_000, 5), unit, 0n, qty));
+    // The writer's YES is paid the rest of each unit: with no premium and no fee, what the buyer is paid and the
+    // writer's net always add up to nothing, so the collateral the sets locked pays both in every case.
+    const w = writerPayoff({ sets: qty, unit, premium: 0n, mintFeeBps: 0 });
+    for (const [buyer, writer] of [["0.2999", "below"], ["0.3000", "above"], ["void", "void"], ["timeout", "timeout"]] as const) {
+      expect(pays(buyer) + w.find((r) => r.case === writer)!.writerNet, buyer).toBe(0n);
+    }
   });
 
   it("the writer: keeps the premiums above the threshold, pays the cover below it", () => {
@@ -133,6 +157,7 @@ describe("the payoff tables", () => {
       { case: "above", writerNet: 1_500_000n - 20_000n },
       { case: "below", writerNet: 1_500_000n - 10_020_000n },
       { case: "void", writerNet: 1_500_000n + 5_000_000n - 10_020_000n },
+      { case: "timeout", writerNet: 1_500_000n + 5_000_000n - 10_020_000n },
       { case: "unfilled", writerNet: -20_000n },
     ]);
   });

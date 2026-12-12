@@ -19,7 +19,7 @@
 import type { UTxO } from "@meshsdk/core";
 
 import { decodeMarketDatum, decodePoolDatum } from "./codec.js";
-import { asOrder, collateralUnit, inMarket, type Side } from "./readers.js";
+import { asOrder, canonical, collateralUnit, inMarket, samePoolDatum, type Side } from "./readers.js";
 import { noName, type VerdictScripts, yesName } from "./scripts.js";
 import type { MarketDatum, Outcome, OutRef } from "./types.js";
 
@@ -43,7 +43,7 @@ export type TapeEvent = {
   taker?: "buy" | "sell";
   /** fill and redeem: tokens; mint and burn: complete sets. */
   qty?: bigint;
-  /** fill: collateral base units per token of `side`. */
+  /** fill: the order's own price, collateral base units per token of `side` (a taker may pay more; `collateral` is what moved). */
   price?: bigint;
   /** fill: `price` as a percentage of the market's unit, two decimals. */
   pct?: number;
@@ -107,11 +107,12 @@ export function tapeEventsOf(tx: TapeTx, scripts: VerdictScripts, md: MarketDatu
   }
 
   // Positions: complete sets minted or burnt, single sides redeemed.
-  // Only this market's pools count: one market per accountant transaction, and a stray UTxO at the pool address is not one.
+  // Only this market's canonical pools count: one market per accountant transaction, and a stray UTxO at the
+  // pool address, even one whose datum names this market, is not one of its pools.
   const ownPool = (x: TapeUtxo) => {
     if (x.address !== scripts.pool.address || !x.datum) return false;
     try {
-      return decodePoolDatum(x.datum).marketId === md.marketId;
+      return samePoolDatum(decodePoolDatum(x.datum), canonical(md));
     } catch {
       return false;
     }
@@ -142,7 +143,10 @@ export function tapeEventsOf(tx: TapeTx, scripts: VerdictScripts, md: MarketDatu
     const ask = from.book.kind === "ask";
     const qty = ask ? taken : given;
     const collateral = ask ? given : taken;
-    const price = (collateral + qty / 2n) / qty;
+    // The order's own price (TP1), rounded to a base unit: an ask states collateral per token, a bid
+    // tokens per collateral unit. A taker may pay an ask more than it asks (F3); that sets no price.
+    const { priceNum: pn, priceDen: pd } = from.datum;
+    const price = ask ? (pn + pd / 2n) / pd : (pd + pn / 2n) / pn;
     const pct = pctOf(price, md.unit);
     events.push({
       kind: "fill",

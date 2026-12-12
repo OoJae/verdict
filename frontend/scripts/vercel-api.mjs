@@ -4,6 +4,9 @@
 // function needs no node_modules. Called by scripts/vercel-output.mjs; run
 // alone with `node scripts/vercel-api.mjs <functions dir>`.
 //
+// `node scripts/vercel-api.mjs --server` (npm run build:api) writes the same
+// bundle to dist-api/, where server.mjs loads it for its own /api/build.
+//
 // The function reads the chain through the project's DEMETER_URL (or
 // BLOCKFROST_URL) environment variable on Vercel, as the /chain proxy does.
 // A firewall rule should limit it too (Project > Firewall > New Rule):
@@ -22,11 +25,10 @@ import { build } from "vite";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SDK_ENTRY = join(root, "..", "off-chain", "src", "verdict", "index.ts");
 
-/** Bundle the function into `<functions>/build.func`; returns its directory. */
-export async function buildApiFunction(functions) {
-  const fn = join(functions, "build.func");
-  rmSync(fn, { recursive: true, force: true });
-  mkdirSync(fn, { recursive: true });
+/** Bundle the handler into `<dir>/handler.mjs` (an ES module exporting createNodeHandler). */
+export async function bundleApi(dir) {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
   await build({
     configFile: false,
     root,
@@ -39,7 +41,7 @@ export async function buildApiFunction(functions) {
     ssr: { noExternal: true, target: "node" },
     build: {
       ssr: join(root, "src", "api", "vercel.ts"),
-      outDir: fn,
+      outDir: dir,
       emptyOutDir: false,
       target: "node22",
       minify: false,
@@ -53,13 +55,21 @@ export async function buildApiFunction(functions) {
       },
     },
   });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }, null, 2));
+  return dir;
+}
+
+/** Bundle the function into `<functions>/build.func`; returns its directory. */
+export async function buildApiFunction(functions) {
+  const fn = await bundleApi(join(functions, "build.func"));
+  // Vercel sets X-Forwarded-For to the address it sees, replacing any value the
+  // client sent, so the function may count clients by it.
   writeFileSync(
     join(fn, "index.mjs"),
     `import { createNodeHandler } from "./handler.mjs";
-export default createNodeHandler(process.env);
+export default createNodeHandler(process.env, { trustForwarded: true });
 `,
   );
-  writeFileSync(join(fn, "package.json"), JSON.stringify({ type: "module" }, null, 2));
   writeFileSync(
     join(fn, ".vc-config.json"),
     JSON.stringify({ runtime: "nodejs22.x", handler: "index.mjs", launcherType: "Nodejs", shouldAddHelpers: false, maxDuration: 30, memory: 1024 }, null, 2),
@@ -68,6 +78,6 @@ export default createNodeHandler(process.env);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const out = process.argv[2] ?? join(root, ".vercel", "output", "functions");
-  console.log(`vercel-api: ${await buildApiFunction(out)}`);
+  if (process.argv[2] === "--server") console.log(`vercel-api: ${await bundleApi(join(root, "dist-api"))} (for server.mjs)`);
+  else console.log(`vercel-api: ${await buildApiFunction(process.argv[2] ?? join(root, ".vercel", "output", "functions"))}`);
 }
