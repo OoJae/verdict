@@ -26,7 +26,7 @@ export function MarketWarningsCard({ m }: { m: Market }) {
   if (warnings.length === 0) return null;
   const serious = isUnverified(m);
   return (
-    <div className="card stack tight" role="note">
+    <div className="card stack tight market-warnings" role="note">
       <div className={`verdict ${serious ? "err" : "warn"}`}>
         {serious
           ? "This market fails checks this app makes on its terms, so it is left out of the market list unless unverified markets are shown."

@@ -3,7 +3,7 @@ import { Countdown } from "../components/Countdown";
 import { TryDemoLink } from "../components/DemoMode";
 import { LoadState } from "../components/LoadState";
 import { WarningTags } from "../components/MarketWarnings";
-import { PhaseBadge } from "../components/PhaseBadge";
+import { PHASE_LABEL, PhaseBadge } from "../components/PhaseBadge";
 import { SeamBar } from "../components/SeamBar";
 import { isUnverified, sortMarkets } from "../data/checks";
 import { useClient } from "../data/ClientContext";
@@ -13,6 +13,7 @@ import { MIN_IMPLIED_SIZE } from "../data/venue";
 import { NETWORK } from "../env";
 import { formatCollateral, formatCount } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
+import { keepTogether } from "../lib/keep";
 import { href, isLastMarket, QUESTION_TRANSITION, rememberMarket } from "../lib/router";
 
 function poolTotal(m: Market): bigint {
@@ -75,10 +76,10 @@ export function MarketRow({ m, info, now, index = 0 }: { m: Market; info: Return
           id={titleId}
           style={isLastMarket(id) ? { viewTransitionName: QUESTION_TRANSITION } : undefined}
         >
-          {title ?? `Market ${id.slice(0, 12)}…`}
+          {title ? keepTogether(title) : `Market ${id.slice(0, 12)}…`}
         </h2>
         <div className="mr-meta" id={status}>
-          <span className="sr-only">{info.phase === "TimedOut" ? "Timed out" : info.phase}. </span>
+          <span className="sr-only">{PHASE_LABEL[info.phase]}. </span>
           {m.dao && (
             <span className="tag" title="Resolved by a DAO poll of stakers">
               DAO
@@ -153,8 +154,9 @@ export function MarketsPage({ phase }: { phase?: Phase }) {
             always burns back for one unit until the claim deadline.
           </p>
         </div>
+        {/* Secondary: Create is also in the header, and the header's Connect wallet is the screen's one primary. */}
         <div className="row gap wrap">
-          <a className="btn primary" href={href.create}>
+          <a className="btn" href={href.create}>
             Create a market
           </a>
           <TryDemoLink place="page" />
@@ -171,6 +173,7 @@ export function MarketsPage({ phase }: { phase?: Phase }) {
           >
             All <span className="count">{rows.length}</span>
           </button>
+          {/* A phase with no markets is disabled; on a phone it is left out (styles.css, data-empty). */}
           {PHASES.map((p) => (
             <button
               key={p}
@@ -179,8 +182,9 @@ export function MarketsPage({ phase }: { phase?: Phase }) {
               className={`chip ${filter === p ? "active" : ""}`}
               onClick={() => setFilter(p)}
               disabled={!counts.get(p)}
+              data-empty={counts.get(p) ? undefined : ""}
             >
-              {p === "TimedOut" ? "Timed out" : p} <span className="count">{counts.get(p) ?? 0}</span>
+              {PHASE_LABEL[p]} <span className="count">{counts.get(p) ?? 0}</span>
             </button>
           ))}
         </div>

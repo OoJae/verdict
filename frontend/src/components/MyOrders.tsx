@@ -8,6 +8,7 @@ import { formatPrice, sideLabel } from "../data/venue";
 import { priceWithImplied } from "../lib/price";
 import { formatCollateral, formatCount, formatDateTime, shortHex } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
+import { keepTogether } from "../lib/keep";
 import { href } from "../lib/router";
 import type { ActionContext } from "../data/client";
 import { useRunner } from "./useRunner";
@@ -92,7 +93,7 @@ export function MyOrders({ ctx, markets }: { ctx: ActionContext; markets: Map<st
                 <tr key={key(o)}>
                   <td className="title-cell">
                     {o.marketId ? (
-                      <a href={href.market(o.marketId)}>{m?.question?.title ?? `Market ${o.marketId.slice(0, 12)}…`}</a>
+                      <a href={href.market(o.marketId)}>{m?.question?.title ? keepTogether(m.question.title) : `Market ${o.marketId.slice(0, 12)}…`}</a>
                     ) : (
                       <span className="muted">Not a market order</span>
                     )}

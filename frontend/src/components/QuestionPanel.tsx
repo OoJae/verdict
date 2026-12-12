@@ -290,7 +290,7 @@ export function QuestionPanel({ m, now }: { m: Market; now: number }) {
       <h2>Question &amp; resolution</h2>
       {m.question ? (
         <>
-          <h3 className="q-title">{m.question.title}</h3>
+          {/* The question itself is the page's title (MarketDetail's CaseTitle), so it is not repeated here. */}
           {m.question.description && <p>{m.question.description}</p>}
           <dl className="kv">
             <div>

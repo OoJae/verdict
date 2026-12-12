@@ -1,17 +1,21 @@
 import { useState } from "react";
 import { Countdown } from "../components/Countdown";
+import { TryDemoLink } from "../components/DemoMode";
 import { MyOrders } from "../components/MyOrders";
 import { PhaseBadge } from "../components/PhaseBadge";
 import { useNotices } from "../components/Notices";
+import { WalletButton } from "../components/WalletButton";
 import { useClient } from "../data/ClientContext";
 import { VerdictError } from "../data/client";
 import type { Market } from "../data/types";
 import { formatCollateral, formatCount } from "../lib/format";
 import { NETWORK } from "../env";
 import { useNow, useQuery } from "../lib/hooks";
+import { keepTogether } from "../lib/keep";
 import { holdingsOf, summaryOf } from "../lib/portfolio";
 import { href } from "../lib/router";
 import { useActor } from "../wallet/useActor";
+import { useWallet } from "../wallet/WalletContext";
 import { friendlyWalletError } from "../wallet/errors";
 
 /** The empty state. The link sits in a paragraph, where links are underlined, and opens the trading markets. */
@@ -23,10 +27,24 @@ export function NoPositions() {
   );
 }
 
+/** With no wallet: what the page will show, a way to connect, and the demo, which needs none. */
+function NoWallet() {
+  return (
+    <div className="empty-state">
+      <p>Connect a wallet to see the YES and NO you hold, what you can claim now, and your open orders.</p>
+      <div className="row gap wrap">
+        <WalletButton place="page" />
+        <TryDemoLink place="body" />
+      </div>
+    </div>
+  );
+}
+
 export function PortfolioPage() {
   const { client, version, invalidate } = useClient();
   const { notify } = useNotices();
   const actor = useActor();
+  const wallet = useWallet();
   const now = useNow(1000);
   const address = actor.ctx?.address ?? null;
   const mq = useQuery(() => client.listMarkets(), [client, version]);
@@ -36,15 +54,18 @@ export function PortfolioPage() {
   const [busy, setBusy] = useState<string | null>(null);
 
   if (!actor.ctx) {
+    // No wallet: the empty state. A connected wallet that cannot act (the wrong network) says why instead.
+    const noWallet = wallet.status !== "connected";
     return (
       <section>
         <div className="page-head">
           <div>
             <span className="eyebrow">{NETWORK} · positions and orders</span>
             <h1>Portfolio</h1>
-            <p className="lede">{actor.blocked ?? "Connect a wallet to see your positions."}</p>
+            {!noWallet && actor.blocked && <p className="lede">{actor.blocked}</p>}
           </div>
         </div>
+        {noWallet && <NoWallet />}
       </section>
     );
   }
@@ -151,7 +172,7 @@ export function PortfolioPage() {
                 return (
                   <tr key={id}>
                     <td className="title-cell">
-                      <a href={href.market(id)}>{r.m.question?.title ?? id.slice(0, 16)}</a>
+                      <a href={href.market(id)}>{r.m.question?.title ? keepTogether(r.m.question.title) : id.slice(0, 16)}</a>
                       {!r.claim.allClaimable && r.info.phase !== "Expired" && (r.claim.unpairedYes > 0n || r.claim.unpairedNo > 0n) && (
                         <div className="muted small">
                           {formatCount(r.claim.unpairedYes + r.claim.unpairedNo)} unpaired, pays once final

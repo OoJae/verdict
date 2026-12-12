@@ -11,7 +11,7 @@ import { Copy } from "../components/Copy";
 import { Countdown } from "../components/Countdown";
 import { LoadState } from "../components/LoadState";
 import { PhaseBadge } from "../components/PhaseBadge";
-import { SeamBar } from "../components/SeamBar";
+import { PriceSeal } from "../components/PriceSeal";
 import { Timeline } from "../components/Timeline";
 import { groupLabel } from "../data/attestor";
 import { useClient } from "../data/ClientContext";
@@ -32,6 +32,7 @@ import {
   txUrl,
 } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
+import { keepTogether } from "../lib/keep";
 import { noPoolsNote } from "../lib/market";
 import { useDocumentTitle, useStickyTop } from "../lib/page";
 import { explorerTx } from "../lib/explorer";
@@ -164,11 +165,14 @@ function Terms({ m }: { m: Market }) {
 /** Where the sticky side column sits below the header (64 px) when it fits in the viewport. */
 const SIDE_TOP_PX = 88;
 
-/** The market's question as its page title: the shared element of the page change from its row. */
-function CaseTitle({ children }: { children: React.ReactNode }) {
+/**
+ * The market's question as its page title: the shared element of the page
+ * change from its row. Its dates, pair and amounts never break across lines.
+ */
+function CaseTitle({ children }: { children: string }) {
   return (
     <h1 className="case-title" style={{ viewTransitionName: QUESTION_TRANSITION }}>
-      {children}
+      {keepTogether(children)}
     </h1>
   );
 }
@@ -300,6 +304,21 @@ export function MarketDetailPage({ id }: { id: string }) {
   ) : m.attestor ? (
     <AttestorPanel key={`attestor:${d.marketId}`} m={m} now={now} />
   ) : null;
+  const tradeFirst = info.phase === "Trading" && venue.deployed;
+  const positionPanel = (
+    <ActionPanel key={d.marketId} market={m} info={info} position={position} collateralBalance={bq.data?.collateral ?? null} />
+  );
+  const trade = (
+    <TradePanel
+      key={`trade:${d.marketId}`}
+      market={m}
+      info={info}
+      position={position}
+      collateralBalance={bq.data?.collateral ?? null}
+      book={bookQ.data}
+      venue={venue}
+    />
+  );
   const book = (
     <OrderBookCard
       symbol={collateralSymbol(m.datum.collateral)}
@@ -330,14 +349,17 @@ export function MarketDetailPage({ id }: { id: string }) {
         </div>
         {(info.phase === "Trading" || info.phase === "Closed") && (
           <div className="case-price">
-            <span className="label">Implied YES</span>
-            <SeamBar yes={m.impliedYes} large />
+            <span className="label">Implied price</span>
+            <PriceSeal yes={m.impliedYes} unit={d.unit} collateral={d.collateral} />
           </div>
         )}
       </div>
 
-      {/* On a narrow screen the columns stack in this order: while trading the
-          book leads, then the position and trade panels, then the rest. */}
+      {/* Wide screens: the warnings and (while trading) the book lead the left
+          column, the rest follows, and the side column holds the panels. The
+          left column reads as one document; the side column's cards are the
+          page's only raised surfaces. Narrow screens stack them (styles.css,
+          900 px): the warnings, the side column, then the book and the rest. */}
       <div className="detail-grid ordered">
         {(info.phase === "Trading" || (m.warnings?.length ?? 0) > 0) && (
           <div className="stack lead">
@@ -347,22 +369,9 @@ export function MarketDetailPage({ id }: { id: string }) {
         )}
 
         <div ref={setSide} className="stack side-col sticky" style={{ top: sideTop }}>
-          <ActionPanel
-            key={d.marketId}
-            market={m}
-            info={info}
-            position={position}
-            collateralBalance={bq.data?.collateral ?? null}
-          />
-          <TradePanel
-            key={`trade:${d.marketId}`}
-            market={m}
-            info={info}
-            position={position}
-            collateralBalance={bq.data?.collateral ?? null}
-            book={bookQ.data}
-            venue={venue}
-          />
+          {/* While the book trades, Trade leads; once it cannot (no order script,
+              or past the cutoff) the position's own actions come first. */}
+          {tradeFirst ? [trade, positionPanel] : [positionPanel, trade]}
         </div>
 
         <div className="stack rest">

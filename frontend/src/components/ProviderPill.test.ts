@@ -17,7 +17,7 @@ describe("the provider pill", () => {
   it("names the network and the provider when the page reads the chain", () => {
     const t = pillText("chain", "preprod", "Blockfrost", { ok: true, networkMagic: 1, message: "" });
     expect(`${t.main}${t.detail}`).toBe("preprod · Blockfrost");
-    expect(t.label).toBe("Chain provider: preprod, Blockfrost, reachable. Change");
+    expect(t.label).toBe("Chain provider: preprod, Blockfrost, reachable. Settings");
     expect(t.dot).toBe("ok");
   });
 });

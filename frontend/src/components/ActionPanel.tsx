@@ -7,6 +7,7 @@ import { NETWORK } from "../env";
 import { freshPoolLovelace } from "../lib/deposit";
 import { collateralSource, TUSD_FAUCET_HREF } from "../lib/faucet";
 import { collateralSymbol, formatAda, formatBps, formatCollateral, formatCount, isFaucetAsset, parseCount } from "../lib/format";
+import { keepTogether } from "../lib/keep";
 import { useActor } from "../wallet/useActor";
 import { Tabs } from "./Tabs";
 import { UnitInput } from "./UnitInput";
@@ -25,7 +26,7 @@ export function Quote({ rows }: { rows: [string, string, boolean?][] }) {
       {rows.map(([k, v, strong]) => (
         <div key={k} className={strong ? "strong" : ""}>
           <dt>{k}</dt>
-          <dd className={isFigure(v) ? "mono" : undefined}>{v}</dd>
+          <dd className={isFigure(v) ? "mono" : undefined}>{keepTogether(v)}</dd>
         </div>
       ))}
     </dl>
@@ -307,7 +308,12 @@ function PositionActions({ market, info, position, collateralBalance }: PanelPro
 
       <Tabs
         label="Position actions"
-        items={(Object.keys(TAB_LABEL) as Tab[]).map((t) => ({ id: t, label: TAB_LABEL[t], dim: !!disabledReason(t) }))}
+        items={(Object.keys(TAB_LABEL) as Tab[]).map((t) => ({
+          id: t,
+          label: TAB_LABEL[t],
+          dim: !!disabledReason(t),
+          title: disabledReason(t) ?? undefined,
+        }))}
         selected={tab}
         onSelect={setTab}
       >

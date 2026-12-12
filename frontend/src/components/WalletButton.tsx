@@ -13,7 +13,12 @@ export const NO_COLLATERAL_NOTE =
   "Your wallet has no collateral set, so one of its UTxOs is put up as collateral for script transactions. It is " +
   "returned unless a script fails, and every transaction is checked against the scripts before you sign.";
 
-export function WalletButton() {
+/**
+ * Connect wallet, or the connected wallet's menu. The header holds one; a
+ * page may hold another (`place="page"`: the Portfolio with no wallet), whose
+ * menu opens from its left edge instead of its right.
+ */
+export function WalletButton({ place = "header" }: { place?: "header" | "page" }) {
   const w = useWallet();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -50,7 +55,7 @@ export function WalletButton() {
   };
 
   return (
-    <div className={`wallet ${w.status}`} ref={ref}>
+    <div className={`wallet ${w.status}${place === "page" ? " wallet-page" : ""}`} ref={ref}>
       <button
         ref={button}
         type="button"

@@ -27,9 +27,10 @@ function leaveDemo(e: MouseEvent<HTMLAnchorElement>) {
  * "Try the demo", while the page reads the chain and no wallet is connected.
  * The header holds it from 601 px; a phone's header has no room beside
  * "Connect wallet", so there the Markets page head holds it instead
- * (`place`, shown or hidden by the stylesheet).
+ * (`place`, shown or hidden by the stylesheet). `body` is shown at every
+ * width: the Portfolio's empty state offers it beside Connect wallet.
  */
-export function TryDemoLink({ place = "header" }: { place?: "header" | "page" }) {
+export function TryDemoLink({ place = "header" }: { place?: "header" | "page" | "body" }) {
   const w = useWallet();
   if (!DEMO_SWITCHABLE || DATA_MODE !== "chain" || w.status !== "disconnected") return null;
   return (

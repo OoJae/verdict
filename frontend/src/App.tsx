@@ -12,7 +12,9 @@ import { DATA_MODE, NETWORK } from "./env";
 import { ADA_FAUCET_URL } from "./lib/faucet";
 import { useDocumentTitle, useHeadingFocus } from "./lib/page";
 import { href, pageTitle, routeKey, useRoute, type Route } from "./lib/router";
-import { installStorageFallback, readItem, writeItem } from "./lib/storage";
+import { watchScrollRegions } from "./lib/scroll-regions";
+import { installStorageFallback } from "./lib/storage";
+import { useTheme } from "./lib/theme";
 import { AttacksPage } from "./pages/Attacks";
 import { CreatePage } from "./pages/Create";
 import { MarketDetailPage } from "./pages/MarketDetail";
@@ -26,24 +28,6 @@ import { WalletProvider, useWallet } from "./wallet/WalletContext";
 // directly (the wallet's last connection) then gets an in-memory stand-in for
 // this visit instead of failing.
 installStorageFallback();
-
-type Theme = "light" | "dark" | "system";
-const THEME_KEY = "verdict.theme";
-const THEMES: readonly Theme[] = ["light", "dark", "system"];
-
-function useTheme(): [Theme, (t: Theme) => void] {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = readItem(THEME_KEY);
-    return THEMES.includes(saved as Theme) ? (saved as Theme) : "system";
-  });
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === "system") root.removeAttribute("data-theme");
-    else root.setAttribute("data-theme", theme);
-    writeItem(THEME_KEY, theme);
-  }, [theme]);
-  return [theme, setTheme];
-}
 
 /** The banner about the connected wallet, when there is something to say. */
 function walletBanner(w: ReturnType<typeof useWallet>) {
@@ -129,9 +113,13 @@ function Shell() {
   const main = useRef<HTMLElement>(null);
   const header = useRef<HTMLElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  const siteMenu = useRef<HTMLDivElement>(null);
   const key = routeKey(route);
   useHeadingFocus(main, key);
-  // The site menu (narrow screens) closes on a change of page, on Escape and on a click outside the header.
+  // A table too wide for the screen scrolls in its wrapper; the wrapper takes focus so a keyboard can scroll it.
+  useEffect(() => (main.current ? watchScrollRegions(main.current) : undefined), []);
+  // The site menu (narrow screens) closes on a change of page, on Escape, on a click outside the header
+  // (the scrim below it included), and when keyboard focus moves out of it.
   useEffect(() => setMenu(false), [key]);
   useEffect(() => {
     if (!menu) return;
@@ -143,11 +131,18 @@ function Shell() {
     const onDown = (e: MouseEvent) => {
       if (header.current && e.target instanceof Node && !header.current.contains(e.target)) setMenu(false);
     };
+    const onFocus = (e: FocusEvent) => {
+      const t = e.target;
+      if (!(t instanceof Node) || siteMenu.current?.contains(t) || toggle.current?.contains(t)) return;
+      setMenu(false);
+    };
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onDown);
+    document.addEventListener("focusin", onFocus);
     return () => {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("focusin", onFocus);
     };
   }, [menu]);
   const current = (p: Route["page"][]) =>
@@ -183,6 +178,7 @@ function Shell() {
             <Mark />
             <span className="brand-name">Verdict</span>
           </a>
+          {/* The landing page's menu button: a word, no icon (the header view transition morphs one into the other). */}
           <button
             ref={toggle}
             type="button"
@@ -191,10 +187,9 @@ function Shell() {
             aria-controls="site-menu"
             onClick={() => setMenu((m) => !m)}
           >
-            <span className="menu-toggle-icon" aria-hidden="true" />
-            <span className="menu-toggle-label">Menu</span>
+            Menu
           </button>
-          <div className="header-menu" id="site-menu" data-open={menu}>
+          <div className="header-menu" id="site-menu" data-open={menu} ref={siteMenu}>
             <nav className="nav" aria-label="Main">
               <a href={href.markets} {...current(["markets", "market"])}>Markets</a>
               <a href={href.create} {...current(["create"])}>Create</a>
@@ -202,18 +197,9 @@ function Shell() {
               <a href={href.protocol} {...current(["protocol"])}>Protocol</a>
               <a href={href.attacks} {...current(["attacks"])}>Attacks</a>
             </nav>
+            {/* The pill opens Settings, which holds the theme and the chain provider. */}
             <div className="header-tools">
               <ProviderPill onClick={() => setSettings(true)} />
-              <select
-                className="theme-select"
-                aria-label="Theme"
-                value={theme}
-                onChange={(e) => setTheme(e.target.value as Theme)}
-              >
-                <option value="system">Auto</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
               <TryDemoLink />
             </div>
           </div>
@@ -222,6 +208,8 @@ function Shell() {
           </div>
         </div>
       </header>
+      {/* Below the open site menu on phones and tablets: dims the page, and a click on it closes the menu. */}
+      {menu && <div className="menu-scrim" aria-hidden="true" />}
 
       {banners.length > 0 && <section aria-label="Notices about this build and your wallet">{banners}</section>}
 
@@ -242,7 +230,7 @@ function Shell() {
         </p>
       </footer>
 
-      {settings && <SettingsModal onClose={() => setSettings(false)} />}
+      {settings && <SettingsModal onClose={() => setSettings(false)} theme={theme} onTheme={setTheme} />}
     </div>
   );
 }

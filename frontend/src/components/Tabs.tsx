@@ -10,6 +10,8 @@ export interface TabItem<T extends string> {
   label: string;
   /** Shown dimmer: the action is not available now (its panel says why). */
   dim?: boolean;
+  /** Why, as the tab's title. */
+  title?: string;
 }
 
 function useArrows<T extends string>(items: { id: T }[], selected: T, onSelect: (t: T) => void) {
@@ -63,6 +65,7 @@ export function Tabs<T extends string>({
             aria-controls={panelId}
             tabIndex={t.id === selected ? 0 : -1}
             className={`tab ${t.id === selected ? "active" : ""} ${t.dim ? "dim" : ""}`}
+            title={t.title}
             onClick={() => onSelect(t.id)}
           >
             {t.label}

@@ -18,6 +18,7 @@ import { guardianMultisig } from "../deployments";
 import { NETWORK } from "../env";
 import { formatAda, formatBps, formatCollateral, formatRelative, formatWindow, shortHex, txUrl } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
+import { keepTogether } from "../lib/keep";
 import { rememberPending } from "../lib/pending";
 import { href } from "../lib/router";
 import { friendlyWalletError } from "../wallet/errors";
@@ -224,7 +225,7 @@ export function CreatePage() {
           {preview && (
             <div className="card">
               <h2>What the market commits to</h2>
-              <p className="q-title preview-title">{preview.question.title}</p>
+              <p className="q-title preview-title">{keepTogether(preview.question.title)}</p>
               <p className="muted small">{preview.question.description}</p>
               <dl className="kv">
                 <div>

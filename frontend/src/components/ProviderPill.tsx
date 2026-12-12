@@ -1,6 +1,7 @@
-// The header pill that names the chain provider and opens its settings. In the
-// demo nothing is read from the chain, so the pill says "demo" instead of
-// naming a network and provider the page does not use.
+// The header pill that names the chain provider and opens Settings (the
+// theme and the provider). In the demo nothing is read from the chain, so the
+// pill says "demo" instead of naming a network and provider the page does not
+// use.
 
 import type { DataMode } from "../data/mode";
 import { DATA_MODE, NETWORK } from "../env";
@@ -18,13 +19,13 @@ export interface PillText {
 
 export function pillText(mode: DataMode, network: string, name: string, health: ProviderHealth | null): PillText {
   if (mode === "mock") {
-    return { main: "demo", detail: " · simulated", label: "Demo data, not read from the chain. Chain provider settings", dot: "" };
+    return { main: "demo", detail: " · simulated", label: "Demo data, not read from the chain. Settings", dot: "" };
   }
   const reach = health === null ? "" : health.ok ? ", reachable" : ", not reachable";
   return {
     main: network,
     detail: ` · ${name}`,
-    label: `Chain provider: ${network}, ${name}${reach}. Change`,
+    label: `Chain provider: ${network}, ${name}${reach}. Settings`,
     dot: health === null ? "" : health.ok ? "ok" : "err",
   };
 }
@@ -37,7 +38,11 @@ export function ProviderPill({ onClick }: { onClick: () => void }) {
       type="button"
       className="pill"
       onClick={onClick}
-      title={DATA_MODE === "mock" ? "This page shows demo data." : `Provider from ${sourceLabel(choice.source)}. Click to change.`}
+      title={
+        DATA_MODE === "mock"
+          ? "This page shows demo data. Settings: theme and chain provider."
+          : `Provider from ${sourceLabel(choice.source)}. Settings: theme and chain provider.`
+      }
       aria-label={t.label}
     >
       <span className={`dot-status ${t.dot}`} aria-hidden="true" />

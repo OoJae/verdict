@@ -1,7 +1,9 @@
 /*
  * Verdict app styles, built on the brand tokens (../brand/tokens.css; the
- * art direction is ../brand/DESIGN.md). No colour is written here or in a component:
- * every one is a token, so Chamber (dark) and Vellum (light) both follow.
+ * art direction is ../brand/DESIGN.md). Colours come from the tokens, so
+ * Chamber (dark) and Vellum (light) both follow; the one colour written here
+ * is --strike, the light band of a primary button's strike, a near-white at
+ * 34% that reads on the verdigris fill in both themes. Components set none.
  *
  * Contents: base · type · layout · header · page heads · surfaces ·
  * controls · stamps and tags · the seam bar · markets docket · lists and
@@ -210,6 +212,17 @@ li + li {
 .break {
   word-break: break-all;
 }
+/* A date, a pair or an amount inside running text or a title: never broken across lines (lib/keep.tsx). */
+.nowrap {
+  white-space: nowrap;
+}
+/* In a Bodoni question, the data is set a little heavier so its hairlines hold. */
+.case-title .nowrap,
+.market-title .nowrap,
+.q-title .nowrap,
+.title-cell .nowrap {
+  font-weight: 520;
+}
 .big {
   font-size: var(--step-2);
   font-weight: 500;
@@ -336,6 +349,46 @@ li + li {
 .detail-grid.ordered > .rest {
   grid-column: 1;
   grid-row: 2;
+}
+/* The left column reads as one document: its panels are sections divided by
+   hairlines and space, not boxes. The side column's cards (Trade, Your
+   position) stay raised: the page's only raised surfaces. */
+.detail-grid.ordered > .lead,
+.detail-grid.ordered > .rest {
+  gap: var(--space-7);
+}
+.detail-grid.ordered > .lead {
+  margin-bottom: var(--space-7);
+}
+.detail-grid.ordered > .lead > .card,
+.detail-grid.ordered > .rest > .card {
+  padding: var(--space-5) 0 0;
+  background: none;
+  border: none;
+  border-top: var(--hairline);
+  border-radius: 0;
+  box-shadow: none;
+}
+.detail-grid.ordered > .lead > .card > h2:first-child,
+.detail-grid.ordered > .rest > .card > h2:first-child {
+  font-size: var(--step-1);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-bottom: var(--space-4);
+}
+/* The column's first section sits under the case head's own rule. */
+.detail-grid.ordered > .lead > .card:first-child,
+.detail-grid.ordered > .side-col:first-child + .rest > .card:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+/* A failed read keeps its wash: it is a notice, not a section. */
+.detail-grid.ordered > .lead > .card.err,
+.detail-grid.ordered > .rest > .card.err {
+  padding: var(--space-4);
+  background: var(--cinnabar-wash);
+  border: 1px solid var(--cinnabar);
+  border-radius: var(--radius);
 }
 /* The Protocol page: its side column (the faucet) leads the source. */
 .detail-grid.side-first > :first-child {
@@ -475,13 +528,13 @@ li + li {
   text-transform: uppercase;
   color: var(--vellum);
   background: transparent;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--edge);
   border-radius: var(--radius);
   cursor: pointer;
   transition: border-color var(--dur-hover) var(--ease-out);
 }
 .pill:hover {
-  border-color: var(--edge);
+  border-color: var(--vellum);
 }
 .pill-detail {
   color: var(--ash);
@@ -500,13 +553,6 @@ li + li {
 }
 .dot-status.err {
   background: var(--cinnabar);
-}
-
-.theme-select {
-  min-height: 36px;
-  padding: 0 1.7rem 0 0.65rem;
-  font-size: var(--step--1);
-  background-position: right 0.55rem center;
 }
 
 /* ------------------------------------------------------------------ banners and footer */
@@ -721,11 +767,9 @@ li + li {
   border-radius: var(--radius);
   background: var(--chamber-2);
 }
+/* The other routes under a quote: a note, not a box inside the card. */
 .alts {
-  margin: var(--space-2) 0;
-  padding: 0.6rem 0.8rem;
-  border: 1px dashed var(--rule);
-  border-radius: var(--radius);
+  margin: var(--space-3) 0;
 }
 .alts > div + div {
   margin-top: 0.2rem;
@@ -906,11 +950,6 @@ select {
     calc(100% - 0.65rem) 50%;
   background-repeat: no-repeat;
 }
-.theme-select {
-  background-position:
-    calc(100% - 0.8rem) 50%,
-    calc(100% - 0.5rem) 50%;
-}
 /* A ruled box; checked, it fills with verdigris and a tick is set in. */
 input[type="checkbox"] {
   appearance: none;
@@ -1045,7 +1084,7 @@ select:hover {
   margin: var(--space-3) 0 0;
   padding: 3px;
   background: var(--ink);
-  border: 1px solid var(--rule);
+  border: 1px solid var(--edge);
   border-radius: var(--radius);
 }
 .chips.seg .chip {
@@ -1105,12 +1144,10 @@ select:hover {
 .tab.active {
   color: var(--vellum);
 }
-/* An action not open now: shown apart, still readable. */
+/* An action not open now: ash and a lighter weight, with the reason as its title (the panel says it too). */
 .tab.dim {
   color: var(--ash);
-  text-decoration: line-through;
-  text-decoration-color: var(--edge);
-  text-decoration-thickness: 1px;
+  font-weight: 400;
 }
 .tab.dim.active {
   color: var(--vellum);
@@ -1168,11 +1205,12 @@ select:hover {
   color: var(--ash);
   border-style: dashed;
 }
-/* A check's result as a stamp. */
+/* A check's result as a stamp. Its sentence may wrap on a phone. */
 .badge.ok {
   color: var(--verdigris);
   text-transform: none;
   letter-spacing: 0.02em;
+  white-space: normal;
 }
 .badge.err {
   color: var(--cinnabar);
@@ -1254,14 +1292,10 @@ select:hover {
   color: var(--ash);
   margin-right: 0.15em;
 }
+/* No price: no empty bar, only the dash where the figure would be, and the reason in its title. */
 .seam-none {
+  justify-content: flex-end;
   cursor: help;
-}
-.seam-lg .seam-bar {
-  height: 4px;
-}
-.seam-lg .seam-num {
-  font-size: var(--step-0);
 }
 
 /* ------------------------------------------------------------------ markets docket */
@@ -1276,6 +1310,29 @@ select:hover {
 }
 .filters .chips {
   margin: 0;
+}
+/* On a phone the list's filters keep to the phases that have markets
+   (Markets.tsx sets data-empty), in one row that scrolls sideways, edge to
+   edge, rather than wrapping down the screen. Tab brings each chip into view. */
+@media (max-width: 599px) {
+  .chip[data-empty]:not(.active) {
+    display: none;
+  }
+  .filters .chips {
+    flex-wrap: nowrap;
+    width: calc(100% + 2 * var(--gutter));
+    /* room for the focus ring, which the scroll box would otherwise clip */
+    margin: -5px calc(-1 * var(--gutter));
+    padding: 5px var(--gutter);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .filters .chips::-webkit-scrollbar {
+    display: none;
+  }
+  .filters .chip {
+    flex: none;
+  }
 }
 .check-row {
   display: inline-flex;
@@ -1341,6 +1398,7 @@ h2.market-title {
   font-weight: 480;
   line-height: 1.18;
   letter-spacing: -0.012em;
+  font-optical-sizing: auto;
   color: var(--vellum);
   text-wrap: pretty;
   transition: color var(--dur-hover) var(--ease-out);
@@ -1381,6 +1439,15 @@ h2.market-title {
 .empty {
   padding: var(--space-6) 0;
   color: var(--ash);
+}
+/* A page with nothing to show yet: one sentence and what to do about it. */
+.empty-state {
+  padding: var(--space-2) 0 var(--space-6);
+}
+.empty-state p {
+  margin: 0 0 var(--space-5);
+  font-size: var(--step-1);
+  line-height: 1.45;
 }
 
 /* ------------------------------------------------------------------ lists and tables */
@@ -1425,13 +1492,11 @@ h2.market-title {
   font-size: var(--step--2);
 }
 
-/* A quote reads as a receipt: labels left, ledger figures right, the total ruled off. */
+/* A quote reads as a receipt: labels left, ledger figures right, hairline rows, the total in the text colour. No box. */
 .quote {
   margin: var(--space-3) 0;
-  padding: 0.55rem 0.85rem;
-  border: var(--hairline);
-  border-radius: var(--radius);
-  background: var(--chamber-2);
+  padding: 0;
+  border-bottom: var(--hairline);
 }
 .quote > div {
   display: flex;
@@ -1439,21 +1504,18 @@ h2.market-title {
   align-items: baseline;
   gap: var(--space-4);
   font-size: var(--step--1);
-  padding: 0.3rem 0;
+  padding: 0.4rem 0;
+  border-top: var(--hairline);
 }
 .quote dt {
   color: var(--ash);
 }
+/* A long value breaks anywhere, except a date or amount kept whole (.nowrap): the label gives way to it. */
 .quote dd {
   margin: 0;
   text-align: right;
-  min-width: 0;
+  min-width: min-content;
   overflow-wrap: anywhere;
-}
-.quote .strong {
-  border-top: var(--hairline);
-  margin-top: 0.15rem;
-  padding-top: 0.45rem;
 }
 .quote .strong dt,
 .quote .strong dd {
@@ -1495,6 +1557,26 @@ h2.market-title {
   overflow-x: auto;
   /* contains the visually hidden header labels, which are positioned */
   position: relative;
+}
+/* A table wider than its wrapper (lib/scroll-regions.ts marks it): the
+   wrapper takes keyboard focus, and a hint that stays in view says it scrolls. */
+.table-wrap[data-scrolls]::before {
+  content: "Scroll sideways for more →";
+  content: "Scroll sideways for more →" / "";
+  position: sticky;
+  left: 0;
+  display: block;
+  width: max-content;
+  margin-bottom: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--step--2);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ash);
+}
+.table-wrap[data-scrolls]:focus-visible {
+  outline-offset: 4px;
 }
 .table {
   width: 100%;
@@ -1707,16 +1789,19 @@ ul.plain li {
 .case-meta .label {
   display: inline;
 }
-/* A question carries dates and pairs: a smaller optical size keeps the
-   hyphens and the slash from thinning away at display size. */
+/* A question carries dates and pairs: automatic optical sizing keeps the
+   hyphens and the slash from thinning away (opsz 72 and up is for the
+   largest display type only). */
 .case-title {
   font-size: var(--step-3);
   max-width: 30ch;
   text-wrap: balance;
   letter-spacing: -0.014em;
-  font-variation-settings: "opsz" 32;
+  font-variation-settings: normal;
+  font-optical-sizing: auto;
 }
-/* The price, set apart from the question: a label, the figure and the seam. */
+/* The price, set apart from the question: a label, then the seal split at
+   the implied price (PriceSeal.tsx) with both prices and their sum beside it. */
 .case-price {
   display: flex;
   flex-direction: column;
@@ -1726,27 +1811,39 @@ ul.plain li {
 .case-price .label {
   margin: 0;
 }
-.case-price .seam {
-  flex-direction: column-reverse;
-  align-items: stretch;
-  gap: var(--space-3);
+.price-seal {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
 }
-.case-price .seam-num {
-  text-align: left;
-  font-size: var(--step-3);
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  line-height: 1;
-}
-.case-price .seam-side {
-  font-size: var(--step--1);
-  letter-spacing: 0.1em;
-  vertical-align: 0.35em;
-  margin-right: 0.4em;
-}
-.case-price .seam-bar {
+.price-seal svg {
   flex: none;
-  width: 100%;
+  width: 88px;
+  height: 88px;
+}
+.price-yes {
+  fill: var(--verdigris);
+}
+.price-no {
+  fill: var(--vellum);
+}
+.price-whole {
+  fill: var(--rule);
+}
+.price-none {
+  cursor: help;
+}
+.price-readout {
+  margin: 0;
+  font-size: var(--step-0);
+  line-height: 1.55;
+}
+.price-line {
+  display: block;
+  white-space: nowrap;
+}
+.price-side-yes {
+  color: var(--verdigris);
 }
 .case-note {
   margin-top: var(--space-3);
@@ -1759,6 +1856,7 @@ ul.plain li {
   line-height: 1.2;
   margin: 0 0 var(--space-2);
   letter-spacing: -0.01em;
+  font-optical-sizing: auto;
 }
 h3.section {
   margin: var(--space-5) 0 var(--space-3);
@@ -1930,6 +2028,12 @@ h3.section {
 .menu-item:hover {
   background: var(--chamber-2);
 }
+/* A wallet button in a page's body (the Portfolio with no wallet) opens its menu from its left edge. */
+.wallet-page .menu {
+  left: 0;
+  right: auto;
+  transform-origin: top left;
+}
 
 /* ------------------------------------------------------------------ overlays */
 
@@ -1974,6 +2078,19 @@ h3.section {
 }
 .modal form .row.end {
   margin-top: var(--space-4);
+}
+/* Settings: the theme, then the chain provider, each under a mono label. */
+.settings-section + .settings-section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: var(--hairline);
+}
+.settings-section > h3.label {
+  margin: 0 0 var(--space-2);
+}
+.settings-section .chips.seg {
+  margin-top: 0;
+  max-width: 22rem;
 }
 
 /* Notices: a chamber slip with a 2 px rule in the status pigment. */
@@ -2041,53 +2158,35 @@ a.notice-detail {
   color: var(--verdigris);
 }
 
-/* The site menu on narrow screens. */
+/* The site menu on narrow screens. Its button is the landing page's
+   (landing.css, .menu-button): a word in the body face, sentence case, no
+   icon, an --edge border; open, its border takes the text colour. */
 .menu-toggle {
   align-items: center;
-  gap: 0.55rem;
+  justify-content: center;
   min-height: 44px;
-  padding: 0 0.85rem;
-  font: inherit;
-  font-family: var(--font-mono);
-  font-size: var(--step--2);
-  font-weight: 500;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  min-width: 44px;
+  padding: 0 0.9em;
+  font: 500 var(--step--1) / 1 var(--font-body);
   color: var(--vellum);
   background: transparent;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--edge);
   border-radius: var(--radius);
   cursor: pointer;
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    border-color var(--dur-hover) var(--ease-out);
 }
-.menu-toggle:hover {
-  border-color: var(--edge);
+.menu-toggle:hover,
+.menu-toggle[aria-expanded="true"] {
+  border-color: var(--vellum);
 }
-.menu-toggle-icon {
-  position: relative;
-  width: 14px;
-  height: 8px;
+.menu-toggle:active {
+  transform: scale(0.97);
 }
-.menu-toggle-icon::before,
-.menu-toggle-icon::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: currentColor;
-  transition: transform var(--dur-hover) var(--ease-inout);
-}
-.menu-toggle-icon::before {
-  top: 0;
-}
-.menu-toggle-icon::after {
-  bottom: 0;
-}
-.menu-toggle[aria-expanded="true"] .menu-toggle-icon::before {
-  transform: translateY(3.5px) rotate(45deg);
-}
-.menu-toggle[aria-expanded="true"] .menu-toggle-icon::after {
-  transform: translateY(-3.5px) rotate(-45deg);
+/* Under the open menu (phones and tablets only): ink at 70% over the page. */
+.menu-scrim {
+  display: none;
 }
 
 /* ------------------------------------------------------------------ the error screen */
@@ -2237,6 +2336,9 @@ html.route-transition::view-transition-new(market-question) {
   .notice {
     animation: none;
   }
+  .menu-toggle:active {
+    transform: none;
+  }
   .notice-seal {
     animation: fade-in 200ms linear both;
   }
@@ -2299,6 +2401,22 @@ html.route-transition::view-transition-new(market-question) {
   .header-menu[data-open="true"] {
     display: block;
   }
+  /* Below the header (z-index 40) and over the page; a click on it closes the menu (App.tsx). */
+  .menu-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    background: var(--backdrop);
+    animation: fade-in var(--dur-hover) var(--ease-out);
+  }
+  /* Repeated here because these rules come after the motion section's. */
+  @media (prefers-reduced-motion: reduce) {
+    .header-menu,
+    .menu-scrim {
+      animation: none;
+    }
+  }
   .header-menu .nav {
     flex-direction: column;
     align-items: stretch;
@@ -2331,7 +2449,6 @@ html.route-transition::view-transition-new(market-question) {
     gap: var(--space-3);
   }
   .header-tools .pill,
-  .header-tools .theme-select,
   .header-tools .btn {
     min-height: 44px;
   }
@@ -2351,14 +2468,33 @@ html.route-transition::view-transition-new(market-question) {
   .case-price {
     max-width: 26rem;
   }
-  /* One column, in source order: book, position and trade, then the rest. */
+  /* One column: the warnings, then the side column (Trade, Your position)
+     straight after the case head, then the book and the rest. The lead's
+     children join the column so the warnings can lead and the book follow.
+     Every item takes the full width. */
   .detail-grid.ordered {
     display: flex;
     flex-direction: column;
-    gap: var(--space-5);
+    align-items: stretch;
+    gap: var(--space-7);
   }
   .detail-grid.ordered > .lead {
-    margin-bottom: 0;
+    display: contents;
+  }
+  .detail-grid.ordered > .lead > .market-warnings {
+    order: -2;
+  }
+  .detail-grid.ordered > .side-col {
+    order: -1;
+  }
+  /* The book now follows the side column, so it takes a section rule like the rest. */
+  .detail-grid.ordered > .lead > .card:first-child:not(.market-warnings) {
+    padding-top: var(--space-5);
+    border-top: var(--hairline);
+  }
+  .detail-grid.ordered > .side-col:first-child + .rest > .card:first-child {
+    padding-top: var(--space-5);
+    border-top: var(--hairline);
   }
   .detail-grid.side-first > :first-child,
   .detail-grid.side-first > :last-child {
@@ -2454,7 +2590,7 @@ html.route-transition::view-transition-new(market-question) {
     gap: var(--space-3);
   }
   .menu-toggle {
-    padding: 0 0.7rem;
+    padding: 0 0.75em;
   }
   .wallet > .btn {
     min-height: 44px;
@@ -2516,14 +2652,6 @@ html.route-transition::view-transition-new(market-question) {
 @media (max-width: 359px) {
   /* The mark alone at 320 px; the name is still read out. */
   .brand-name {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-  .menu-toggle-label {
     position: absolute;
     width: 1px;
     height: 1px;
