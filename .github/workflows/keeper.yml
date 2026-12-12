@@ -13,7 +13,8 @@ name: keeper
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # Minutes 4, 14, 24…: off the top of the hour, when GitHub queues most schedules.
+    - cron: "4-59/10 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
