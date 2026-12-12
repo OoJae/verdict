@@ -36,7 +36,8 @@ import { daoSettingsToData, proposalDatumToData, stakePositionDatumToData, voteD
 import { decodeDaoSettings, decodeProposalDatum, decodeStakePositionDatum, decodeVoteDatum } from "./codec.js";
 import { loadRecord } from "../deploy-node.js";
 import { scriptsFromRecord } from "./deploy.js";
-import { type Action, compose, placeOrderParts, sweepParts, type VerdictContext } from "./parts.js";
+import { dealSharing, networkTagHex } from "./attest.js";
+import { type Action, compose, placeOrderParts, refusedOrderOwners, sweepParts, type VerdictContext } from "./parts.js";
 import {
   asOrder,
   bestBidAsk,
@@ -51,14 +52,19 @@ import {
   sweepSplit,
 } from "./readers.js";
 import {
+  attestorResolver,
+  blsAttestorScript,
   blueprintHash,
   daoEffects,
   daoResolver,
+  disputeScript,
+  EFFECT_VERSIONS,
   noName,
   orderScript,
   resolveEffectScript,
   TUSD_NAME,
   verdictScripts,
+  whenVerdictScript,
   yesName,
 } from "./scripts.js";
 import type { MarketConfig, MarketDatum, OrderDatum, PlutusAddress, PoolDatum, Status } from "./types.js";
@@ -522,6 +528,72 @@ describe("venue (pure)", () => {
     // Any two native assets trade without a market: no expiry is imposed.
     const other = placeOrderParts(ctx, { ...base, offer: { policy: h28("d"), name: "aa" }, market: undefined });
     expect(other.datum.validUntil).toBeNull();
+  });
+
+  describe("script owners", () => {
+    const script = (hash: string) => ({ kind: "script" as const, hash });
+    const off = { ...base, offer: { policy: h28("d"), name: "aa" }, market: undefined };
+    const group = blsAttestorScript(s.outcome.hash, dealSharing(new TextEncoder().encode("order owner test"), 2, 3).groupKey, networkTagHex("verdict-test"));
+
+    it("refuses the deployment's own scripts even when allowed: the pool anyone satisfies, the rest never cancel", () => {
+      for (const [hash, why] of [
+        [s.pool.hash, /pool script may not own an order: anyone can satisfy it \(K17\)/],
+        [s.order.hash, /order script .* could never cancel/],
+        [s.outcome.hash, /outcome script .* could never cancel/],
+        [s.sm.hash, /S_M .* could never cancel/],
+        [s.sc.hash, /S_C .* could never cancel/],
+        [s.testUsd.hash, /test_usd .* could never cancel/],
+        [s.referenceVault.hash, /reference_vault .* always fails/],
+      ] as const) {
+        expect(() => placeOrderParts(ctx, { ...off, owner: script(hash), allowScriptOwner: true })).toThrow(why);
+      }
+    });
+
+    it("refuses an attestor group that resolves the market: any attestation it signs satisfies it", () => {
+      const attested = { ...md, resolver: attestorResolver(group.hash) };
+      expect(() => placeOrderParts(ctx, { ...base, market: attested, owner: script(group.hash), allowScriptOwner: true })).toThrow(/resolves this market/);
+    });
+
+    it("refuses each resolve_effect of a DAO-resolved market, in both builds: whoever ends the poll satisfies it", () => {
+      for (const version of EFFECT_VERSIONS) {
+        const fx = daoEffects(h28("e"), s.outcome.hash, m, 0, version);
+        const dao = { ...md, resolver: daoResolver(h28("e"), s.outcome.hash, m, version) };
+        for (const side of ["Yes", "No", "Void"] as const) {
+          expect(() => placeOrderParts(ctx, { ...base, market: dao, owner: script(fx[side].hash), allowScriptOwner: true })).toThrow(/resolves this market/);
+        }
+      }
+    });
+
+    it("refuses an open-dispute guardian of the market: anyone who posts a bond satisfies it", () => {
+      const d = disputeScript(s.outcome.hash, script(s.gNs.hash), 50_000_000n);
+      const disputed = { ...md, guardian: script(d.hash) };
+      expect(() => placeOrderParts(ctx, { ...base, market: disputed, owner: script(d.hash), allowScriptOwner: true })).toThrow(/guards this market/);
+    });
+
+    it("refuses the open scripts a caller names: a when_verdict grant, or a group on a market it does not resolve", () => {
+      const grant = whenVerdictScript(s.outcome.hash, m, "Yes", owner);
+      for (const hash of [grant.hash, group.hash]) {
+        expect(() => placeOrderParts(ctx, { ...base, owner: script(hash), allowScriptOwner: true, openScripts: [hash.toUpperCase()] })).toThrow(/anyone can satisfy it/);
+      }
+      // The fixture market's No resolver and its guardian are scripts; its keys are not listed.
+      const refused = refusedOrderOwners(ctx, { market: md, openScripts: [grant.hash] });
+      expect(refused.get(grant.hash)).toMatch(/anyone can satisfy it/);
+      expect(refused.get(h28("2"))).toMatch(/resolves this market/);
+      expect(refused.get(h28("4"))).toMatch(/guards this market/);
+      expect(refused.has(h28("1"))).toBe(false);
+    });
+
+    it("places any other script owner only with allowScriptOwner; the committee and native multisigs need it too", () => {
+      for (const hash of [h28("8"), s.committee.hash, s.aNs.hash, s.gNs.hash]) {
+        expect(() => placeOrderParts(ctx, { ...base, owner: script(hash) })).toThrow(/allowScriptOwner/);
+        expect(placeOrderParts(ctx, { ...base, owner: script(hash), allowScriptOwner: true }).datum.owner).toEqual(script(hash));
+      }
+      // G_ns guarding the market still signs for itself: it is not refused as a role.
+      const guarded = { ...md, guardian: script(s.gNs.hash), resolver: { kind: "single" as const, credential: script(s.committee.hash) } };
+      for (const hash of [s.gNs.hash, s.committee.hash]) {
+        expect(placeOrderParts(ctx, { ...base, market: guarded, owner: script(hash), allowScriptOwner: true }).datum.owner).toEqual(script(hash));
+      }
+    });
   });
 
   const utxoOf = (d: OrderDatum, assets: { unit: string; quantity: string }[], ix = 0) => ({

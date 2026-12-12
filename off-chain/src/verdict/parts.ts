@@ -895,12 +895,77 @@ function checkAssets(offer: AssetClass, ask: AssetClass): void {
 }
 
 /**
+ * Script owners this build knows may not own an order, by hash, with why.
+ * Whoever can satisfy the owner can cancel the order and take its offer and
+ * proceeds (F6), so a script anyone can satisfy is refused: the pool (K17),
+ * and the scripts that resolve or guard the order's market. An attestor
+ * group, a DAO's effects and an open-dispute guardian answer to whoever
+ * submits an attestation, ends a poll or posts a bond. The committee and the
+ * deployment's native multisigs are left out: they need their members'
+ * signatures. Scripts with no withdraw handler are refused too: such an
+ * order could never be cancelled. `openScripts` adds instances the caller
+ * knows of that the market does not name, such as when_verdict grants.
+ */
+export function refusedOrderOwners(
+  ctx: VerdictContext,
+  p: { market?: MarketDatum; openScripts?: readonly string[] } = {},
+): Map<string, string> {
+  const s = ctx.scripts;
+  const never = "it has no withdraw handler, so it could never cancel";
+  const refused = new Map<string, string>([
+    [s.pool.hash, "The pool script may not own an order: anyone can satisfy it (K17)"],
+    [s.order.hash, `The order script may not own an order: ${never}`],
+    [s.outcome.hash, `The outcome script may not own an order: ${never}`],
+    [s.sm.hash, `S_M may not own an order: ${never}`],
+    [s.sc.hash, `S_C may not own an order: ${never}`],
+    [s.testUsd.hash, `The test_usd policy may not own an order: ${never}`],
+    [s.referenceVault.hash, `reference_vault may not own an order: it always fails, so the order could never cancel`],
+  ]);
+  const signed = new Set([s.committee.hash, s.aNs.hash, s.gNs.hash]);
+  const role = (c: Credential, why: string) => {
+    if (c.kind === "script" && !signed.has(c.hash) && !refused.has(c.hash)) refused.set(c.hash, why);
+  };
+  if (p.market) {
+    for (const c of resolverCredentials(p.market.resolver)) {
+      role(c, `Script ${c.hash} resolves this market and may not own an order on it: whoever drives the resolution (an attestation, a poll's end) can satisfy it`);
+    }
+    role(p.market.guardian, `Script ${p.market.guardian.hash} guards this market and may not own an order on it: an open-dispute guardian answers to anyone who posts a bond`);
+  }
+  for (const h of p.openScripts ?? []) {
+    const hash = h.toLowerCase();
+    if (!refused.has(hash)) refused.set(hash, `Script ${hash} may not own an order: anyone can satisfy it`);
+  }
+  return refused;
+}
+
+/**
+ * The owner check of placeOrderParts. A script this build knows to be open
+ * (or never to authorize) is refused outright. Any other script needs
+ * `allowScriptOwner`: nothing off-chain can tell who can satisfy it.
+ */
+function checkOrderOwner(
+  ctx: VerdictContext,
+  owner: Credential,
+  p: { market?: MarketDatum; openScripts?: readonly string[]; allowScriptOwner?: boolean },
+): void {
+  if (owner.kind !== "script") return;
+  const why = refusedOrderOwners(ctx, p).get(owner.hash.toLowerCase());
+  if (why) throw new Error(why);
+  if (!p.allowScriptOwner) {
+    throw new Error(
+      `The owner is script ${owner.hash}; pass allowScriptOwner once you know only the intended party can satisfy it`,
+    );
+  }
+}
+
+/**
  * Place a limit order (spec §5, order): `amount` of `offer` for `ask` at
  * `price` (units of `ask` per unit of `offer`). The SDK only places orders it
  * builds itself, since an order without a well-formed datum can be spent by
  * nobody. It refuses lovelace or identical assets, a non-positive price, a
- * `minFill` outside 1..amount, and the pool script as owner (anyone can
- * satisfy it, K17). An order on a position token needs its market, and
+ * `minFill` outside 1..amount, and an owner whose cancel anyone could sign
+ * or nobody could (refusedOrderOwners). Any other script owner needs
+ * `allowScriptOwner`. An order on a position token needs its market, and
  * expires at the market's cutoff at the latest.
  *
  * The order locks enough lovelace for its fullest continuation (both assets
@@ -924,6 +989,10 @@ export function placeOrderParts(
     /** Lovelace locked with the order (default: the fullest continuation's minimum). */
     lovelace?: bigint;
     label?: string;
+    /** Lets a script own the order. Set it only when only the intended party can satisfy that script. */
+    allowScriptOwner?: boolean;
+    /** Script hashes anyone can satisfy that the market does not name (when_verdict grants, another group); refused as owners. */
+    openScripts?: readonly string[];
   },
 ): Action & { datum: OrderDatum; lovelace: bigint } {
   const s = ctx.scripts;
@@ -934,12 +1003,7 @@ export function placeOrderParts(
   if (p.amount <= 0n) throw new Error("The amount must be positive");
   const minFill = p.minFill ?? 1n;
   if (minFill < 1n || minFill > p.amount) throw new Error(`min_fill must be within 1..${p.amount}`);
-  if (sameCredential(p.owner, { kind: "script", hash: s.pool.hash })) {
-    throw new Error("The pool script may not own an order: anyone can satisfy it (K17)");
-  }
-  if (sameCredential(p.owner, { kind: "script", hash: s.order.hash })) {
-    throw new Error("The order script may not own an order: it has no withdraw handler, so it could never cancel");
-  }
+  checkOrderOwner(ctx, p.owner, p);
 
   let validUntil = p.validUntil ?? null;
   const positions = [offer, ask].filter((a) => a.policy === s.pool.hash);
