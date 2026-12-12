@@ -52,6 +52,13 @@ const EARLY = "Cannot propose: draft ends before the event";
 const VOTING = "Stakers vote Yes, No or Void with their whole stake.";
 
 describe("the DAO poll panel", () => {
+  it("names the stake token once the DAO's settings are read, and no token before", () => {
+    expect(text(withPolls([voting]))).toContain(`${demoDaoInfo().stakeToken.label} stakers decide this market`);
+    const before = renderToStaticMarkup(createElement(DaoPollPanel, { m: withPolls([voting]), dao: null, now: NOW })).replace(/&#x27;/g, "'");
+    expect(before).toContain("The DAO's stakers decide this market");
+    expect(before).not.toContain("staked tokens stakers");
+  });
+
   it("cautions about a poll at the proposal script with a stake key attached, and only about that one", () => {
     const t = text(withPolls([{ ...voting, stakeVariantAddress: VARIANT }]));
     expect(t).toContain("This poll sits at the proposal script with a stake key attached (");

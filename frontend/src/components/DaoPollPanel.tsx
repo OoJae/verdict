@@ -253,6 +253,8 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
   const md = m.dao;
   if (!md) return null;
   const token = dao?.stakeToken.label ?? "staked tokens";
+  // Until the DAO's settings are read, the panel names no token rather than saying "staked tokens stakers".
+  const deciders = dao ? `${dao.stakeToken.label} stakers` : "The DAO's stakers";
   const closed = closedText(m, now);
   const timedOut = m.datum.status.type === "Open" && now > m.datum.resolutionTimeout;
   const polls = md.polls ?? [];
@@ -261,7 +263,7 @@ export function DaoPollPanel({ m, dao, now }: { m: Market; dao: DaoInfo | null; 
     <div className="card">
       <h2>DAO poll</h2>
       <p className="muted small">
-        {token} stakers decide this market: a poll's options are its three effect scripts (Yes, No, Void), and the
+        {deciders} decide this market: a poll's options are its three effect scripts (Yes, No, Void), and the
         winning one proposes that side.
       </p>
 
