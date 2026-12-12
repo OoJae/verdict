@@ -101,7 +101,7 @@ console.log(check.summary);
 // Never send the signed transaction back to the server.
 ```
 
-`wallet` here is a Mesh `BrowserWallet` (its `getUtxos()` gives your UTxOs as objects); with a bare CIP-30 wallet, decode them first or let `resolveTxInputs` read every input through your provider.
+`wallet` here is a Mesh `BrowserWallet` (its `getUtxos()` gives your UTxOs as objects); with a bare CIP-30 wallet, decode them beforehand or let `resolveTxInputs` read every input through your provider.
 
 Check against the intent you sent, not the `intent` the server echoes. `checkIntent` takes optional `limits` (`maxFee`, `maxLocked`, `maxCollateral`, `maxTtlMs`) if the defaults (2 ADA, 5 ADA, 5 ADA, one hour) do not suit you.
 

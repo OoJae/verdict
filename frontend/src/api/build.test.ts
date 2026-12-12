@@ -91,11 +91,11 @@ describe("POST /api/build", () => {
     expect((await h(post(INTENT, { ip: "c" }))).status).toBe(503);
     let release: (b: BuiltIntent) => void = () => undefined;
     const slow = createBuildHandler({ build: () => new Promise((r) => (release = r)), atOnce: 1 });
-    const first = slow(post(INTENT, { ip: "a" }));
+    const held = slow(post(INTENT, { ip: "a" }));
     const second = await slow(post(INTENT, { ip: "b" }));
     expect([second.status, second.headers["retry-after"]]).toEqual([503, "2"]);
     release(BUILT);
-    expect((await first).status).toBe(200);
+    expect((await held).status).toBe(200);
     const third = slow(post(INTENT, { ip: "c" }));
     release(BUILT);
     expect((await third).status).toBe(200);

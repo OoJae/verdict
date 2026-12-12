@@ -46,8 +46,8 @@ export function upstreamBase(env: Env): string | null {
 /** The client address: Vercel sets X-Forwarded-For to the address it sees, replacing what the client sent. */
 function clientIp(req: NodeRequest): string {
   const fwd = req.headers["x-forwarded-for"];
-  const first = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim();
-  return first || req.socket?.remoteAddress || "unknown";
+  const nearest = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim();
+  return nearest || req.socket?.remoteAddress || "unknown";
 }
 
 async function readBody(req: NodeRequest): Promise<string | null> {
