@@ -93,6 +93,8 @@ export default defineConfig({
   },
   esbuild: { target: "esnext" },
   test: {
+    // Tests that compile the blueprint's scripts take over 5 s on a busy machine.
+    testTimeout: 20_000,
     include: ["src/**/*.test.ts", "*.test.mjs"],
     environment: "node",
   },
