@@ -58,7 +58,7 @@ Both keepers read the question documents in `deployments/<network>.questions.jso
 | `just guardian-watch [--every 1m]` | Check every live proposal against the guardian's own answer and report; submits nothing | Anyone |
 | `just guardian-watch --veto [--arbitrate]` | The same, and the guardian (g1 + g2) vetoes a proposal that differs from its answer; `--arbitrate` decides disputed markets. On markets whose guardian is `G_ns` or the `dispute` script | Deployment operator only |
 
-`guardian-watch` prints `ALERT` only where it is expected to check and cannot: an ADA/USD question whose sources did not answer, or a question it could not look up because the provider did not answer. A market whose question is of another kind (a DAO question such as "Did CI pass on commit …?"), or whose transactions name no question, is reported as a plain `skip` line. Past Kraken's 12 hours of 1-minute candles it takes Kraken's close from the evidence on chain: its own veto's, else the proposal's, reading back through the market's last few transactions. A dispute's message is not read, since anyone can open one.
+`guardian-watch` prints `ALERT` only where it is expected to check and cannot: an ADA/USD question whose sources did not answer, or a question it could not look up because the provider did not answer. A market whose question is of another kind (a DAO question such as "Did CI pass on commit …?"), or whose transactions name no question, is reported as a plain `skip` line. Past Kraken's 12 hours of 1-minute candles it takes Kraken's close from the evidence on chain: its own veto's, else the proposal's, reading back through the market's last few transactions. A dispute's message is not read, since anyone can open one. A derived market is checked against its formula instead: the guardian applies it to the legs as the chain holds them, so it agrees with a derived proposal and, with `--arbitrate`, confirms one that was disputed, which sends the bond to the treasury. It prints `ALERT` when the legs give nothing (a leg retired, say).
 
 ### The L1 venue
 
@@ -113,11 +113,11 @@ Record: `deployments/<network>.derived.json`. A derived market is resolved by ot
 | Command | What it does | Who |
 |---|---|---|
 | `just market-create --combo <id>[:yes\|no],<id>[:yes\|no],… [--trading 10m] [--resolution 10m] [--claim 30m]` | A combo of up to 8 legs, each on Yes unless `:no`: Yes when every leg ends on its side, No as soon as one ends on the other side, otherwise Void | Anyone |
-| `just market-create --range <aboveLowId>,<aboveHighId>` | A range: Yes when the lower threshold's market ends Yes and the higher one's ends No | Anyone |
+| `just market-create --range <aboveLowId>,<aboveHighId>` | A range: Yes when the lower threshold's market ends Yes and the higher one's ends No. Both must be ADA/USD threshold markets observed at the same minute, the lower threshold first | Anyone |
 | `just market-create --given <id>[:yes\|no] --then <id>` | A conditional: if the `--given` market ends on its side (Yes unless `:no`), as the `--then` market ends; otherwise Void | Anyone |
 | `just derived-propose <id> [--as role]` | Propose the outcome the legs give now; refuses, naming the legs still pending, while they do not decide it | Anyone |
 
-Trading closes with the earliest leg's cutoff unless `--trading` is given. The resolution timeout falls after every leg can have a result (its timeout plus two challenge windows) and before any leg's claim deadline, after which a leg may be retired and can no longer be read; `market-create` refuses legs that already decide the formula.
+Trading closes at the earliest leg's cutoff, or sooner with `--trading`, never later: once a leg closes its answer may be known (an ADA/USD leg's cutoff is its observation minute). `market-create` refuses a leg that has closed and legs that close sooner than the minimum trading window allows. The resolution timeout falls after every leg can have a result (its timeout plus two challenge windows) and before any leg's claim deadline, after which a leg may be retired and can no longer be read; `market-create` refuses legs that already decide the formula.
 
 ### Open disputes
 
