@@ -11,7 +11,7 @@ import { TxEmulator } from "@meshsdk/tx-emulator";
 import { describe, expect, it, vi } from "vitest";
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +23,7 @@ import {
   attest,
   attestorRound,
   DEALER_SEED_VERSION,
+  DEFAULT_GROUP,
   type DealerGroup,
   dealerGroupOf,
   dealerLabel,
@@ -38,7 +39,9 @@ import type { ChainProvider } from "./node.js";
 import { runVerdictCommand } from "./verdict-cli.js";
 import {
   attestorResolver,
+  attestorScripts,
   createMarketParts,
+  dealSharing,
   getMarket,
   listMarkets,
   marketDatumToData,
@@ -319,5 +322,40 @@ describe("dealer seed", () => {
     expect((await attest(rt, old, marketId, "Yes", [2, 4, 5])).signature).toHaveLength(96);
     // A version 2 dealing against the version 1 key is refused.
     await expect(attest(rt, { ...old, dealer: attestor.dealer }, marketId, "Yes", [1, 2, 3])).rejects.toThrow(/did not deal the recorded attestor group/);
+  }, 180_000);
+
+  it("a rerun of attest-deploy resumes an unregistered record with its own seed version, t and n", async () => {
+    const { rt } = await world();
+    const d = rt.wallets.deployer;
+    const sign = async (p: string) => (await d.wallet.signData(p, d.address)).signature;
+    // A record written before seed versions existed, whose registration was never recorded: no dealerVersion, no tx.
+    const v1 = await dealGroup(sign, { network: rt.network, threshold: 3, size: 5, version: 1 });
+    const networkTag = `verdict-${rt.network}`;
+    const a = attestorScripts(rt.ctx, { groupKey: v1.groupKey, networkTag, threshold: 3, size: 5 });
+    const old = { network: rt.network, networkTag, threshold: 3, size: 5, groupKey: v1.groupKey, shareKeys: v1.shareKeys, hash: a.hash, rewardAddress: a.rewardAddress, txs: {} };
+    const own = mkdtempSync(`${tmpdir()}/verdict-attestor-`);
+    writeFileSync(join(own, `${rt.network}.attestor.json`), `${JSON.stringify(old, null, 2)}\n`);
+
+    // Asked for another group size, it still registers the recorded group, dealt by version 1.
+    const log: string[] = [];
+    const rec = await deployAttestor(rt, { threshold: 2, size: 3 }, own, (m) => log.push(m));
+    expect(rec.txs.register).toMatch(/^[0-9a-f]{64}$/);
+    expect(loadAttestorRecord(rt.network, own)).toEqual({ ...old, txs: { register: rec.txs.register } });
+    expect(log[0]).toBe("Resuming the recorded attestor group (seed version 1, 3 of 5).");
+    expect(requireAttestor(rt, own).dealer.version).toBe(1);
+    // A record dealt by another key is refused before anything is sent.
+    const other = mkdtempSync(`${tmpdir()}/verdict-attestor-`);
+    const foreign = dealSharing(new TextEncoder().encode("another dealer"), 3, 5);
+    const b = attestorScripts(rt.ctx, { groupKey: foreign.groupKey, networkTag, threshold: 3, size: 5 });
+    const theirs = { ...old, groupKey: foreign.groupKey, shareKeys: foreign.shareKeys, hash: b.hash, rewardAddress: b.rewardAddress };
+    writeFileSync(join(other, `${rt.network}.attestor.json`), JSON.stringify(theirs));
+    await expect(deployAttestor(rt, DEFAULT_GROUP, other)).rejects.toThrow(/did not deal the recorded attestor group/);
+    expect(loadAttestorRecord(rt.network, other)!.txs).toEqual({});
+    // So is one left from another deployment, with a pointer to starting over.
+    const stray = mkdtempSync(`${tmpdir()}/verdict-attestor-`);
+    writeFileSync(join(stray, `${rt.network}.attestor.json`), JSON.stringify({ ...old, hash: "00".repeat(28) }));
+    await expect(deployAttestor(rt, DEFAULT_GROUP, stray)).rejects.toThrow(
+      /does not match this deployment's outcome policy, and it records no registration: remove .*devnet\.attestor\.json to deal a new group$/,
+    );
   }, 180_000);
 });
