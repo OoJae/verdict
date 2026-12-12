@@ -38,12 +38,12 @@ import {
   verdictScripts,
   yesName,
 } from "verdict-off-chain";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { checkAttestation } from "../attestor";
 import { VerdictError } from "../client";
 import type { LoadedAttestor } from "./attestor";
 import { hexBytes, scriptRewardAddress, testTxCbor } from "./attestor.testkit";
-import { ChainClient, type ChainProvider, fetchTxCbor, policySupply } from "./ChainClient";
+import { ChainClient, type ChainProvider, fetchTxCbor, INDEX_LAG_MS, NOT_INDEXED, policySupply } from "./ChainClient";
 import { checkDaoRecord, type LoadedDao } from "./dao";
 import { questionIndex, sha256Hex } from "./questions";
 import { hasVenue, recordScripts, scriptsFor } from "./scripts";
@@ -185,6 +185,8 @@ async function world(
       }
       // No CIP-20 message in these market transactions.
       if (/^txs\/[0-9a-f]{64}\/metadata$/.test(url)) return [];
+      // Each market's beacon was minted by the transaction that last wrote it.
+      if (/^assets\/[0-9a-f]{120}$/.test(url)) return { initial_mint_tx_hash: h32("d") };
       throw new Error(`unexpected GET ${url}`);
     },
     async submitTx(): Promise<string> {
@@ -1072,6 +1074,10 @@ describe("questions from the chain", () => {
           // Blockfrost's shape: one row per label.
           return [{ label: "674", json_metadata: { msg: messages[m[1]!] } }];
         }
+        // Each market was created by the transaction that last wrote it.
+        const a = /^assets\/([0-9a-f]{120})$/.exec(url);
+        const own = a && utxos.find((u) => u.output.amount.some((x) => x.unit === a[1]));
+        if (own) return { asset: a[1], initial_mint_tx_hash: own.input.txHash };
         throw new Error(`unexpected GET ${url}`);
       },
       async submitTx(): Promise<string> {
@@ -1122,3 +1128,249 @@ describe("questions from the chain", () => {
   });
 });
 
+
+describe("questions from a market's creation, and from a provider still indexing it", () => {
+  const at = Date.parse("2026-12-11T18:30:00Z");
+  const terms = { threshold: "0.1240", observeAt: at };
+  const TITLE = "Will ADA/USD be at or above 0.1240 USD at 2026-12-11 18:30 UTC?";
+  const tx = (c: string) => h32(c);
+  const T0 = 1_797_000_000_000;
+  const clock = { now: T0 };
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clock.now = T0;
+  });
+
+  // Mesh's providers throw the HTTP answer as a JSON string.
+  const httpError = (status: number, message: string) => JSON.stringify({ data: { status_code: status, message }, headers: {}, status });
+
+  /**
+   * Markets the question list lacks, each last written by `last`. `mints`
+   * names the transaction that minted a market's beacon (its own `last` when
+   * absent). Hashes and units in `unindexed` answer 404 (`<hash>/metadata`:
+   * only the message does), transactions in `failing` 500; `blockTimes` (s)
+   * is what txs/{hash} serves, else 404.
+   */
+  async function world(o: {
+    markets: { id: string; last: string; hash: string }[];
+    messages: Record<string, string[]>;
+    mints?: Record<string, string>;
+    unindexed?: Set<string>;
+    failing?: Set<string>;
+    blockTimes?: Record<string, number>;
+    koios?: boolean;
+  }) {
+    vi.spyOn(Date, "now").mockImplementation(() => clock.now);
+    const base = await marketDatum(h32("0"));
+    const utxos: UTxO[] = o.markets.map((m) => ({
+      input: { txHash: m.last, outputIndex: 0 },
+      output: {
+        address: ADDR.outcome,
+        amount: [
+          { unit: "lovelace", quantity: "3000000" },
+          { unit: OUTCOME + m.id, quantity: "1" },
+        ],
+        plutusData: cbor(marketDatumToData({ ...base, marketId: m.id, questionHash: m.hash })),
+      },
+    }));
+    const mintOf = (id: string) => o.mints?.[id] ?? o.markets.find((m) => m.id === id)?.last;
+    const reads: string[] = [];
+    const metadata = (h: string) => {
+      if (o.failing?.has(h)) throw httpError(500, "upstream trouble");
+      if (o.unindexed?.has(h) || o.unindexed?.has(`${h}/metadata`)) throw httpError(404, "The requested component has not been found.");
+      return o.messages[h] ? [{ label: "674", json_metadata: { msg: o.messages[h] } }] : [];
+    };
+    const common = {
+      async fetchAddressUTxOs(address: string) {
+        return utxos.filter((u) => u.output.address === address);
+      },
+      async submitTx(): Promise<string> {
+        throw new Error("not in this test");
+      },
+    };
+    const blockfrost = {
+      ...common,
+      async get(url: string) {
+        if (url.startsWith("assets/policy/")) return [];
+        reads.push(url);
+        let m = /^txs\/([0-9a-f]{64})\/metadata$/.exec(url);
+        if (m) return metadata(m[1]!);
+        m = /^txs\/([0-9a-f]{64})$/.exec(url);
+        if (m) {
+          const t = o.blockTimes?.[m[1]!];
+          if (t === undefined || o.unindexed?.has(m[1]!)) throw httpError(404, "The requested component has not been found.");
+          return { hash: m[1], block_time: t };
+        }
+        m = /^assets\/([0-9a-f]{120})$/.exec(url);
+        if (m) {
+          if (o.unindexed?.has(m[1]!)) throw httpError(404, "The requested component has not been found.");
+          return { asset: m[1], initial_mint_tx_hash: mintOf(m[1]!.slice(56)) };
+        }
+        throw new Error(`unexpected GET ${url}`);
+      },
+    };
+    const koios = Object.assign(Object.create(KoiosProvider.prototype) as KoiosProvider, {
+      ...common,
+      async get(url: string) {
+        if (url.startsWith("policy_asset")) return [];
+        throw new Error(`unexpected GET ${url}`);
+      },
+      async post(url: string, body: { _tx_hashes?: string[]; _asset_list?: [string, string][] }) {
+        reads.push(`${url} ${JSON.stringify(body)}`);
+        if (url === "tx_metadata") {
+          // A row for every transaction Koios knows, with or without a message.
+          return (body._tx_hashes ?? [])
+            .filter((h) => !o.unindexed?.has(h) && !o.unindexed?.has(`${h}/metadata`))
+            .map((h) => ({ tx_hash: h, metadata: o.messages[h] ? { 674: { msg: o.messages[h] } } : null }));
+        }
+        if (url === "tx_info") {
+          return (body._tx_hashes ?? [])
+            .filter((h) => !o.unindexed?.has(h) && o.blockTimes?.[h] !== undefined)
+            .map((h) => ({ tx_hash: h, tx_timestamp: o.blockTimes![h] }));
+        }
+        if (url === "asset_info") {
+          return (body._asset_list ?? [])
+            .filter(([p, n]) => !o.unindexed?.has(p + n))
+            .map(([p, n]) => ({ policy_id: p, asset_name: n, minting_tx_hash: mintOf(n) }));
+        }
+        throw new Error(`unexpected POST ${url}`);
+      },
+    });
+    const provider = (o.koios ? koios : blockfrost) as unknown as ChainProvider;
+    const client = new ChainClient({ provider, network: "preprod", deployment: RECORD, questions: async () => new Map() });
+    return { client, reads };
+  }
+
+  async function fixture() {
+    const hash = await sha256Hex(questionText(adaUsdQuestion("0.1240", at)));
+    const id = h32("1");
+    const created = tx("c");
+    return { hash, id, created, creation: { [created]: creationLines({ marketId: id, questionHash: hash, terms }) } };
+  }
+
+  for (const koios of [false, true]) {
+    it(`reads the beacon's minting transaction when the last one carries no message (${koios ? "Koios" : "Blockfrost"})`, async () => {
+      const { hash, id, created, creation } = await fixture();
+      // The market was last written by a proposal without a message.
+      const { client, reads } = await world({ markets: [{ id, last: tx("d"), hash }], messages: creation, mints: { [id]: created }, koios });
+      const m = (await client.listMarkets())[0]!;
+      expect(m.question?.title).toBe(TITLE);
+      expect(m.questionVerified).toBe(true);
+      expect(m.questionError).toBeNull();
+      expect(m.warnings?.some((w) => w.code.startsWith("question-"))).toBe(false);
+      const n = reads.length;
+      await client.listMarkets();
+      expect(reads.length).toBe(n);
+      if (koios) {
+        expect(reads).toContain(`asset_info ${JSON.stringify({ _asset_list: [[OUTCOME, id]] })}`);
+      } else {
+        expect(reads).toEqual([`txs/${tx("d")}/metadata`, `assets/${OUTCOME}${id}`, `txs/${created}/metadata`]);
+      }
+    });
+  }
+
+  it("keeps a creation message for another market or another question out, and settles that once", async () => {
+    const { hash, id, created, creation } = await fixture();
+    const other = h32("2");
+    const { client, reads } = await world({
+      // The same creation, claimed by a market it did not create; and a market that hashed another question.
+      markets: [
+        { id: other, last: tx("e"), hash },
+        { id, last: tx("d"), hash: h32("f") },
+      ],
+      messages: creation,
+      mints: { [other]: created, [id]: created },
+    });
+    const ms = await client.listMarkets();
+    for (const m of ms) {
+      expect(m.question).toBeNull();
+      expect(m.questionError).toBeNull();
+      expect(m.warnings?.map((w) => w.code)).toContain("question-unknown");
+    }
+    const n = reads.length;
+    await client.listMarkets();
+    expect(reads.length).toBe(n);
+  });
+
+  it("says a brand-new market is still being indexed, then finds its question once the provider serves it", async () => {
+    const { hash, id, created, creation } = await fixture();
+    const unindexed = new Set([created, OUTCOME + id]);
+    const { client } = await world({ markets: [{ id, last: created, hash }], messages: creation, unindexed });
+    const early = (await client.getMarket(id))!;
+    expect(early.question).toBeNull();
+    expect(early.questionError).toBe(NOT_INDEXED);
+    expect(early.warnings?.map((w) => [w.code, w.level])).toContainEqual(["question-unread", "caution"]);
+    expect(early.warnings?.some((w) => w.code === "question-unknown")).toBe(false);
+    clock.now += 30_000;
+    unindexed.clear();
+    const later = (await client.getMarket(id))!;
+    expect(later.question?.title).toBe(TITLE);
+    expect(later.questionError).toBeNull();
+  });
+
+  for (const koios of [false, true]) {
+    it(`takes a 404 as no message once it has lasted a few minutes (${koios ? "Koios" : "Blockfrost"})`, async () => {
+      const { hash, id, created, creation } = await fixture();
+      const { client, reads } = await world({ markets: [{ id, last: created, hash }], messages: creation, unindexed: new Set([created]), koios });
+      expect((await client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);
+      clock.now += INDEX_LAG_MS - 1_000;
+      expect((await client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);
+      clock.now += 2_000;
+      const late = (await client.listMarkets())[0]!;
+      expect(late.questionError).toBeNull();
+      expect(late.warnings?.map((w) => w.code)).toContain("question-unknown");
+      // Settled: not read again.
+      const n = reads.length;
+      await client.listMarkets();
+      expect(reads.length).toBe(n);
+    });
+  }
+
+  for (const koios of [false, true]) {
+    it(`takes a 404 on an old transaction's message as no message at once (${koios ? "Koios" : "Blockfrost"})`, async () => {
+      const { hash, id, created, creation } = await fixture();
+      // The provider knows the transaction, put in a block an hour ago, but has no message for it.
+      const { client, reads } = await world({
+        markets: [{ id, last: created, hash }],
+        messages: creation,
+        unindexed: new Set([`${created}/metadata`]),
+        blockTimes: { [created]: (T0 - 3_600_000) / 1000 },
+        koios,
+      });
+      const m = (await client.listMarkets())[0]!;
+      expect(m.questionError).toBeNull();
+      expect(m.warnings?.map((w) => w.code)).toContain("question-unknown");
+      expect(reads).toContain(koios ? `tx_info ${JSON.stringify({ _tx_hashes: [created] })}` : `txs/${created}`);
+    });
+  }
+
+  it("keeps each market's read error to itself when two markets ask the same question", async () => {
+    const { hash } = await fixture();
+    const [x, y] = [h32("3"), h32("4")];
+    // X's transaction cannot be read just now; Y's reads fine and names no question.
+    const { client } = await world({
+      markets: [
+        { id: x, last: tx("a"), hash },
+        { id: y, last: tx("b"), hash },
+      ],
+      messages: {},
+      failing: new Set([tx("a")]),
+    });
+    const byId = new Map((await client.listMarkets()).map((m) => [m.datum.marketId, m]));
+    expect(byId.get(x)!.questionError).toBe("upstream trouble (HTTP 500)");
+    expect(byId.get(y)!.questionError).toBeNull();
+    expect(byId.get(y)!.warnings?.map((w) => w.code)).toContain("question-unknown");
+    // And the other way round: Y listed ahead of X.
+    const swapped = await world({
+      markets: [
+        { id: y, last: tx("b"), hash },
+        { id: x, last: tx("a"), hash },
+      ],
+      messages: {},
+      failing: new Set([tx("a")]),
+    });
+    const again = new Map((await swapped.client.listMarkets()).map((m) => [m.datum.marketId, m]));
+    expect(again.get(x)!.questionError).toBe("upstream trouble (HTTP 500)");
+    expect(again.get(y)!.questionError).toBeNull();
+  });
+});

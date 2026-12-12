@@ -379,6 +379,36 @@ async function seedOf(wallet: BrowserWallet): Promise<UTxO> {
  */
 const isNotFound = isNotFoundError;
 
+/**
+ * How long a 404 for a market's transaction or beacon may still be the
+ * indexer catching up rather than "nothing there". The hosted indexer lists a
+ * new UTxO a few seconds before it serves the transaction that made it
+ * (FRICTION.md H25), so a brand-new market's message can answer 404 for a moment.
+ */
+export const INDEX_LAG_MS = 5 * 60_000;
+
+/** The question error of a market whose transaction the provider has not served yet. */
+export const NOT_INDEXED = "the provider has not indexed this new market's transaction yet";
+
+/** The CIP-20 messages of a batch of transactions (see `txMessagesSettled`). */
+interface SettledMessages {
+  messages: Map<string, string[] | null>;
+  failed: Map<string, unknown>;
+  /** Transactions the provider does not know (a 404, or no Koios row). */
+  unknown: Set<string>;
+}
+
+/** What the question lookup found for one market so far. */
+interface Lookup {
+  question?: QuestionDoc;
+  error?: unknown;
+  /** What answered 404: a transaction (`tx`) or the beacon (an asset unit), by key. */
+  unindexed: { key: string; tx?: string }[];
+}
+
+/** A market's lookup is settled per market and per transaction that last wrote it. */
+const lookupKey = (m: MarketUtxo) => `${m.datum.marketId}@${m.utxo.input.txHash}`;
+
 /** The DAO, with each market's DAO resolver cached. */
 interface DaoBase {
   dao: LoadedDao;
@@ -393,10 +423,21 @@ export class ChainClient implements VerdictClient {
   private questionsP: Promise<Map<string, QuestionDoc>> | null = null;
   /** Questions rebuilt from market transactions' CIP-20 messages, by question hash. */
   private readonly chainQuestions = new Map<string, QuestionDoc>();
-  /** Market transactions whose message names no question of theirs (a transaction never changes). */
+  /**
+   * Markets whose last transaction and creation name no question of theirs,
+   * by `lookupKey` (a transaction never changes, so neither does the answer).
+   */
   private readonly noQuestionIn = new Set<string>();
-  /** Why a question's transaction could not be read on the last try, by question hash (tried again on the next read). */
+  /**
+   * Why a market's question could not be read on the last try, by market id
+   * (tried again on the next read). By market, not by question hash: two
+   * markets can ask the same question and fail apart.
+   */
   private readonly questionReadErrors = new Map<string, string>();
+  /** Beacon minting transactions read so far, by asset unit (a beacon is minted once). */
+  private readonly beaconMints = new Map<string, string>();
+  /** When the 404s began for a transaction or a beacon this client has not been served since, by key. */
+  private readonly unindexedSince = new Map<string, number>();
   private daoLoaded: LoadedDao | null | undefined = undefined;
   private daoBase: DaoBase | null = null;
   private attestorLoaded: { attestor: LoadedAttestor; info: AttestorInfo } | null | undefined = undefined;
@@ -633,7 +674,7 @@ export class ChainClient implements VerdictClient {
       b.networkId,
     );
     market.staged = this.isStaged(m.datum.marketId);
-    market.questionError = market.question ? null : (this.questionReadErrors.get(m.datum.questionHash) ?? null);
+    market.questionError = market.question ? null : (this.questionReadErrors.get(m.datum.marketId) ?? null);
     // Indicative YES probability: the mid of the market's YES book, when it has
     // a bid and an ask of some size. Only orders against this market's own
     // collateral are in its book.
@@ -655,9 +696,12 @@ export class ChainClient implements VerdictClient {
    * The questions of markets the question list lacks (created in a browser,
    * or on another machine), from the CIP-20 message of the transaction that
    * last wrote each market UTxO: a creation message or resolution evidence
-   * (the SDK's `questionInLines`). A rebuilt question is kept only when its
-   * text hashes to the market's `question_hash`. Best effort: a market whose
-   * question cannot be read is shown without it, as before.
+   * (the SDK's `questionInLines`). A step without a message (a proposal
+   * anyone can build without one) hides the question there, so the
+   * transaction that minted the market's beacon, its creation, is read too,
+   * as the keepers do. A rebuilt question is kept only when its text hashes
+   * to the market's `question_hash`. Best effort: a market whose question
+   * cannot be read is shown without it, and says why.
    */
   private async findQuestions(markets: MarketUtxo[]): Promise<void> {
     const listed = await this.questions();
@@ -665,31 +709,155 @@ export class ChainClient implements VerdictClient {
       (m) =>
         !listed.has(m.datum.questionHash) &&
         !this.chainQuestions.has(m.datum.questionHash) &&
-        !this.noQuestionIn.has(m.utxo.input.txHash),
+        !this.noQuestionIn.has(lookupKey(m)),
     );
     if (missing.length === 0) return;
-    // A transaction whose message could not be read (a provider error, not a
-    // 404) is tried again on the next read, and its market says so instead of
-    // "no question reproduces the hash".
-    const { messages, failed } = await this.txMessagesSettled([...new Set(missing.map((m) => m.utxo.input.txHash))]);
+    const b = this.resolve();
+    const lookups = new Map<string, Lookup>(missing.map((m) => [m.datum.marketId, { unindexed: [] }]));
+    const at = (m: MarketUtxo) => lookups.get(m.datum.marketId)!;
+
+    // The transaction that last wrote each market.
+    const last = await this.txMessagesSettled([...new Set(missing.map((m) => m.utxo.input.txHash))]);
+    for (const m of missing) await this.lookIn(m, m.utxo.input.txHash, last, at(m));
+
+    // Then the transaction that minted its beacon, its creation, for each
+    // market still without a question and without a failed read.
+    const rest = missing.filter((m) => !at(m).question && at(m).error === undefined);
+    const created = new Map<string, string>();
+    await Promise.all(
+      rest.map(async (m) => {
+        const unit = b.scripts.outcome.hash + m.datum.marketId;
+        try {
+          const tx = await this.beaconMintTx(unit);
+          if (tx === null) at(m).unindexed.push({ key: unit });
+          else if (tx !== m.utxo.input.txHash) created.set(m.datum.marketId, tx);
+        } catch (e) {
+          at(m).error = e;
+        }
+      }),
+    );
+    const creations = await this.txMessagesSettled([...new Set(created.values())]);
+    for (const m of rest) {
+      const tx = created.get(m.datum.marketId);
+      if (tx) await this.lookIn(m, tx, creations, at(m));
+    }
+
     for (const m of missing) {
-      const tx = m.utxo.input.txHash;
-      const err = failed.get(tx);
-      if (err !== undefined) {
-        this.questionReadErrors.set(m.datum.questionHash, this.describe(err));
+      const id = m.datum.marketId;
+      const l = at(m);
+      if (l.question) {
+        this.chainQuestions.set(m.datum.questionHash, l.question);
+        this.questionReadErrors.delete(id);
         continue;
       }
-      this.questionReadErrors.delete(m.datum.questionHash);
-      if (!messages.has(tx)) continue;
-      const lines = messages.get(tx) ?? null;
-      const found = lines ? questionInLines(lines) : null;
-      const ok =
-        found !== null &&
-        found.marketId === m.datum.marketId &&
-        (await sha256Hex(questionText(found.question))) === m.datum.questionHash;
-      if (ok) this.chainQuestions.set(m.datum.questionHash, found.question);
-      else this.noQuestionIn.add(tx);
+      // A read that failed (a provider error) is tried again on the next read,
+      // and its market says so instead of "no question reproduces the hash".
+      // So is a 404 while the indexer may still be catching up.
+      let error = l.error;
+      let lagging = false;
+      if (error === undefined) {
+        try {
+          for (const u of l.unindexed) {
+            if (await this.stillIndexing(u.key, u.tx)) {
+              lagging = true;
+              break;
+            }
+          }
+        } catch (e) {
+          error = e;
+        }
+      }
+      if (error !== undefined) this.questionReadErrors.set(id, this.describe(error));
+      else if (lagging) this.questionReadErrors.set(id, NOT_INDEXED);
+      else {
+        this.questionReadErrors.delete(id);
+        this.noQuestionIn.add(lookupKey(m));
+      }
     }
+  }
+
+  /** What the message of `tx` (read in `r`) says about `m`'s question, added to `l`. */
+  private async lookIn(m: MarketUtxo, tx: string, r: SettledMessages, l: Lookup): Promise<void> {
+    if (r.failed.has(tx)) {
+      l.error ??= r.failed.get(tx);
+      return;
+    }
+    if (r.unknown.has(tx)) {
+      l.unindexed.push({ key: tx, tx });
+      return;
+    }
+    const lines = r.messages.get(tx) ?? null;
+    const q = lines ? questionInLines(lines) : null;
+    if (q && q.marketId === m.datum.marketId && (await sha256Hex(questionText(q.question))) === m.datum.questionHash) {
+      l.question = q.question;
+    }
+  }
+
+  /**
+   * The transaction that minted `unit` (for a market's beacon, its
+   * creation), or null when the provider does not know the asset yet.
+   * Blockfrost serves it as `initial_mint_tx_hash` of assets/{unit}, Koios as
+   * `minting_tx_hash` of asset_info. Other failures throw.
+   */
+  private async beaconMintTx(unit: string): Promise<string | null> {
+    const known = this.beaconMints.get(unit);
+    if (known) return known;
+    const p = this.provider;
+    let tx: unknown;
+    if (p instanceof KoiosProvider && p.post) {
+      const rows = (await p.post("asset_info", { _asset_list: [[unit.slice(0, 56), unit.slice(56)]] })) as Array<{
+        minting_tx_hash?: unknown;
+      }>;
+      tx = Array.isArray(rows) ? rows[0]?.minting_tx_hash : undefined;
+    } else {
+      try {
+        tx = ((await p.get(`assets/${unit}`)) as { initial_mint_tx_hash?: unknown } | null)?.initial_mint_tx_hash;
+      } catch (e) {
+        if (isNotFound(e)) return null;
+        throw e;
+      }
+    }
+    if (!isTxHash(tx)) return null;
+    this.beaconMints.set(unit, tx);
+    return tx;
+  }
+
+  /**
+   * Whether a 404 for `key` (a market's transaction, or its beacon) may still
+   * be the indexer catching up: the transaction reached a block less than
+   * INDEX_LAG_MS ago, or the provider does not know it and its 404s began
+   * less than INDEX_LAG_MS ago. After that a 404 means nothing is there.
+   */
+  private async stillIndexing(key: string, tx?: string): Promise<boolean> {
+    const now = Date.now();
+    const t = tx ? await this.blockTime(tx) : null;
+    if (t !== null) return now - t < INDEX_LAG_MS;
+    const since = this.unindexedSince.get(key) ?? now;
+    this.unindexedSince.set(key, since);
+    return now - since < INDEX_LAG_MS;
+  }
+
+  /**
+   * When a transaction reached a block (ms), or null when the provider does
+   * not know it: `block_time` of txs/{hash}, or Koios's `tx_timestamp` of
+   * tx_info. Other failures throw.
+   */
+  private async blockTime(txHash: string): Promise<number | null> {
+    const p = this.provider;
+    let t: unknown;
+    if (p instanceof KoiosProvider && p.post) {
+      const rows = (await p.post("tx_info", { _tx_hashes: [txHash] })) as Array<{ tx_timestamp?: unknown }>;
+      t = Array.isArray(rows) ? rows[0]?.tx_timestamp : undefined;
+    } else {
+      try {
+        t = ((await p.get(`txs/${txHash}`)) as { block_time?: unknown } | null)?.block_time;
+      } catch (e) {
+        if (isNotFound(e)) return null;
+        throw e;
+      }
+    }
+    const s = Number(t);
+    return Number.isFinite(s) && s > 0 ? s * 1000 : null;
   }
 
   // ------------------------------------------------------------- readers
@@ -1333,31 +1501,36 @@ export class ChainClient implements VerdictClient {
   /**
    * Like `txMessages`, but a read that fails is reported in `failed` (by
    * hash, with its error) instead of failing them all. A transaction the
-   * provider does not know (404) has no message: null in `messages`.
+   * provider does not know (404) has no message: null in `messages`, and
+   * listed in `unknown`, as is one Koios has no row for.
    */
-  private async txMessagesSettled(hashes: string[]): Promise<{ messages: Map<string, string[] | null>; failed: Map<string, unknown> }> {
+  private async txMessagesSettled(hashes: string[]): Promise<SettledMessages> {
     const messages = new Map<string, string[] | null>();
     const failed = new Map<string, unknown>();
-    if (hashes.length === 0) return { messages, failed };
+    const unknown = new Set<string>();
+    if (hashes.length === 0) return { messages, failed, unknown };
     const p = this.provider;
     if (p instanceof KoiosProvider && p.post) {
       try {
         const rows = (await p.post("tx_metadata", { _tx_hashes: hashes })) as Array<{ tx_hash?: string; metadata?: unknown }>;
         for (const r of Array.isArray(rows) ? rows : []) if (r.tx_hash) messages.set(r.tx_hash, cip20Lines(r.metadata ?? null));
+        for (const h of hashes) if (!messages.has(h)) unknown.add(h);
       } catch (e) {
         for (const h of hashes) failed.set(h, e);
       }
-      return { messages, failed };
+      return { messages, failed, unknown };
     }
     for (const h of hashes) {
       try {
         messages.set(h, cip20Lines(await p.get(`txs/${h}/metadata`)));
       } catch (e) {
-        if (isNotFound(e)) messages.set(h, null);
-        else failed.set(h, e);
+        if (isNotFound(e)) {
+          messages.set(h, null);
+          unknown.add(h);
+        } else failed.set(h, e);
       }
     }
-    return { messages, failed };
+    return { messages, failed, unknown };
   }
 
   async evidenceOf(market: Market): Promise<EvidenceSet> {
