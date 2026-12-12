@@ -99,43 +99,44 @@ Finality comes from time alone; no transaction is needed.
 - **C11** Every resolver key signs.
 - **C12** When the config's creation fee is non-zero, the outputs at exactly `fee_address` whose inline datum is `CreationFee{m}` hold at least that many lovelace in total.
 
-**ProposeResolution{o, out_ix}** (PR1–PR4):
-- The status is Open.
-- `lo ≥ resolve_after` and `hi ≤ resolution_timeout`.
-- The resolver credential for `o` authorizes.
-- The continuation keeps the address and beacon, has no less lovelace, and changes only the status, to `Proposed{o, hi + cw}`.
+**ProposeResolution{o, out_ix}:**
+- **PR1** The status is Open.
+- **PR2** `lo ≥ resolve_after` and `hi ≤ resolution_timeout`, both bounds finite.
+- **PR3** The resolver credential for `o` authorizes.
+- **PR4** The continuation keeps the address and beacon, has no less lovelace, and changes only the status, to `Proposed{o, hi + cw}`.
 
-**Veto{out_ix}** (VT1–VT3): the status is Proposed. VT1 `hi < f`; VT2 the guardian authorizes; VT3 the continuation is as in PR4 with the status `Disputed{o, hi + cw}`.
+**Veto{out_ix}:** the status is Proposed. **VT1** `hi < f`; **VT2** the guardian authorizes; **VT3** the continuation is as in PR4 with the status `Disputed{o, hi + cw}`.
 
-**Arbitrate{o', out_ix}** (AR1–AR3): the status is Disputed. AR1 `hi < d`; AR2 the guardian authorizes; AR3 the continuation is as in PR4 with the status `Decided{o'}`.
+**Arbitrate{o', out_ix}:** the status is Disputed. **AR1** `hi < d`; **AR2** the guardian authorizes; **AR3** the continuation is as in PR4 with the status `Decided{o'}`.
 
-**Retire** (RT1–RT3): `lo > claim_deadline`, the beacon is burnt, and the creator authorizes.
+**Retire:** **RT1** `lo > claim_deadline`; **RT2** this market's beacon is burnt, and nothing else under the policy; **RT3** the creator authorizes.
 
-**RetireBeacon:** burns exactly one beacon whose market UTxO is spent in the same transaction.
+**RetireBeacon:** **RB1** exactly one beacon is burnt, and nothing else is minted under the policy; **RB2** that beacon's market UTxO is spent in the same transaction, so the spend handler runs, where only Retire can succeed.
 
 ### pool
 
-The `mint` and `spend` handlers only require the pool's own withdrawal. The `withdraw` handler (the accountant) runs once per transaction, with `Account([m])` (one market per transaction in v1).
+The `mint` (**PM1**) and `spend` (**PS1**) handlers only require the pool's own withdrawal. The `withdraw` handler (the accountant) runs once per transaction, with `Account([m])` (one market per transaction in v1). The `publish` handler (**PP1**) accepts only the credential's registration: it can never be deregistered or delegated.
 
-**W1–W3:**
-- Every pool input carries a `PoolDatum` for `m`.
-- Only `yes_name(m)` and `no_name(m)` are minted or burnt under the policy.
+- **K15** A pool UTxO is spent, or positions are minted or burnt, only in a transaction that runs the accountant: the pool credential's withdrawal (PM1, PS1).
+- **W1** The accountant runs as the pool's own script credential, for any withdrawal amount, and its redeemer names exactly one market.
+- **W2** Every pool input carries an inline `PoolDatum` for `m`.
+- **W3** Only `yes_name(m)` and `no_name(m)` are minted or burnt under the policy.
 
 **Modes**, checked in order:
-1. **PURE_BURN** (K17): no pool inputs or outputs, and only burns. Accepted.
-2. **SWEEP** (K13): the pool inputs have identical datums, and `lo > claim_deadline`.
+1. **PURE_BURN** (**K17**): no pool inputs or outputs, and only burns. Accepted.
+2. **SWEEP** (**K13**): the pool inputs have identical datums, and `lo > claim_deadline`.
    - There is no pool output and no mint.
    - Residual `R`, creator cut `cc = ⌊R·creator_share_bps/10000⌋`, protocol cut `pc = R − cc`.
    - Each non-zero cut is paid to its address by outputs tagged `SweepTag{m, role}`.
    - The beacon and Settings are not read.
-3. **ACCOUNT**: the market datum is read from a reference input that holds the beacon at the outcome address (AC1).
+3. **ACCOUNT**: **AC1** the market datum is read from a reference input that holds the beacon at the outcome address.
    - **AC2** Pool inputs carry `canonical(md)`.
    - **AC3** At most one pool output, which is clean: the exact address, the canonical datum, no reference script, and only lovelace plus the exact collateral.
    - **AC4** `Δ` = collateral out − collateral in.
 
 ### Accountant case table (ACCOUNT mode)
 
-Ten rows; with SWEEP (K13) and PURE_BURN (K17) above and the role rule K16 below they make up rules K1–K17. K14 is unused, and K15 (a pool spent without the accountant) is enforced by the pool's spend handler.
+Ten rows; with SWEEP (K13), PURE_BURN (K17) and K15 above and the role rule K16 below they make up rules K1–K17. K14 is unused. K15 is enforced by the pool's mint and spend handlers, not by the accountant.
 
 | Label | Shape | Requirement |
 |---|---|---|
@@ -150,6 +151,8 @@ Ten rows; with SWEEP (K13) and PURE_BURN (K17) above and the role rule K16 below
 | K10 merge | `Y = N = 0` (no mint and no burn), ≥ 2 pools in, 1 out | `Δ ≥ 0` |
 | K10x touch | no mint, any other shape | reject |
 
+The redeem row pays by the effective resolution, for `y` YES and `n` NO burnt (`y ≠ n`): **K5** `Final(Yes)` pays `y·unit`; **K6** `Final(No)` pays `n·unit`; **K7** `Final(Void)` pays `(y + n)·unit/2`; **K8** `TimedOut` pays `(y + n)·unit/2`.
+
 **K16** (poisoned roles, checked on mint): the pool credential must not be:
 - a resolver;
 - the guardian;
@@ -160,14 +163,15 @@ The outcome credential must not be the creator's or fee address's payment creden
 ### verdict_settings
 
 This is the ContractsLibrary `settings/reference` body (one-shot NFT, timelocked Propose/Apply, Close). The datum predicate is `validate_market_config`, which checks CF1–CF11:
-- the collateral list is non-empty, has at most 8 entries, is unique, and contains no ADA;
-- `min_unit` is even and within bounds;
-- creation fee ≤ 100 ADA;
-- mint fee ≤ 200 bps;
-- creator share ≤ 5000 bps;
-- the windows are between deployment floors and their ceilings;
-- the fee address is a key address;
-- the guardian is well-formed.
+- **CF1** the datum is a `MarketConfig`; a value of another shape fails;
+- **CF2** the collateral list is non-empty, has at most 8 entries, is unique, and contains no ADA;
+- **CF3** `min_unit` is even and within bounds;
+- **CF4** creation fee ≤ 100 ADA;
+- **CF5** mint fee ≤ 200 bps;
+- **CF6** creator share ≤ 5000 bps;
+- **CF7** the challenge window, **CF8** the claim window and **CF9** the trading and resolution windows are between deployment floors and their ceilings;
+- **CF10** the fee address is a key address;
+- **CF11** the guardian is well-formed.
 
 ### committee
 
@@ -191,12 +195,14 @@ A limit order for any two native assets, used to trade YES and NO against the co
 
 No fee is taken. Proceeds accumulate in the continuation until the owner cancels. An order UTxO without a well-formed inline `OrderDatum` can be spent by nobody, so the SDK only places orders it built itself.
 
+**OB1** (off-chain) The validator fills any order as its datum states (F2). The SDK's book holds an order only if one asset is a market's exact YES or NO under this deployment's pool policy and the other is that market's exact collateral, and `buyParts` and `sellParts` refuse to fill any other order.
+
 ### resolve_effect (L2, DAO-resolved markets)
 
 Lets a ContractsLibrary DAO poll resolve one market. A DAO-resolved market's resolver is `PerOutcome { yes, no, void }`, where each credential is `Script(resolve_effect(proposal_policy, outcome_policy, market_id, side))` for its side. A poll lists the three hashes as its `results`, one option per outcome. When the poll ends, the DAO's proposal validator declares the winner (the single top option, with at least the `execute` threshold) in `EndProposal { winner }` and requires the winner's withdrawal. That withdrawal is also the resolver credential `outcome` checks in PR3, so ending the poll and proposing the market happen in one transaction.
 
 **withdraw** (anyone may submit):
-- **RE1** `am_i_the_winner(proposal_policy, own_hash)`: exactly one input at the proposal validator's address holding a proposal token is spent, with `EndProposal { winner: Some(own_hash) }`. The proposal validator has already checked that declaration against the tally.
+- **RE1** `am_i_the_winner(proposal_policy, own_hash)`: exactly one input at the proposal validator's address holding a proposal token is spent, with `EndProposal { winner: Some(own_hash) }`. RE1 relies on the proposal validator, which runs in the same transaction and refuses a winner the tally does not give; the end-to-end suite shows a forged winner refused there.
 - **RE2a** The transaction proposes exactly one market, and it is this one on `side`: exactly one input at the outcome address is spent with `ProposeResolution`, its inline `MarketDatum` names `market_id`, it holds that beacon, and the proposed outcome is `side`. `outcome` checks the status, the window and the continuation.
 - **RE4** (with RE2a) The poll is this market's poll. Its inline `ProposalDatum` must satisfy both:
   - `results == [y, n, v]`, where the market's resolver is `PerOutcome { Script(y), Script(n), Script(v) }` and this script is the one for `side`. A poll with one option, options out of order, or a fourth option cannot propose.
@@ -356,3 +362,76 @@ If a source still answers with no such candle 10 minutes after the observation t
 **Limits.**
 - Both keepers trust the two exchanges' public data.
 - On preprod one operator runs the resolver, holds all three guardian keys and all five attestor shares, so these roles are not independent there (§7).
+
+## Appendix A. Attack catalogue
+
+Test names and the attack report (`reports/attacks/`) use the ids below. A validator test named `a16_…`, or an end-to-end case named `A16 (…)`, builds attack A16. A test named after a rule (`k13_…`, `pr3_…`, `ba2_…`) checks that rule. Each attack is a mutation of an honest transaction, which the same test shows is accepted. A row marked *control* is an accepted transaction: it shows that an exit or a mode the attack targets still works. The Rule column names the invariant or case-table row each attack breaks; every id there is defined above. `frontend/src/data/attacks.test.ts` fails if a test or report cites an id this appendix or the spec does not define.
+
+| Id | Attack | Rule |
+|---|---|---|
+| A1 | Mint against a market read from a look-alike: a beacon under another policy, or the real beacon held at another address | AC1 |
+| A2 | Two pool inputs each pay one redeem | K5, I11 |
+| A3 | Mint one slot after the cutoff, or with no upper bound | K11, K12, I12 |
+| A4 | Propose before `resolve_after`, after `resolution_timeout`, or with no lower bound | PR2 |
+| A5 | Create a market with an odd unit, a unit below `min_unit`, ADA as collateral, or a sibling of an allowed collateral | C6 |
+| A6 | Put a junk token, or a token under a look-alike policy, in a pool output | AC3, I10 |
+| A6b | Count a sibling of the collateral (same policy, another name) as collateral: in a pool output, or from a pool input toward a payout | AC3, AC4, I10 |
+| A7 | Pay a pool output to the pool address with a stake credential | AC3 |
+| A8 | Put a reference script on a pool output | AC3 |
+| A9 | Mint 10 YES with 9 NO | K2 |
+| A10 | Mint YES and burn NO in one transaction | K3 |
+| A11 | Run the accountant on nothing, or deposit into a fresh pool without minting | K10x |
+| A12 | Burn a single side during the challenge window | K9 |
+| A13 | Redeem single sides with a window that straddles the resolution timeout, or with no lower bound | K9, I12 |
+| A14 | Redeem with a window that straddles or follows the claim deadline, or with no upper bound | K12, K13, I12 |
+| A15 | Sweep at the claim deadline, or before it without the beacon; or pay a cut short, untagged, tagged for another market, to another address, or both cuts in one output | K13 |
+| A16 | Create a market without spending its seed, mint a second beacon or name, or name the beacon freely | C1, C2, I5 |
+| A17 | Propose with a continuation that edits a term, extends the claim deadline, strips lovelace, burns the beacon, moves elsewhere, or carries a junk token or a reference script | PR4, I6 |
+| A18 | Veto without the guardian, at `finalize_after`, or on a market that is not Proposed | VT1, VT2, I6 |
+| A19 | Propose again on a Proposed or Decided market | PR1, I6 |
+| A20 | Create or mint while S_M is paused, or create with terms that differ from the config's snapshot | C5, C7, K1 |
+| A22 | Read S_M from a look-alike Settings NFT under another policy | C5, K1, I8 |
+| A23 | Spend a pool or mint positions without the accountant, or name two markets in its redeemer | K15, W1 |
+| A24 | Retire at the claim deadline, without a lower bound, or without the creator | RT1, RT3 |
+| A27 | Bring a pool input with a non-canonical datum, or a pool of another market, into a market's equation | AC2, W2 |
+| A28 | Sweep pools whose snapshots differ, one of them planted to pay the attacker | K13 |
+| A29 | Deregister or delegate the pool credential | PP1 |
+| A30 | *Control:* burning sets and redeeming still work while S_M is paused | I7, I8 |
+| A31 | Fill two orders into one continuation, fill below the price, drop or add a third asset, or cancel without the owner (a key that did not sign, a script that did not run) | F1, F2, F3, F6, I18 |
+| A31b | List a counterfeit order, whose tokens sit under another policy and are named like a market's YES and its collateral, for a buyer to fill | OB1 |
+| A31c | Fill after `valid_until`, or with no upper bound when the order has one | F5 |
+| A32 | *Control:* a sweep after the creator retired the market needs no beacon | K13, I13 |
+| A33 | Mint on a market in which the pool credential holds a role (resolver, guardian, creator or fee address), or the outcome credential is the creator or fee address. Its control shows that a pure burn satisfies a `Script(pool)` resolver | K16, K17, I17 |
+| A36 | Create with a malformed party: a 29-byte creator or resolver hash, or a pointer stake credential | C10 |
+| A36b | Create without a resolver key's signature, single or per outcome | C11 |
+| A37 | Name the outcome script as resolver or guardian | C9 |
+| A38 | Claim the timeout's half payout on a market proposed before its timeout whose challenge window runs past it | K9, P10 |
+| A39 | Spend one pool and recreate it as it was | K10x |
+| A40 | Merge pools and keep some collateral | K10 |
+| A41 | Write a `finalize_after` or `decide_by` other than `hi + challenge_window` | PR4, VT3 |
+| A42 | Arbitrate without the guardian, at `decide_by`, or on a market that is not Disputed | AR1, AR2, I6 |
+| A44 | Pay two pool outputs in one accountant transaction | AC3 |
+| A45 | *Control:* a pure burn after the claim deadline is accepted | K17 |
+| A46 | *Control:* rewards credited to the pool's reward account do not block minting, since the accountant runs whatever the withdrawal amount | W1, I7 |
+
+A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A46.
+
+**Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` named `p<n>_…` check properties of the pure accountant and phase functions, most with random inputs:
+
+| Id | Property | Rule |
+|---|---|---|
+| P2 | An unequal or mixed mint is refused, whatever it pays | K2, K3 |
+| P4 | A burn of `y` YES and `n` NO frees at most `unit·max(y, n)` of backing | I1 |
+| P5 | A mint is accepted exactly when it pays `k·unit` plus the fee | K1 |
+| P7 | The mint fee rounds up, by less than one base unit | K1 |
+| P8 | The sweep's two cuts add up to the residual, and the creator's is not the larger | K13 |
+| P9 | A config is accepted exactly when it is within its bounds | CF2–CF11 |
+| P10 | Status is evaluated before time, and a final resolution stays final as time passes | I6 |
+| P11 | Position names are 32 bytes, YES and NO differ, and different markets never share one | W3, I4 |
+| P12 | Complete sets always pay `unit` each, whatever the resolution | K4, I7 |
+| P13 | Every accountant observation falls into exactly one row of the case table | K1–K12 |
+| P15 | Credentials are exactly 28 bytes, and only well-formed addresses pass | C10, CF10, CF11 |
+
+P1, P3, P6 and P14 are unused.
+
+**Other ids in test names.** E1–E13 number the honest end-to-end scenarios on the TxEmulator (`off-chain/src/verdict/lifecycle.test.ts`), and Y1, Y2, Y3 and Y5 the parts of them the devnet test runs (`lifecycle.integration.test.ts`). They are not attacks. The proof tests of the 2026-12-11 review (`reports/review/`) are named after that review's own findings, not after this table.

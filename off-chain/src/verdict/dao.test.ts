@@ -273,7 +273,7 @@ describe("DAO-resolved markets on the TxEmulator (L2)", () => {
       ttlMs: TTL,
     });
     expect(fakeEnd.outcome).toBe("No");
-    const f2 = await w.reject(w.deployer, fakeEnd, "No declared the winner against a Yes tally (the DAO's proposal validator)");
+    const f2 = await w.reject(w.deployer, fakeEnd, "RE1: No declared the winner against a Yes tally (the DAO's proposal validator refuses it)");
     expect(f2.map((f) => f.tag)).toContain("SPEND");
 
     // The YES effect without the poll ending: RE1 fails.
