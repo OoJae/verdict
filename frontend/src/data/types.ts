@@ -447,9 +447,10 @@ export interface PollView {
   /** Ballots cast and not yet counted into the tally, when read (the market page reads them). */
   uncounted: { totals: VoteTotals; votes: number } | null;
   /**
-   * The poll's address when it is the proposal script's with a stake key
-   * attached, not the DAO's own poll address; null at that address. The DAO
-   * and the market's effects count such a poll like any other.
+   * The poll's address when it is the proposal script's with a stake part
+   * attached (a key, a script or a pointer), not the DAO's own poll address;
+   * null at that address. The DAO and the market's effects count such a poll
+   * like any other.
    */
   stakeVariantAddress: string | null;
 }
@@ -460,8 +461,9 @@ export interface MarketDao {
   effects: { yes: Hex; no: Hex; void: Hex };
   /**
    * Which resolve_effect build those scripts are. "current" also checks that a
-   * poll lists the market's three options and that its voting opens at or
-   * after `resolveAfter` (RE4); "v1" markets were created before that check.
+   * poll lists the market's three options and that its draft is set to end at
+   * or after `resolveAfter` (RE4: start_time + draft_length), however early it
+   * is accepted; "v1" markets were created before that check.
    */
   version: "current" | "v1";
   /** Its polls (usually none or one), or null when the DAO's polls could not be read. */
