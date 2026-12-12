@@ -24,6 +24,9 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | Guardian | Native-script M-of-N, or the `dispute` script with an arbiter (anyone may then veto with a bond); snapshotted per market. Can Veto a live proposal, which makes the market Disputed, then Arbitrate before `decide_by` | Acts only on a proposal and only inside its windows. Inaction after a veto leads to Void |
 | Committee | M-of-N credential (`committee`) that governs the market config (S_M) | CF1–CF11 bounds, the Settings `apply_delay`, and the fact that live markets use snapshots |
 | Holders | Mint, burn, redeem, merge | Can always exit without admin, resolver or Settings cooperation (I7) |
+| Combo maker | Quotes a combo ticket (`combo`): its legs, both stakes and its times, with its own stake locked. Cancels the quote until someone takes it | Cannot change or withdraw a taken ticket (CB6) |
+| Combo taker | Takes a whole quote with its own stake and one signature, naming the address it is paid at | Cannot change the quote's terms (CB5) |
+| Settler | Anyone. Submits a combo settlement or refund and pays its fee | Can only pay each party what the legs decide, at the ticket's own addresses (CB9, CB10) |
 
 ## 3. Scripts
 
@@ -40,8 +43,9 @@ Verdict is a settlement layer for binary event markets built as **conditional to
 | `bls_attestor` (L3) | withdraw, publish | outcome policy, group public key (96-byte compressed G2), network tag |
 | `dispute` (open disputes) | withdraw (guardian), mint (bond token), spend (bonds), publish | outcome policy, arbiter `Credential`, bond (lovelace) |
 | `when_verdict` | withdraw, publish | outcome policy, market id, side (`Outcome`), `then` (`Credential`) |
+| `combo` (combo tickets) | spend | outcome policy, `settle_window` (ms) |
 
-The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script. `dispute` and `when_verdict` also depend on `outcome` alone. A market names its guardian as a plain credential snapshotted from S_M, so `dispute` becomes the guardian of new markets through a committee config change, with no other script rebuilt.
+The hash order has no cycles: native scripts, then S_C (the library's Settings), then `committee`, then S_M, then `outcome`, then `pool`. `order` depends on nothing, and adding it changed no other script. `resolve_effect` depends on `outcome` and on a ContractsLibrary DAO's proposal validator, and `bls_attestor` on `outcome` alone; nothing depends on either, so adding them changed no other script. `dispute`, `when_verdict` and `combo` also depend on `outcome` alone, and nothing depends on them. A market names its guardian as a plain credential snapshotted from S_M, so `dispute` becomes the guardian of new markets through a committee config change, with no other script rebuilt.
 
 ## 4. State
 
@@ -54,6 +58,8 @@ The hash order has no cycles: native scripts, then S_C (the library's Settings),
 **Position tokens.** They are issued under the `pool` policy:
 - `yes_name(m) = 0x01 ‖ m[0..31]`
 - `no_name(m) = 0x00 ‖ m[0..31]`
+
+**Combo quote and ticket.** A quote sits at the `combo` address with an inline `ComboDatum` whose `taken` is `None`, holding exactly the maker's deposit in lovelace and the maker's stake. A take spends it into a ticket at the same address: the same datum with `taken = Some(Taken { taker, quote })`, holding exactly two deposits and the pot (both stakes). A settlement or refund spends the ticket into two outputs, one per party, each tagged with an inline `ComboPaid { ticket, party }`. No token marks a quote or a ticket; the validator checks the value it holds when it is taken (CB2).
 
 **Status machine:**
 
@@ -271,6 +277,49 @@ A credential that authorizes only after a market has resolved a chosen side, so 
 
 It holds nothing and changes nothing. A result can be proven while the market UTxO exists, which is until its creator retires it after the claim deadline; a market that times out `Open` has no result here.
 
+### combo (combo tickets)
+
+A two-party contract that settles on Verdict results. A **maker** quotes "every one of these legs ends on its side" with its own stake locked in full; a **taker** takes the whole quote with one signature, locking its stake; once the legs are final, anyone settles, and the pot goes to the taker if every leg hit and to the maker if any leg missed. The stakes fix the price: 50 tUSD from the maker against 10 from the taker pays 5 to 1, and taking it breaks even if every leg hits one time in six. Each leg is a market read by reference exactly as `when_verdict` reads one, so nothing in `outcome` or `pool` knows about combos, and a leg changes nothing in its market.
+
+`ComboDatum { maker: Address, legs: List<Leg { market_id, side }>, on_void: RefundAll | DropLeg, stake: AssetClass, maker_stake, taker_stake, deposit, take_until, settle_by, taken: Option<Taken { taker: Address, quote: OutputReference }> }`. Both stakes are in `stake`, a native asset; `deposit` is lovelace each party leaves with the ticket so that every output of its life holds the ledger's minimum, and each gets its own deposit back in every case. The instance's parameters are the outcome policy and `settle_window`: the least time a ticket can still be settled by its legs after every leg is final.
+
+**Take{out_ix, taker}** (anyone; the quote must have `taken = None`):
+- **CB1** The terms: the maker is a well-formed address; `stake` is a native asset (not lovelace); `maker_stake`, `taker_stake` and `deposit` are positive; there are 1 to 8 legs, each on Yes or No, and no market appears twice.
+- **CB2** The quote holds exactly `deposit` lovelace and `maker_stake` of `stake`, nothing else. A quote of another shape can never be taken.
+- **CB3** The transaction's upper bound is finite and at most `take_until`.
+- **CB4** Every leg is a reference input at the outcome address holding its beacon, with an inline `MarketDatum` naming it, and that market is `Open`, with `resolution_timeout + 2·challenge_window + settle_window ≤ settle_by ≤ claim_deadline`. Every market is final by `resolution_timeout + 2·challenge_window` whatever its resolver and guardian do (a proposal by the timeout, a veto inside its window, a decision before `decide_by`, or Void), and none can be retired before its claim deadline, so every leg reads final, and can still be read, for at least `settle_window` before `settle_by`.
+- **CB5** Output `out_ix` is the ticket: at the quote's own full address, with no reference script, its inline datum the quote's with `taken := Some(Taken { taker, quote: own_ref })`, where `taker` is a well-formed address, holding exactly `2·deposit` lovelace and `maker_stake + taker_stake` of `stake`, nothing else. Because the ticket names its quote, two quotes can never be taken into one ticket.
+
+**Cancel** (the maker): **CB6** `taken = None` and `is_authorized(maker.payment_credential)`: a signature, or the maker script's own withdrawal. A taken ticket can never be cancelled.
+
+**Settle{maker_ix, taker_ix}** (anyone; the input must be a ticket):
+- **CB7** The transaction's upper bound is finite and at most `settle_by`.
+- **CB8** Each leg reads its market's effective resolution at the transaction's lower bound (§4): a reference input at the outcome address holding the leg's beacon, read as in CB4. `Final` on the leg's side is a hit, on the other side a miss, `Final(Void)` or `TimedOut` is Void (as the pool pays it), and a market that is still `Pending`, or not among the reference inputs, is unknown. A settlement with no finite lower bound reads every proposal as pending.
+- **CB9** The legs decide, by the case table below. While they do not, the ticket cannot be settled.
+- **CB10** Output `maker_ix` pays the datum's `maker` and output `taker_ix` pays the ticket's `taker`, each at exactly that full address, each with an inline `ComboPaid { ticket: own_ref, party }` naming this ticket and that party, each with at least `deposit` lovelace and at least the party's share of `stake`: the whole pot to the winner, or each its own stake on a refund. The settler may add to either output.
+
+**Expire{maker_ix, taker_ix}** (anyone; the input must be a ticket): **CB11** The transaction's lower bound is after `settle_by`, and both parties are paid as CB10 states for a refund. It reads no market.
+
+| Legs at the lower bound | `RefundAll` | `DropLeg` |
+|---|---|---|
+| Any leg missed | the maker wins the pot | the maker wins the pot |
+| No miss, a leg unknown | not decided | not decided |
+| Every leg hit | the taker wins the pot | the taker wins the pot |
+| No miss or unknown, at least one Void and one hit | both stakes go back | the taker wins the pot |
+| Every leg Void | both stakes go back | both stakes go back |
+
+A miss decides at once, whatever the other legs read, and a final result never changes (I6), so a settlement made as soon as one leg misses can never be contradicted by a later one. Every leg read final stays final, so a decision, once reached, stands for every later lower bound until `settle_by`.
+
+**Choices.**
+- *Whole quotes only.* A take takes the whole quote; there are no partial takes. A maker who wants to offer more posts several quotes.
+- *No fee.* Like the order venue, `combo` takes no fee and reads no Settings (I8 holds). The settler pays the transaction fee and is paid nothing; the keeper settles because the winning party wants its pot.
+- *Void legs.* `RefundAll` treats a Void leg as cancelling the ticket. With `DropLeg` the price stays as quoted with fewer legs, which favours the taker, so a maker quotes it knowingly.
+- *Timeout.* A ticket nobody settles by `settle_by` goes back to both parties (CB11). Settling and refunding never overlap, because settling needs `hi ≤ settle_by` and refunding `lo > settle_by`.
+
+**How combos differ from derived markets.** A derived market is a pooled market whose resolver reads other markets: its positions are tokens anyone can mint, trade and redeem, and its result passes through the proposal, the challenge window and the guardian like any market's. A combo ticket is a fixed bilateral contract: two parties, one price, no tokens and no pool. It has no resolution step of its own, because it reads the legs' final results directly, and nobody claims, because the settlement pays both parties at their own addresses. The maker's whole liability is locked when it quotes, so a ticket is collateralized from the moment it exists.
+
+**Off-chain.** The SDK (`off-chain/src/verdict/combo.ts`) lists only quotes and tickets at the instance's exact address whose datum decodes, whose terms pass CB1 and that hold exactly what their datum states (`asCombo`); anyone can pay something else to the address. `quoteComboParts` refuses legs that are not `Open` or leave no `settle_by` between their latest final time plus the settle window and their earliest claim deadline, and sizes `deposit` so that the quote, the ticket and both settlement outputs, paid to the longest address a taker can give, hold the ledger's minimum. By default `take_until` is the earliest leg cutoff and `settle_by` the latest time the legs allow. `settleComboParts` reads only the legs the decision needs: the earliest-known miss alone, or every leg. The CLI's `combo-settle` keeper settles every decided ticket and refunds every ticket past its `settle_by`.
+
 ## 6. Invariants
 
 - **I1 Solvency.** Until the claim deadline, `C(m) ≥ L(m)` in every reachable state, where `L` is `unit·max(S_Y, S_N)` while pending and the payout liability once final.
@@ -283,11 +332,14 @@ It holds nothing and changes nothing. A result can be proven while the market UT
 - **I11 No double satisfaction:**
   - one equation per market per transaction;
   - tagged fee and sweep outputs;
-  - one beacon per market continuation.
+  - one beacon per market continuation;
+  - combo settlement outputs tagged with their ticket and party (CB10), and a ticket that names its quote (CB5).
 - **I12 Time partition.** `lo` and `hi` are the finite bounds of a transaction's validity range; the ledger treats `hi` as exclusive. Minting needs `hi ≤ cutoff`; proposing needs `lo ≥ resolve_after` and `hi ≤ resolution_timeout`; a veto needs `hi < f` and a decision `hi < d`; exits need `hi ≤ claim_deadline`, and sweeping and retiring `lo > claim_deadline`. Where `resolve_after = cutoff`, the last mint ends before any proposal can start, because `hi` is exclusive.
 - **I13 Sweep independence.** Sweep reads only `PoolDatum` snapshots.
 - **I17 Pool credential.** It is satisfiable by anyone (K17), and it never holds a role in a market with positions (K16).
 - **I18 Venue.** A fill pays the owner at least the order's price for what it takes, into the order's own continuation (F1–F3); only the owner removes an order's value (F6).
+- **I19 Combo conservation.** A quote's stake leaves it only to its maker (CB6) or into one ticket holding both stakes and both deposits (CB5). A ticket's pot leaves it only in the two outputs CB10 names: to the winner, or each party its own stake, and each party its own deposit in every case.
+- **I20 Combo finality.** A ticket is settled only on results that are final (CB8, CB9), only while `hi ≤ settle_by`, and refunded only once `lo > settle_by` (CB7, CB11), so the two never overlap. Each leg reads final, and can still be read, for at least `settle_window` before `settle_by` (CB4).
 
 ## 7. Known limitations and inherited trust
 
@@ -303,6 +355,14 @@ It holds nothing and changes nothing. A result can be proven while the market UT
   - Whoever submits an attestation or a winning poll chooses the transaction's upper bound `h`, and with it `finalize_after = h + challenge_window`. A front-runner can delay finality by up to `resolution_timeout + challenge_window`; the guardian always keeps at least a full challenge window.
 - **Open disputes.** On a market whose guardian is `dispute`, the arbiter decides every dispute and can veto any proposal itself (DG1), so the arbiter is trusted as a guardian is. What changes is who can start a dispute: anyone with the bond. A challenger the arbiter ignores gets the bond back only if the proposal is let stand (DG3) or the market expires (DB5); if nobody lets it stand, the market lapses to Void and the bond is donated (DB4). Bond size is fixed per instance, and a large holder may find it cheap.
 - **Results as credentials.** `when_verdict` can only prove a result while the market UTxO exists. A contract that waits on it should allow for the market being retired after its claim deadline (the vesting example does: the locker recovers after the recovery time). A market that times out has no result, so neither side's credential ever authorizes.
+- **Combo tickets.**
+  - A quote is takeable at its price until `take_until` or until its maker cancels it. A price that has gone stale can be taken in the meantime; the maker chooses `take_until` (by default the earliest leg cutoff) and should cancel a quote it no longer wants. CB4 only requires the legs to be `Open`: with a `take_until` after a leg's cutoff, a taker may already know that leg's answer before it is proposed.
+  - A ticket's legs must overlap in time: `settle_by` must lie after every leg's latest final time plus the settle window and before every leg's claim deadline, so a leg that closes long before another may leave no valid `settle_by`, and the SDK refuses such a quote.
+  - The taker always holds "every leg ends on its side" and the maker "some leg does not". A quote cannot offer the taker the maker's side.
+  - Each party leaves a deposit in lovelace for the life of the ticket. The settler pays the fee, so a ticket whose parties never settle it waits for anyone willing to, and is refunded only by a transaction after `settle_by`.
+  - The payouts go to the addresses in the ticket with a `ComboPaid` datum. A script address that cannot spend an output with that datum keeps the payout locked; the taker chooses its own address, and the SDK refuses a script maker unless told its withdrawal can cancel (`allowScriptMaker`).
+  - Anyone can post a quote naming any address as its maker. Only that address can cancel it, and it can only gain from it, so such a quote risks the poster's stake alone.
+  - Nothing ties a combo to this deployment's markets beyond the outcome policy it is instantiated with: the SDK derives the instance from its own deployment.
 - **Consent.** CreateMarket requires the signatures of resolver keys only (C11). A script resolver (committee, `bls_attestor`, `resolve_effect`) is named without its consent, and the creator need not sign. This affects attribution and the right to Retire, not funds.
 - **Term ceilings.** Market windows have floors (C8) but no ceilings. A creator can set a resolution timeout or claim deadline centuries away. Complete sets still burn at any time, but unpaired positions wait for that timeout, and the protocol's share of that market's mint fees cannot be swept before its claim deadline.
   - A poll whose winner is the effect of a market that has since been retired can no longer end, because RE2 needs that market as an input or a reference input. Its proposal deposit stays at the proposal address. Retiring comes after the claim deadline, long after the market's resolution window.
@@ -416,10 +476,22 @@ Test names and the attack report (`reports/attacks/`) use the ids below. A valid
 | A44 | Pay two pool outputs in one accountant transaction | AC3 |
 | A45 | *Control:* a pure burn after the claim deadline is accepted | K17 |
 | A46 | *Control:* rewards credited to the pool's reward account do not block minting, since the accountant runs whatever the withdrawal amount | W1, I7 |
+| A47 | Take a combo quote after its `take_until`, or with no upper bound | CB3 |
+| A48 | Take a combo quote with a forged leg (no beacon, the beacon at another address or under a look-alike policy, a datum naming another market), a leg missing or spent instead of referenced, or a leg no longer `Open` | CB4 |
+| A49 | Take a combo quote into a ticket that rewrites it: another maker, other stakes, another `settle_by`, a dropped leg, another taker than the redeemer names, short of the taker's stake or deposit, a junk token, a stake variant of the address, or paid to the taker | CB5 |
+| A50 | Take two combo quotes into one ticket | CB5, I11 |
+| A51 | Take a combo quote whose `settle_by` falls inside the settle window after a leg is surely final, or after a leg's claim deadline | CB4, I20 |
+| A52 | Cancel a combo ticket after it was taken | CB6 |
+| A53 | Settle a combo ticket with a leg in its challenge window, open before its timeout, disputed before `decide_by`, left out, or with no lower bound | CB8, CB9, I20 |
+| A54 | Pay a combo pot to the wrong side: every leg hit paid to the maker, a miss paid to the taker, a refund when the legs decide, a Void leg paid to the taker under `RefundAll` | CB9, CB10 |
+| A55 | Settle a combo ticket on a forged leg result: a look-alike without the beacon, a beacon under a look-alike policy, or the beacon at another address | CB8 |
+| A56 | Settle two combo tickets with one pair of payments, pay both parties in one output, or tag a payment for another ticket, for the other party, or not at all | CB10, I11 |
+| A57 | Pay a combo's winnings or a deposit to another address, or without the taker's stake credential | CB10 |
+| A58 | Settle a combo ticket after `settle_by` or with no upper bound; refund it at or before `settle_by`, with no lower bound, paying the pot to one side, or to another address | CB7, CB11, I20 |
 
-A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A46.
+A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A58.
 
-**Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` named `p<n>_…` check properties of the pure accountant and phase functions, most with random inputs:
+**Kernel properties.** The tests in `on-chain/lib/verdict/props.ak` and `on-chain/lib/verdict/combo_props.ak` named `p<n>_…` check properties of the pure accountant, phase and combo functions, most with random inputs:
 
 | Id | Property | Rule |
 |---|---|---|
@@ -434,6 +506,9 @@ A21, A25, A26, A34, A35 and A43 are unused, and the numbering ends at A46.
 | P12 | Complete sets always pay `unit` each, whatever the resolution | K4, I7 |
 | P13 | Every accountant observation falls into exactly one row of the case table | K1–K12 |
 | P15 | Credentials are exactly 28 bytes, and only well-formed addresses pass | C10, CF10, CF11 |
+| P16 | A combo's two shares add up to the pot under every decision: all to the winner, or each its own stake | CB10, I19 |
+| P17 | A combo decision stands as more legs are read; a miss decides for the maker at once; nothing is decided while a leg is unknown and none missed; a leg reads as the pool pays its market | CB8, CB9, I20 |
+| P18 | The order of a combo's legs does not change its decision | CB9 |
 
 P1, P3, P6 and P14 are unused.
 

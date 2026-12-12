@@ -136,6 +136,19 @@ Record: `deployments/<network>.when-verdict.json`. A ContractsLibrary linear ves
 | `just grant-claim <id> [--as role]` | The holder claims once the market is final on the grant's side | alice | Anyone (the grant's holder) |
 | `just grant-recover <id> [--as role]` | After the recovery time, the locker takes back a grant nobody could claim | deployer | Anyone (the grant's locker) |
 
+### Combo tickets
+
+Record: `deployments/<network>.combo.json`. A maker quotes "every leg ends on its side" with its own stake locked; anyone takes the whole quote; the legs' results decide who gets the pot, and the settlement pays both parties at their own addresses. Stakes are in tUSD; a leg is a market id (or a unique prefix of one), a colon and `yes` or `no`. See `combo` in [spec/verdict.md](../spec/verdict.md) §5.
+
+| Command | What it does | Who |
+|---|---|---|
+| `just combo-deploy [--window 3d] [--ref]` | Record the combo instance; `--window` is how long a ticket can still be settled by its legs after every leg is final (default 3 days), and `--ref` publishes the script as a reference script at the refs role's address. Rerunning is safe; another window is refused | Deployment operator only |
+| `just combos [id]` | Every quote and ticket (or those with a leg on market `id`), each leg as it reads now, and what can happen next; needs no mnemonic | Anyone |
+| `just combo-quote <leg>[,<leg>…] <maker-stake> <taker-stake> [--on-void refund\|drop] [--until 1h] [--settle-by 2d] [--as role]` | Quote the legs (default `--as mm`): the taker's stake wins the pot if every leg ends on its side. `--until` is how long the quote can be taken (default: until the earliest leg cutoff); `--settle-by`, until when the legs decide it (default: the latest the legs allow) | Anyone, with your own funds |
+| `just combo-take <txHash#ix> [--as role]` | Take a whole quote (default `--as alice`), paid at that role's address | Anyone, with your own funds |
+| `just combo-cancel <txHash#ix>… [--as role]` | The maker takes back quotes nobody took (default `--as mm`) | The quote's maker |
+| `just combo-settle [txHash#ix] [--dry-run] [--every 1m] [--as role]` | Settle every ticket its legs decide, and refund every ticket past its `settle_by`; the payer pays the fees and is paid nothing | Anyone |
+
 ## Example commands on preprod
 
 The guardian (`guardian-watch --veto`), committee (`collateral-allow`), `dao-stake` and `attest-sign` lines need the operator's mnemonic, and `dao-poll` and `dao-vote` need a VGOV stake position (see [DAO-resolved markets](#dao-resolved-markets-l2)).
@@ -168,6 +181,11 @@ just market-create --ada-usd 0.13 --attestor    # the market's resolver is the 3
 just attest-sign <market-id> yes --signers 1,3,5   # each attestor's partial signature and the combined one
 just attestor-run --dry-run                     # each attestor's own answer; t that agree propose (finds questions of
                                                 # markets opened elsewhere in their transactions' CIP-20 messages)
+
+just combo-quote <id-1>:yes,<id-2>:no 50 10     # 50 tUSD against 10 that both legs end on their sides
+just combos                                     # quotes, tickets and what each leg reads now
+just combo-take <txHash#ix> --as alice
+just combo-settle --every 1m                    # settle decided tickets, refund those past settle_by
 
 just collateral-allow usdcx                     # the committee allows a stablecoin: propose, then rerun to apply
 just market-create --ada-usd 0.13 --attestor --collateral usdcx   # a market that settles in it
