@@ -160,7 +160,10 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
       </p>
       {phase !== "Ended" && phase !== "Rejectable" && <p className="muted small">{NEXT}</p>}
       {phase === "Ended" && p.winner && (
-        <p className="muted small">The usual challenge window follows: the guardian can veto before the proposal is final.</p>
+        <p className="muted small">
+          The usual challenge window follows:{" "}
+          {m.dispute ? "anyone can dispute the proposal by locking the bond" : "the guardian can veto"} before it is final.
+        </p>
       )}
       {p.times.tallyEnd > d.resolutionTimeout && (
         <p className="warn small">

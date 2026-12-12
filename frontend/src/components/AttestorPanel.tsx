@@ -16,7 +16,7 @@ import { Copy } from "./Copy";
 const sentence = (s: string) => s.replace(/\.?$/, ".");
 
 /** What the market's status says about the group's proposal. */
-function statusText(m: Market, now: number): string | null {
+export function statusText(m: Market, now: number): string | null {
   const s = m.datum.status;
   switch (s.type) {
     case "Open":
@@ -25,12 +25,16 @@ function statusText(m: Market, now: number): string | null {
         : "Nothing has been proposed yet.";
     case "Proposed":
       return now < s.finalizeAfter
-        ? `The group proposed ${s.outcome}. It becomes final after the challenge window unless the guardian vetoes.`
+        ? `The group proposed ${s.outcome}. It becomes final after the challenge window unless ${m.dispute ? "someone disputes it" : "the guardian vetoes"}.`
         : `The group proposed ${s.outcome}. The challenge window has passed; it is final.`;
     case "Disputed":
-      return `The group proposed ${s.proposed}. The guardian vetoed it; the market is in dispute.`;
+      return m.dispute
+        ? `The group proposed ${s.proposed}. It was disputed; the arbiter decides.`
+        : `The group proposed ${s.proposed}. The guardian vetoed it; the market is in dispute.`;
     case "Decided":
-      return `The group's proposal was vetoed, and the guardian decided ${s.outcome}.`;
+      return m.dispute
+        ? `The group's proposal was disputed, and the market was decided ${s.outcome}.`
+        : `The group's proposal was vetoed, and the guardian decided ${s.outcome}.`;
   }
 }
 

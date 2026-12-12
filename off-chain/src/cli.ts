@@ -66,6 +66,7 @@ async function main(): Promise<void> {
       // `help <command>` shows that command; `help` alone, every command.
       const of = args[0];
       if (of === undefined) console.log(helpText());
+      else if (of === "status") console.log("status: print the bundled blueprint, the environment and the deployment record; submits nothing and needs no mnemonic.");
       else if ((VERDICT_COMMANDS as readonly string[]).includes(of)) console.log(commandHelp(of));
       else throw new Error(`Unknown command "${of}". Run help for the list of commands.`);
       break;

@@ -32,10 +32,12 @@ dev: _install
 
 # ---------------------------------------------------------------- Verdict
 # Every Verdict recipe takes `--network devnet|preview|preprod` (default:
-# devnet when ../.env has INDEXER_URL, else CARDANO_NETWORK) and `--as <role>`,
-# a role account of MNEMONIC (deployer, refs, a1-a3, g1-g3, c1-c3, resolver,
-# mm, creator, alice, bob). The provider follows INDEXER_URL, DEMETER_URL,
-# KOIOS_TOKEN, BLOCKFROST_PROJECT_ID, then keyless Koios (see .env.example).
+# devnet when ../.env has INDEXER_URL, else CARDANO_NETWORK). Most take
+# `--as <role>`, a role account of MNEMONIC (deployer, refs, a1-a3, g1-g3,
+# c1-c3, resolver, mm, creator, alice, bob); the fixed-role and read-only ones
+# refuse it (`just help <command>` says which). The provider follows
+# INDEXER_URL, DEMETER_URL, KOIOS_TOKEN, BLOCKFROST_PROJECT_ID, then keyless
+# Koios (see .env.example).
 
 # Every command, its arguments and its default role; or one in full:
 # `just help`, `just help market-mint`.
