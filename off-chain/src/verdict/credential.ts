@@ -2,11 +2,11 @@
 // stake part.
 //
 // A validator sees only the payment credential of the address it locks. The
-// same script locks outputs at its enterprise address and at one base address
-// per stake key, and the DAO library accepts a poll or a ballot at any of
+// same script locks outputs at its enterprise address and at one address per
+// stake part (a key, a script or a pointer), and the DAO library accepts a poll or a ballot at any of
 // them; resolve_effect checks only the poll's payment credential too (finding
 // 1 of the 2026-12-12 venue review). A read of the enterprise address finds
-// none of the others, so a poll at a base address could resolve a market
+// none of the others, so a poll at one of them could resolve a market
 // while no Verdict tool listed it. These reads find them.
 //
 // `credentialReads(p, kind)` gives a provider `fetchScriptUTxOs(hash)`, on its
@@ -253,7 +253,7 @@ export async function scriptTokenUtxos(fetcher: IFetcher, hash: string): Promise
   else if (typeof f.utxos === "function") all = (f.utxos as () => UTxO[]).call(f);
   else {
     throw new Error(
-      "This provider cannot list UTxOs by payment credential, so a poll or ballot at a script's address with a stake key " +
+      "This provider cannot list UTxOs by payment credential, so a poll or ballot at a script's address with any stake part " +
         "would be missed. Give it that read with credentialReads(provider, kind).",
     );
   }

@@ -7,7 +7,7 @@ function meshError(name: string, code: string, message: string, details?: unknow
 }
 
 describe("friendlyChainError", () => {
-  it("names the failing script part, its redeemer and the first trace", () => {
+  it("names the failing script part, its redeemer and the opening trace line", () => {
     const e = meshError("TxBuildError", "EVALUATION_FAILED", "evaluation failed", {
       tx: "84a4",
       failures: [{ tag: "REWARD", index: 0, message: "validator crashed", logs: ["", "AC2: pool output is not clean"], part: "withdrawal", label: "accountant" }],

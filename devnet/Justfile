@@ -9,7 +9,7 @@
 #
 #   just test   SELF-CONTAINED: starts a throwaway devnet, runs the integration
 #               test against it, then tears it down — all in one command, no
-#               `just dev` needed first. If yaci-devkit isn't installed it skips
+#               `just dev` needed beforehand. If yaci-devkit isn't installed it skips
 #               and passes, so CI without it stays green.
 #   just dev    start a PERSISTENT devnet (for iterating with the off-chain
 #               deploy and market commands) and write its connection details into ../.env
@@ -41,7 +41,7 @@ dev:
 
 # A devnet leaves nothing to build. `clean` stops a devnet if one is still
 # running and clears the connection details it published to ../.env. The npm
-# CLI has no `down` command: stop yaci-cli first (via the PID file the
+# CLI has no `down` command: stop yaci-cli before the rest (via the PID file the
 # `yaci-devkit` wrapper writes, only if that PID is still yaci-cli) so it
 # can't restart the node, then its components, which run from ~/.yaci-cli.
 # A no-op when nothing is running.

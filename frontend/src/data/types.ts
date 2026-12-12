@@ -281,7 +281,7 @@ export interface BookSide {
   /** Best (highest) bid and best (lowest) ask, or null. */
   bid: OrderView | null;
   ask: OrderView | null;
-  /** Every live bid and ask, best first. */
+  /** Every live bid and ask, best at the top. */
   bids: OrderView[];
   asks: OrderView[];
 }

@@ -140,6 +140,43 @@ async function sharesFor(rt: VerdictRuntime, attestor: RecordedAttestor) {
   return s;
 }
 
+/** A ledger refusal of a registration certificate for a credential that is registered already. */
+const ALREADY_REGISTERED =
+  // Conway's ledger rule (cardano-submit-api, Blockfrost, Koios), the earlier eras' one,
+  // Ogmios's error name, and the TxEmulator's "already registered credentials".
+  /StakeKeyRegisteredDELEG|StakeKeyAlreadyRegistered|CredentialAlreadyRegistered|already registered/i;
+
+function refusedAsRegistered(e: unknown): boolean {
+  for (let x: unknown = e, i = 0; x instanceof Error && i < 5; x = x.cause, i++) {
+    if (ALREADY_REGISTERED.test(x.message)) return true;
+  }
+  return false;
+}
+
+/**
+ * Register the group's credential and record the transaction. When the
+ * ledger says the credential is registered already, an earlier run's
+ * registration landed without being recorded: the error says so, and where
+ * to record it, instead of the ledger's text alone.
+ */
+async function registerGroup(rt: VerdictRuntime, a: AttestorScripts, rec: AttestorRecord, dir: string, log: (m: string) => void) {
+  let built;
+  try {
+    built = await rt.send("deployer", registerAttestorParts(a));
+  } catch (e) {
+    if (!refusedAsRegistered(e)) throw e;
+    throw new Error(
+      `The ledger refused the registration: the group's credential (script ${a.hash}) is already registered, ` +
+        `so an earlier registration landed without being recorded. Check the stake address ${a.rewardAddress}, ` +
+        `then put that registration's transaction hash in ${attestorPath(rec.network, dir)} as txs.register.`,
+      { cause: e },
+    );
+  }
+  rec.txs.register = built.txHash;
+  saveAttestorRecord(rec, dir);
+  log(`Registered the attestor group's credential: ${built.txHash}`);
+}
+
 /**
  * Deal the group and register its withdraw-0 credential (one 2 ADA stake
  * deposit). The record is written before submitting. A rerun after the
@@ -148,7 +185,9 @@ async function sharesFor(rt: VerdictRuntime, attestor: RecordedAttestor) {
  * A rerun before the registration is recorded resumes the record: it deals
  * the same group again, with the record's seed version (1 when it names
  * none), t and n. Its registration may have landed unrecorded, and a fresh
- * deal would register a second credential and strand the first one's deposit.
+ * deal would register a second credential and strand the deposit of the one
+ * that landed. If it did land, the ledger refuses the resumed registration,
+ * and the error says how to record it.
  */
 export async function deployAttestor(
   rt: VerdictRuntime,
@@ -171,10 +210,7 @@ export async function deployAttestor(
     }
     await sharesFor(rt, a);
     log(`Resuming the recorded attestor group (seed version ${a.dealer.version}, ${existing.threshold} of ${existing.size}).`);
-    const built = await rt.send("deployer", registerAttestorParts(a));
-    existing.txs.register = built.txHash;
-    saveAttestorRecord(existing, dir);
-    log(`Registered the attestor group's credential: ${built.txHash}`);
+    await registerGroup(rt, a, existing, dir, log);
     return existing;
   }
   // A new deal names its network, t and n in the seed (version 2).
@@ -194,10 +230,7 @@ export async function deployAttestor(
     txs: {},
   };
   saveAttestorRecord(rec, dir);
-  const built = await rt.send("deployer", registerAttestorParts(a));
-  rec.txs.register = built.txHash;
-  saveAttestorRecord(rec, dir);
-  log(`Registered the attestor group's credential: ${built.txHash}`);
+  await registerGroup(rt, a, rec, dir, log);
   return rec;
 }
 

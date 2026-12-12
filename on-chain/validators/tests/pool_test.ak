@@ -1010,7 +1010,7 @@ test k17_pure_burn_with_a_yes_mint_rejected() fail {
 }
 
 test a28_sweep_mixing_pool_datums_paid_by_first_rejected() fail {
-  // A planted empty pool, listed first, whose snapshot sends the creator's
+  // A planted empty pool, listed ahead of the others, whose snapshot sends the creator's
   // 30% of the canonical pools to the attacker.
   let md = open_market()
   let planted: PoolDatum = PoolDatum { ..snapshot(md), creator: key_addr(attacker_key) }

@@ -258,7 +258,7 @@ export function asPoll(u: UTxO, dao: DaoScripts): PollUtxo | null {
 
 /**
  * Every poll of the DAO, wherever the proposal script locks it: the library
- * accepts a poll at its address with any stake key attached (`atStakeVariant`).
+ * accepts a poll at its address with any stake part attached (`atStakeVariant`).
  * The fetcher must list by payment credential (`scriptTokenUtxos`).
  */
 export async function listPolls(fetcher: IFetcher, dao: DaoScripts): Promise<PollUtxo[]> {
@@ -268,7 +268,7 @@ export async function listPolls(fetcher: IFetcher, dao: DaoScripts): Promise<Pol
 
 /**
  * The DAO's stake positions (of `owner`, a key hash, when given), wherever
- * the stake script locks them: a position at its address with a stake key
+ * the stake script locks them: a position at its address with any stake part
  * attached votes and is counted like any other (as for `listPolls`).
  */
 export async function listPositions(fetcher: IFetcher, dao: DaoScripts, owner?: string): Promise<PositionUtxo[]> {
@@ -488,9 +488,10 @@ export function createDaoMarketParts(
  * Open a poll on a DAO-resolved market from `position`. Its options are the
  * market's three effects; it starts `startInMs` after `now` (slot-exact, it
  * becomes the proposal's start time) and its draft can be accepted until
- * `start + draftLength`. The draft must end no earlier than the market's
- * `resolve_after`, so that the whole voting stage follows the event: the
- * market's effects refuse any other poll (RE4).
+ * `start + draftLength`. That scheduled draft end must be no earlier than
+ * the market's `resolve_after`: the market's effects refuse any other poll
+ * (RE4). `topUp`: the lovelace the payer adds to the position for its new
+ * draft lock (`withPositionMinCoin`).
  */
 export function createPollParts(
   ctx: VerdictContext,
@@ -504,15 +505,15 @@ export function createPollParts(
     now: number;
     startInMs?: number;
   },
-): Action & { pollId: string } {
+): Action & { pollId: string; topUp: bigint } {
   const startInMs = p.startInMs ?? POLL_START_MS;
   const draftLength = p.settings.settings.timings.draftLength;
   const draftEnd = slotStart(ctx.clock, p.now + startInMs) + draftLength;
   if (draftEnd < p.resolveAfter) {
     const from = new Date(p.resolveAfter - draftLength - startInMs).toISOString();
     throw new Error(
-      `A poll on this market can open from ${from}: its draft must end no earlier than the market's ` +
-        `resolve_after (${new Date(p.resolveAfter).toISOString()}), so that its voting follows the event (RE4)`,
+      `A poll on this market can open from ${from}: its scheduled draft end (start time plus draft length) ` +
+        `must be no earlier than the market's resolve_after, ${new Date(p.resolveAfter).toISOString()} (RE4)`,
     );
   }
   const fx = daoEffects(dao.proposal.hash, ctx.scripts.outcome.hash, p.marketId, ctx.scripts.params.networkId);
@@ -534,7 +535,7 @@ export function pollCreationParts(
     now: number;
     startInMs?: number;
   },
-): Action & { pollId: string } {
+): Action & { pollId: string; topUp: bigint } {
   const s = p.settings.settings;
   if (p.position.stake < s.thresholds.create) {
     throw new Error(`Opening a poll needs ${s.thresholds.create} staked; this position has ${p.position.stake}`);
@@ -543,7 +544,7 @@ export function pollCreationParts(
   const from = slotStart(ctx.clock, p.now - FROM_SLACK_MS);
   const until = slotStart(ctx.clock, p.now + (p.startInMs ?? POLL_START_MS));
   if (until <= p.now) throw new Error("The poll must start after now");
-  const { parts } = withPositionMinCoin(
+  const { parts, topUp } = withPositionMinCoin(
     ctx,
     createProposalParts({
       proposalScript: dao.proposal.script,
@@ -566,7 +567,7 @@ export function pollCreationParts(
     }),
     p.position,
   );
-  return { pollId, window: { from, until, fixedUntil: true }, parts };
+  return { pollId, window: { from, until, fixedUntil: true }, parts, topUp };
 }
 
 /** Draft -> Voting, once the draft has enough cosigning stake, before `start + draftLength`. */

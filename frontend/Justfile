@@ -8,7 +8,7 @@
 # build needed). With deployments/<network>.json present the app reads the
 # chain; otherwise, or with VITE_DATA=mock, it serves demo fixtures.
 #
-# npm's pre-hooks run scripts/prepare-sdk.mjs first, which writes the SDK's one
+# npm's pre-hooks run scripts/prepare-sdk.mjs beforehand, which writes the SDK's one
 # generated file (the bundled blueprint) when it is missing or stale.
 
 # Install dependencies only when node_modules is missing or package.json is

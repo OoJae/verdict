@@ -75,7 +75,9 @@ describe("the DAO poll panel", () => {
     // The no-poll hint says the same, and a voting window is not shown as starting at the draft's end.
     expect(t).toContain("A poll's draft must be set to end at or after the event time");
     const own = text(withPolls([voting]));
-    expect(own).toContain(`Draft until ${formatDateTime(voting.times.draftEnd)} Voting until ${formatDateTime(voting.times.votingEnd)}`);
+    // An accepted poll is voting before its draft's scheduled end: the row gives that end without "until".
+    expect(own).toContain(`Draft set to end ${formatDateTime(voting.times.draftEnd)} Voting until ${formatDateTime(voting.times.votingEnd)}`);
+    expect(own).not.toContain("Draft until");
     expect(own).not.toContain(`${formatDateTime(voting.times.draftEnd)} to `);
   });
 

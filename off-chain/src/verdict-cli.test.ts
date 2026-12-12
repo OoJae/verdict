@@ -414,6 +414,58 @@ describe("amounts in the CLI's output (emulator)", () => {
   }, 120_000);
 });
 
+describe("amounts in the CLI's errors (emulator)", () => {
+  it("market-burn states what the pools hold in tUSD; order-place checks --min-fill in tokens, for a bid as for an ask", async () => {
+    const { em, rt, wallets, run } = await emulatorRuntime(["creator", "mm", "alice"]);
+    await run("faucet", "100000000", "--to", "alice");
+    const settings = (await readConfig(em, rt.scripts))!;
+    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const create = createMarketParts(rt.ctx, {
+      seed,
+      settings,
+      terms: {
+        questionHash: "d1".repeat(32),
+        collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+        unit: 1_000_000n,
+        ...marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 600_000 }),
+        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
+        creator: wallets.creator.address,
+      },
+      now: em.time,
+      ttlMs: 60_000,
+    });
+    await rt.send("creator", create, ["resolver"]);
+    const id = create.marketId;
+
+    // One set minted: the pools hold its 1 tUSD and the 0.005 fee, short of three sets.
+    await run("market-mint", id, "1", "--as", "alice");
+    await expect(run("market-burn", id, "3", "--as", "alice")).rejects.toThrow(/^Pools hold 1\.005 tUSD, short of the 3 tUSD owed$/);
+    expect(await run("market-burn", id, "1", "--as", "alice")).toMatch(/^Burned 1 set\(s\) of /);
+
+    // A bid's min fill goes to the order in tUSD (4 × 0.35 here); the bound is stated in the tokens typed.
+    await expect(run("order-place", id, "no", "bid", "3", "0.35", "--min-fill", "4")).rejects.toThrow(
+      /^--min-fill counts tokens and must be within 1\.\.3 \(the order's quantity\); got 4$/,
+    );
+    await expect(run("order-place", id, "yes", "ask", "1", "0.5", "--min-fill", "2")).rejects.toThrow(
+      /^--min-fill counts tokens and must be within 1\.\.1 \(the order's quantity\); got 2$/,
+    );
+    expect(await listOrders(em, rt.scripts, { marketId: id })).toEqual([]);
+  }, 120_000);
+});
+
+describe("commands before a deployment (emulator)", () => {
+  it("market-create and collateral-allow say to deploy when S_M or S_C is not on chain", async () => {
+    const { em, rt, run } = await emulatorRuntime([]);
+    // A provider that finds nothing at any address, as on a network with no deployment.
+    const empty = new Proxy(em, {
+      get: (t, k) => (k === "fetchAddressUTxOs" ? async () => [] : (Reflect.get(t, k) as unknown)),
+    }) as unknown as ChainProvider;
+    vi.mocked(runtimeFromEnv).mockResolvedValue({ ...rt, provider: empty });
+    await expect(run("market-create", "Q?")).rejects.toThrow(/^S_M is not on chain: deploy before this$/);
+    await expect(run("collateral-allow", "ab".repeat(28) + "55534441")).rejects.toThrow(/^S_M or S_C is not on chain: deploy before this$/);
+  }, 120_000);
+});
+
 describe("collateral-allow (emulator)", () => {
   it("applies only the proposal it makes: the current config plus that asset", async () => {
     const { em, rt, run } = await emulatorRuntime([]);

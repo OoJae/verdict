@@ -259,7 +259,7 @@ describe("ChainClient readers", () => {
   it("lists authentic markets with their canonical pools, supply, question and labels", async () => {
     const { client, idA, idB } = await world();
     const ms = await client.listMarkets();
-    expect(ms.map((m) => m.datum.marketId)).toEqual([idA, idB]); // latest cutoff first; look-alike dropped
+    expect(ms.map((m) => m.datum.marketId)).toEqual([idA, idB]); // latest cutoff at the top; look-alike dropped
     const a = ms[0]!;
     expect(a.pools.map((p) => p.collateral)).toEqual([7_000_000n, 3_000_000n]);
     expect(a.pools[0]!.datum.creator).toMatch(/^addr_test1v/);
@@ -498,7 +498,7 @@ describe("L1 venue", () => {
     expect(withOrder.scripts.order.script.code.length).toBeGreaterThan(0);
   });
 
-  it("maps a market's book: live orders of its own YES and NO, best first, prices per token", async () => {
+  it("maps a market's book: live orders of its own YES and NO, best at the top, prices per token", async () => {
     const { client, idA } = await world(VENUE_RECORD, book);
     expect(client.venueStatus()).toEqual({ deployed: true });
     const b = await client.orderBook(idA, MY_ADDR);
@@ -622,7 +622,7 @@ async function daoWorld(opts: { dao?: boolean; pollsFail?: boolean; variant?: bo
   const mdA = { ...(await marketDatum(idA)), resolver: resolverA };
   const mdB = await marketDatum(idB);
   const mdC = { ...(await marketDatum(idC)), resolver: resolverA };
-  // D was created with the first resolve_effect build (before RE4).
+  // D was created with the original resolve_effect build (before RE4).
   const mdD = { ...(await marketDatum(idD)), resolver: daoResolver(dao.proposal.hash, OUTCOME, idD, "v1") };
   if (resolverA.kind !== "perOutcome") throw new Error("expected PerOutcome");
   const fx = [resolverA.yes.hash, resolverA.no.hash, resolverA.void.hash];
@@ -1439,7 +1439,7 @@ describe("questions from a market's creation, and from a provider still indexing
     clock.now += 60_000;
     unindexed.delete(last);
     expect((await client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);
-    // Then denied again, more than INDEX_LAG_MS after the first 404 and after the beacon's.
+    // Then denied again, more than INDEX_LAG_MS after the earliest 404 and after the beacon's.
     clock.now += INDEX_LAG_MS + 1_000;
     unindexed.add(last);
     expect((await client.listMarkets())[0]!.questionError).toBe(NOT_INDEXED);

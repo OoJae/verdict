@@ -41,7 +41,7 @@ function baseProvider(c: ProviderChoice, opts: ProviderOptions): MeshProvider {
   switch (c.kind) {
     case "blockfrost-url":
       // Blockfrost-compatible endpoint with any key embedded in the URL
-      // (Demeter). Mesh treats an http(s) first argument as the base URL.
+      // (Demeter). Mesh treats an http(s) URL given to its constructor as the base URL.
       return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(c.url)), "blockfrost");
     case "blockfrost":
       return strictAddressUtxos(retryRateLimited(new BlockfrostProvider(c.projectId)), "blockfrost");

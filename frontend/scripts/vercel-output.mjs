@@ -19,7 +19,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
 const out = join(root, ".vercel", "output");
 if (!existsSync(join(dist, "index.html"))) {
-  console.error("vercel-output: build first (dist/index.html is missing)");
+  console.error("vercel-output: run the build before this (dist/index.html is missing)");
   process.exit(1);
 }
 

@@ -58,7 +58,7 @@ const TAGS: Record<string, string> = {
   PROPOSE: "proposal",
 };
 
-/** "the pool accountant (withdrawal redeemer 0): <first log line>" */
+/** "the pool accountant (withdrawal redeemer 0): <opening log line>" */
 export function describeFailure(f: ScriptFailureInfo): string {
   // The venue labels each order spend `order:<txHash>#<ix>` (see the SDK's orderLabel).
   const order = f.label ? /^order:([0-9a-f]{8})[0-9a-f]*#(\d+)$/.exec(f.label) : null;

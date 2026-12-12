@@ -150,7 +150,7 @@ export class MockClient implements VerdictClient {
     return p;
   }
 
-  /** Top up the first pool, or open one (builders top up an existing pool first). */
+  /** Top up the earliest pool, or open one (builders top up an existing pool when there is one). */
   private deposit(m: Market, amount: bigint) {
     if (m.pools.length === 0) {
       const d = m.datum;
@@ -173,7 +173,7 @@ export class MockClient implements VerdictClient {
     p.ref = { txHash: randomTxHash(), outputIndex: 0 };
   }
 
-  /** Take collateral from the largest pools first. */
+  /** Take collateral from the largest pool down. */
   private withdraw(m: Market, amount: bigint) {
     const total = m.pools.reduce((s, p) => s + p.collateral, 0n);
     if (total < amount) throw new VerdictError("The pools do not hold enough collateral.");

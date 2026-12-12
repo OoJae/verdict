@@ -346,7 +346,7 @@ p {
   grid-column: 1;
   grid-row: 2;
 }
-/* The Protocol page: its side column (the faucet) is first in the source. */
+/* The Protocol page: its side column (the faucet) leads the source. */
 .detail-grid.side-first > :first-child {
   grid-column: 2;
   grid-row: 1;

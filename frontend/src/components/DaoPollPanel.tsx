@@ -181,7 +181,8 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
         </div>
         <div>
           <dt>Draft</dt>
-          <dd>until {formatDateTime(p.times.draftEnd)}</dd>
+          {/* The scheduled end, which RE4 reads: a poll accepted early is voting before it. */}
+          <dd>set to end {formatDateTime(p.times.draftEnd)}</dd>
         </div>
         <div>
           <dt>Voting</dt>

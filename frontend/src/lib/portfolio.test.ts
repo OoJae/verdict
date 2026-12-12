@@ -37,7 +37,7 @@ describe("portfolio summary", () => {
     expect(holdingsOf([{ marketId: "ff".repeat(32), yes: 1n, no: 0n }], markets, NOW)).toEqual([]);
   });
 
-  it("counts the markets held and sums what is claimable now, the most claimable first", () => {
+  it("counts the markets held and sums what is claimable now, the most claimable at the top", () => {
     const rows = holdingsOf(
       [
         { marketId: open, yes: 3n, no: 2n },

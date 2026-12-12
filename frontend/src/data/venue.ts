@@ -191,7 +191,7 @@ export interface DepthRow {
   cumulative: bigint;
 }
 
-/** Depth ladders of one side: asks and bids best first, with cumulative size. */
+/** Depth ladders of one side: asks and bids from the best price down, with cumulative size. */
 export function depthOf(side: BookSide): { asks: DepthRow[]; bids: DepthRow[] } {
   const ladder = (xs: OrderView[]) => {
     let cum = 0n;

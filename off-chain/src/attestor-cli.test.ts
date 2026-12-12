@@ -2,8 +2,10 @@
 // from the shell: attest-deploy, market-create --attestor, attest-sign and
 // attest-propose; then the attestor keeper round, with stubbed price sources
 // that let the attestors disagree, fail to read them, or meet a market whose
-// proposal fails. `runtimeFromEnv` is an emulator runtime, and the record
-// goes to a temporary directory, so nothing is written under deployments/.
+// proposal fails; then the dealer seed, and attest-deploy resuming a record,
+// also one whose registration the ledger refuses as already registered.
+// `runtimeFromEnv` is an emulator runtime, and the record goes to a temporary
+// directory, so nothing is written under deployments/.
 
 import { ready } from "@cardano-sdk/crypto";
 import { MeshWallet, minCoin, output, TxBuilder } from "@meshsdk/core";
@@ -165,7 +167,7 @@ async function world() {
   // A record of its own: the attestor group is dealt and registered on this emulator.
   const own = mkdtempSync(`${tmpdir()}/verdict-attestor-`);
   await deployAttestor(rt, { threshold: 3, size: 5 }, own);
-  return { em, rt, attestor: requireAttestor(rt, own) };
+  return { em, rt, attestor: requireAttestor(rt, own), dir: own };
 }
 
 /** An attested ADA/USD market at or above 0.1250 at its cutoff, holding `lovelace` when given. */
@@ -357,5 +359,44 @@ describe("dealer seed", () => {
     await expect(deployAttestor(rt, DEFAULT_GROUP, stray)).rejects.toThrow(
       /does not match this deployment's outcome policy, and it records no registration: remove .*devnet\.attestor\.json to deal a new group$/,
     );
+  }, 180_000);
+
+  it("a resumed registration the ledger refuses as already registered says the earlier one landed, and where to record it", async () => {
+    const { rt, attestor, dir } = await world();
+    // world() registered the group; a copy of its record that never saved the registration.
+    const unrecorded = { ...loadAttestorRecord(rt.network, dir)!, txs: {} };
+    const resume = () => {
+      const own = mkdtempSync(`${tmpdir()}/verdict-attestor-`);
+      writeFileSync(join(own, `${rt.network}.attestor.json`), JSON.stringify(unrecorded));
+      return own;
+    };
+    const explained = (own: string) =>
+      `The ledger refused the registration: the group's credential (script ${attestor.hash}) is already registered, ` +
+      `so an earlier registration landed without being recorded. Check the stake address ${attestor.rewardAddress}, ` +
+      `then put that registration's transaction hash in ${join(own, `${rt.network}.attestor.json`)} as txs.register.`;
+
+    // The refusal as a submit API words it under Conway, stubbed.
+    const send = rt.send;
+    const refuse = (msg: string) => {
+      rt.send = async () => {
+        throw new Error(`the ledger refused the transaction\n  provider: ${msg}`);
+      };
+    };
+    try {
+      refuse(`ConwayCertsFailure (CertFailure (DelegFailure (StakeKeyRegisteredDELEG (ScriptHashObj (ScriptHash "${attestor.hash}")))))`);
+      const stubbed = resume();
+      const e = await deployAttestor(rt, DEFAULT_GROUP, stubbed).catch((x: unknown) => x as Error);
+      expect((e as Error).message).toBe(explained(stubbed));
+      expect(((e as Error).cause as Error).message).toMatch(/StakeKeyRegisteredDELEG/);
+      expect(loadAttestorRecord(rt.network, stubbed)!.txs).toEqual({});
+      // Any other refusal is left as it is.
+      refuse("Value not conserved");
+      await expect(deployAttestor(rt, DEFAULT_GROUP, resume())).rejects.toThrow(/^the ledger refused the transaction\n {2}provider: Value not conserved$/);
+    } finally {
+      rt.send = send;
+    }
+    // The emulator's own refusal reads the same.
+    const real = resume();
+    await expect(deployAttestor(rt, DEFAULT_GROUP, real)).rejects.toThrow(explained(real));
   }, 180_000);
 });

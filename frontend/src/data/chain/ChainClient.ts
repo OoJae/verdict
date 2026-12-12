@@ -15,7 +15,7 @@
 //                   (./attestor.ts); attestationOf reads the proposing
 //                   transaction's CBOR (fetchTxCbor) for the group's signature
 // Actions (Mesh TxBuilder on the same provider; payer and signer = the CIP-30 wallet):
-//   mint   -> mintSetParts     (S_M and the market as reference inputs; tops up the first canonical pool)
+//   mint   -> mintSetParts     (S_M and the market as reference inputs; tops up the largest canonical pool)
 //   burn   -> burnSetParts     (pays k * unit out of the largest canonical pools)
 //   redeem -> redeemParts      (validity starts where the payout is fixed)
 //   merge  -> mergePoolsParts  (the N smallest canonical pools into one)
@@ -348,7 +348,7 @@ const MARKET_UNIT = 2_000_000n;
 /**
  * The UTxO a new market consumes as its seed (its id is derived from it):
  * a wallet UTxO without a script, preferring one that holds only ADA (any
- * tokens in the seed come back as change), the largest first, and not the
+ * tokens in the seed come back as change), then the largest, and not the
  * wallet's designated collateral when another will do.
  */
 async function seedOf(wallet: BrowserWallet): Promise<UTxO> {
@@ -1376,7 +1376,7 @@ export class ChainClient implements VerdictClient {
     return b;
   }
 
-  /** A market and its canonical pools, largest first (the mint route tops up the first). */
+  /** A market and its canonical pools, largest to smallest (the mint route tops up the largest). */
   private async tradeMarket(marketId: string): Promise<{ m: MarketUtxo; pools: PoolUtxo[] }> {
     const { m, pools } = await this.market(marketId);
     return { m, pools: [...pools].sort(byCollateralDesc) };

@@ -10,7 +10,8 @@
 // at a pointer address, and a cosigner voting. Then more: a vote in three
 // polls, the third of which needs more ada on the position; a vote that
 // fails after another landed; a position at a stake-variant address; and
-// dao-poll on a market of the original effects build.
+// dao-poll on a market of the original effects build. Last, dao-poll from a
+// position whose ada no longer covers another lock.
 // `runtimeFromEnv` is an emulator runtime, and the DAO record goes to a
 // temporary directory, so nothing is written under deployments/.
 
@@ -789,4 +790,31 @@ describe("more follow-ups of the DAO review (emulator)", () => {
     await expect(run("dao-poll", keyed, "--start", "30s")).rejects.toThrow(`Market ${keyed} is not resolved by this DAO`);
     expect(await listPolls(em, dao)).toEqual([]);
   }, 120_000);
+});
+
+describe("dao-poll's own lock (emulator)", () => {
+  it("a position that voted in two polls opens a third: the wallet adds the ada its draft lock needs, and dao-poll says how much", async () => {
+    const { em, rt, run, m, id, dao, settings, positionOf } = await daoMarketAt(["creator", "bob", "resolver", "mm"]);
+    for (const who of ["mm", "resolver"] as const) {
+      await rt.send(who, createPollParts(rt.ctx, dao, { marketId: id, resolveAfter: m.datum.resolveAfter, position: await positionOf(who), settings, now: em.time, startInMs: 30_000 }));
+    }
+    expect(await run("dao-advance")).toMatch(/accept poll/);
+    // bob's 2 ADA hold two locks: its two votes add none.
+    expect(await run("dao-vote", id, "yes", "--as", "bob", "--poll", "all")).not.toMatch(/wallet added/);
+    const before = await positionOf("bob");
+    expect(before.datum.locks).toHaveLength(2);
+    expect(before.utxo.output.amount.find((a) => a.unit === "lovelace")!.quantity).toBe("2000000");
+
+    // The poll it opens puts a third lock on it.
+    const out = await run("dao-poll", id, "--as", "bob", "--start", "30s");
+    const added = /^ {2}bob's wallet added (\d+) lovelace to its position: each lock makes the position's datum larger\.$/m.exec(out);
+    expect(added).not.toBeNull();
+    expect(out.split("\n").slice(0, 4).join("\n")).toMatch(
+      new RegExp(`^Opened poll [0-9a-f]{64} on ${id} as bob\\.\\n  tx: [0-9a-f]{64}\\n  bob's wallet added \\d+ lovelace[^\\n]+\\nAccepted it: `),
+    );
+    const after = await positionOf("bob");
+    expect(after.datum.locks).toHaveLength(3);
+    expect(BigInt(after.utxo.output.amount.find((a) => a.unit === "lovelace")!.quantity)).toBe(2_000_000n + BigInt(added![1]!));
+    expect(pollsForMarket(rt.ctx, dao, id, await listPolls(em, dao))).toHaveLength(3);
+  }, 180_000);
 });

@@ -1,7 +1,8 @@
 // The stage-demo keeper on the TxEmulator: a full staging run (faucet, seven
 // markets, positions, proposals, a veto and an arbitration, a timeout, a
 // partial sweep and retire, and the committee's cw / pause / unpause rounds)
-// with a simulated clock and a stubbed price feed. No network access.
+// with a simulated clock and a stubbed price feed, then a redeem due after its
+// claim deadline. No network access.
 
 import { ready } from "@cardano-sdk/crypto";
 import { MeshWallet, TxBuilder } from "@meshsdk/core";
@@ -140,6 +141,16 @@ describe("stage-demo (emulator)", () => {
     const before = JSON.stringify(saved);
     await stageDemo(rt, DEVNET_STAGE, deps);
     expect(JSON.stringify(saved)).toBe(before);
+
+    // A record that lacks bob's M-FINAL redeem, read after the market's claim deadline: the redeem is given up
+    // on with the reason, in the record returned (the CLI prints it) and in the one saved.
+    const late = JSON.parse(before) as StageRecord;
+    delete late.markets.find((m) => m.label === "M-FINAL")!.txs["redeem:bob"];
+    em.advanceTo({ time: (await getMarket(em, rt.scripts, by("M-FINAL").marketId!))!.datum.claimDeadline + 1000 });
+    const rerun = await stageDemo(rt, DEVNET_STAGE, { ...deps, load: () => late });
+    const reason = { "M-FINAL:redeem:bob": "the claim deadline passed before the redeem ran" };
+    expect(rerun.failed).toEqual(reason);
+    expect(saved!.failed).toEqual(reason);
   }, 300_000);
 
   it("a step given up on is logged and saved without the provider's host or key", async () => {
