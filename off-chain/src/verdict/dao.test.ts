@@ -7,10 +7,21 @@
 // its own market, can be proposed.
 
 import { writeAttackReport } from "./attacks.testkit.js";
-import { guard, mConStr0, pubKeyAddress, scriptAddress, serializeAddressObj, withdrawal } from "@meshsdk/core";
+import {
+  guard,
+  type IFetcher,
+  mConStr0,
+  pubKeyAddress,
+  scriptAddress,
+  serializeAddressObj,
+  serializePlutusScript,
+  type TxPart,
+  withdrawal,
+} from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  atStakeVariant,
   closePollParts,
   createDaoMarketParts,
   createPollParts,
@@ -32,13 +43,15 @@ import {
   pollTimes,
   pollWinner,
   type PollUtxo,
+  pruneLocksParts,
   readDaoSettings,
   resolveByPollParts,
   tallyPollParts,
   votePollParts,
 } from "./dao.js";
 import { type Key, setupWorld, type World } from "./emulator.testkit.js";
-import { marketTimeline, proposeResolutionParts, redeemParts } from "./parts.js";
+import { flat } from "./mutate.testkit.js";
+import { type Action, marketTimeline, proposeResolutionParts, redeemParts } from "./parts.js";
 import { phaseOf } from "./readers.js";
 import {
   faucet,
@@ -419,6 +432,151 @@ describe("tallying votes", () => {
       serializeAddressObj(pubKeyAddress(key), 0),
       serializeAddressObj(scriptAddress(script), 0),
     ]);
+  });
+});
+
+/** The same action, its one output to `from` sent to `to` (the same script with a stake key attached). */
+function movedTo(a: Action, from: string, to: string): Action {
+  let n = 0;
+  const parts = flat(a).map((p) => {
+    const o = p as unknown as { kind: string; output?: { address: string } };
+    if (o.kind !== "output" || o.output?.address !== from) return p;
+    n++;
+    return { ...p, output: { ...o.output, address: to } } as unknown as TxPart;
+  });
+  expect(n).toBe(1);
+  return { ...a, parts };
+}
+
+// The library's validators and resolve_effect check only a poll's or a
+// ballot's payment credential, so both count at the script's address with any
+// stake key attached (2026-12-12 venue review, finding 1). The readers list
+// by payment credential, so neither is hidden.
+describe("polls and ballots at a stake-variant address", () => {
+  it("a poll at the proposal script with another stake key is listed at every step, and its winner proposes", async () => {
+    const w = await fork();
+    const { marketId } = await daoMarket(w);
+    const m = await market(w, marketId);
+    w.advanceTo(m.datum.resolveAfter);
+    const settings = (await readDaoSettings(w.em, w.dao))!;
+    const variant = serializePlutusScript(w.dao.proposal.script, w.resolver.pkh, 0).address;
+    expect(variant).not.toBe(w.dao.proposal.address);
+    const create = createPollParts(w.ctx, w.dao, {
+      marketId,
+      resolveAfter: m.datum.resolveAfter,
+      position: await position(w, w.proposer),
+      settings,
+      now: w.now(),
+      startInMs: 30_000,
+    });
+    await w.send(w.proposer, movedTo(create, w.dao.proposal.address, variant));
+    let p = await poll(w, marketId);
+    expect(p.id).toBe(create.pollId);
+    expect(p.utxo.output.address).toBe(variant);
+    expect(atStakeVariant(p.utxo, w.dao.proposal)).toBe(true);
+
+    // The library keeps the poll at its address through every step, and the readers keep finding it.
+    await w.send(w.deployer, acceptPollParts(w.ctx, w.dao, { poll: p, now: w.now() }));
+    p = await poll(w, marketId);
+    for (const voter of w.voters.slice(0, 2)) {
+      await w.send(voter, votePollParts(w.ctx, w.dao, { poll: p, position: await position(w, voter), option: "No", settings, now: w.now() }));
+    }
+    const times = pollTimes(p.datum);
+    w.advanceTo(times.votingEnd + 1000);
+    await w.send(w.deployer, endVotingParts(w.ctx, w.dao, { poll: p, now: w.now() }));
+    p = await poll(w, marketId);
+    await w.send(w.deployer, tallyPollParts(w.ctx, w.dao, { poll: p, votes: await listVotes(w.em, w.dao, p.id), settings, now: w.now() }));
+    w.advanceTo(times.tallyEnd + 1000);
+    p = await poll(w, marketId);
+    expect(p.utxo.output.address).toBe(variant);
+    expect(pollWinner(p.datum)).toMatchObject({ outcome: "No", votes: 200n });
+    await w.send(w.deployer, resolveByPollParts(w.ctx, w.dao, { market: await market(w, marketId), poll: p, now: w.now(), ttlMs: TTL }));
+    expect((await market(w, marketId)).datum.status).toMatchObject({ kind: "Proposed", outcome: "No" });
+  });
+
+  it("a ballot at the vote script with another stake key is listed and counted", async () => {
+    const w = await fork();
+    const { marketId } = await daoMarket(w);
+    const m = await market(w, marketId);
+    w.advanceTo(m.datum.resolveAfter);
+    const settings = (await readDaoSettings(w.em, w.dao))!;
+    const create = createPollParts(w.ctx, w.dao, {
+      marketId,
+      resolveAfter: m.datum.resolveAfter,
+      position: await position(w, w.proposer),
+      settings,
+      now: w.now(),
+      startInMs: 30_000,
+    });
+    await w.send(w.proposer, create);
+    await w.send(w.deployer, acceptPollParts(w.ctx, w.dao, { poll: await poll(w, marketId), now: w.now() }));
+    let p = await poll(w, marketId);
+    const [yes, no1, no2] = w.voters as [Key, Key, Key];
+    await w.send(yes, votePollParts(w.ctx, w.dao, { poll: p, position: await position(w, yes), option: "Yes", settings, now: w.now() }));
+    for (const voter of [no1, no2]) {
+      const variant = serializePlutusScript(w.dao.vote.script, voter.pkh, 0).address;
+      const v = votePollParts(w.ctx, w.dao, { poll: p, position: await position(w, voter), option: "No", settings, now: w.now() });
+      await w.send(voter, movedTo(v, w.dao.vote.address, variant));
+    }
+    const votes = await listVotes(w.em, w.dao, p.id);
+    expect(votes.map((v) => [v.datum.votedOption, atStakeVariant(v.utxo, w.dao.vote)])).toEqual([
+      [0, false],
+      [1, true],
+      [1, true],
+    ]);
+    const times = pollTimes(p.datum);
+    w.advanceTo(times.votingEnd + 1000);
+    await w.send(w.deployer, endVotingParts(w.ctx, w.dao, { poll: p, now: w.now() }));
+    p = await poll(w, marketId);
+    await w.send(w.deployer, tallyPollParts(w.ctx, w.dao, { poll: p, votes, settings, now: w.now() }));
+    expect((await poll(w, marketId)).datum.status).toEqual({ kind: "Tally", votes: [100n, 200n, 0n] });
+    expect(await listVotes(w.em, w.dao, p.id)).toHaveLength(0);
+  });
+
+  it("the readers refuse a fetcher that cannot list by payment credential", async () => {
+    const bare = { fetchAddressUTxOs: (a: string, x?: string) => base.em.fetchAddressUTxOs(a, x) } as unknown as IFetcher;
+    await expect(listPolls(bare, base.dao)).rejects.toThrow(/payment credential/);
+    await expect(listVotes(bare, base.dao, "00".repeat(32))).rejects.toThrow(/payment credential/);
+  });
+});
+
+describe("a poll's opener", () => {
+  it("votes in its own poll once its draft lock is pruned", async () => {
+    const w = await fork();
+    const { marketId } = await daoMarket(w);
+    const m = await market(w, marketId);
+    w.advanceTo(m.datum.resolveAfter);
+    const settings = (await readDaoSettings(w.em, w.dao))!;
+    const create = createPollParts(w.ctx, w.dao, {
+      marketId,
+      resolveAfter: m.datum.resolveAfter,
+      position: await position(w, w.proposer),
+      settings,
+      now: w.now(),
+      startInMs: 30_000,
+    });
+    await w.send(w.proposer, create);
+    await w.send(w.deployer, acceptPollParts(w.ctx, w.dao, { poll: await poll(w, marketId), now: w.now() }));
+    const p = await poll(w, marketId);
+    const { draftEnd } = pollTimes(p.datum);
+    const vote = async (now: number) =>
+      votePollParts(w.ctx, w.dao, { poll: p, position: await position(w, w.proposer), option: "Yes", settings, now });
+
+    // Voting is open, but the opener's draft lock names the poll until the draft ends.
+    const opener = await position(w, w.proposer);
+    expect(opener.datum.locks).toEqual([{ proposalId: p.id, unlockTime: draftEnd, stake: 100n }]);
+    await expect(vote(w.now())).rejects.toThrow(/names it until .*prune it/);
+    expect(() => pruneLocksParts(w.ctx, w.dao, { position: opener, now: w.now() })).toThrow(/earliest expires at/);
+
+    // Expired, the lock still names the poll: the stake validator refuses the vote until it is pruned.
+    w.advanceTo(draftEnd);
+    await expect(vote(w.now())).rejects.toThrow(/expired at .*Prune it \(pruneLocksParts/);
+    await w.send(w.proposer, pruneLocksParts(w.ctx, w.dao, { position: opener, now: w.now() }));
+    const pruned = await position(w, w.proposer);
+    expect(pruned.datum.locks).toEqual([]);
+    expect(pruned.stake).toBe(100n);
+    await w.send(w.proposer, await vote(w.now()));
+    expect((await listVotes(w.em, w.dao, p.id)).map((v) => [v.datum.votedOption, v.datum.stake])).toEqual([[0, 100n]]);
   });
 });
 

@@ -170,7 +170,7 @@ dao-stake amount *args: _install
 dao-poll id *args: _install
     npx tsx src/cli.ts dao-poll {{id}} {{args}}
 
-# Vote the role's whole stake: yes, no or void.
+# Vote the role's whole stake: yes, no or void. Default: the poll whose voting ends soonest; --poll <id>|all.
 dao-vote id outcome *args: _install
     npx tsx src/cli.ts dao-vote {{id}} {{outcome}} {{args}}
 

@@ -7,7 +7,7 @@ import { POLL_START_MS } from "verdict-off-chain";
 
 import { noWinnerReason, POLL_OPTIONS, POLL_PHASE_LABEL, pollDeadline, pollPhaseAt, voteTotal, votesFor } from "../data/dao";
 import type { DaoInfo, Market, PollPhase, PollView, VoteTotals } from "../data/types";
-import { formatCount, formatDateTime, formatPercent, formatWindow, shortHex } from "../lib/format";
+import { formatCount, formatDateTime, formatPercent, formatWindow, shortAddress, shortHex } from "../lib/format";
 import { Copy } from "./Copy";
 import { Countdown } from "./Countdown";
 
@@ -104,6 +104,14 @@ function Poll({ p, m, now, token }: { p: PollView; m: Market; now: number; token
         {deadline && <Countdown at={deadline.at} now={now} label={deadline.label} />}
       </div>
       <p>{phaseText(p, phase, token)}</p>
+      {p.stakeVariantAddress && (
+        <p className="warn small">
+          This poll sits at the proposal script with a stake key attached (
+          <Copy value={p.stakeVariantAddress} display={shortAddress(p.stakeVariantAddress)} />), not at the DAO's poll address.
+          The DAO and this market's effect scripts count it like any other poll, so it can decide this market. Tools that read
+          only the DAO's address do not show it.
+        </p>
+      )}
 
       {p.status === "Draft" && p.cosigningStake !== null && (
         <p className="small">

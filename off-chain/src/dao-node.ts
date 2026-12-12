@@ -12,6 +12,7 @@ import { DEPLOYMENTS_DIR, type Role, ROLES, type VerdictRuntime } from "./deploy
 import {
   acceptPollParts,
   adminAuth,
+  atStakeVariant,
   authParts,
   closePollParts,
   createPollParts,
@@ -37,6 +38,7 @@ import {
   pollTimes,
   pollWinner,
   type PollUtxo,
+  pruneLocksParts,
   readDaoSettings,
   resolveByPollParts,
   tallyPollParts,
@@ -186,23 +188,57 @@ function roleOfKey(rt: VerdictRuntime, hash: string): Role | undefined {
   return ROLES.find((r) => rt.wallets[r].pkh === hash.toLowerCase());
 }
 
-async function onePoll(rt: VerdictRuntime, dao: DaoScripts, marketId: string): Promise<PollUtxo> {
+/** A market's polls, ordered by the end of their voting, soonest at the head. */
+async function marketPolls(rt: VerdictRuntime, dao: DaoScripts, marketId: string): Promise<PollUtxo[]> {
   const ps = pollsForMarket(rt.ctx, dao, marketId, await listPolls(rt.provider, dao));
-  if (ps.length === 0) throw new Error(`No open poll on ${marketId}`);
-  if (ps.length > 1) throw new Error(`${ps.length} polls are open on ${marketId}`);
-  return ps[0]!;
+  return ps.sort((a, b) => pollTimes(a.datum).votingEnd - pollTimes(b.datum).votingEnd);
 }
 
-/** Open a poll on a DAO-resolved market from `who`'s position, then accept it. */
+/** One poll by id, once its transaction is visible. */
+async function pollById(rt: VerdictRuntime, dao: DaoScripts, id: string): Promise<PollUtxo> {
+  const p = (await listPolls(rt.provider, dao)).find((x) => x.id === id);
+  if (!p) throw new Error(`Poll ${id} is not visible on chain yet; rerun in a moment`);
+  return p;
+}
+
+/**
+ * The polls to vote in, among a market's `polls` (ordered by `marketPolls`):
+ * `pick` is a poll id or the start of one, or "all" for every poll taking
+ * votes. Without `pick`, the poll taking votes whose voting ends soonest.
+ *
+ * Anyone with the DAO's `create` threshold can open a poll, so a market may
+ * have several, a decoy among them. Whichever ends with a winner earliest
+ * proposes, so the default is the one whose voting ends soonest. A position
+ * may vote in every poll at once: the library freezes the largest of its
+ * locks, not their sum.
+ */
+export function choosePolls(polls: PollUtxo[], now: number, pick?: string): PollUtxo[] {
+  const voting = polls.filter((p) => pollPhase(p.datum, now) === "Voting");
+  const list = (ps: PollUtxo[]) => ps.map((p) => `${p.id.slice(0, 16)}… (${pollPhase(p.datum, now)})`).join(", ");
+  if (pick === undefined || pick === "all") {
+    if (voting.length === 0) {
+      throw new Error(polls.length === 0 ? "No poll is open on this market" : `No poll on this market is taking votes: ${list(polls)}`);
+    }
+    return pick === "all" ? voting : [voting[0]!];
+  }
+  const prefix = pick.toLowerCase();
+  if (!/^[0-9a-f]+$/.test(prefix)) throw new Error(`--poll takes a poll id, the start of one, or "all"; got "${pick}"`);
+  const found = polls.filter((p) => p.id.startsWith(prefix));
+  if (found.length === 0) throw new Error(`No poll on this market starts with ${prefix}${polls.length ? `; its polls: ${list(polls)}` : ""}`);
+  if (found.length > 1) throw new Error(`${prefix} starts ${found.length} polls on this market: ${list(found)}. Give more of the id`);
+  return found;
+}
+
+/** Open a poll on a DAO-resolved market from `who`'s position, then accept it. `others`: the market's other polls. */
 export async function openPoll(
   rt: VerdictRuntime,
   dao: DaoScripts,
   who: Role,
   marketId: string,
   startInMs = POLL_START_MS,
-): Promise<{ pollId: string; create: string; accept: string; poll: PollUtxo }> {
+): Promise<{ pollId: string; create: string; accept: string; poll: PollUtxo; others: PollUtxo[] }> {
   const [position] = await listPositions(rt.provider, dao, rt.wallets[who].pkh);
-  if (!position) throw new Error(`${who} has no stake position: dao-stake first`);
+  if (!position) throw new Error(`${who} has no stake position: open one with dao-stake`);
   const settings = await readDaoSettings(rt.provider, dao);
   if (!settings) throw new Error("The DAO's Settings are not on chain");
   const market = await getMarket(rt.provider, rt.ctx.scripts, marketId);
@@ -216,19 +252,61 @@ export async function openPoll(
     startInMs,
   });
   const c = await rt.send(who, create);
-  const poll = await onePoll(rt, dao, marketId);
-  const a = await rt.send(who, acceptPollParts(rt.ctx, dao, { poll, now: await rt.now() }));
-  return { pollId: create.pollId, create: c.txHash, accept: a.txHash, poll: await onePoll(rt, dao, marketId) };
+  const draft = await pollById(rt, dao, create.pollId);
+  const a = await rt.send(who, acceptPollParts(rt.ctx, dao, { poll: draft, now: await rt.now() }));
+  const poll = await pollById(rt, dao, create.pollId);
+  const others = (await marketPolls(rt, dao, marketId)).filter((p) => p.id !== poll.id);
+  return { pollId: create.pollId, create: c.txHash, accept: a.txHash, poll, others };
 }
 
-export async function castVote(rt: VerdictRuntime, dao: DaoScripts, who: Role, marketId: string, option: Outcome): Promise<string> {
-  const poll = await onePoll(rt, dao, marketId);
-  const [position] = await listPositions(rt.provider, dao, rt.wallets[who].pkh);
-  if (!position) throw new Error(`${who} has no stake position: dao-stake first`);
+export type CastVote = {
+  poll: PollUtxo;
+  txHash: string;
+  /** The transaction that pruned the position's expired lock on this poll before the vote (its opener's or a cosigner's). */
+  pruned?: string;
+};
+
+/**
+ * Vote `who`'s whole stake in the market's polls `pick` names (see
+ * `choosePolls`). A position that opened or cosigned a poll prunes its expired
+ * draft lock on it beforehand, in a transaction of its own. `others`: the
+ * market's polls not voted in.
+ */
+export async function castVote(
+  rt: VerdictRuntime,
+  dao: DaoScripts,
+  who: Role,
+  marketId: string,
+  option: Outcome,
+  pick?: string,
+): Promise<{ votes: CastVote[]; others: PollUtxo[] }> {
+  const polls = await marketPolls(rt, dao, marketId);
+  const chosen = choosePolls(polls, await rt.now(), pick);
+  const owner = rt.wallets[who].pkh;
+  const positionOf = async () => {
+    const [p] = await listPositions(rt.provider, dao, owner);
+    if (!p) throw new Error(`${who} has no stake position: open one with dao-stake`);
+    return p;
+  };
+  let position = await positionOf();
   const settings = await readDaoSettings(rt.provider, dao);
   if (!settings) throw new Error("The DAO's Settings are not on chain");
-  const built = await rt.send(who, votePollParts(rt.ctx, dao, { poll, position, option, settings, now: await rt.now() }));
-  return built.txHash;
+  const votes: CastVote[] = [];
+  for (const poll of chosen) {
+    let now = await rt.now();
+    const lock = position.datum.locks.find((l) => l.proposalId === poll.id);
+    let pruned: string | undefined;
+    if (lock && lock.unlockTime < pollTimes(poll.datum).votingEnd && lock.unlockTime <= now) {
+      pruned = (await rt.send(who, pruneLocksParts(rt.ctx, dao, { position, now }))).txHash;
+      position = await positionOf();
+      now = await rt.now();
+    }
+    const built = await rt.send(who, votePollParts(rt.ctx, dao, { poll, position, option, settings, now }));
+    votes.push({ poll, txHash: built.txHash, ...(pruned && { pruned }) });
+    // The vote spent the position; the next poll needs the one it wrote.
+    if (poll !== chosen.at(-1)) position = await positionOf();
+  }
+  return { votes, others: polls.filter((p) => !chosen.includes(p)) };
 }
 
 export type DaoEvent = {
@@ -265,7 +343,8 @@ async function marketsByPoll(rt: VerdictRuntime, dao: DaoScripts, polls: PollUtx
  * poll and propose its winner (or close it when it has none, or when its
  * market can no longer take a proposal). Each step is permissionless;
  * `payer` pays the fees. A poll whose step fails is reported (an alert) and
- * the round goes on with the next.
+ * the round goes on with the next. A poll at a stake-variant address
+ * (`atStakeVariant`) is reported too (a watch event), every round.
  */
 export async function daoRound(
   rt: VerdictRuntime,
@@ -296,6 +375,10 @@ export async function daoRound(
   const ordered = [...polls].sort((a, b) => deadline(a) - deadline(b));
   for (const poll of ordered) {
     const base = { pollId: poll.id, marketId: markets.get(poll.id)?.datum.marketId };
+    // Moved along like any other poll, since it can resolve its market; said each round so an operator sees it.
+    if (atStakeVariant(poll.utxo, dao.proposal)) {
+      events.push({ ...base, action: "watch", note: `at a stake-variant address, ${poll.utxo.output.address}` });
+    }
     try {
       await pollStep(rt, dao, payer, poll, markets.get(poll.id), settings, opts.tallyBatch ?? TALLY_BATCH, events);
     } catch (e) {

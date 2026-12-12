@@ -12,6 +12,7 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
+import { credentialReads } from "./verdict/credential.js";
 import { redactHttpErrors, retryRateLimited, strictAddressUtxos } from "./verdict/provider.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up
@@ -167,9 +168,14 @@ function withRequestTimeouts<P extends ChainProvider>(provider: P): P {
   return provider;
 }
 
-/** Construct the chain provider described by the resolved environment. */
+/**
+ * Construct the chain provider described by the resolved environment. It can
+ * also list a script's UTxOs by payment credential (`credentialReads`), which
+ * the DAO's readers need.
+ */
 export function createProvider(config: ProviderConfig): ChainProvider {
-  return withRequestTimeouts(providerOf(config));
+  const kind = config.kind === "koios" || config.kind === "yaci" ? config.kind : "blockfrost";
+  return credentialReads(withRequestTimeouts(providerOf(config)), kind);
 }
 
 function providerOf(config: ProviderConfig): ChainProvider {

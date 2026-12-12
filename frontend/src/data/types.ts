@@ -446,6 +446,12 @@ export interface PollView {
   winner: { outcome: Outcome; votes: bigint } | null;
   /** Ballots cast and not yet counted into the tally, when read (the market page reads them). */
   uncounted: { totals: VoteTotals; votes: number } | null;
+  /**
+   * The poll's address when it is the proposal script's with a stake key
+   * attached, not the DAO's own poll address; null at that address. The DAO
+   * and the market's effects count such a poll like any other.
+   */
+  stakeVariantAddress: string | null;
 }
 
 /** The DAO side of a DAO-resolved market. */

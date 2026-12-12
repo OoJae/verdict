@@ -2,7 +2,7 @@
 // and on the expected network.
 
 import { BlockfrostProvider, KoiosProvider } from "@meshsdk/core";
-import { retryRateLimited, strictAddressUtxos } from "verdict-off-chain";
+import { credentialReads, retryRateLimited, strictAddressUtxos } from "verdict-off-chain";
 import { httpErrorInfo, shortHttpError } from "./httpError";
 import { shareReads } from "./reads";
 import type { ProviderChoice } from "./resolve";
@@ -30,10 +30,11 @@ export function koiosNetwork(c: ProviderChoice): KoiosNetwork {
  * (Mesh answers them with an empty list on any error, so a rate limit would
  * read as "market not found"); see `strictAddressUtxos`. Requests refused for
  * coming too fast are retried (`retryRateLimited`), and identical reads made
- * together share one request (`shareReads`).
+ * together share one request (`shareReads`). It also lists a script's UTxOs
+ * by payment credential (`credentialReads`), which the DAO's polls need.
  */
 export function createMeshProvider(c: ProviderChoice, opts: ProviderOptions = {}): MeshProvider {
-  return shareReads(baseProvider(c, opts));
+  return shareReads(credentialReads(baseProvider(c, opts), c.kind === "koios" ? "koios" : "blockfrost"));
 }
 
 function baseProvider(c: ProviderChoice, opts: ProviderOptions): MeshProvider {
