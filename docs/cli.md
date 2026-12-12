@@ -179,14 +179,14 @@ Record: `deployments/<network>.events.json`. A range event splits one question i
 
 Record: `deployments/<network>.combo.json`. A maker quotes "every leg ends on its side" with its own stake locked; anyone takes the whole quote; the legs' results decide who gets the pot, and the settlement pays both parties at their own addresses. Stakes are in tUSD; a leg is a market id (or a unique prefix of one), a colon and `yes` or `no`. See `combo` in [spec/verdict.md](../spec/verdict.md) §5.
 
-| Command | What it does | Who |
-|---|---|---|
-| `just combo-deploy [--window 3d] [--ref]` | Record the combo instance; `--window` is how long a ticket can still be settled by its legs after every leg is final (default 3 days), and `--ref` publishes the script as a reference script at the refs role's address. Rerunning is safe; another window is refused | Deployment operator only |
-| `just combos [id]` | Every quote and ticket (or those with a leg on market `id`), each leg as it reads now, and what can happen next; needs no mnemonic | Anyone |
-| `just combo-quote <leg>[,<leg>…] <maker-stake> <taker-stake> [--on-void refund\|drop] [--until 1h] [--settle-by 2d] [--as role]` | Quote the legs (default `--as mm`): the taker's stake wins the pot if every leg ends on its side. `--until` is how long the quote can be taken: at most until the earliest leg cutoff, which is the default, as the script refuses a take after any leg's cutoff. `--settle-by`, until when the legs decide it (default: the latest the legs allow) | Anyone, with your own funds |
-| `just combo-take <txHash#ix> [--as role]` | Take a whole quote (default `--as alice`), paid at that role's address | Anyone, with your own funds |
-| `just combo-cancel <txHash#ix>… [--as role]` | The maker takes back quotes nobody took, up to 20 at once (default `--as mm`) | The quote's maker |
-| `just combo-settle [txHash#ix] [--all] [--max 10] [--dry-run] [--every 1m] [--as role]` | Settle every ticket naming the role (default `mm`) as maker or taker once its legs decide, and refund those past their `settle_by`. The payer pays the fees, is paid nothing and never adds lovelace to a payout. `--all` also settles other parties' tickets, at most `--max` (default 10) transactions a round: anyone can pay a ticket-shaped output to the combo address, and each one settled costs the payer a fee. An out ref settles that one ticket, whoever its parties are | Anyone |
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just combo-deploy [--window 3d] [--ref]` | Record the combo instance; `--window` is how long a ticket can still be settled by its legs after every leg is final (default 3 days), and `--ref` publishes the script as a reference script at the refs role's address. Rerunning is safe; another window is refused | deployer | Deployment operator only |
+| `just combos [id]` | Every quote and ticket (or those with a leg on market `id`), each leg as it reads now, and what can happen next; needs no mnemonic | reads only | Anyone |
+| `just combo-quote <leg>[,<leg>…] <maker-stake> <taker-stake> [--on-void refund\|drop] [--until 1h] [--settle-by 2d] [--as role]` | Quote the legs (default `--as mm`): the taker's stake wins the pot if every leg ends on its side. `--until` is how long the quote can be taken: at most until the earliest leg cutoff, which is the default, as the script refuses a take after any leg's cutoff. `--settle-by`, until when the legs decide it (default: the latest the legs allow) | mm | Anyone, with your own funds |
+| `just combo-take <txHash#ix> [--as role]` | Take a whole quote (default `--as alice`), paid at that role's address | alice | Anyone, with your own funds |
+| `just combo-cancel <txHash#ix>… [--as role]` | The maker takes back quotes nobody took, up to 20 at once (default `--as mm`) | mm | The quote's maker |
+| `just combo-settle [txHash#ix] [--all] [--max 10] [--dry-run] [--every 1m] [--as role]` | Settle every ticket naming the role (default `mm`) as maker or taker once its legs decide, and refund those past their `settle_by`. The payer pays the fees, is paid nothing and never adds lovelace to a payout. `--all` also settles other parties' tickets, at most `--max` (default 10) transactions a round: anyone can pay a ticket-shaped output to the combo address, and each one settled costs the payer a fee. An out ref settles that one ticket, whoever its parties are | mm | Anyone |
 
 ## Example commands on preprod
 
