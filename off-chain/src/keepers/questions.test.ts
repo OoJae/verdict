@@ -43,6 +43,16 @@ describe("questions from the chain", () => {
     expect(out.get(hash)).toEqual(q);
   });
 
+  it("finds a market that hashed the version of the question that names open disputes", async () => {
+    const id = "aa".repeat(32);
+    const v2 = adaUsdQuestion("0.1240", t, "dispute");
+    const v2Hash = sha256(questionText(v2));
+    expect(v2Hash).not.toBe(hash); // the second version is another text, so another hash
+    const lines = creationLines({ marketId: id, questionHash: v2Hash, terms: { threshold: "0.1240", observeAt: t } });
+    const out = await withChainQuestions([market(id, v2Hash, "01".repeat(32))], new Map(), async () => lines);
+    expect(out.get(v2Hash)).toEqual(v2);
+  });
+
   it("ignores a message about another market, or whose terms the market did not commit to", async () => {
     const id = "aa".repeat(32);
     const other = creationLines({ marketId: "bb".repeat(32), questionHash: hash, terms: { threshold: "0.1240", observeAt: t } });

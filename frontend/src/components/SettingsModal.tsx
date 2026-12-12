@@ -25,6 +25,22 @@ const PLACEHOLDER: Record<ProviderKind, string> = {
   koios: "Leave empty for the public tier",
 };
 
+/**
+ * The provider types this build can use. Koios does not allow direct browser
+ * reads, so it is offered only with this server's Koios proxy, or when it is
+ * the saved choice and so must stay visible.
+ */
+export function offeredKinds(koiosProxy: boolean, saved: ProviderKind | null): ProviderKind[] {
+  return (Object.keys(KIND_LABEL) as ProviderKind[]).filter((k) => k !== "koios" || koiosProxy || saved === "koios");
+}
+
+/** Which provider is used, in order. Keyless Koios is the last resort only where the proxy makes it work. */
+export function orderText(koiosProxy: boolean, network: string): string {
+  return koiosProxy
+    ? `Reads and submissions go through one provider: a key saved here, else the provider this site was built with, else public keyless Koios (${network}).`
+    : "Reads and submissions go through one provider: a key saved here, else the provider this site was built with.";
+}
+
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const { choice, stored, health, save, recheck } = useProvider();
   const [kind, setKind] = useState<ProviderKind>(stored?.kind ?? "blockfrost-url");
@@ -56,10 +72,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal title="Chain provider" onClose={onClose}>
-      <p className="muted small">
-        Reads and submissions go through one provider. Order: a key saved here, then the build's
-        <span className="mono"> VITE_*</span> variables, then public keyless Koios ({NETWORK}).
-      </p>
+      <p className="muted small">{orderText(KOIOS_PROXY, NETWORK)}</p>
 
       <div className="card inset">
         <div className="row between">
@@ -85,7 +98,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       <label className="field">
         <span>Provider type</span>
         <select data-autofocus value={kind} onChange={(e) => { setKind(e.target.value as ProviderKind); setTest(null); }}>
-          {(Object.keys(KIND_LABEL) as ProviderKind[]).map((k) => (
+          {offeredKinds(KOIOS_PROXY, stored?.kind ?? null).map((k) => (
             <option key={k} value={k}>{KIND_LABEL[k]}</option>
           ))}
         </select>

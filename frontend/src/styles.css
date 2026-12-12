@@ -1182,6 +1182,16 @@ ul.plain li {
   overflow-wrap: anywhere;
 }
 
+/* "Try the demo" in the Markets page head, for phones only (see below). */
+.demo-link-page {
+  display: none;
+}
+@media (max-width: 600px) {
+  .demo-link-page {
+    display: inline-flex;
+  }
+}
+
 /* phones: a two-row header, brand and controls above, the five sections
    below on one row */
 @media (max-width: 600px) {
@@ -1237,6 +1247,14 @@ ul.plain li {
   .header-right .wallet > .btn {
     max-width: 100%;
     min-width: 0;
+  }
+  /* Without a wallet the button's label is the page's main action: it keeps
+     its full width, and "Try the demo" moves to the Markets page head. */
+  .header-right > .wallet:not(.connected) {
+    flex-shrink: 0;
+  }
+  .header-right .demo-link-header {
+    display: none;
   }
   .wallet-label {
     min-width: 0;

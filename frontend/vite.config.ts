@@ -95,5 +95,7 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts", "*.test.mjs"],
     environment: "node",
+    // The stylesheet's text, for the test of the phone header's rules (src/styles.test.ts).
+    css: { include: [/src\/styles\.css/] },
   },
 });

@@ -4,15 +4,18 @@
 // preview shows the exact question text the market commits to.
 
 import { useMemo, useState } from "react";
-import { adaUsdQuestion, adaUsdTimeline } from "verdict-off-chain";
+import { adaUsdQuestion, adaUsdTimeline, DEFAULT_TTL_MS } from "verdict-off-chain";
 
 import { Quote } from "../components/ActionPanel";
+import { LoadState } from "../components/LoadState";
 import { useNotices } from "../components/Notices";
 import { CLAIM_MS } from "../data/chain/ChainClient";
 import { useClient } from "../data/ClientContext";
 import { type CreatedMarket, VerdictError } from "../data/client";
+import { challengeOf, finalityText, type Guardian, guardianLabel, guardianOf } from "../data/guardian";
+import { guardianMultisig } from "../deployments";
 import { NETWORK } from "../env";
-import { formatAda, formatBps, formatCollateral, formatWindow, shortHex, txUrl } from "../lib/format";
+import { formatAda, formatBps, formatCollateral, formatRelative, formatWindow, shortHex, txUrl } from "../lib/format";
 import { useNow, useQuery } from "../lib/hooks";
 import { rememberPending } from "../lib/pending";
 import { href } from "../lib/router";
@@ -43,6 +46,22 @@ function spotOf(o: { kraken: number | null; coinbase: number | null } | undefine
   return (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(4);
 }
 
+/**
+ * What happens after the cutoff, under the live config's guardian. A market
+ * with no proposal times out: every token pays half a unit, and it has no
+ * result, so nothing that waits on its result (a when_verdict grant) pays.
+ */
+export function ChallengeNote({ guardian }: { guardian: Guardian }) {
+  return (
+    <p className="muted small">
+      {finalityText(guardian)} If no proposal lands in time, the market times out and every YES and every NO pays half a
+      unit. A market that times out has no result, so a contract that waits on its result, such as a when_verdict grant,
+      never pays out. After the claim deadline you can take back the market's ADA by retiring it with Verdict's
+      command-line tool.
+    </p>
+  );
+}
+
 export function CreatePage() {
   const { client, version, invalidate } = useClient();
   const actor = useActor();
@@ -51,6 +70,7 @@ export function CreatePage() {
   const now = useNow(1000);
   const config = useQuery(() => client.readConfig(), [client, version]);
   const group = useQuery(() => client.attestorInfo(), [client]);
+  const dispute = useQuery(() => client.disputeInfo(), [client]);
   // The latest closes: the minute candles that opened before this minute.
   const spot = useQuery(() => client.observe(Math.floor(Date.now() / MIN) * MIN), [client], 60_000);
 
@@ -61,6 +81,9 @@ export function CreatePage() {
   const [created, setCreated] = useState<CreatedMarket | null>(null);
 
   const cfg = config.data?.current ?? null;
+  // The text says how a proposal can be challenged, from the live config's guardian.
+  const disputeRead = dispute.data !== undefined || dispute.error !== null;
+  const guardian = cfg && disputeRead ? guardianOf(cfg.guardian, { multisig: guardianMultisig(), dispute: dispute.data ?? null }) : null;
   const spotText = spotOf(spot.data);
   const typed = threshold.trim();
   const valid = THRESHOLD.test(typed) && Number(typed) > 0;
@@ -68,11 +91,12 @@ export function CreatePage() {
   // The preview's times use this clock; the transaction fixes them from the
   // chain's time when it is built, a few seconds later.
   const minuteNow = Math.floor(now / 5_000) * 5_000;
+  const challenge = guardian ? challengeOf(guardian) : null;
   const preview = useMemo(() => {
-    if (!cfg) return null;
+    if (!cfg || !challenge) return null;
     const t = adaUsdTimeline(cfg, minuteNow, { tradingMs, resolutionMs, claimMs: CLAIM_MS });
-    return { t, question: adaUsdQuestion(valid ? typed : "<threshold>", t.cutoff) };
-  }, [cfg, minuteNow, tradingMs, resolutionMs, typed, valid]);
+    return { t, question: adaUsdQuestion(valid ? typed : "<threshold>", t.cutoff, challenge) };
+  }, [cfg, challenge, minuteNow, tradingMs, resolutionMs, typed, valid]);
 
   const blocked =
     actor.blocked ??
@@ -177,6 +201,13 @@ export function CreatePage() {
               The digits are part of the question as written: 0.4500 and 0.45 are different questions with different hashes.
             </p>
             {windowOptions(TRADING, cfg?.minTradingWindow, tradingMs, setTradingMs, "Trading closes after")}
+            {preview && (
+              <p className="muted small">
+                That is {utc(preview.t.cutoff)}, {formatRelative(preview.t.cutoff, now)}: the time counts from the end of
+                the transaction's validity, up to {formatWindow(DEFAULT_TTL_MS)} after you sign, and is rounded up to a
+                whole minute.
+              </p>
+            )}
             {windowOptions(RESOLUTION, cfg?.minResolutionWindow, resolutionMs, setResolutionMs, "Then a proposal may land within")}
           </div>
 
@@ -214,12 +245,13 @@ export function CreatePage() {
         <div className="stack">
           <div className="card">
             <h2>Terms</h2>
-            {cfg && preview ? (
+            {cfg && preview && guardian ? (
               <Quote
                 rows={[
                   ["Trading closes and the price is read", utc(preview.t.cutoff)],
                   ["Proposals accepted until", utc(preview.t.resolutionTimeout)],
                   ["Challenge window", formatWindow(cfg.challengeWindow)],
+                  ["Guardian", guardianLabel(guardian)],
                   ["Claims until", utc(preview.t.claimDeadline)],
                   ["Collateral per set", formatCollateral(UNIT > cfg.minUnit ? UNIT : cfg.minUnit)],
                   [`Mint fee (your share ${formatBps(cfg.creatorShareBps)})`, formatBps(cfg.mintFeeBps)],
@@ -229,13 +261,9 @@ export function CreatePage() {
                 ]}
               />
             ) : (
-              <p className="muted">{config.error ?? "Reading the governed configuration…"}</p>
+              <LoadState q={config} label="Reading the governed configuration…" inline />
             )}
-            <p className="muted small">
-              If no proposal lands in time, the market times out to Void and every YES and every NO pays half a unit. A
-              proposal becomes final after the challenge window unless the guardian vetoes it. After the claim deadline you
-              can retire the market (<span className="mono">just market-retire</span>) to take back its ADA.
-            </p>
+            {guardian && <ChallengeNote guardian={guardian} />}
             {actor.note && <p className="muted small">{actor.note}</p>}
             {blocked && <p className="warn small">{blocked}</p>}
             <button type="button" className="btn primary block" disabled={!!blocked || !valid || busy || !cfg} onClick={create}>
@@ -248,8 +276,8 @@ export function CreatePage() {
               <p className="muted small">
                 Members hold shares of one BLS key, dealt {group.data.threshold} of {group.data.size}. Each signs only what
                 it read from the sources; {group.data.threshold} partial signatures combine into the group's signature,
-                which the market checks on chain in one pairing. The group answers when its keeper runs (
-                <span className="mono">just attestor-run</span>).
+                which the market checks on chain in one pairing. The group answers while its members' keeper program
+                runs.
               </p>
               <dl className="kv">
                 <div>

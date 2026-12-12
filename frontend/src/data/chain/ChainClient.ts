@@ -41,6 +41,7 @@ import {
   type Action,
   adaUsdQuestion,
   adaUsdTimeline,
+  type Challenge,
   type AssetClass as SdkAssetClass,
   asOrder,
   assetUnit,
@@ -109,6 +110,7 @@ import { type DescribeOptions, describeProviderError } from "../../provider/mesh
 import type { Network } from "../../provider/resolve";
 import { ACCOUNT_CHANGED, friendlyWalletError, isAccountChange } from "../../wallet/errors";
 import { marketWarnings, sortMarkets } from "../checks";
+import { challengeOf, guardianOf } from "../guardian";
 import type {
   ActionContext,
   Holder,
@@ -155,7 +157,7 @@ import { humanRouteError, impliedYesOf, optionsFromError } from "../venue";
 import { attestorInfoOf, type LoadedAttestor, readResolutionTx, type ResolutionTx } from "./attestor";
 import { daoEffectsOf, DaoResolvers, daoInfoOf, type LoadedDao, mayBeDaoResolver, pollsWithEffects } from "./dao";
 import { friendlyChainError, type Stage } from "./errors";
-import { castVotesOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
+import { castVotesOf, credentialOf, marketOf, outRefOf, pollOf, protocolConfigOf, type PositionSupply } from "./map";
 import { sha256Hex } from "./questions";
 import { hasVenue, scriptsFor, type ScriptsSource } from "./scripts";
 import { bookOf, orderViewOf, ownerOf, quoteFromError, quoteOf } from "./venue";
@@ -332,6 +334,12 @@ function requireWallet(ctx: ActionContext): BrowserWallet {
 
 const refKey = (u: { input: { txHash: string; outputIndex: number } }) => `${u.input.txHash}#${u.input.outputIndex}`;
 
+/** A market resolved by the key of the deployment's operator, who staged its sample markets. */
+export const OPERATOR_KEY_LABEL = "a single key, held by this deployment's operator";
+
+/** The scripts a trade runs: the pool (mint and burn routes) and the order script (the book). */
+const TRADE_SCRIPTS: (keyof ScriptRefs)[] = ["pool", "order"];
+
 /** A threshold in USD per ADA: up to six digits on each side of the point (it must fit one CIP-20 line). */
 const THRESHOLD = /^[0-9]{1,6}(\.[0-9]{1,6})?$/;
 
@@ -457,6 +465,8 @@ interface DaoBase {
 export class ChainClient implements VerdictClient {
   readonly mode = "chain" as const;
   private base: Base | null = null;
+  /** The deployment operator's resolver keys (see `isOperatorKey`), once a market list was read. */
+  private operatorKeys: Set<string> | null = null;
   private builder: TxBuilder | null = null;
   private refs: Promise<ScriptRefs> | null = null;
   private questionsP: Promise<Map<string, QuestionDoc>> | null = null;
@@ -669,11 +679,20 @@ export class ChainClient implements VerdictClient {
     // Overwritten by toMarket for the resolvers this build knows (its DAO, its attestor group).
     const r = m.datum.resolver;
     if (r.kind === "single" && r.credential.kind === "key") {
-      labels.resolver = this.isStaged(m.datum.marketId) ? "single key, the operator's (this build's stage record)" : "a single key, unknown to this app";
+      labels.resolver = this.isOperatorKey(m) ? OPERATOR_KEY_LABEL : "a single key, unknown to this app";
     } else {
       labels.resolver = r.kind === "single" ? "a script unknown to this app" : "scripts unknown to this app";
     }
     return labels;
+  }
+
+  /**
+   * The version of the ADA/USD question a market under this guardian commits
+   * to: "dispute" when it is this build's dispute script, else "veto". The
+   * Create page's preview applies the same rule (../guardian.ts).
+   */
+  private challengeFor(b: Base, guardian: SdkCredential): Challenge {
+    return challengeOf(guardianOf(credentialOf(guardian), { dispute: this.disputeFor(b)?.info ?? null }));
   }
 
   /** The stage record's entry for a market, or null. */
@@ -682,6 +701,46 @@ export class ChainClient implements VerdictClient {
       return this.options.stage?.().find((s) => s.marketId === marketId) ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * True when a single key resolves the market and it is the deployment
+   * operator's: the key that resolves the markets the stage record names. A
+   * market the operator opened outside the stage record is resolved by the
+   * same key, and is no more unknown than the staged ones.
+   */
+  private isOperatorKey(m: MarketUtxo): boolean {
+    const r = m.datum.resolver;
+    if (r.kind !== "single" || r.credential.kind !== "key") return false;
+    return this.isStaged(m.datum.marketId) || (this.operatorKeys?.has(r.credential.hash) ?? false);
+  }
+
+  /** The resolver keys of the staged markets among `markets`. */
+  private stagedKeysOf(markets: MarketUtxo[]): Set<string> {
+    const keys = new Set<string>();
+    for (const m of markets) {
+      const r = m.datum.resolver;
+      if (r.kind === "single" && r.credential.kind === "key" && this.isStaged(m.datum.marketId)) keys.add(r.credential.hash);
+    }
+    return keys;
+  }
+
+  /**
+   * Learn the operator's keys before labelling `m`, when it needs them: a
+   * market a single key resolves that the stage record does not name. One
+   * read of the market list, kept; a failed read leaves the key unknown for
+   * now.
+   */
+  private async learnOperatorKeys(b: Base, m: MarketUtxo): Promise<void> {
+    if (this.operatorKeys !== null || this.isStaged(m.datum.marketId)) return;
+    const r = m.datum.resolver;
+    if (r.kind !== "single" || r.credential.kind !== "key") return;
+    try {
+      if (!(this.options.stage?.().length ?? 0)) return;
+      this.operatorKeys = this.stagedKeysOf(await sdkListMarkets(this.provider, b.scripts));
+    } catch {
+      // Labelled unknown this time; the next read tries again.
     }
   }
 
@@ -720,6 +779,7 @@ export class ChainClient implements VerdictClient {
       b.networkId,
     );
     market.staged = this.isStaged(m.datum.marketId);
+    market.operatorResolver = this.isOperatorKey(m);
     market.questionError = market.question ? null : (this.questionReadErrors.get(m.datum.marketId) ?? null);
     // Indicative YES probability: the mid of the market's YES book, when it has
     // a bid and an ask of some size. Only orders against this market's own
@@ -834,8 +894,13 @@ export class ChainClient implements VerdictClient {
     this.unindexedSince.delete(tx);
     const lines = r.messages.get(tx) ?? null;
     const q = lines ? questionInLines(lines) : null;
-    if (q && q.marketId === m.datum.marketId && (await sha256Hex(questionText(q.question))) === m.datum.questionHash) {
-      l.question = q.question;
+    if (!q || q.marketId !== m.datum.marketId) return;
+    // The message does not say which version of the text the market hashed: the one that hashes to it.
+    for (const v of q.questions) {
+      if ((await sha256Hex(questionText(v))) === m.datum.questionHash) {
+        l.question = v;
+        return;
+      }
     }
   }
 
@@ -953,6 +1018,7 @@ export class ChainClient implements VerdictClient {
         this.daoPolls(d),
       ]);
       const now = Date.now();
+      this.operatorKeys = this.stagedKeysOf(markets);
       await this.findQuestions(markets);
       const out = await Promise.all(
         markets.map(async (m) => ({
@@ -979,6 +1045,7 @@ export class ChainClient implements VerdictClient {
         this.venueOrders(b),
         this.marketDao(d, m),
         this.findQuestions([m]),
+        this.learnOperatorKeys(b, m),
       ]);
       const market = await this.toMarket(b, m, pools, supply, orders, dao);
       if (this.disputeFor(b) && isDisputable(m.datum, this.disputeFor(b)!.info)) {
@@ -1103,15 +1170,19 @@ export class ChainClient implements VerdictClient {
     return this.refs;
   }
 
+  /**
+   * True when this build has no code for a script, so it must run from its
+   * reference UTxO: every script in record mode, and an order script whose
+   * recorded hash the blueprint does not reproduce.
+   */
+  private codeless(b: Base, n: keyof ScriptRefs): boolean {
+    return b.source === "record" || !(b.scripts as Partial<Record<string, { script?: { code?: string } }>>)[n]?.script?.code;
+  }
+
   private async context(needs: (keyof ScriptRefs)[]): Promise<VerdictContext> {
     const b = this.resolve();
     const refs = await this.scriptRefs();
-    // A script must run from its reference UTxO when this build has no code
-    // for it: every script in record mode, and an order script whose recorded
-    // hash the blueprint does not reproduce.
-    const codeless = (n: keyof ScriptRefs) =>
-      b.source === "record" || !(b.scripts as Partial<Record<string, { script?: { code?: string } }>>)[n]?.script?.code;
-    const required = needs.filter(codeless);
+    const required = needs.filter((n) => this.codeless(b, n));
     const missing = required.filter((n) => !refs[n]);
     if (missing.length) {
       // Retry once: the record may have been read before the refs were indexed.
@@ -1328,7 +1399,8 @@ export class ChainClient implements VerdictClient {
       if (!settings) throw new VerdictError("The market settings (S_M) UTxO was not found on chain.");
       if (settings.datum.current.paused) throw new VerdictError("Governance has paused new markets.");
       const timeline = adaUsdTimeline(settings.datum.current, now, { tradingMs: req.tradingMs, resolutionMs: req.resolutionMs, claimMs: CLAIM_MS });
-      const question = adaUsdQuestion(threshold, timeline.cutoff);
+      // The question says how a wrong proposal is stopped: by the guardian the market snapshots now.
+      const question = adaUsdQuestion(threshold, timeline.cutoff, this.challengeFor(b, settings.datum.current.guardian));
       const questionHash = await sha256Hex(questionText(question));
       const seed = await seedOf(wallet);
       const made = createMarketParts(v, {
@@ -1476,8 +1548,12 @@ export class ChainClient implements VerdictClient {
   async quoteTrade(req: TradeRequest): Promise<TradeQuote> {
     const b = this.venue();
     if (req.qty <= 0n) throw new VerdictError("Enter a positive number of tokens.");
-    // Quoting builds the parts but never a transaction: reference scripts are used when known.
-    const refs = await this.scriptRefs().catch(() => ({}) as ScriptRefs);
+    // Quoting builds the parts but never a transaction. With the scripts'
+    // code in this build it needs no reference scripts, and waiting for them
+    // held up the opening quote by many requests: they are read meanwhile for
+    // the trade that may follow. Without the code the parts must name them.
+    const pending = this.scriptRefs().catch(() => ({}) as ScriptRefs);
+    const refs = TRADE_SCRIPTS.some((n) => this.codeless(b, n)) ? await pending : {};
     const v: VerdictContext = { scripts: b.scripts, clock: this.txBuilder(), refs };
     const now = await chainTime(this.provider);
     try {
@@ -1491,7 +1567,7 @@ export class ChainClient implements VerdictClient {
   async trade(ctx: ActionContext, req: TradeRequest): Promise<TxHash> {
     if (req.qty <= 0n) throw new VerdictError("Enter a positive number of tokens.");
     this.venue();
-    return this.act(ctx, ["pool", "order"], async (v, now) => {
+    return this.act(ctx, TRADE_SCRIPTS, async (v, now) => {
       try {
         return await this.tradeAction(v, req, now, true);
       } catch (e) {
