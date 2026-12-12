@@ -277,7 +277,7 @@ Rules EC1–EC11, EM1–EM2, EV1–EV5, ER1–ER5, EK1–EK9 and ES1–ES3 are i
 - **Roles.** Every resolver differs from the guardian, and neither may be the outcome script. Resolvers, the guardian and the creator are checked to be well-formed. A creator may name itself as resolver. Every resolver key co-signs market creation. The pool's own credential, which anyone can satisfy with a pure burn, can never hold a role in a market with positions (K16).
 - **Inherited trust.** The resolver is trusted, within the challenge window and the guardian's veto. A guardian majority can misdecide a disputed market: once any proposal exists, the guardian alone can veto it and arbitrate any outcome. Any `t` attestors of a group can sign any outcome; fewer than `t` learn nothing about the group's key. A real stablecoin issuer can freeze pool assets. On preprod one operator holds all guardian, committee and admin keys, all five attestor shares, and every VGOV stake position that votes in DAO polls. The full list is in [spec §7](spec/verdict.md#7-known-limitations-and-inherited-trust).
 
-**Tests.** [`reports/attacks/`](reports/attacks) holds the 492 paired Aiken validator tests in nine modules (a valid base transaction accepted, single-field mutations rejected) and the 63 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push to main and every pull request, and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
+**Tests.** [`reports/attacks/`](reports/attacks) holds the 603 paired Aiken validator tests in ten modules (a valid base transaction accepted, single-field mutations rejected) and the 108 transactions the end-to-end suites expect to fail, each with its attack, the spec rule it breaks and the script that rejected it. Case ids such as A16 are defined in the spec's [Appendix A](spec/verdict.md#appendix-a-attack-catalogue), and a frontend test fails if a test or a report row cites an id the spec does not define. CI regenerates that report on every push to main and every pull request, and fails if it differs from the committed copy; the app's Attacks page is built from it. Every test layer is in [docs/tests.md](docs/tests.md).
 
 **Proof.** [`formal/`](formal/README.md) restates in SMT-LIB the code that moves numbers: the accountant's case table, the fee and payout rules, the pool's three modes and the status arcs with their time guards, each definition citing the Aiken lines it mirrors. z3 proves, over unbounded integers, that the solvency invariant holds by induction across every step (mint, set burn, redemption under each outcome, merge, pure burn, sweep, proposal, veto, decision, time passing), that a final result never changes, that positions are created only by a paid mint before the cutoff, that holders can always exit before the claim deadline, and that Void pays exactly half a unit per token. 22 deliberately broken copies of the model, each dropping one rule (a mint one base unit short, burns that skip the pairing check, a late veto, a timeout read before a live proposal, a pool output with a planted datum), must each give a counterexample, and do. The model's pure functions (the case table, fee, payout, effective resolution and sweep split) are checked against the code on 775 inputs that `aiken check` replays through the validators' own functions; the withdraw modes and status arcs are matched by line citations, and `just prove` fails when a cited Aiken file changes. It is a model of the arithmetic, not of Plutus: script evaluation, encoding, signatures and who may act are left to the tests. It found no counterexample in the shipped validators. CI runs `just prove` on every push to main and every pull request.
 
@@ -295,9 +295,9 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | **Market lifecycle** | | | | |
 | tUSD faucet (preprod test asset) | 462 (2.8%) | 0.1% | 0.1% | 0.181 ADA |
 | Create a market (resolver key consents) | 1,181 (7.2%) | 2.0% | 2.9% | 0.337 ADA |
-| Mint 5 sets into a new pool | 1,050 (6.4%) | 2.3% | 3.6% | 0.346 ADA |
-| Mint 3 sets, topping up the pool | 1,102 (6.7%) | 2.8% | 4.4% | 0.360 ADA |
-| Burn 2 complete sets | 1,066 (6.5%) | 2.0% | 3.3% | 0.341 ADA |
+| Mint 5 sets into a new pool | 1,050 (6.4%) | 2.5% | 3.8% | 0.349 ADA |
+| Mint 3 sets, topping up the pool | 1,102 (6.7%) | 3.0% | 4.6% | 0.363 ADA |
+| Burn 2 complete sets | 1,066 (6.5%) | 2.1% | 3.4% | 0.342 ADA |
 | Propose an outcome (resolver key) | 911 (5.6%) | 0.9% | 1.3% | 0.300 ADA |
 | Guardian veto (2-of-3 native script) | 1,273 (7.8%) | 0.9% | 1.2% | 0.315 ADA |
 | Guardian decision | 1,267 (7.7%) | 0.8% | 1.2% | 0.315 ADA |
@@ -306,7 +306,7 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Retire the market (creator) | 505 (3.1%) | 0.6% | 1.1% | 0.278 ADA |
 | **Order venue** | | | | |
 | Place a YES ask and a NO bid | 849 (5.2%) | 0.0% | 0.0% | 0.193 ADA |
-| Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 3.9% | 6.1% | 0.430 ADA |
+| Buy 4 YES: mint 4 sets and sell the NO into the bid | 1,485 (9.1%) | 4.0% | 6.2% | 0.432 ADA |
 | Buy 3 YES from the ask (partial fill) | 894 (5.5%) | 1.1% | 1.7% | 0.248 ADA |
 | Cancel an order | 520 (3.2%) | 0.1% | 0.2% | 0.210 ADA |
 | **Resolution by an attestor group** | | | | |
@@ -315,15 +315,29 @@ Each kind of transaction, measured on the TxEmulator against the real validators
 | Propose with the group's signature (3 of 5) | 3,024 (18.5%) | 12.4% | 2.2% | 0.486 ADA |
 | **Resolution by other markets (derived)** | | | | |
 | Create a market resolved by 2 others (registers its credential) | 4,668 (28.5%) | 2.0% | 3.0% | 0.491 ADA |
-| Propose from 2 legs (anyone) | 4,263 (26.0%) | 3.0% | 4.6% | 0.497 ADA |
-| Propose from 8 legs (the most a combo takes) | 4,726 (28.8%) | 9.9% | 15.8% | 0.680 ADA |
+| Propose from 2 legs (anyone) | 4,263 (26.0%) | 3.0% | 4.7% | 0.498 ADA |
+| Propose from 8 legs (the most a combo takes) | 4,726 (28.8%) | 9.9% | 15.9% | 0.680 ADA |
+| **Range events (4 ranges over 3 linked markets)** | | | | |
+| Create an event over 3 linked markets | 1,164 (7.1%) | 3.9% | 6.1% | 0.415 ADA |
+| Mint 5 sets (one token of each range per unit) | 1,374 (8.4%) | 2.4% | 4.1% | 0.393 ADA |
+| Burn 2 complete sets (no market read) | 1,336 (8.2%) | 1.8% | 3.1% | 0.377 ADA |
+| Redeem the winning range (3 markets read) | 1,312 (8.0%) | 3.8% | 6.4% | 0.424 ADA |
+| Burn the losing ranges (3 markets read) | 1,247 (7.6%) | 4.0% | 6.7% | 0.425 ADA |
+| Sweep the event after the claim deadline | 795 (4.9%) | 1.6% | 2.5% | 0.345 ADA |
+| **Largest event (8 options over 8 linked markets)** | | | | |
+| Create an event over 8 linked markets | 1,514 (9.2%) | 9.8% | 15.7% | 0.569 ADA |
+| Mint 3 sets of 8 options | 1,816 (11.1%) | 3.2% | 5.8% | 0.436 ADA |
+| Redeem unequal amounts of all 8 options on Void (8 markets read) | 1,938 (11.8%) | 10.3% | 17.3% | 0.608 ADA |
 | **Scaling** | | | | |
-| Merge 2 pools into one | 819 (5.0%) | 2.4% | 3.9% | 0.339 ADA |
+| Redeem an event of 3 ranges (2 markets read) | 1,208 (7.4%) | 2.9% | 4.9% | 0.397 ADA |
+| Redeem an event of 5 ranges (4 markets read) | 1,416 (8.6%) | 4.8% | 8.1% | 0.453 ADA |
+| Redeem an event of 8 ranges (7 markets read) | 1,728 (10.5%) | 8.5% | 14.1% | 0.554 ADA |
+| Merge 2 pools into one | 819 (5.0%) | 2.5% | 3.9% | 0.339 ADA |
 | Merge 4 pools into one | 923 (5.6%) | 3.6% | 5.5% | 0.368 ADA |
-| Merge 8 pools into one | 1,133 (6.9%) | 6.2% | 9.1% | 0.433 ADA |
+| Merge 8 pools into one | 1,133 (6.9%) | 6.3% | 9.1% | 0.434 ADA |
 | Buy 2 YES across 1 ask | 828 (5.1%) | 1.0% | 1.6% | 0.244 ADA |
-| Buy 6 YES across 3 asks | 1,534 (9.4%) | 3.0% | 4.8% | 0.322 ADA |
-| Buy 10 YES across 5 asks | 2,240 (13.7%) | 5.2% | 8.2% | 0.403 ADA |
+| Buy 6 YES across 3 asks | 1,534 (9.4%) | 3.1% | 4.8% | 0.323 ADA |
+| Buy 10 YES across 5 asks | 2,240 (13.7%) | 5.3% | 8.3% | 0.405 ADA |
 <!-- budget:end -->
 
 ## How ContractsLibrary is used
