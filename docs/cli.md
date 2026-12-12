@@ -121,7 +121,7 @@ Record: `deployments/<network>.derived.json`. A derived market is resolved by ot
 | Command | What it does | Role | Who |
 |---|---|---|---|
 | `just market-create --combo <id>[:yes\|no],<id>[:yes\|no],… [--trading 10m] [--resolution 10m] [--claim 30m]` | A combo of up to 8 legs, each on Yes unless `:no`: Yes when every leg ends on its side, No as soon as one ends on the other side, otherwise Void | creator | Anyone |
-| `just market-create --range <aboveLowId>,<aboveHighId>` | A range: Yes when the lower threshold's market ends Yes and the higher one's ends No. Both must be ADA/USD threshold markets observed at the same minute, the lower threshold first | creator | Anyone |
+| `just market-create --range <aboveLowId>,<aboveHighId>` | A range: Yes when the lower threshold's market ends Yes and the higher one's ends No. Both must be ADA/USD threshold markets observed at the same minute, the lower threshold's market before the higher one | creator | Anyone |
 | `just market-create --given <id>[:yes\|no] --then <id>` | A conditional: if the `--given` market ends on its side (Yes unless `:no`), as the `--then` market ends; otherwise Void | creator | Anyone |
 | `just derived-propose <id> [--as role]` | Propose the outcome the legs give now; refuses, naming the legs still pending, while they do not decide it | resolver | Anyone |
 

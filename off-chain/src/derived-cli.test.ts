@@ -75,11 +75,11 @@ describe("derived options", () => {
     expect(() => formulaOfFlags({ given: A, then: A })).toThrow(/twice/);
   });
 
-  it("--range takes two ADA/USD thresholds on the same minute, the lower one first", () => {
+  it("--range takes two ADA/USD thresholds on the same minute, the lower one before the higher", () => {
     const at = Date.parse("2026-12-12T18:30:00Z");
     expect(() => checkRangeLegs([adaUsdQuestion("0.11", at), adaUsdQuestion("0.13", at)])).not.toThrow();
     // The other order could end Yes only if the two legs' resolvers contradicted each other.
-    expect(() => checkRangeLegs([adaUsdQuestion("0.13", at), adaUsdQuestion("0.11", at)])).toThrow(/lower threshold's market first: 0.13 is not below 0.11/);
+    expect(() => checkRangeLegs([adaUsdQuestion("0.13", at), adaUsdQuestion("0.11", at)])).toThrow(/lower threshold's market before the higher one: 0.13 is not below 0.11/);
     expect(() => checkRangeLegs([adaUsdQuestion("0.12", at), adaUsdQuestion("0.12", at)])).toThrow(/0.12 is not below 0.12/);
     expect(() => checkRangeLegs([adaUsdQuestion("0.11", at), adaUsdQuestion("0.13", at + 60_000)])).toThrow(
       /same minute, not 2026-12-12T18:30:00.000Z and 2026-12-12T18:31:00.000Z/,
@@ -153,7 +153,7 @@ describe("derived commands (emulator)", () => {
     expect(again).toMatch(/already registered/);
     const againId = created(again);
     await expect(run("market-create", "--range", `${a},${c}`)).rejects.toThrow(/two ADA\/USD threshold markets/);
-    await expect(run("market-create", "--range", `${hi},${lo}`)).rejects.toThrow(/lower threshold's market first: 0.13 is not below 0.11/);
+    await expect(run("market-create", "--range", `${hi},${lo}`)).rejects.toThrow(/lower threshold's market before the higher one: 0.13 is not below 0.11/);
     const range = await run("market-create", "--range", `${lo},${hi}`);
     expect(range).toMatch(/Will ADA\/USD be at or above 0.11 and below 0.13 USD at /);
     const rangeId = created(range);

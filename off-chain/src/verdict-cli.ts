@@ -751,7 +751,7 @@ export function checkRangeLegs(questions: (QuestionDoc | null)[]): void {
     );
   }
   if (!(Number(lo.threshold) < Number(hi.threshold))) {
-    throw new Error(`--range takes the lower threshold's market first: ${lo.threshold} is not below ${hi.threshold}`);
+    throw new Error(`--range takes the lower threshold's market before the higher one: ${lo.threshold} is not below ${hi.threshold}`);
   }
 }
 

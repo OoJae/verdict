@@ -92,7 +92,7 @@ export function marketWarnings(m: Market, now: PosixMs): MarketWarning[] {
       out.push({
         level: "serious",
         code: "derived-leg-closes-first",
-        tag: "Leg closes first",
+        tag: "Leg closes earlier",
         text: `Trading closes at ${utc(d.cutoff)}, after market ${first.marketId.slice(0, 10)}…, one of the markets it is resolved by, closes at ${utc(first.cutoff)}: its answer can be known while this market still trades.`,
       });
     }
