@@ -355,7 +355,8 @@ If a source still answers with no such candle 10 minutes after the observation t
 **Guardian watch** (`guardianRound`):
 1. For every market in `Proposed`, independently reads the same sources and computes its own answer.
 2. If its answer differs from the proposal, vetoes inside the challenge window. The veto carries the guardian's evidence. A source that does not answer leaves the proposal unchecked, reported as an alert, and never vetoed. Past Kraken's 12 hours of 1-minute candles it applies the rules to the Kraken close the proposal's evidence states and the Coinbase close it fetches; a proposal without such evidence it cannot check, and reports so.
-3. If asked to arbitrate, decides a `Disputed` market with its own answer. Otherwise the market lapses to Void at `decide_by`.
+3. If asked to arbitrate, decides a `Disputed` market with its own answer. Otherwise the market lapses to Void at `decide_by`. Past Kraken's 12 hours it takes Kraken's close from its own veto's evidence or, without one, the proposal's, reading back through at most four of the market's transactions. A dispute's message is not read: anyone can open a dispute.
+4. Raises an alert only where it is expected to check: an ADA/USD question, or a question it could not look up because the provider did not answer. A market whose question is of another kind, or whose transactions name no question, is reported without one.
 
 **Checks anyone can run.** Both sources answer cross-origin requests, so a browser can recompute any ADA/USD market's answer from its published document and compare it with the proposal on chain. Kraken serves 1-minute candles for only about the last 12 hours, so a later check can re-fetch only the Coinbase close and compare it with the evidence the proposal carries.
 

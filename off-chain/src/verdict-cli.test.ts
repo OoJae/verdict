@@ -2,7 +2,7 @@
 // `runtimeFromEnv` is replaced by an emulator runtime (deployed by `deployOn`),
 // so the commands run exactly as from the shell, with no network access and
 // nothing written under deployments/ (the keepers read a temporary questions
-// file and a stubbed price source).
+// file, or the chain through a stubbed `get`, and a stubbed price source).
 
 import { ready } from "@cardano-sdk/crypto";
 import { MeshWallet, TxBuilder } from "@meshsdk/core";
@@ -14,7 +14,17 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type Connection, deployOn, questionsPath, recordQuestion, type Role, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
+import {
+  type Connection,
+  deployOn,
+  questionsPath,
+  recordQuestion,
+  type Role,
+  roleWallets,
+  runtimeFromEnv,
+  runtimeOn,
+  type VerdictRuntime,
+} from "./deploy-node.js";
 import { adaUsdTerms } from "./keepers/ada-usd.js";
 import type { ChainProvider } from "./node.js";
 import { fmtPrice, parseArgs, parseOutRef, parsePrice, runVerdictCommand } from "./verdict-cli.js";
@@ -111,6 +121,21 @@ async function emulatorRuntime(funded: Role[]) {
     return out.join("\n");
   };
   return { em, rt, wallets, run };
+}
+
+/** The CIP-20 lines of every transaction `rt` sends from now on, by hash, as a provider serves them. */
+function recordMessages(rt: VerdictRuntime): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const send = rt.send;
+  rt.send = async (payer, actions, signers) => {
+    const built = await send(payer, actions, signers);
+    const parts = ([actions].flat() as unknown[]).flatMap((a) => (a && typeof a === "object" && "parts" in a ? (a as { parts: unknown[] }).parts : [a]));
+    for (const p of parts.flat(4) as { kind?: string; metadataLabel?: string; value?: { value: [unknown, { value: { value: string }[] }][] } }[]) {
+      if (p?.kind === "metadata" && p.metadataLabel === "674") out.set(built.txHash, p.value!.value[0]![1].value.map((x) => x.value));
+    }
+    return built;
+  };
+  return out;
 }
 
 describe("venue commands (emulator)", () => {
@@ -264,6 +289,51 @@ describe("venue limits and expiry (emulator)", () => {
     const ref = /order ([0-9a-f]{64}#\d+)/.exec(ask)![1]!;
     await run("order-cancel", ref);
     expect(expiresSoon()).toBe(true);
+  }, 120_000);
+});
+
+describe("sell's default floor (emulator)", () => {
+  it("without --min-price a sell takes at least a twentieth of the unit per token, and says so; --min-price sells lower", async () => {
+    const { em, rt, wallets, run } = await emulatorRuntime(["creator", "mm", "alice"]);
+    for (const r of ["mm", "alice"] as const) await run("faucet", "100000000", "--to", r);
+    const settings = (await readConfig(em, rt.scripts))!;
+    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const create = createMarketParts(rt.ctx, {
+      seed,
+      settings,
+      terms: {
+        questionHash: "cf".repeat(32),
+        collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+        unit: 1_000_000n,
+        ...marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 600_000 }),
+        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
+        creator: wallets.creator.address,
+      },
+      now: em.time,
+      ttlMs: 60_000,
+    });
+    await rt.send("creator", create, ["resolver"]);
+    const id = create.marketId;
+    const held = async () => positionsOf(await wallets.alice.wallet.getUtxos(), rt.scripts, id);
+
+    // alice holds 2 YES; the only bid for YES is a dust bid of 0.001 tUSD, and no NO is offered (no burn route).
+    await run("market-mint", id, "2", "--as", "alice");
+    await run("order-place", id, "yes", "bid", "2", "0.001");
+    await expect(run("sell", id, "yes", "1", "--as", "alice")).rejects.toThrow(
+      /No route sells 1 Yes at or above 1000000\/20 per token.*\(without --min-price a sell takes at least 0\.05 tUSD per token \(a twentieth of the unit\); pass --min-price to sell lower\)/,
+    );
+    expect(await held()).toEqual({ yes: 2n, no: 2n });
+    // Asked for, the dust price is taken, and the default is not mentioned.
+    const low = await run("sell", id, "yes", "1", "--min-price", "0.001", "--as", "alice");
+    expect(low).toMatch(/route book: 0\.001 tUSD/);
+    expect(low).not.toMatch(/without --min-price/);
+    expect(await held()).toEqual({ yes: 1n, no: 2n });
+    // A bid above the floor sells without --min-price, and the output states the floor it applied.
+    await run("order-place", id, "yes", "bid", "1", "0.4");
+    const fair = await run("sell", id, "yes", "1", "--as", "alice");
+    expect(fair).toMatch(/route book: 0\.4 tUSD/);
+    expect(fair).toMatch(/\(without --min-price a sell takes at least 0\.05 tUSD per token \(a twentieth of the unit\); pass --min-price to sell lower\)/);
+    expect(await held()).toEqual({ yes: 0n, no: 2n });
   }, 120_000);
 });
 
@@ -421,5 +491,50 @@ describe("keeper commands (emulator)", () => {
     expect((await getMarket(em, rt.scripts, id))!.datum.status).toMatchObject({ kind: "Proposed", outcome: "Yes" });
     // The guardian sees the same prices and agrees.
     expect(await run("guardian-watch", "--veto")).toMatch(/guardian \(g1\+g2\): agrees Yes on /);
+  }, 120_000);
+
+  it("guardian-watch keeps a question it found on chain for later rounds, and finds another through its beacon's minting transaction", async () => {
+    const { em, rt, run } = await emulatorRuntime(["creator", "resolver", "g1"]);
+    // No questions file: the guardian finds the questions on chain.
+    vi.mocked(questionsPath).mockReturnValue(join(mkdtempSync(join(tmpdir(), "verdict-q-")), "devnet.questions.json"));
+    const messages = recordMessages(rt);
+    const minted = new Map<string, string>();
+    const urls: string[] = [];
+    // The provider serves each transaction's CIP-20 message, and which transaction minted the beacons in `minted`.
+    Object.assign(em, {
+      get: async (url: string) => {
+        urls.push(url);
+        const meta = /^txs\/([0-9a-f]{64})\/metadata$/.exec(url);
+        if (meta) return messages.has(meta[1]!) ? [{ label: "674", json_metadata: { msg: messages.get(meta[1]!) } }] : [];
+        const asset = /^assets\/([0-9a-f]+)$/.exec(url);
+        if (asset && minted.has(asset[1]!)) return { asset: asset[1], initial_mint_tx_hash: minted.get(asset[1]!) };
+        throw Object.assign(new Error("Request failed with status code 404"), { response: { status: 404 } });
+      },
+    });
+    const create = async (threshold: string) => {
+      const out = await run("market-create", "--ada-usd", threshold, "--trading", "2m", "--resolution", "10m", "--unit", "1000000");
+      return { id: /Created market ([0-9a-f]{64})/.exec(out)![1]!, tx: /tx: ([0-9a-f]{64})/.exec(out)![1]! };
+    };
+
+    // Round 1: market A is open, written last by its creation, whose message names its question.
+    const a = await create("0.1250");
+    expect(await run("guardian-watch")).toMatch(/guardian \(g1\+g2\): nothing to do/);
+    expect(urls).toContain(`txs/${a.tx}/metadata`);
+    // Market B, whose beacon's minting transaction the provider serves (it does not for A).
+    const b = await create("0.1200");
+    minted.set(rt.scripts.outcome.hash + b.id, b.tx);
+    em.advanceTo({ time: (await getMarket(em, rt.scripts, b.id))!.datum.cutoff + 2 * 60_000 });
+    // Both proposed No with no message: neither market's last transaction names its question now.
+    for (const m of [a, b]) await run("market-propose", m.id, "no");
+
+    // Round 2: A's question is the one round 1 kept; B's is read from its creation, found through the beacon.
+    urls.length = 0;
+    const out = await run("guardian-watch", "--veto");
+    expect(out).not.toMatch(/ALERT|skip/);
+    for (const m of [a, b]) expect(out).toMatch(new RegExp(`guardian \\(g1\\+g2\\): veto Yes on ${m.id.slice(0, 16)}`));
+    expect(urls).toContain(`assets/${rt.scripts.outcome.hash}${b.id}`);
+    expect(urls).toContain(`txs/${b.tx}/metadata`);
+    expect(urls).not.toContain(`assets/${rt.scripts.outcome.hash}${a.id}`);
+    for (const m of [a, b]) expect((await getMarket(em, rt.scripts, m.id))!.datum.status).toMatchObject({ kind: "Disputed", proposed: "No" });
   }, 120_000);
 });

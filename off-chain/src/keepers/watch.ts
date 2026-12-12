@@ -20,10 +20,17 @@
 //
 // One market whose step fails is reported (an alert) and the round goes on
 // with the next; markets are taken in the order their deadlines fall.
+//
+// The guardian raises an alert only where it is expected to check: a market
+// whose guardian it acts for, asking an ADA/USD question in the form it
+// evaluates, or a question it could not look up because the provider did not
+// answer (it may be one). A question it knows is of another kind (a DAO's
+// "Did CI pass on commit ...?"), or that the market's transactions do not
+// name, is reported as plain info.
 
 import { createHash } from "node:crypto";
 
-import { message } from "@meshsdk/core";
+import { deserializeAddress, message } from "@meshsdk/core";
 
 import type { Role, VerdictRuntime } from "../deploy-node.js";
 import {
@@ -46,18 +53,23 @@ import {
   vetoParts,
 } from "../verdict/index.js";
 import { type AdaUsdTerms, adaUsdTerms, answer, type Observation, observe } from "./ada-usd.js";
-import { txMessage } from "./questions.js";
+import { type MarketStep, marketStep, txMessage } from "./questions.js";
 
 const MIN = 60_000;
 
 export { type AdaUsdTerms, adaUsdTerms };
 
-/** Question documents by question hash (SHA-256 of their canonical text). */
+/**
+ * Question documents by question hash (SHA-256 of their canonical text). A
+ * plain-text question is kept as a document with that title, under the hash
+ * of the text itself: no keeper answers it, but the guardian then knows it is
+ * not an ADA/USD question.
+ */
 export function questionsByHash(entries: (string | QuestionDoc)[]): Map<string, QuestionDoc> {
   const out = new Map<string, QuestionDoc>();
   for (const e of entries) {
-    if (typeof e === "string") continue;
-    out.set(createHash("sha256").update(questionText(e)).digest("hex"), e);
+    const doc = typeof e === "string" ? { title: e, description: "", sources: [], voidRule: "" } : e;
+    out.set(createHash("sha256").update(questionText(e)).digest("hex"), doc);
   }
   return out;
 }
@@ -85,7 +97,8 @@ function failures(o: Observation): string | null {
  * Recompute a market's answer from its question document's sources. A
  * source that did not answer gives no answer (ask again later), whatever the
  * time. When Kraken no longer serves the minute, `evidence` (the evidence
- * the market's last resolution step states) supplies its close.
+ * the market's resolution steps state; see `statedEvidence`) supplies its
+ * close.
  */
 export async function assess(
   market: MarketUtxo,
@@ -150,7 +163,7 @@ export type KeeperEvent = {
   outcome?: Outcome;
   txHash?: string;
   note?: string;
-  /** "alert": something an operator must look at (a proposal the guardian cannot check, a step that failed). */
+  /** "alert": something an operator must look at (an ADA/USD proposal the guardian cannot check, a step that failed). */
   level?: "alert";
 };
 
@@ -206,14 +219,57 @@ export async function resolverRound(
   return events;
 }
 
+/** How many of a market's transactions the guardian reads back for evidence: a veto or dispute, then the proposal, with room to spare. */
+export const EVIDENCE_WALK = 4;
+
+/**
+ * The evidence a market's resolution steps state, read back from the
+ * transaction that last wrote it: the guardian's own step (`ours` paid for
+ * it) or, further back, the proposal (the step that wrote the market Proposed),
+ * whichever is reached with evidence. A dispute's message is not read: anyone
+ * can open one with a bond, so it speaks for no one the guardian trusts. Null
+ * when neither carries evidence within EVIDENCE_WALK transactions, or the
+ * provider cannot say.
+ */
+export async function statedEvidence(
+  m: MarketUtxo,
+  read: (txHash: string) => Promise<string[] | null | undefined>,
+  stepOf: (txHash: string) => Promise<MarketStep | undefined>,
+  ours: (address: string) => boolean,
+): Promise<Evidence | null> {
+  const evidenceIn = async (tx: string) => {
+    const lines = await read(tx);
+    return lines ? parseEvidence(lines) : null;
+  };
+  // The last transaction wrote the market as it is now.
+  if (m.datum.status.kind === "Proposed") return evidenceIn(m.utxo.input.txHash);
+  let tx: string | null = m.utxo.input.txHash;
+  for (let i = 0; tx !== null && i < EVIDENCE_WALK; i++) {
+    const step = await stepOf(tx);
+    if (!step) return null;
+    const proposal = step.status === "Proposed";
+    if (proposal || step.payers.some(ours)) {
+      const e = await evidenceIn(tx);
+      if (e) return e;
+    }
+    // Nothing before the proposal speaks for it.
+    if (proposal) return null;
+    tx = step.previous;
+  }
+  return null;
+}
+
 /**
  * One guardian round: check every live proposal against the guardian's own
  * answer, the earliest deadline first. A proposal that differs is vetoed
  * (when `veto`), and a disputed market is decided with the guardian's answer
  * (when `arbitrate`). Without those flags it only reports. A proposal it
- * cannot check is reported as an alert. `messageOf` reads a transaction's
- * CIP-20 lines (the proposal's evidence, needed once Kraken no longer serves
- * the minute).
+ * cannot check is reported, as an alert where it is expected to check (see
+ * the note at the top); `unanswered` holds the question hashes the lookup
+ * could not settle because the provider did not answer. `messageOf` reads a
+ * transaction's CIP-20 lines and `stepOf` one step of a market's history (the
+ * evidence, needed once Kraken no longer serves the minute; see
+ * `statedEvidence`).
  */
 export async function guardianRound(
   rt: VerdictRuntime,
@@ -224,13 +280,16 @@ export async function guardianRound(
     signers?: [Role, Role];
     ttlMs?: number;
     observe?: (at: number) => Promise<Observation>;
-    messageOf?: (txHash: string) => Promise<string[] | null>;
+    messageOf?: (txHash: string) => Promise<string[] | null | undefined>;
+    stepOf?: (txHash: string, beacon: string) => Promise<MarketStep | undefined>;
+    unanswered?: ReadonlySet<string>;
     /** The open-dispute guardian, whose markets G_ns acts on as arbiter. */
     dispute?: DisputeScripts | null;
   } = {},
 ): Promise<KeeperEvent[]> {
   const [s1, s2] = opts.signers ?? ["g1", "g2"];
   const keys = [rt.wallets[s1].pkh, rt.wallets[s2].pkh];
+  const unanswered = opts.unanswered ?? new Set<string>();
   const dispute = opts.dispute ?? null;
   // Markets this guardian answers for: those naming G_ns, and those naming the
   // dispute script, whose arbiter is G_ns.
@@ -238,11 +297,17 @@ export async function guardianRound(
     (md.guardian.kind === "script" && md.guardian.hash === rt.scripts.gNs.hash) || (dispute !== null && isDisputable(md, dispute));
   const now = await rt.now();
   const read = opts.messageOf ?? ((h: string) => txMessage(rt.provider, h));
-  // The market UTxO was last written by its latest resolution step, whose message is its evidence.
-  const stated = (m: MarketUtxo) => async () => {
-    const lines = await read(m.utxo.input.txHash);
-    return lines ? parseEvidence(lines) : null;
+  const history = opts.stepOf ?? ((h: string, beacon: string) => marketStep(rt.provider, h, beacon));
+  // A step the guardian paid for: it spent an output of one of its signers' keys.
+  const paidByUs = (address: string) => {
+    try {
+      return keys.includes(deserializeAddress(address).pubKeyHash);
+    } catch {
+      return false;
+    }
   };
+  const stated = (m: MarketUtxo) => () =>
+    statedEvidence(m, read, (h) => history(h, rt.scripts.outcome.hash + m.datum.marketId), paidByUs);
   const deadline = (m: MarketUtxo): number | null => {
     const st = m.datum.status;
     if (st.kind === "Proposed") return now < st.finalizeAfter - 30_000 ? st.finalizeAfter : null;
@@ -262,6 +327,12 @@ export async function guardianRound(
     const auth = guardianOf(rt.ctx, dispute, md, keys);
     try {
       const a = await assess(m, questions, now, { observe: opts.observe, evidence: stated(m) });
+      // Expected to check: an ADA/USD question, or one the provider's silence left unknown.
+      const expected = a.terms !== null || (a.question === null && unanswered.has(md.questionHash));
+      if (a.answer === undefined && !expected) {
+        events.push({ marketId: md.marketId, action: "skip", note: a.skipped });
+        continue;
+      }
       if (st.kind === "Proposed") {
         if (a.answer === undefined) {
           events.push({ marketId: md.marketId, action: "cannot check", note: a.skipped, level: "alert" });

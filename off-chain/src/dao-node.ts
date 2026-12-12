@@ -246,7 +246,8 @@ export type DaoEvent = {
  * The most votes one tally transaction counts. Each vote runs the vote
  * validator, whose cost grows with the number of votes spent beside it: on
  * the emulator's preprod limits 10 votes take 44% of the memory and 77% of
- * the size a transaction may use, and 17 do not fit.
+ * the size a transaction may use, 16 take 89% of the memory, and 20 do not
+ * fit. A batch that does not fit is halved (`pollStep`).
  */
 export const TALLY_BATCH = 10;
 

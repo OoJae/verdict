@@ -2,8 +2,9 @@
 // the shell: dao-deploy, dao-stake, market-create --dao, dao-poll, dao-vote,
 // dao-polls and the dao-advance keeper, through to the market proposed by
 // its poll; then a keeper round in which one poll's step fails and tallies
-// go in batches. `runtimeFromEnv` is an emulator runtime, and the DAO record
-// goes to a temporary directory, so nothing is written under deployments/.
+// go in batches, and one that takes the polls by deadline. `runtimeFromEnv`
+// is an emulator runtime, and the DAO record goes to a temporary directory,
+// so nothing is written under deployments/.
 
 import { ready } from "@cardano-sdk/crypto";
 import { MeshWallet, TxBuilder } from "@meshsdk/core";
@@ -13,10 +14,10 @@ import { describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { type Connection, DEPLOYMENTS_DIR as dir, deployOn, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
+import { type Connection, DEPLOYMENTS_DIR as dir, deployOn, roleWallets, runtimeFromEnv, runtimeOn, type VerdictRuntime } from "./deploy-node.js";
 import type { ChainProvider } from "./node.js";
 import { runVerdictCommand } from "./verdict-cli.js";
-import { listMarkets, listPolls, pollTimes } from "./verdict/index.js";
+import { type DaoScripts, listMarkets, listPolls, pollTimes } from "./verdict/index.js";
 import { daoRound, requireDao } from "./dao-node.js";
 
 vi.mock("./deploy-node.js", async (importOriginal) => {
@@ -159,4 +160,69 @@ describe("DAO commands (emulator)", () => {
     em.advanceTo({ time: Math.max(...polls.map((p) => pollTimes(p.datum).tallyEnd)) + 1000 });
     expect((await run("dao-advance")).match(/end\+propose Yes poll/g)).toHaveLength(2);
   }, 180_000);
+
+  it("dao-advance takes the polls by deadline, whatever order the provider lists them in", async () => {
+    const { em, rt, run } = await setup();
+    await run("dao-deploy", "--draft", "1m", "--voting", "3m", "--tally", "3m");
+    for (const who of ["creator", "alice", "bob", "mm", "resolver"]) await run("dao-stake", "100", "--as", who);
+    // Markets 1 and 2 take proposals for 60 minutes after resolve_after, market 3 for 20.
+    const made = async (q: string, resolution: string) =>
+      /Created DAO-resolved market ([0-9a-f]{64})/.exec(await run("market-create", q, "--dao", "--trading", "2m", "--resolution", resolution))![1]!;
+    const m1 = await made("One?", "60m");
+    const m2 = await made("Two?", "60m");
+    const m3 = await made("Three?", "20m");
+    const markets = await listMarkets(em, rt.scripts);
+    em.advanceTo({ time: Math.max(...markets.map((m) => m.datum.resolveAfter)) + 1000 });
+    // Polls 1 and 3 open in 30 s, poll 2 in 3 minutes; two stakers vote yes in each. No position takes part in more than
+    // two polls: each adds a lock to its datum, and the 2 ADA it holds covers two.
+    const poll = async (id: string, start: string, opener: string, voters: string[]) => {
+      const p = /Opened poll ([0-9a-f]+) on/.exec(await run("dao-poll", id, "--start", start, "--as", opener))![1]!;
+      for (const who of voters) await run("dao-vote", id, "yes", "--as", who);
+      return p;
+    };
+    const p1 = await poll(m1, "30s", "creator", ["alice", "bob"]);
+    const p3 = await poll(m3, "30s", "mm", ["alice", "bob"]);
+    const p2 = await poll(m2, "3m", "resolver", ["creator", "mm"]);
+    const dao = requireDao("devnet", dir);
+    const times = Object.fromEntries((await listPolls(em, dao)).map((p) => [p.id, pollTimes(p.datum)]));
+    // Polls 1 and 3 end their voting and are tallied.
+    em.advanceTo({ time: times[p1]!.votingEnd + 1000 });
+    await daoRound(rt, dao, "resolver");
+    await daoRound(rt, dao, "resolver");
+    expect((await listPolls(em, dao)).filter((p) => p.datum.status.kind === "Tally").map((p) => p.id).sort()).toEqual([p1, p3].sort());
+
+    // Past their tally windows, polls 1 and 3 are due to end and propose, each before its market's window ends (60 and
+    // 20 minutes on); poll 2's voting has closed, and its tally window ends sooner than both. A provider lists them backwards.
+    em.advanceTo({ time: times[p1]!.tallyEnd + 1000 });
+    expect(times[p2]!.votingEnd).toBeLessThan(em.time);
+    const backwards = listedIn(rt, dao, [p1, p3, p2]);
+    expect((await listPolls(backwards.provider, dao)).map((p) => p.id)).toEqual([p1, p3, p2]);
+    const r = await daoRound(backwards, dao, "resolver");
+    expect(r.map((e) => [e.pollId, e.action])).toEqual([
+      [p2, "end-voting"],
+      [p3, "end+propose"],
+      [p1, "end+propose"],
+    ]);
+  }, 180_000);
 });
+
+/** `rt` reading through a provider that lists the DAO's polls in the order of `ids`. */
+function listedIn(rt: VerdictRuntime, dao: DaoScripts, ids: string[]): VerdictRuntime {
+  const provider = new Proxy(rt.provider, {
+    get: (target, key) => {
+      if (key === "fetchAddressUTxOs") {
+        return async (address: string, asset?: string) => {
+          const utxos = await target.fetchAddressUTxOs(address, asset);
+          if (address !== dao.proposal.address) return utxos;
+          const ref = (u: { input: { txHash: string; outputIndex: number } }) => `${u.input.txHash}#${u.input.outputIndex}`;
+          const idOf = new Map((await listPolls(target, dao)).map((p) => [ref(p.utxo), p.id]));
+          const rank = (u: (typeof utxos)[number]) => ids.indexOf(idOf.get(ref(u)) ?? "");
+          return [...utxos].sort((x, y) => rank(x) - rank(y));
+        };
+      }
+      const v: unknown = Reflect.get(target, key, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+  return { ...rt, provider };
+}

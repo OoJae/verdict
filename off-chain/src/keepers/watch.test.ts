@@ -3,11 +3,13 @@
 // a matching proposal, vetoes a wrong one and decides the disputed market.
 // A source that does not answer is never read as "no candle", nor is Kraken
 // past its 12 hours of history; a proposal without a message still leads the
-// guardian to its question; and one market's failing step does not stop the
-// round.
+// guardian to its question; a disputed market's evidence is read back from
+// the guardian's own veto or the proposal; the guardian alerts only on the
+// questions it is expected to check; each round takes markets by deadline;
+// and one market's failing step does not stop the round.
 
 import { ready } from "@cardano-sdk/crypto";
-import { MeshWallet, TxBuilder } from "@meshsdk/core";
+import { MeshWallet, TxBuilder, type UTxO } from "@meshsdk/core";
 import { TxEmulator } from "@meshsdk/tx-emulator";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -19,8 +21,11 @@ import {
   applyConfigParts,
   createMarketParts,
   creationLines,
+  decodeMarketDatum,
+  type Evidence,
   evidenceLines,
   getMarket,
+  guardianOf,
   listMarkets,
   type MarketConfig,
   type MarketUtxo,
@@ -33,10 +38,21 @@ import {
   readCommittee,
   readConfig,
   TUSD_NAME,
+  vetoParts,
 } from "../verdict/index.js";
 import { adaUsdQuestion, type Observation } from "./ada-usd.js";
-import { withChainQuestions } from "./questions.js";
-import { adaUsdTerms, assess, guardianRound, type KeeperEvent, questionsByHash, resolverRound, withMessage } from "./watch.js";
+import { type MarketStep, withChainQuestions } from "./questions.js";
+import {
+  adaUsdTerms,
+  assess,
+  EVIDENCE_WALK,
+  guardianRound,
+  type KeeperEvent,
+  questionsByHash,
+  resolverRound,
+  statedEvidence,
+  withMessage,
+} from "./watch.js";
 
 const MIN = 60_000;
 const at = (p: number): (() => Promise<Observation>) => async () => ({ kraken: p, coinbase: p });
@@ -66,19 +82,23 @@ async function world() {
   return { em, rt: await runtimeOn(conn, record) };
 }
 
-/** A market asking "ADA/USD at or above `threshold` at its cutoff?", with a 10-minute (or `resolutionMs`) resolution window. */
+/**
+ * A market asking "ADA/USD at or above `threshold` at its cutoff?" (or
+ * `question`, with no creation message), with a 10-minute (or `resolutionMs`)
+ * resolution window.
+ */
 async function market(
   rt: VerdictRuntime,
   em: TxEmulator,
   threshold: string,
-  opts: { resolutionMs?: number; announce?: boolean } = {},
+  opts: { resolutionMs?: number; announce?: boolean; question?: string | QuestionDoc } = {},
 ): Promise<{ id: string; doc: QuestionDoc; questionHash: string; observeAt: number; tx: string }> {
   const settings = (await readConfig(em, rt.scripts))!;
   const now = em.time;
   const tl = marketTimeline(settings.datum.current, now, { ttlMs: 60_000, tradingMs: 2 * 60_000 });
   const cutoff = Math.ceil(tl.cutoff / 60_000) * 60_000;
   const doc = adaUsdQuestion(threshold, cutoff);
-  const questionHash = sha256(questionText(doc));
+  const questionHash = sha256(questionText(opts.question ?? doc));
   const seed = (await rt.wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
   const resolution = opts.resolutionMs ?? 10 * MIN;
   const create = createMarketParts(rt.ctx, {
@@ -159,6 +179,69 @@ async function propose(rt: VerdictRuntime, em: TxEmulator, id: string, outcome: 
   const mk = (await getMarket(em, rt.scripts, id))!;
   const a = proposeResolutionParts(rt.ctx, { market: mk, outcome, auth: { kind: "key", keyHash: rt.wallets.resolver.pkh }, now: em.time, ttlMs: 60_000 });
   return rt.send("resolver", lines ? withMessage(a, lines) : a);
+}
+
+/** The guardian (g1 + g2) vetoes by hand, as `market-veto` does: no message. */
+async function vetoBare(rt: VerdictRuntime, em: TxEmulator, id: string, ttlMs = 60_000) {
+  const mk = (await getMarket(em, rt.scripts, id))!;
+  const auth = guardianOf(rt.ctx, null, mk.datum, [rt.wallets.g1.pkh, rt.wallets.g2.pkh]);
+  return rt.send("g1", vetoParts(rt.ctx, { market: mk, auth, now: em.time, ttlMs }), ["g1", "g2"]);
+}
+
+/**
+ * The emulator answering what the keepers read with `get` as a
+ * Blockfrost-compatible provider does: a transaction's CIP-20 message (from
+ * `messages`) and its inputs and outputs. Anything else is a 404.
+ */
+function servedAsBlockfrost(em: TxEmulator, messages: Map<string, string[]>) {
+  const row = (u: UTxO) => ({
+    tx_hash: u.input.txHash,
+    output_index: u.input.outputIndex,
+    address: u.output.address,
+    amount: u.output.amount,
+    inline_datum: u.output.plutusData ?? null,
+    collateral: false,
+    reference: false,
+  });
+  Object.assign(em, {
+    get: async (url: string) => {
+      const meta = /^txs\/([0-9a-f]{64})\/metadata$/.exec(url);
+      if (meta) return messages.has(meta[1]!) ? [{ label: "674", json_metadata: { msg: messages.get(meta[1]!) } }] : [];
+      const utxos = /^txs\/([0-9a-f]{64})\/utxos$/.exec(url);
+      if (utxos) {
+        const info = await em.fetchTxInfo(utxos[1]!);
+        return { hash: utxos[1], inputs: info.inputs.map(row), outputs: info.outputs.map(row) };
+      }
+      throw Object.assign(new Error("Request failed with status code 404"), { response: { status: 404 } });
+    },
+  });
+}
+
+/** When a live market's step stops being possible: the end of its challenge window, or its decide_by. */
+const deadlineOf = (u: UTxO) => {
+  try {
+    const st = decodeMarketDatum(u.output.plutusData!).status;
+    return st.kind === "Proposed" ? st.finalizeAfter : st.kind === "Disputed" ? st.decideBy : 0;
+  } catch {
+    return 0;
+  }
+};
+
+/** `rt` reading through a provider that lists the markets in the reverse of the order the guardian should take them: the latest deadline first. */
+function listedBackwards(rt: VerdictRuntime): VerdictRuntime {
+  const provider = new Proxy(rt.provider, {
+    get: (target, key) => {
+      if (key === "fetchAddressUTxOs") {
+        return async (address: string, asset?: string) => {
+          const utxos = await target.fetchAddressUTxOs(address, asset);
+          return address === rt.scripts.outcome.address ? [...utxos].sort((x, y) => deadlineOf(y) - deadlineOf(x)) : utxos;
+        };
+      }
+      const v: unknown = Reflect.get(target, key, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+  return { ...rt, provider };
 }
 
 describe("ADA/USD question terms", () => {
@@ -287,6 +370,7 @@ describe("a source that does not answer is not a source without a candle", () =>
     const bare = await market(rt, em, "0.1250");
     const questions = questionsByHash([right.doc]);
     stubSources(em, 0.13);
+    servedAsBlockfrost(em, messages);
     em.advanceTo({ time: right.observeAt + 2 * MIN });
     // `wrong` proposes No although its own evidence gives Yes; `bare` proposes with no message.
     const terms = { threshold: "0.1250", observeAt: right.observeAt };
@@ -348,9 +432,15 @@ describe("the guardian's question lookup", () => {
     expect((await questions()).size).toBe(1);
     em.advanceTo({ time: m.observeAt + 2 * MIN });
     await propose(rt, em, m.id, "No");
-    // Without the creation transaction, or a question kept from an earlier round, there is nothing to check against: an alert.
+    // Without the creation transaction, or a question kept from an earlier round, there is nothing to check against.
+    // The proposal names no question, so this may not be a question the guardian checks: reported, not an alert.
     const blind = await withChainQuestions(await listMarkets(em, rt.scripts), new Map(), read);
-    expect(await guardianRound(rt, blind, { observe: at(0.13) })).toEqual([
+    expect(await guardianRound(rt, blind, { observe: at(0.13) })).toEqual([{ marketId: m.id, action: "skip", note: "no published question document" }]);
+    // The same lookup when the provider did not answer: the question may be one the guardian must check, so an alert.
+    const unanswered = new Set<string>();
+    const silent = await withChainQuestions(await listMarkets(em, rt.scripts), new Map(), async () => undefined, { mintTx, unanswered });
+    expect([...unanswered]).toEqual([m.questionHash]);
+    expect(await guardianRound(rt, silent, { observe: at(0.13), unanswered })).toEqual([
       { marketId: m.id, action: "cannot check", level: "alert", note: "no published question document" },
     ]);
     // A question kept from an earlier round is enough on its own.
@@ -361,6 +451,171 @@ describe("the guardian's question lookup", () => {
     });
     expect(pairs(r)).toEqual([["veto", "Yes"]]);
     expect((await getMarket(em, rt.scripts, m.id))!.datum.status).toMatchObject({ kind: "Disputed", proposed: "No" });
+  }, 120_000);
+});
+
+describe("a disputed market's evidence, past Kraken's 12 h", () => {
+  it("a veto without evidence: the guardian reads back to the proposal's; its own veto's evidence comes before a proposal's", async () => {
+    const { em, rt } = await world();
+    await govern(rt, em, { challengeWindow: 24 * 60 * MIN });
+    const messages = recordMessages(rt);
+    const bare = await market(rt, em, "0.1250");
+    const lied = await market(rt, em, "0.1250");
+    const questions = questionsByHash([bare.doc]);
+    stubSources(em, 0.13);
+    servedAsBlockfrost(em, messages);
+    em.advanceTo({ time: bare.observeAt + 2 * MIN });
+    const terms = { threshold: "0.1250", observeAt: bare.observeAt };
+    const claims = (id: string, close: number) =>
+      evidenceLines({ action: "propose", outcome: "No", marketId: id, questionHash: bare.questionHash, observation: { kraken: close, coinbase: close }, terms });
+    // `bare` proposes No with evidence that gives Yes (both closes 0.13), and the guardian vetoes it by hand, with no message.
+    await propose(rt, em, bare.id, "No", claims(bare.id, 0.13));
+    await vetoBare(rt, em, bare.id);
+    // `lied` proposes No stating both closes at 0.12; both were 0.13. The guardian's round vetoes it with its own evidence.
+    await propose(rt, em, lied.id, "No", claims(lied.id, 0.12));
+    expect(pairs(await guardianRound(rt, questions, { veto: true }))).toEqual([["veto", "Yes"]]);
+
+    // 13 h on, Kraken no longer serves the minute. The last transaction of each is a veto.
+    em.advanceTo({ time: bare.observeAt + 13 * 60 * MIN });
+    const r = await guardianRound(rt, questions, { arbitrate: true });
+    // `bare`: its veto carries nothing, so the proposal's Kraken close decides. `lied`: the guardian's own close (0.13), not
+    // the proposal's (0.12, which beside Coinbase's 0.13 would give Void).
+    expect(Object.fromEntries(r.map((e) => [e.marketId, [e.action, e.outcome]]))).toEqual({ [bare.id]: ["decide", "Yes"], [lied.id]: ["decide", "Yes"] });
+    for (const e of r) expect(messages.get(e.txHash!)).toContain("kraken close as stated on chain (past its 12 h)");
+    for (const m of [bare, lied]) expect((await getMarket(em, rt.scripts, m.id))!.datum.status).toEqual({ kind: "Decided", outcome: "Yes" });
+  }, 120_000);
+});
+
+describe("the evidence a market states, read back through its history", () => {
+  const t = Date.parse("2026-12-11T12:00:00Z");
+  const id = "aa".repeat(32);
+  const tx = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
+  const lines = (kraken: number) =>
+    evidenceLines({ action: "propose", outcome: "Yes", marketId: id, questionHash: "bb".repeat(32), observation: { kraken, coinbase: kraken }, terms: { threshold: "0.1250", observeAt: t } });
+  const marketAt = (last: string, status: MarketUtxo["datum"]["status"]) => ({ utxo: { input: { txHash: last, outputIndex: 0 } }, datum: { marketId: id, status } }) as MarketUtxo;
+  const disputed = { kind: "Disputed" as const, proposed: "No" as const, decideBy: t + 1 };
+  const ours = (a: string) => a === "addr_guardian";
+  /** A history: each transaction's step and message, and the steps read. */
+  const history = (steps: Record<string, MarketStep & { lines?: string[] }>) => {
+    const read: string[] = [];
+    return {
+      read,
+      message: async (h: string) => steps[h]?.lines ?? null,
+      step: async (h: string) => (read.push(h), steps[h]),
+    };
+  };
+  const kraken = (e: Evidence | null) => e?.observation.kraken ?? null;
+
+  it("skips a dispute's message (anyone can open one) and reads the proposal's; reads the guardian's own veto's before it", async () => {
+    const proposal = { previous: tx(1), status: "Proposed" as const, payers: ["addr_resolver"], lines: lines(0.13) };
+    const dispute = history({
+      [tx(3)]: { previous: tx(2), status: "Disputed", payers: ["addr_stranger"], lines: lines(0.12) },
+      [tx(2)]: proposal,
+    });
+    expect(kraken(await statedEvidence(marketAt(tx(3), disputed), dispute.message, dispute.step, ours))).toBe(0.13);
+    const veto = history({
+      [tx(3)]: { previous: tx(2), status: "Disputed", payers: ["addr_guardian"], lines: lines(0.131) },
+      [tx(2)]: proposal,
+    });
+    expect(kraken(await statedEvidence(marketAt(tx(3), disputed), veto.message, veto.step, ours))).toBe(0.131);
+    expect(veto.read).toEqual([tx(3)]);
+  });
+
+  it("reads back at most EVIDENCE_WALK transactions, stops at the proposal, and gives up when the provider cannot say", async () => {
+    const steps: Record<string, MarketStep> = {};
+    for (let n = 10; n < 20; n++) steps[tx(n)] = { previous: tx(n - 1), status: "Disputed", payers: ["addr_stranger"] };
+    const long = history(steps);
+    expect(await statedEvidence(marketAt(tx(19), disputed), long.message, long.step, ours)).toBeNull();
+    expect(long.read).toHaveLength(EVIDENCE_WALK);
+    // A proposal without evidence: what came before it does not speak for it.
+    const bare = history({
+      [tx(3)]: { previous: tx(2), status: "Disputed", payers: ["addr_guardian"] },
+      [tx(2)]: { previous: tx(1), status: "Proposed", payers: ["addr_resolver"] },
+      [tx(1)]: { previous: null, status: "Open", payers: ["addr_creator"], lines: lines(0.13) },
+    });
+    expect(await statedEvidence(marketAt(tx(3), disputed), bare.message, bare.step, ours)).toBeNull();
+    expect(bare.read).toEqual([tx(3), tx(2)]);
+    const silent = history({});
+    expect(await statedEvidence(marketAt(tx(3), disputed), silent.message, async () => undefined, ours)).toBeNull();
+  });
+
+  it("a proposed market: the evidence of the transaction that last wrote it, with no history read", async () => {
+    const h = history({ [tx(2)]: { previous: tx(1), status: "Proposed", payers: [], lines: lines(0.13) } });
+    expect(kraken(await statedEvidence(marketAt(tx(2), { kind: "Proposed", outcome: "Yes", finalizeAfter: t + 1 }), h.message, h.step, ours))).toBe(0.13);
+    expect(h.read).toEqual([]);
+  });
+});
+
+describe("the guardian alerts only where it is expected to check", () => {
+  it("an ADA/USD question it cannot check, or one the provider's silence left unknown: an alert; a question of another kind: info; a market it does not guard: not reported", async () => {
+    const { em, rt } = await world();
+    const ci: QuestionDoc = {
+      title: "Did CI pass on Verdict commit 205f68a?",
+      description: "Yes if the CI run on that commit succeeded.",
+      sources: ["GitHub Actions"],
+      voidRule: "Void if no run finished.",
+    };
+    const text = "Will the DAO say yes?";
+    const ada = await market(rt, em, "0.1250");
+    const ciMarket = await market(rt, em, "0.1250", { question: ci });
+    const textMarket = await market(rt, em, "0.1250", { question: text });
+    const unknown = await market(rt, em, "0.1250", { question: "A question published nowhere" });
+    const silent = await market(rt, em, "0.1250", { question: "Another question published nowhere" });
+    // Created once the committee names another guardian: not a market this guardian acts for.
+    await govern(rt, em, { guardian: { kind: "key", hash: rt.wallets.alice.pkh } });
+    const foreign = await market(rt, em, "0.1250");
+    em.advanceTo({ time: foreign.observeAt + 2 * MIN });
+    for (const m of [ada, ciMarket, textMarket, unknown, silent, foreign]) await propose(rt, em, m.id, "Yes");
+    const questions = questionsByHash([ada.doc, foreign.doc, ci, text]);
+    stubSources(em, 0.13, { krakenRefuses: true });
+
+    // `silent`'s question lookup got no answer from the provider.
+    const r = await guardianRound(rt, questions, { veto: true, unanswered: new Set([silent.questionHash]) });
+    expect(Object.fromEntries(r.map((e) => [e.marketId, e]))).toEqual({
+      [ada.id]: { marketId: ada.id, action: "cannot check", level: "alert", note: "a source did not answer (Kraken: EGeneral:Too many requests)" },
+      [ciMarket.id]: { marketId: ciMarket.id, action: "skip", note: "not an ADA/USD threshold question" },
+      [textMarket.id]: { marketId: textMarket.id, action: "skip", note: "not an ADA/USD threshold question" },
+      [unknown.id]: { marketId: unknown.id, action: "skip", note: "no published question document" },
+      [silent.id]: { marketId: silent.id, action: "cannot check", level: "alert", note: "no published question document" },
+    });
+
+    // Disputed, the CI market is not decided and raises no alert either.
+    await vetoBare(rt, em, ciMarket.id);
+    const d = await guardianRound(rt, questions, { arbitrate: true });
+    expect(d.find((e) => e.marketId === ciMarket.id)).toEqual({ marketId: ciMarket.id, action: "skip", note: "not an ADA/USD threshold question" });
+    expect((await getMarket(em, rt.scripts, ciMarket.id))!.datum.status.kind).toBe("Disputed");
+  }, 120_000);
+});
+
+describe("the order of a guardian round", () => {
+  it("takes markets by deadline, whatever order the provider lists them in: a proposal by the end of its challenge window, a disputed market by its decide_by", async () => {
+    const { em, rt } = await world();
+    const a = await market(rt, em, "0.1250");
+    const b = await market(rt, em, "0.1250");
+    const c = await market(rt, em, "0.1250");
+    const questions = questionsByHash([a.doc]);
+    em.advanceTo({ time: a.observeAt + 2 * MIN });
+    // Proposed No in the order b, c, a, 20 s apart: their challenge windows end in that order.
+    for (const m of [b, c, a]) {
+      await propose(rt, em, m.id, "No");
+      em.advanceTo({ time: em.time + 20_000 });
+    }
+    const ids = (r: KeeperEvent[]) => r.map((e) => e.marketId);
+    const backwards = listedBackwards(rt);
+    expect((await listMarkets(backwards.provider, rt.scripts)).map((m) => m.datum.marketId)).toEqual([a.id, c.id, b.id]);
+    for (const view of [rt, backwards]) expect(ids(await guardianRound(view, questions, { observe: at(0.13) }))).toEqual([b.id, c.id, a.id]);
+
+    // b is vetoed with a 30 s validity: disputed until a decide_by that falls between the ends of c's and a's windows.
+    await vetoBare(rt, em, b.id, 30_000);
+    const live = Object.fromEntries((await listMarkets(em, rt.scripts)).map((m) => [m.datum.marketId, deadlineOf(m.utxo)]));
+    expect(live[c.id]! < live[b.id]! && live[b.id]! < live[a.id]!).toBe(true);
+    expect((await listMarkets(backwards.provider, rt.scripts)).map((m) => m.datum.marketId)).toEqual([a.id, b.id, c.id]);
+    const r = await guardianRound(backwards, questions, { observe: at(0.13), veto: true, arbitrate: true });
+    expect(r.map((e) => [e.marketId, e.action])).toEqual([
+      [c.id, "veto"],
+      [b.id, "decide"],
+      [a.id, "veto"],
+    ]);
   }, 120_000);
 });
 
