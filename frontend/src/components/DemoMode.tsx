@@ -5,6 +5,7 @@
 // serves a copy opened in another tab.
 
 import type { MouseEvent } from "react";
+import { useClient } from "../data/ClientContext";
 import { DEMO_KEY, demoHref } from "../data/mode";
 import { DATA_MODE, DEMO_SWITCHABLE, NETWORK } from "../env";
 import { useWallet } from "../wallet/WalletContext";
@@ -32,7 +33,9 @@ function leaveDemo(e: MouseEvent<HTMLAnchorElement>) {
  */
 export function TryDemoLink({ place = "header" }: { place?: "header" | "page" | "body" }) {
   const w = useWallet();
-  if (!DEMO_SWITCHABLE || DATA_MODE !== "chain" || w.status !== "disconnected") return null;
+  const { practice } = useClient();
+  // Practice mode is already a place to try things without a wallet.
+  if (!DEMO_SWITCHABLE || DATA_MODE !== "chain" || w.status !== "disconnected" || practice) return null;
   return (
     <a
       className={`btn small ghost demo-link demo-link-${place}`}

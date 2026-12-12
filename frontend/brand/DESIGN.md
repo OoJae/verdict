@@ -101,7 +101,10 @@ The mark is a seal split by a V-shaped seam into two pieces: the pair a unit bec
 - **The seam bar** (implied YES):
   - A 4 px bar. The YES part is verdigris and the NO part is `--rule`, with a 2 px `--ink` gap at the split.
   - Beside it, mono: `YES 35%`.
-  - When the bar has no price it is all `--rule`, with "—" and the existing explanation as its title.
+  - With no price there is no bar: only "—", with the existing explanation as its title.
+  - The bar is for list rows. A market page shows the price as the seal itself: an 88 px SVG split by `seamPaths` (`brand/seam.ts`), the YES wedge in verdigris and the NO piece in `--vellum`, with "YES 0.35 · NO 0.65" and "together 1.00 tUSD" in mono beside it. With no price it is a whole disc in `--rule` and "—".
+- **App header:** mark and wordmark, the five sections, the provider pill (it opens Settings, which also holds the theme: Auto, Light, Dark), "Try the demo" and the wallet. On phones and tablets the sections sit behind a "Menu" button set like the landing's (Public Sans 500, sentence case, no icon); the open menu dims the page behind it and closes when focus leaves it.
+- **Question titles** in the app (list rows, the market page, the Create preview) use automatic optical sizing, and keep dates, pairs such as ADA/USD and amounts on one line (`lib/keep.tsx`).
 - **Inputs:** `--chamber-2` fill, 1px `--edge` border, radius 3 px, vellum text, with a mono suffix for units ("tUSD"). Focus is a 2 px verdigris outline at a 2 px offset; the border is not recoloured.
 - **Tabs:** body weight 500, `--ash`. The active tab is vellum, with a 2 px verdigris indicator that slides between tabs (transform only, `--dur-hover`, `--ease-inout`).
 - **Tables:** hairline rows, mono numbers right-aligned, header labels as mono labels. No zebra stripes.
