@@ -179,6 +179,6 @@ Run from the repository root. They need no chain keys, except `smoke-preprod`, w
 | `just attack-report` | Regenerate `reports/attacks/`: every validator test and every rejection the end-to-end suites assert |
 | `just review-proofs` | Rerun the 2026-12-11 review's proof tests against the current validators |
 | `just practice-snapshot` | Write practice mode's snapshot of the live preprod deployment, `deployments/practice/preprod.json`, from public Koios (keyless) |
-| `just live-attacks` | Build the live attack catalogue against live preprod markets, have the chain evaluate each through public Koios (nothing is signed or submitted), and write `reports/live-attacks/preprod.json`. `--only A9,A23` reruns some attacks; `--proof` writes `preprod.proof.json` |
+| `just live-attacks` | Build the live attack catalogue against live preprod markets, each with its honest twin, have the chain evaluate both through public Koios (the twin before the attack; nothing is signed or submitted), and write `reports/live-attacks/preprod.json`. `--only A9,A23` reruns some attacks; `--proof` writes `preprod.proof.json` |
 | `just smoke-preprod [--tx]` | Check the generated tables in the README and `docs/`, then run `smoke` against preprod and the hosted app (needs `off-chain/.env.local`) |
 | `just clean` | Remove build artifacts and `blueprint/plutus.json` |

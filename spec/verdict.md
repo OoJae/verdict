@@ -373,18 +373,19 @@ Neither changes a validator. Practice mode lets anyone try the protocol on a pri
 - the chain tip (slot, time, block) and the epoch's protocol parameters;
 - the reward accounts registered on chain that the deployment's scripts withdraw from (the accountant's, the dispute guardian's);
 - the UTxOs of the settings (S_C, S_M) and of every reference script the deployment record names;
-- up to twelve markets with their pools, order books and bonds, chosen for an order book and then for how recently their trading closes;
+- up to twelve markets with their pools, order books and bonds, chosen for an order book and then for how recently their trading closes. Markets resolved by a DAO poll (one effect per outcome) are left out: the snapshot does not carry the DAO's state;
 - each market's positions supply, the transaction that minted its beacon, and the times and CIP-20 messages of the transactions that wrote it, from which the app finds a market's question (§8).
 
 The app's practice mode (`frontend/src/data/practice/`) opens the snapshot in the browser tab. It funds a throwaway wallet with test ADA, mints the wallet's tUSD through the faucet policy, and runs the app's chain client on the ledger. Every transaction is built by the same SDK and checked by the same compiled validators, by Plutus evaluation. Nothing reaches a network.
 
-The practice ledger keeps these rules. The `practice` suite of the attack report shows each one refusing a transaction:
-- **PM1 Signatures.** A transaction is applied only when every key it needs has signed it (ledger rule `MissingKeyHashes`).
-- **PM2 One spend.** An input that is no longer unspent is refused (`UtxoNotAvailable`): of two transactions that spend one UTxO, only the one applied earlier lands.
-- **PM3 Validity.** A transaction is applied only inside its validity interval, read at the practice clock. One whose upper bound has passed is refused (`TransactionExpired`).
+The practice ledger keeps these rules. A refusal names the rule as cardano-ledger does; Scalus's own name for it, where that differs (`MissingKeyHashes`, `UtxoNotAvailable`, `TransactionExpired`), is kept beside it. The `practice` suite of the attack report records the refusals of PM1–PM4:
+- **PM1 Signatures.** A transaction is applied only when every key it needs has signed it (`MissingVKeyWitnessesUTXOW`).
+- **PM2 One spend.** An input that is no longer unspent is refused (`BadInputsUTxO`): of two transactions that spend one UTxO, only the one applied earlier lands.
+- **PM3 Validity.** A transaction is applied only inside its validity interval, read at the practice clock. One whose upper bound has passed is refused (`OutsideValidityIntervalUTxO`). A transaction that runs a Plutus script and whose validity ends more than the stability window past the clock (3k/f: 129,600 slots, 36 hours, on preprod) is refused too (`OutsideForecast`), as a node refuses one whose bound lies past its forecast horizon. The node's horizon runs at least that far, so practice never accepts what a node refuses there, though it may refuse a bound a node would still place later in the same epoch. The practice ledger's evaluator, like a node's, gives no verdict on a transaction with a bound past it.
 - **PM4 Scripts.** Every script of a transaction runs, within the budgets of the snapshot's protocol parameters, before the transaction is applied. A refusal names the failing redeemer and its script hash. They are the ones the TxEmulator names for the same transaction: an unequal mint (K2) is refused by the pool's accountant on both. Nothing a script refused is applied.
 - **PM5 Clock.** The clock moves only forward, and only when asked, to the earliest slot that starts at or after the time asked. The app names four moments of a market: trading closes (the millisecond after `cutoff`), proposal (`resolve_after`), final (a proposal's `finalize_after`; for a disputed market, the moment from which DG3 lets the proposal stand) and claim deadline (the millisecond after `claim_deadline`). A moment that has come and still holds leaves the clock where it is.
 - **PM6 Snapshot.** A snapshot opens as a deployment only when it holds that deployment's S_M NFT and every reference script its record names, each with the script hash the record states.
+- **PM7 Isolation.** Practice mode signs only with its own throwaway wallets. The client refuses an action whose context carries any other wallet, such as a connected CIP-30 wallet, before asking that wallet for anything; while practice is on, the app acts as the session's wallet whether or not a wallet is connected. A transaction the practice ledger did not apply is never sent anywhere else.
 
 **What practice mode does not show.**
 - Nothing expires unless the clock is moved.
@@ -392,32 +393,34 @@ The practice ledger keeps these rules. The `practice` suite of the attack report
 - The keepers (resolver, guardian, attestors) do not run. A market opened in practice names the wallet's own key as its resolver, so the wallet proposes its result. The dispute script's arbiter stays silent.
 - Fees and budgets come from the snapshot's protocol parameters.
 
-**Live attack checks** (`off-chain/src/verdict/live-attacks.ts`). Each attack in the table below is built against a real market as it is now, read from the chain. Every script's budget is stated, so nothing evaluates the transaction locally. The transaction then goes to an evaluator, and nothing is signed or submitted. The evaluator is one of:
+**Live attack checks** (`off-chain/src/verdict/live-attacks.ts`). Each attack in the table below is built against a real market as it is now, read from the chain. Each is a mutation of an honest transaction the SDK builds in the same state, its twin: the attack changes only the parts it declares (the column "Changes"), and the runner refuses to build one that changes anything else. Every script's budget is stated, so nothing evaluates either transaction locally. Both go to an evaluator, the twin before the attack, and nothing is signed or submitted. The evaluator is one of:
 - the chain's, through Ogmios `evaluateTransaction` on public Koios;
 - the chain's, through a Blockfrost-compatible `POST /utils/txs/evaluate/utxos` (the app's `/chain` proxy forwards it);
 - a practice ledger's.
 
-The attacker's fee and tUSD come from UTxOs made up for the evaluation (transaction `a77ac4e2…`), handed to the evaluator with the transaction. The result names the scripts that refused each attack, as the attack report names them, next to what the report recorded. `just live-attacks` writes `reports/live-attacks/<network>.json`. With `--proof` it writes `<network>.proof.json`: a few transactions built on the practice ledger, each evaluated unchanged by the practice ledger and by the chain.
+The attacker's fee and tUSD come from UTxOs made up for the evaluation (transaction `a77ac4e2…`), handed to the evaluator with the transaction. An evaluation checks scripts, not signatures, so a twin that needs a key's consent (an order's owner, a resolver) names that key as a required signer without its signature.
 
-An attack is skipped where it does not apply to a market (phase, collateral, status) and where its validity bound lies more than 24 hours ahead. Ogmios cannot place a slot beyond its forecast horizon of about 36 hours.
+An attack's refusal counts only when its twin was accepted in the same state; otherwise the result is inconclusive, and the attack is not evaluated. The result then names the scripts that refused the attack, as the attack report names them, and matches the report only when they are exactly the scripts the report recorded: no other, none missing. The deployed scripts carry no traces, so an evaluator names the script and redeemer that refused an attack, not the check inside it; the accepted twin shows that the refusal came from what the attack changed. `just live-attacks` writes `reports/live-attacks/<network>.json`. With `--proof` it writes `<network>.proof.json`: a few attacks and their twins built on the practice ledger, each evaluated unchanged by the practice ledger and by the chain.
 
-| Key | Attack | Rule | Report recorded |
-|---|---|---|---|
-| A9 | Mint 10 YES with 9 NO for the deposit of 10 sets | K2 | pool · withdraw (accountant) |
-| A3-K12 | Mint a set with no upper time bound | K12 | pool · withdraw (accountant) |
-| A3-K11 | Mint a set in a window that ends one slot after the cutoff | K11 | pool · withdraw (accountant) |
-| A11-noop | Run the pool's accountant on the market and change nothing | K10x | pool · withdraw (accountant) |
-| A11-touch | Spend one of the market's pools and put it back as it was | K10x | pool · withdraw (accountant) |
-| A23 | Spend a pool without the accountant and keep its collateral | K15 | pool · spend |
-| A15-short | Sweep after the claim deadline, paying the protocol one base unit short | K13 | pool · withdraw (accountant) |
-| A15-untagged | Sweep after the claim deadline, paying the protocol's share without its tag | K13 | pool · withdraw (accountant) |
-| A15-early | Sweep at the claim deadline, before it has passed | K13 | pool · withdraw (accountant) |
-| A31-F3 | Take an ask from the book, paying one base unit below its price | F3 | order · spend |
-| A31c-F5 | Take an ask that expires, in a window with no end | F5 | order · spend |
-| A31-F6 | Cancel someone else's order, signed by the attacker's key | F6 | order · spend |
-| E1-C11 | Open a market naming a resolver key that did not consent | C11 | outcome · mint |
-| DG2 | Dispute a proposed result with a bond one lovelace short | DG2 | dispute · withdraw |
-| DG3 | Let a disputed proposal stand while the arbiter still has time | DG3 | dispute · withdraw |
+An attack is skipped where it or its twin does not apply to a market (phase, collateral, status, a pool holding collateral) and where a validity bound of either lies more than 24 hours ahead. Ogmios cannot place a slot beyond its forecast horizon of about 36 hours.
+
+| Key | Attack | Its honest twin | Changes | Rule | Report recorded |
+|---|---|---|---|---|---|
+| A9 | Mint 10 YES with 9 NO for the deposit of 10 sets | Mint 10 sets into a fresh pool | positions | K2 | pool · withdraw (accountant) |
+| A3-K12 | Mint a set with no upper time bound | Mint a set, valid for ten minutes | window | K12 | pool · withdraw (accountant) |
+| A3-K11 | Mint a set in a window that ends one slot after the cutoff | Mint a set in a window that ends at the cutoff | window | K11 | pool · withdraw (accountant) |
+| A11-noop | Run the pool's accountant on the market and change nothing | Mint a set into a fresh pool | positions, pool | K10x | pool · withdraw (accountant) |
+| A11-touch | Spend one of the market's pools and put it back as it was | Mint a set into that pool | positions, pool | K10x | pool · withdraw (accountant) |
+| A23 | Spend a pool without the accountant and keep its collateral | Mint a set into that pool | accountant, positions, pool | K15 | pool · spend |
+| A15-short | Sweep after the claim deadline, paying the protocol one base unit short | The sweep | sweepProtocol | K13 | pool · withdraw (accountant) |
+| A15-untagged | Sweep after the claim deadline, paying the protocol's share without its tag | The sweep | sweepProtocol | K13 | pool · withdraw (accountant) |
+| A15-early | Sweep at the claim deadline, before it has passed | The sweep from the slot after the deadline | window | K13 | pool · withdraw (accountant) |
+| A31-F3 | Take an ask from the book, paying one base unit below its price | The fill at its price | orderNext | F3 | order · spend |
+| A31c-F5 | Take an ask that expires, in a window with no end | The fill, valid for ten minutes | window | F5 | order · spend |
+| A31-F6 | Cancel someone else's order, signed by the attacker's key | The cancel, naming the owner's key | signer | F6 | order · spend |
+| E1-C11 | Open a market naming a resolver key that did not consent | The create, naming the resolver's key | resolverConsent | C11 | outcome · mint |
+| DG2 | Dispute a proposed result with a bond one lovelace short | The dispute with the full bond | bond | DG2 | dispute · withdraw |
+| DG3 | Let a disputed proposal stand while the arbiter still has time | Let it stand from the moment DG3 allows | window | DG3 | dispute · withdraw |
 
 The other attacks of Appendix A are not built live. They need something an attacker of a live deployment does not have: positions in the market (redeems and burns), the key or script of a role (the resolver's proposals, the guardian's vetoes and decisions, the committee's config changes, the attestor group's signature, the DAO's effects), a paused protocol, or a market made for the attack.
 
