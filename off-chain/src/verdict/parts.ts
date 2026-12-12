@@ -21,6 +21,7 @@ import {
   mint,
   type NativeScript,
   output,
+  type OutputPart,
   type PartEntry,
   type PlutusScriptInput,
   referenceInput,
@@ -380,8 +381,8 @@ export function createMarketParts(
     knownScriptResolvers?: string[];
     /**
      * Lovelace on the market UTxO (default 3 ADA). Continuations keep it, and
-     * the Proposed and Disputed datums are larger than the Open one, so the
-     * minimum at creation would not cover them.
+     * top it up when the Proposed or Disputed datum (larger than the Open
+     * one) needs more, at the proposer's or the guardian's cost.
      */
     marketLovelace?: bigint;
   },
@@ -473,7 +474,7 @@ export function createMarketParts(
 
 // ------------------------------------------------------------------ pools
 
-function poolOutput(ctx: VerdictContext, md: MarketDatum, collateral: bigint, lovelace?: bigint): PartEntry {
+function poolOutput(ctx: VerdictContext, md: MarketDatum, collateral: bigint, lovelace?: bigint): OutputPart {
   return output({
     label: "pool",
     address: ctx.scripts.pool.address,
@@ -526,27 +527,38 @@ type MarketRead = { market: MarketUtxo };
 /**
  * Mint `k` complete sets (K1): deposit `k·u + fee` into a canonical pool,
  * topping up an existing one first, else opening a fresh pool. Reads the
- * market and S_M; valid until the cutoff.
+ * market and S_M; valid until the cutoff. `lovelaceAdded`: the lovelace the
+ * pool output holds beyond what the topped-up pool held (all of it for a
+ * fresh pool), paid by the minter.
  */
 export function mintSetParts(
   ctx: VerdictContext,
   p: MarketRead & {
     settings: UTxO;
-    /** Canonical pools of the market; the first is topped up. Empty for a fresh pool. */
+    /** Canonical pools of the market; the first holding collateral is topped up. Empty for a fresh pool. */
     pools: PoolUtxo[];
     k: bigint;
     now: number;
     ttlMs?: number;
     accountantAmount?: bigint | "all";
   },
-): Action {
+): Action & { lovelaceAdded: bigint } {
   const md = p.market.datum;
   if (p.k <= 0n) throw new Error("k must be positive");
   if (md.status.kind !== "Open") throw new Error("Minting is closed: the market is not Open");
   const until = upperBound(ctx, p.now, p.ttlMs ?? DEFAULT_TTL_MS, md.cutoff);
   const deposit = p.k * md.unit + fee(p.k, md.unit, md.mintFeeBps);
-  const target = p.pools[0];
+  // Anyone can pay a bare UTxO with the canonical datum to the pool address,
+  // holding less lovelace than an output with a token needs: such a pool is
+  // never the one topped up.
+  const target = p.pools.find((x) => x.collateral > 0n);
+  const total = (target?.collateral ?? 0n) + deposit;
+  // The pool keeps its lovelace unless the new output needs more: the minimum
+  // grows with the collateral's encoding (past 2^32 base units, by 4 bytes).
+  const min = minCoin(poolOutput(ctx, md, total), { coinsPerUtxoSize: cpus(ctx) });
+  const lovelace = target === undefined ? undefined : target.lovelace >= min ? target.lovelace : min;
   return {
+    lovelaceAdded: target === undefined || lovelace === undefined ? min : lovelace - target.lovelace,
     window: { until },
     parts: [
       referenceInput({ utxo: p.market.utxo, label: "market" }),
@@ -554,7 +566,7 @@ export function mintSetParts(
       accountantParts(ctx, md.marketId, p.accountantAmount),
       positionMint(ctx, md.marketId, p.k, p.k),
       target ? spendPool(ctx, target) : false,
-      poolOutput(ctx, md, (target?.collateral ?? 0n) + deposit, target?.lovelace),
+      poolOutput(ctx, md, total, lovelace),
     ],
   };
 }
@@ -726,6 +738,18 @@ function continuation(
   // One label per market, so two status changes compose into one transaction
   // and each redeemer points at its own continuation.
   const nextLabel = `marketNext:${next.marketId}`;
+  const address = market.utxo.output.address;
+  const value: Record<string, bigint> = {};
+  for (const a of market.utxo.output.amount) {
+    if (a.unit !== "lovelace") value[a.unit] = (value[a.unit] ?? 0n) + BigInt(a.quantity);
+  }
+  const datum = { type: "inline" as const, data: marketDatumToData(next) };
+  // The Proposed and Disputed datums are larger than the Open one, so a market
+  // created with less than DEFAULT_MARKET_LOVELACE can be short of the next
+  // output's minimum: top it up (the outcome validator takes more lovelace,
+  // never less).
+  const own = quantityOf(market.utxo, "lovelace");
+  const min = minCoin(output({ address, value, datum }), { coinsPerUtxoSize: cpus(ctx) });
   return [
     spend.plutus({
       utxo: market.utxo,
@@ -734,12 +758,7 @@ function continuation(
       datum: "inline",
       label: "market",
     }),
-    output({
-      label: nextLabel,
-      address: market.utxo.output.address,
-      value: market.utxo.output.amount,
-      datum: { type: "inline", data: marketDatumToData(next) },
-    }),
+    output({ label: nextLabel, address, value: { ...value, lovelace: own >= min ? own : min }, datum }),
   ];
 }
 
@@ -1131,8 +1150,12 @@ function marketBook(ctx: VerdictContext, md: MarketDatum, orders: OrderUtxo[], n
   return book;
 }
 
-/** Take `qty` tokens from asks (best first), never more: what each fill takes and pays. */
-function takeFromAsks(asks: OrderUtxo[], qty: bigint): { fills: Fill[]; got: bigint; paid: bigint } {
+/**
+ * Take `qty` tokens from asks (best first), never more: what each fill takes
+ * and pays. An ask above `unit` per token is never taken: a YES or NO token
+ * pays out at most `unit`, so no limit (or the lack of one) makes it a buy.
+ */
+function takeFromAsks(asks: OrderUtxo[], qty: bigint, unit: bigint): { fills: Fill[]; got: bigint; paid: bigint } {
   const fills: Fill[] = [];
   let need = qty;
   let paid = 0n;
@@ -1141,6 +1164,7 @@ function takeFromAsks(asks: OrderUtxo[], qty: bigint): { fills: Fill[]; got: big
     const take = need < o.offered ? need : o.offered;
     if (take < o.datum.minFill && take !== o.offered) continue; // F4: too small a part of this order
     const give = askFor(o.datum, take);
+    if (give > take * unit) continue;
     fills.push({ order: o, take, give });
     need -= take;
     paid += give;
@@ -1225,7 +1249,8 @@ const otherSide = (s: Side): Side => (s === "Yes" ? "No" : "Yes");
  *   opposite side into its best bids ("buy YES in one signature").
  * Routes are compared on the collateral paid plus the lovelace left behind
  * (continuation top-ups, a fresh pool's minimum) at `adaPrice` collateral
- * units per ADA. `maxPrice` bounds the average collateral paid per token.
+ * units per ADA. `maxPrice` bounds the average collateral paid per token;
+ * whatever it says, no ask above the market's unit per token is filled.
  */
 export function buyParts(
   ctx: VerdictContext,
@@ -1255,7 +1280,7 @@ export function buyParts(
 
   if (p.route !== "mint") {
     try {
-      const { fills, got, paid } = takeFromAsks(book[p.side].asks, p.qty);
+      const { fills, got, paid } = takeFromAsks(book[p.side].asks, p.qty, md.unit);
       if (got < p.qty) throw new Error(`the ${p.side} asks sell ${got} of ${p.qty}`);
       const { actions, lovelace } = fillAll(ctx, fills, p.now, p.ttlMs);
       options.push({ route: "book", side: p.side, qty: p.qty, collateral: paid, lovelace, fills, action: mergeActions(actions) });
@@ -1275,16 +1300,12 @@ export function buyParts(
       const { fills, sold, received } = sellToBids(book[other].bids, p.qty);
       if (sold < p.qty) throw new Error(`the ${other} bids buy ${sold} of ${p.qty}`);
       const { actions, lovelace } = fillAll(ctx, fills, p.now, p.ttlMs);
-      const freshPool =
-        pools.length === 0
-          ? minCoin(poolOutput(ctx, md, quoteMint(md, p.qty).deposit) as Parameters<typeof minCoin>[0], { coinsPerUtxoSize: cpus(ctx) })
-          : 0n;
       options.push({
         route: "mint",
         side: p.side,
         qty: p.qty,
         collateral: quoteMint(md, p.qty).deposit - received,
-        lovelace: lovelace + freshPool,
+        lovelace: lovelace + mintAction.lovelaceAdded,
         fills,
         action: mergeActions([mintAction, ...actions]),
       });
@@ -1307,7 +1328,8 @@ export function buyParts(
  * Sell `qty` YES (or NO) by the better route, in one transaction:
  * - `book`: fill the best bids of that side;
  * - `burn`: buy `qty` of the opposite side from its best asks and burn the
- *   complete sets (K4) for `qty · unit`.
+ *   complete sets (K4) for `qty · unit`; no ask above the unit is filled, and
+ *   the route is refused unless it receives more than nothing.
  * `minPrice` bounds the average collateral received per token.
  */
 export function sellParts(
@@ -1345,7 +1367,7 @@ export function sellParts(
   if (p.route !== "book") {
     try {
       const other = otherSide(p.side);
-      const { fills, got, paid } = takeFromAsks(book[other].asks, p.qty);
+      const { fills, got, paid } = takeFromAsks(book[other].asks, p.qty, md.unit);
       if (got < p.qty) throw new Error(`the ${other} asks sell ${got} of ${p.qty}`);
       const received = p.qty * md.unit - paid;
       if (received <= 0n) throw new Error(`the ${other} asks cost ${paid}, at least the ${p.qty * md.unit} the sets pay`);
@@ -1413,6 +1435,17 @@ export function launchScParts(
   };
 }
 
+/**
+ * The library's Settings propose counts `ttlMs` from `validFrom`, which sits
+ * FROM_SLACK_MS behind the tip: a TTL that short ends before the tip, and the
+ * transaction would be built already expired.
+ */
+function checkSettingsTtl(validFrom: number, ttlMs: number | undefined, now: number): void {
+  if (ttlMs !== undefined && validFrom + ttlMs <= now) {
+    throw new Error(`ttlMs ${ttlMs} is too short: it counts from ${now - validFrom} ms before the tip, so the transaction would already have expired`);
+  }
+}
+
 /** Propose a new committee WalletConfig on S_C, authorized by A_ns. */
 export function proposeCommitteeParts(
   ctx: VerdictContext,
@@ -1426,6 +1459,8 @@ export function proposeCommitteeParts(
   },
 ): Action {
   checkWalletConfig(p.next);
+  const validFrom = lowerBound(p.now);
+  checkSettingsTtl(validFrom, p.ttlMs, p.now);
   return {
     window: {},
     parts: [
@@ -1434,7 +1469,7 @@ export function proposeCommitteeParts(
         settingsUtxo: p.scUtxo,
         datum: { current: walletData(p.current), next: null, nextApply: null },
         newValue: walletData(p.next),
-        validFrom: lowerBound(p.now),
+        validFrom,
         ttlMs: p.ttlMs,
         authorizer: { manual: true },
         proposeAuth: { kind: "script", hash: ctx.scripts.aNs.hash },
@@ -1494,6 +1529,7 @@ export function proposeConfigParts(
   const auth = committeeAuth(ctx, p.scUtxo, p.signers);
   const validFrom = lowerBound(p.now);
   const ttlMs = p.ttlMs ?? 180_000;
+  checkSettingsTtl(validFrom, ttlMs, p.now);
   return {
     nextApply: validFrom + ttlMs + ctx.scripts.params.smApplyDelay,
     window: {},

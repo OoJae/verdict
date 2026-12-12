@@ -5,7 +5,7 @@
 // built-ins, no custom headers in the browser (both sources allow CORS).
 
 import type { Outcome } from "./types.js";
-import type { QuestionDoc } from "./question.js";
+import { type QuestionDoc, questionText } from "./question.js";
 
 export const SOURCES = [
   "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
@@ -37,15 +37,21 @@ export type AdaUsdTerms = { threshold: string; observeAt: number };
 const TITLE = /^Will ADA\/USD be at or above ([0-9]+(?:\.[0-9]+)?) USD at (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC\?$/;
 
 /**
- * The terms of an ADA/USD threshold question in the form `adaUsdQuestion`
- * writes, or null for any other question (including one whose void rule
- * differs: the rule applied must be the rule committed).
+ * The terms of an ADA/USD threshold question exactly as `adaUsdQuestion`
+ * writes it, or null for any other question: the rules applied must be the
+ * rules committed, so a document whose description, sources or void rule
+ * differ in any way is not this question. A threshold finer than the 10^-12
+ * that `answer` compares in is refused too.
  */
 export function adaUsdTerms(q: QuestionDoc): AdaUsdTerms | null {
   const m = TITLE.exec(q.title);
-  if (!m || q.voidRule !== VOID_RULE) return null;
+  if (!m) return null;
+  const threshold = m[1]!;
+  if ((threshold.split(".")[1] ?? "").length > DECIMALS) return null;
   const observeAt = Date.parse(`${m[2]}T${m[3]}:00Z`);
-  return Number.isFinite(observeAt) ? { threshold: m[1]!, observeAt } : null;
+  if (!Number.isFinite(observeAt)) return null;
+  if (questionText(q) !== questionText(adaUsdQuestion(threshold, observeAt))) return null;
+  return { threshold, observeAt };
 }
 
 /** Each source's close (USD per ADA) for an observation time, or null when it has none. */

@@ -14,11 +14,13 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type Connection, deployOn, questionsPath, recordQuestion, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
+import { type Connection, deployOn, questionsPath, recordQuestion, type Role, roleWallets, runtimeFromEnv, runtimeOn } from "./deploy-node.js";
 import { adaUsdTerms } from "./keepers/ada-usd.js";
 import type { ChainProvider } from "./node.js";
-import { fmtPrice, parseOutRef, parsePrice, runVerdictCommand } from "./verdict-cli.js";
+import { fmtPrice, parseArgs, parseOutRef, parsePrice, runVerdictCommand } from "./verdict-cli.js";
 import {
+  type Action,
+  applyConfigParts,
   bestBidAsk,
   createMarketParts,
   faucetParts,
@@ -26,9 +28,13 @@ import {
   listOrders,
   marketTimeline,
   positionsOf,
+  proposeConfigParts,
+  quantityOf,
   type QuestionDoc,
   questionText,
+  readCommittee,
   readConfig,
+  sameAssetClass,
 } from "./verdict/index.js";
 
 vi.mock("./deploy-node.js", async (importOriginal) => {
@@ -61,6 +67,48 @@ describe("venue CLI helpers", () => {
     expect(() => parseOutRef("ab#3")).toThrow(/out ref/);
   });
 });
+
+describe("argument parsing", () => {
+  it("reads --flag=value, and refuses a value on a flag that takes none, a missing value, a repeat and an option the command does not take", () => {
+    expect(parseArgs(["m", "yes", "5", "--max-price=0.60", "--as=bob", "--network=preview"], "buy")).toEqual({
+      args: ["m", "yes", "5"],
+      flags: { "max-price": "0.60", as: "bob", network: "preview" },
+    });
+    expect(parseArgs(["m", "yes", "5", "--max-price", "0.60", "--ttl", "5m"], "buy").flags).toEqual({ "max-price": "0.60", ttl: "5m" });
+    // A flag that takes no value never swallows the next argument.
+    expect(parseArgs(["--dry-run", "now"], "resolver-run")).toEqual({ args: ["now"], flags: { "dry-run": true } });
+    expect(() => parseArgs(["--dry-run=true"], "resolver-run")).toThrow(/--dry-run takes no value/);
+    expect(() => parseArgs(["m", "yes", "1", "--max-price"], "buy")).toThrow(/--max-price needs a value/);
+    expect(() => parseArgs(["m", "yes", "1", "--max-price="], "buy")).toThrow(/--max-price needs a value/);
+    expect(() => parseArgs(["m", "yes", "1", "--max-price", "--as", "bob"], "buy")).toThrow(/--max-price needs a value/);
+    expect(() => parseArgs(["m", "yes", "1", "--min-price", "0.5"], "buy")).toThrow(/Unknown option --min-price for buy/);
+    expect(() => parseArgs(["--as", "alice", "--as", "bob"], "markets")).toThrow(/--as is given twice/);
+    expect(() => parseArgs(["--frobnicate"])).toThrow(/Unknown option --frobnicate/);
+  });
+});
+
+/** Verdict deployed on a fresh emulator, `funded` roles holding ADA, and the CLI's runtime pointed at it. */
+async function emulatorRuntime(funded: Role[]) {
+  await ready();
+  const em = await TxEmulator.create({ validator: "scalus", network: "preprod" });
+  const provider = em as unknown as ChainProvider;
+  const builder = new TxBuilder({ network: "preprod", provider: em, evaluator: em });
+  const wallets = await roleWallets(MeshWallet.brew() as string[], 0, em, provider);
+  em.fund(wallets.deployer.address, { lovelace: 2_000_000_000n });
+  for (const r of funded) em.fund(wallets[r].address, { lovelace: 500_000_000n });
+  const conn: Connection = { network: "devnet", provider, networkInput: "preprod", builder, wallets, now: async () => em.time, waitFor: async () => {} };
+  const { record } = await deployOn(conn);
+  const rt = await runtimeOn(conn, record);
+  vi.mocked(runtimeFromEnv).mockResolvedValue(rt);
+  const out: string[] = [];
+  vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void out.push(a.map(String).join(" ")));
+  const run = async (...argv: string[]) => {
+    out.length = 0;
+    await runVerdictCommand(argv[0]!, argv.slice(1));
+    return out.join("\n");
+  };
+  return { em, rt, wallets, run };
+}
 
 describe("venue commands (emulator)", () => {
   it("mm-quote, orders, buy, sell, order-place and order-cancel", async () => {
@@ -161,6 +209,94 @@ describe("venue commands (emulator)", () => {
   }, 120_000);
 });
 
+describe("venue limits and expiry (emulator)", () => {
+  it("buy pays at most the unit per token without --max-price; a bid at the unit is refused; faucet, order and cancel transactions expire", async () => {
+    const { em, rt, wallets, run } = await emulatorRuntime(["creator", "mm", "alice"]);
+    const sends = vi.spyOn(rt, "send");
+    const expiresSoon = () => {
+      const w = (sends.mock.calls.at(-1)![1] as Action).window;
+      return w.until !== undefined && w.until <= em.time + 120_000;
+    };
+    for (const r of ["mm", "alice"] as const) {
+      await run("faucet", "100000000", "--to", r);
+      expect(expiresSoon()).toBe(true);
+    }
+    const settings = (await readConfig(em, rt.scripts))!;
+    const seed = (await wallets.creator.wallet.getUtxos()).find((u) => u.output.amount.length === 1)!;
+    const create = createMarketParts(rt.ctx, {
+      seed,
+      settings,
+      terms: {
+        questionHash: "ce".repeat(32),
+        collateral: { policy: rt.scripts.testUsd.hash, name: "74555344" },
+        unit: 1_000_000n,
+        ...marketTimeline(settings.datum.current, em.time, { ttlMs: 60_000, tradingMs: 600_000 }),
+        resolver: { kind: "single", credential: { kind: "key", hash: wallets.resolver.pkh } },
+        creator: wallets.creator.address,
+      },
+      now: em.time,
+      ttlMs: 60_000,
+    });
+    await rt.send("creator", create, ["resolver"]);
+    const id = create.marketId;
+    const tusd = async () => (await wallets.alice.wallet.getUtxos()).reduce((s, u) => s + quantityOf(u, rt.scripts.testUsd.unit), 0n);
+
+    // mm asks 900 tUSD for one YES of a market whose tokens pay 1 tUSD at most, and bids 0.001 for a NO.
+    await run("market-mint", id, "1", "--as", "mm");
+    const ask = await run("order-place", id, "yes", "ask", "1", "900");
+    expect(expiresSoon()).toBe(true);
+    await expect(run("order-place", id, "no", "bid", "1", "1")).rejects.toThrow(/A bid must be below the unit/);
+    await expect(run("order-place", id, "no", "bid", "1", "1.5")).rejects.toThrow(/A bid must be below the unit/);
+    await run("order-place", id, "no", "bid", "1", "0.001");
+    const start = await tusd();
+    await expect(run("buy", id, "yes", "1", "--max-price=0.60", "--as", "alice")).rejects.toThrow(/No route buys 1 Yes/);
+    // Minting a set (1.005) and selling its NO for 0.001 costs 1.004: more than a YES can pay.
+    await expect(run("buy", id, "yes", "1", "--as", "alice")).rejects.toThrow(/No route buys 1 Yes at or below 1000000\/1 per token/);
+    expect(await tusd()).toBe(start);
+    expect(positionsOf(await wallets.alice.wallet.getUtxos(), rt.scripts, id).yes).toBe(0n);
+    // An explicit limit above the unit takes the mint route, never the 900 tUSD ask.
+    expect(await run("buy", id, "yes", "1", "--max-price", "1.01", "--as", "alice")).toMatch(/route mint: 1\.004 tUSD/);
+    expect(start - (await tusd())).toBe(1_004_000n);
+
+    const ref = /order ([0-9a-f]{64}#\d+)/.exec(ask)![1]!;
+    await run("order-cancel", ref);
+    expect(expiresSoon()).toBe(true);
+  }, 120_000);
+});
+
+describe("collateral-allow (emulator)", () => {
+  it("applies only the proposal it makes: the current config plus that asset", async () => {
+    const { em, rt, run } = await emulatorRuntime([]);
+    const unitA = "ab".repeat(28) + "55534441";
+    const unitB = "cd".repeat(28) + "55534442";
+    const config = async () => (await readConfig(em, rt.scripts))!;
+    const allows = async (unit: string) =>
+      (await config()).datum.current.allowedCollateral.some((c) => sameAssetClass(c, { policy: unit.slice(0, 56), name: unit.slice(56) }));
+
+    expect(await run("collateral-allow", unitA)).toMatch(/proposed allowing/);
+    expect(await run("collateral-allow", unitA)).toMatch(/is proposed; it can be applied from/);
+    em.advanceTo({ time: (await config()).datum.nextApply! + 61_000 });
+    expect(await run("collateral-allow", unitA)).toMatch(/allowed .* as market collateral/);
+    expect(await allows(unitA)).toBe(true);
+
+    // A pending proposal that adds unitB and also raises the mint fee is not collateral-allow's to apply.
+    const s = await config();
+    const sc = (await readCommittee(em, rt.scripts))!;
+    const signers = [rt.wallets.c1.pkh, rt.wallets.c2.pkh];
+    const cur = s.datum.current;
+    const next = { ...cur, mintFeeBps: 100, allowedCollateral: [...cur.allowedCollateral, { policy: unitB.slice(0, 56), name: unitB.slice(56) }] };
+    const p = proposeConfigParts(rt.ctx, { settings: s, next, scUtxo: sc.utxo, signers, now: em.time });
+    await rt.send("deployer", p, ["c1", "c2"]);
+    em.advanceTo({ time: p.nextApply + 61_000 });
+    await expect(run("collateral-allow", unitB)).rejects.toThrow(/another proposal pending \(it adds .* but changes more\)/);
+    expect((await config()).datum.current.mintFeeBps).toBe(cur.mintFeeBps);
+    expect(await allows(unitB)).toBe(false);
+    // The committee can still apply it deliberately.
+    await rt.send("deployer", applyConfigParts(rt.ctx, { settings: await config(), scUtxo: sc.utxo, signers, now: em.time }), ["c1", "c2"]);
+    expect((await config()).datum.current.mintFeeBps).toBe(100);
+  }, 120_000);
+});
+
 describe("keeper commands (emulator)", () => {
   it("resolver-run proposes the observed answer and guardian-watch checks it", async () => {
     await ready();
@@ -210,6 +346,8 @@ describe("keeper commands (emulator)", () => {
     // Before resolve_after the resolver has nothing to do.
     expect(await run("resolver-run")).toMatch(/resolver \(resolver\): nothing to do/);
     em.advanceTo({ time: cutoff + 2 * 60_000 });
+    await expect(run("resolver-run", "--dry-run=true")).rejects.toThrow(/--dry-run takes no value/);
+    expect((await getMarket(em, rt.scripts, id))!.datum.status.kind).toBe("Open");
     expect(await run("resolver-run", "--dry-run")).toMatch(/would propose Yes on /);
     expect((await getMarket(em, rt.scripts, id))!.datum.status.kind).toBe("Open");
     const proposed = await run("resolver-run");

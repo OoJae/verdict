@@ -4,7 +4,9 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { decodeTag, plutusAddressToBech32 } from "./codec.js";
+import { minCoin, output } from "@meshsdk/core";
+
+import { decodeTag, marketDatumToData, plutusAddressToBech32, poolDatumToData } from "./codec.js";
 import { writeAttackReport } from "./attacks.testkit.js";
 import { type Key, setupWorld, type World } from "./emulator.testkit.js";
 import {
@@ -30,7 +32,7 @@ import {
   sweepParts,
   vetoParts,
 } from "./parts.js";
-import { assetClassOf, assetLabel, assetUnit, bestBidAsk, fee, listMarkets, listOrders, phaseOf, quantityOf, readConfig, readOrder, sweepSplit, USDCX } from "./readers.js";
+import { assetClassOf, assetLabel, assetUnit, bestBidAsk, canonical, fee, listMarkets, listOrders, listPools, phaseOf, quantityOf, readConfig, readOrder, sweepSplit, USDCX } from "./readers.js";
 import {
   createMarket,
   faucet,
@@ -592,6 +594,130 @@ describe("Verdict lifecycle on the TxEmulator", () => {
     await expect(listOrders(failing(new Error("getaddrinfo ENOTFOUND x")), w.scripts)).rejects.toThrow(/ENOTFOUND/);
     await expect(readOrder(failing(http(500)), w.scripts, { txHash: "ab".repeat(32), outputIndex: 0 })).rejects.toThrow(/500/);
     expect(await listOrders(failing(http(404)), w.scripts)).toEqual([]);
+  });
+});
+
+describe("what the SDK builds whatever the chain holds", () => {
+  it("buy never fills an ask above the unit per token, and the burn route of a sell skips one too", async () => {
+    const w = await base.fork();
+    const mm = w.traders[0]!;
+    await faucet(w, mm, 100_000_000n);
+    const { marketId } = await createMarket(w, { unit: 1_000_000n });
+    const md = (await market(w, marketId)).datum;
+    const { yes, no } = sides(w, marketId);
+    await mintSets(w, mm, marketId, 3n);
+    // One YES at 900 tUSD on a market whose tokens pay 1 tUSD at most; NO at 0.10 and at 1.50.
+    await w.send(mm, [
+      placeOrderParts(w.ctx, { owner: keyCred(mm), offer: yes, amount: 1n, ask: w.tusd, price: { num: 900_000_000n, den: 1n }, market: md, now: w.now(), label: "yesAsk" }),
+      placeOrderParts(w.ctx, { owner: keyCred(mm), offer: no, amount: 1n, ask: w.tusd, price: { num: 100_000n, den: 1n }, market: md, now: w.now(), label: "cheapNo" }),
+      placeOrderParts(w.ctx, { owner: keyCred(mm), offer: no, amount: 1n, ask: w.tusd, price: { num: 1_500_000n, den: 1n }, market: md, now: w.now(), label: "dearNo" }),
+    ]);
+    const common = async () => ({ market: await market(w, marketId), orders: await orders(w, marketId), now: w.now(), ttlMs: TTL });
+    for (const maxPrice of [undefined, { num: 600_000n, den: 1n }, { num: 1_000_000_000n, den: 1n }]) {
+      const c = await common();
+      expect(() => buyParts(w.ctx, { ...c, side: "Yes", qty: 1n, route: "book", maxPrice })).toThrow(/the Yes asks sell 0 of 1/);
+    }
+    // Selling 2 YES by buying 2 NO and burning would pay 1.60 for the NO and net 0.40.
+    const c = { ...(await common()), pools: await pools(w, marketId) };
+    expect(() => sellParts(w.ctx, { ...c, side: "Yes", qty: 2n, route: "burn" })).toThrow(/the No asks sell 1 of 2/);
+    const one = sellParts(w.ctx, { ...c, side: "Yes", qty: 1n, route: "burn" });
+    expect(one.fills.map((f) => f.give)).toEqual([100_000n]);
+  });
+
+  it("minting tops up a pool's lovelace when its collateral crosses 2^32 base units", async () => {
+    const w = await base.fork();
+    const [alice] = w.traders as [Key];
+    await faucet(w, alice, 9_000_000_000n);
+    const { marketId } = await createMarket(w, { unit: 1_000_000n });
+    await mintSets(w, alice, marketId, 1n);
+    await mintSets(w, alice, marketId, 4000n);
+    const [before] = await pools(w, marketId);
+    expect(before!.collateral).toBeLessThan(2n ** 32n);
+    await mintSets(w, alice, marketId, 300n);
+    const after = await pools(w, marketId);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.collateral).toBeGreaterThan(2n ** 32n);
+    expect(after[0]!.lovelace).toBeGreaterThan(before!.lovelace);
+  }, 120_000);
+
+  it("a bare pool planted with the canonical datum is never the one topped up, so minting still works", async () => {
+    const w = await base.fork();
+    const [alice, bob] = w.traders as [Key, Key];
+    await faucet(w, alice, 100_000_000n);
+    const { marketId } = await createMarket(w, { unit: 1_000_000n });
+    const m = await market(w, marketId);
+    await w.send(bob, [{ parts: [output({ address: w.scripts.pool.address, value: {}, datum: { type: "inline", data: poolDatumToData(canonical(m.datum)) } })], window: {} }]);
+    const planted = await pools(w, marketId);
+    expect(planted.map((p) => p.collateral)).toEqual([0n]);
+    const settings = await w.config();
+    const mint = mintSetParts(w.ctx, { market: m, settings: settings.utxo, pools: planted, k: 1n, now: w.now(), ttlMs: TTL });
+    await w.send(alice, mint);
+    expect(positions(w, alice, marketId)).toEqual({ yes: 1n, no: 1n });
+    expect((await pools(w, marketId)).map((p) => p.collateral).sort()).toEqual([0n, 1_005_000n]);
+    // With a pool holding collateral listed after it, that pool is the one topped up.
+    await w.send(alice, mintSetParts(w.ctx, { market: m, settings: settings.utxo, pools: await pools(w, marketId), k: 1n, now: w.now(), ttlMs: TTL }));
+    expect((await pools(w, marketId)).map((p) => p.collateral).sort()).toEqual([0n, 2_010_000n]);
+  });
+
+  it("a pool datum whose None carries a field is not read as a pool of the market", async () => {
+    const w = await base.fork();
+    const bob = w.traders[1]!;
+    const { marketId } = await tradingMarket(w, 2n);
+    const m = await market(w, marketId);
+    const pd = poolDatumToData(canonical(m.datum)) as unknown as { alternative: number; fields: unknown[] };
+    // fee_address (field 3) with a stake None that carries a field: the chain cannot decode it.
+    const fee = pd.fields[3] as { alternative: number; fields: unknown[] };
+    const bad = { ...pd, fields: pd.fields.map((f, i) => (i === 3 ? { ...fee, fields: [fee.fields[0], { alternative: 1, fields: [7n] }] } : f)) };
+    await w.send(bob, [{ parts: [output({ address: w.scripts.pool.address, value: { lovelace: 2_000_000n }, datum: { type: "inline", data: bad as never } })], window: {} }]);
+    expect(await pools(w, marketId)).toHaveLength(1);
+    expect(await listPools(w.em, w.scripts, marketId)).toHaveLength(1);
+  });
+
+  it("a market locked with the Open datum's minimum lovelace can still be proposed, vetoed and decided", async () => {
+    const w = await base.fork();
+    const settings = await w.config();
+    const now = w.now();
+    const seed = walletUtxos(w, w.creator).find((u) => u.output.amount.length === 1)!;
+    const args = {
+      seed,
+      settings,
+      terms: {
+        questionHash: questionHash("lean"),
+        collateral: w.tusd,
+        unit: UNIT,
+        ...marketTimeline(settings.datum.current, now, { ttlMs: TTL, tradingMs: 120_000 }),
+        resolver: { kind: "single" as const, credential: { kind: "key" as const, hash: w.resolver.pkh } },
+        creator: w.creator.address,
+      },
+      now,
+      ttlMs: TTL,
+    };
+    const probe = createMarketParts(w.ctx, args);
+    const outcome = w.scripts.outcome;
+    const openMin = minCoin(
+      output({ address: outcome.address, value: { [outcome.hash + probe.marketId]: 1n }, datum: { type: "inline", data: marketDatumToData(probe.datum) } }),
+      { coinsPerUtxoSize: 4310 },
+    );
+    await w.send(w.creator, createMarketParts(w.ctx, { ...args, marketLovelace: openMin }));
+    const lean = await market(w, probe.marketId);
+    expect(quantityOf(lean.utxo, "lovelace")).toBe(openMin);
+
+    await propose(w, probe.marketId, "Yes");
+    const proposed = await market(w, probe.marketId);
+    expect(proposed.datum.status.kind).toBe("Proposed");
+    expect(quantityOf(proposed.utxo, "lovelace")).toBeGreaterThan(openMin);
+    await w.send(w.guardians[0]!, vetoParts(w.ctx, { market: proposed, auth: guardians(w), now: w.now(), ttlMs: TTL }));
+    const disputed = await market(w, probe.marketId);
+    await w.send(w.guardians[0]!, arbitrateParts(w.ctx, { market: disputed, outcome: "No", auth: guardians(w), now: w.now(), ttlMs: TTL }));
+    expect((await market(w, probe.marketId)).datum.status).toEqual({ kind: "Decided", outcome: "No" });
+  });
+
+  it("refuses a config proposal whose TTL would end before the tip", async () => {
+    const w = await base.fork();
+    const settings = await w.config();
+    const p = { settings, next: { ...settings.datum.current, mintFeeBps: 60 }, scUtxo: await w.sc(), signers: w.committee.slice(0, 2).map((k) => k.pkh), now: w.now() };
+    expect(() => proposeConfigParts(w.ctx, { ...p, ttlMs: 60_000 })).toThrow(/too short/);
+    expect(proposeConfigParts(w.ctx, { ...p, ttlMs: 120_000 }).nextApply).toBeGreaterThan(w.now());
   });
 });
 
