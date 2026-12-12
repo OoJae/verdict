@@ -332,6 +332,10 @@ describe("amounts and names in the output (emulator)", () => {
     const listing = await run("markets");
     expect(listing).toContain(`${id}  Trading  (Open)\n  question: Will it rain in Lagos on Friday?\n  resolver: key `);
     expect(listing).toMatch(/\n {2}resolver: key [0-9a-f]{12}… \(resolver\)\n/);
+    // stats --json names the tUSD amount beside the base units.
+    const json = JSON.parse(await run("stats", "--json")) as { locked: string; lockedTusd: string };
+    expect(BigInt(json.locked)).toBeGreaterThan(0n);
+    expect(Math.round(Number(json.lockedTusd) * 1e6)).toBe(Number(json.locked));
   }, 120_000);
 });
 
