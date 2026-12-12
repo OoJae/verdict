@@ -100,6 +100,19 @@ describe("chain proxy", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it("passes a Koios read that lists many assets in one body through unchanged", async () => {
+    const seen = [];
+    const get = await serve(async (url, init) => {
+      seen.push([url, init.method, init.body?.toString(), init.headers["content-type"]]);
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    });
+    // The app's beacon lookup: one row per market, 200 markets well under the body limit.
+    const body = JSON.stringify({ _asset_list: Array.from({ length: 200 }, (_, i) => ["ab".repeat(28), i.toString(16).padStart(64, "0")]) });
+    const r = await get("/koios/preprod/api/v1/asset_info", { method: "POST", body, headers: { "content-type": "application/json" } });
+    expect(r.status).toBe(200);
+    expect(seen).toEqual([["https://preprod.koios.rest/api/v1/asset_info", "POST", body, "application/json"]]);
+  });
+
   it("lets the host's cache share successful reads, never submissions, Koios answers or failures", async () => {
     expect(["genesis", "scripts/ab/cbor", "txs/ab/utxos", "addresses/x/utxos", "blocks/latest"].map(sharedSeconds)).toEqual([86_400, 86_400, 60, 3, 3]);
     let status = 200;
