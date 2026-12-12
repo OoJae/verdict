@@ -356,8 +356,12 @@ export type VenueStatus = { deployed: true } | { deployed: false; reason: string
 
 export type TradeAction = "buy" | "sell";
 
-/** `book` fills orders; `mint` mints sets and sells the other side; `burn` buys the other side and burns sets. */
-export type TradeRoute = "book" | "mint" | "burn";
+/**
+ * `book` fills orders; `mint` mints sets and sells the other side; `burn` buys
+ * the other side and burns sets; `curve` trades with a maker's curve (minting
+ * sets for a buy, burning them for a sell).
+ */
+export type TradeRoute = "book" | "mint" | "burn" | "curve";
 
 export interface TradeFill {
   ref: OutRef;
@@ -374,6 +378,39 @@ export interface RouteQuote {
   /** Lovelace the trade leaves in outputs (continuation top-ups, a fresh pool's minimum). */
   lovelace: bigint;
   fills: TradeFill[];
+  /** The curve a `curve` route trades with, and what the trade does with it. */
+  curve?: RouteCurve;
+}
+
+/** The curve of a `curve` route: whose it is, its fee, and how many complete sets the trade mints or burns. */
+export interface RouteCurve {
+  ref: OutRef;
+  /** The maker's address (bech32): the curve's owner, who alone can close it. */
+  owner: string;
+  feeBps: number;
+  sets: bigint;
+}
+
+/**
+ * A maker's curve (spec §5, `curve`): one UTxO of a market's YES and NO that
+ * quotes both sides at every size along a constant product with a fee.
+ */
+export interface CurveView {
+  ref: OutRef;
+  marketId: Hex;
+  /** The maker's address (bech32), from the owner credential, with no stake part. */
+  owner: string;
+  yes: bigint;
+  no: bigint;
+  /** Fee on what each trade pays in, in basis points (0 to 1000). */
+  feeBps: number;
+  /** YES's marginal price in collateral base units per token: unit · no / (yes + no). */
+  yesPrice: Price;
+  /** Collateral a buy of `qty` YES through this curve alone pays (the sets it mints, fee included); null when the curve cannot supply that many. */
+  costs: { qty: bigint; collateral: bigint | null }[];
+  lovelace: bigint;
+  /** True when the viewer owns it. */
+  mine: boolean;
 }
 
 export interface RouteUnavailable {

@@ -2,7 +2,7 @@
 // devnet|preview|preprod` (default: devnet when ../.env has INDEXER_URL, else
 // CARDANO_NETWORK); those that submit act as a role of MNEMONIC (see
 // ROLE_ACCOUNTS in ./deploy-node.ts) chosen with `--as <role>`. The commands
-// that only read (markets, stats, smoke without --tx, orders, dao-polls,
+// that only read (markets, stats, smoke without --tx, orders, curves, vault, dao-polls,
 // bonds, grants, events, and the keepers' report-only modes) need no MNEMONIC.
 // `--ttl 2m` sets how long a transaction stays valid. An option's value
 // follows it or an `=` (`--max-price 0.6`, `--max-price=0.6`); an option a
@@ -13,8 +13,9 @@
 // default role are in ./cli-usage.ts, which `help` and `<command> --help`
 // print. The checks made before building (the market's phase, the role's
 // key, the role's funds) are in ./cli-checks.ts. Open disputes and results
-// as credentials run in ./dispute-cli.ts, range events in ./event-cli.ts, and combo
-// tickets in ./combo-cli.ts.
+// as credentials run in ./dispute-cli.ts, range events in ./event-cli.ts, combo
+// tickets in ./combo-cli.ts, and curves, wrapped ADA and collect orders in
+// ./liquidity-cli.ts.
 //
 // The hosted keeper (keeper, keeper-id, keeper-fund) runs in ./keeper-cli.ts
 // (docs/keeper.md); market-create --resolver keeper names its credential.
@@ -60,6 +61,7 @@ import {
   createDaoMarketParts,
   createMarketParts,
   creatorAuth,
+  curvePrice,
   atStakeVariant,
   checkFormula,
   comboFormula,
@@ -84,8 +86,12 @@ import {
   fee,
   getMarket,
   guardianOf,
+  inAda,
   isAttestedMarket,
   isCanonicalPool,
+  isWada,
+  listCurves,
+  listVault,
   listMarkets,
   listOrders,
   listPools,
@@ -104,6 +110,7 @@ import {
   type PoolUtxo,
   positionsOf,
   proposeConfigParts,
+  quoteMint,
   proposeResolutionParts,
   type QuestionDoc,
   questionText,
@@ -126,6 +133,7 @@ import {
   USDCX,
   type VerdictContext,
   vetoParts,
+  wadaClass,
   yesName,
 } from "./verdict/index.js";
 import { smoke } from "./smoke.js";
@@ -154,6 +162,7 @@ import {
 } from "./attestor-node.js";
 import { formatStats, ordersOnEveryBook, resolverKind, statsOf } from "./stats.js";
 import { DISPUTE_COMMANDS, runDisputeCommand } from "./dispute-cli.js";
+import { LIQUIDITY_COMMANDS, runLiquidityCommand } from "./liquidity-cli.js";
 import { EVENT_COMMANDS, runEventCommand } from "./event-cli.js";
 import { COMBO_COMMANDS, runComboCommand } from "./combo-cli.js";
 import { challengeFor, disputeOrNull } from "./dispute-node.js";
@@ -215,6 +224,7 @@ export const VERDICT_COMMANDS = [
   ...KEEPER_COMMANDS,
   ...EVENT_COMMANDS,
   ...COMBO_COMMANDS,
+  ...LIQUIDITY_COMMANDS,
 ] as const;
 
 type Flags = Record<string, string | true>;
@@ -286,6 +296,14 @@ const COMMAND_FLAGS: Record<VerdictCommand, string[]> = {
   "combo-take": [],
   "combo-cancel": [],
   "combo-settle": ["all", "max", "dry-run", "every"],
+  curves: [],
+  "curve-open": ["price", "fee", "replace"],
+  "curve-close": [],
+  wrap: [],
+  unwrap: [],
+  vault: [],
+  "collect-order": ["tip"],
+  "collect-run": ["dry-run", "every", "min-profit"],
 };
 
 /** The options that take no value; every other option takes one. */
@@ -528,9 +546,10 @@ function expiring<A extends Action>(ctx: VerdictContext, a: A, now: number, ttlM
   return { ...a, window: { ...a.window, until: a.window.until === undefined ? until : Math.min(a.window.until, until) } };
 }
 
-/** `--collateral`: "usdcx" on a network that has it, "tusd", or a unit (policy id + asset name, hex). */
+/** `--collateral`: "usdcx" on a network that has it, "tusd", "wada" (wrapped ADA), or a unit (policy id + asset name, hex). */
 function collateralOf(rt: VerdictRuntime, v: string): AssetClass {
   if (v.toLowerCase() === "tusd") return tusdClass(rt.scripts);
+  if (v.toLowerCase() === "wada" || v.toLowerCase() === "ada") return wadaClass();
   if (v.toLowerCase() === "usdcx") {
     const unit = USDCX[rt.network];
     if (!unit) throw new Error(`USDCx is not on ${rt.network}`);
@@ -544,6 +563,25 @@ function sameConfig(a: MarketConfig, b: MarketConfig): boolean {
   const text = (c: MarketConfig) =>
     JSON.stringify(marketConfigToData(c), (_k, v: unknown) => (typeof v === "bigint" ? `${v}n` : typeof v === "string" ? v.toLowerCase() : v));
   return text(a) === text(b);
+}
+
+/**
+ * On a market priced in wADA, the wrap of what a transaction pays in and the
+ * unwrap of what it pays out (WR1), so the role pays and is paid in ADA.
+ * Nothing on any other market.
+ */
+async function inAdaFor(rt: VerdictRuntime, collateral: AssetClass, p: { pay?: bigint; receive?: bigint }): Promise<Action[]> {
+  if (!isWada(collateral)) return [];
+  return inAda(rt.ctx, collateral, { ...p, vault: await listVault(rt.provider, rt.scripts.params.networkId) });
+}
+
+/**
+ * `action` with the wrap or unwrap of inAdaFor in the same transaction. Those
+ * need no window of their own, so the action keeps its window; with none, it
+ * is `action` itself.
+ */
+function withAda<A extends Action>(action: A, ada: Action[]): A {
+  return ada.length === 0 ? action : { ...action, parts: [...action.parts, ...ada.flatMap((a) => a.parts)] };
 }
 
 /** A market's book, with exact asset classes against its own collateral. */
@@ -604,12 +642,19 @@ function amountText(rt: VerdictRuntime, a: AssetClass, n: bigint): string {
   return `${fmtPrice(n)} ${assetLabel(a)}`;
 }
 
-function printQuote(rt: VerdictRuntime, q: TradeQuote & { options: TradeOption[] }, symbol: string): void {
+function printQuote(rt: VerdictRuntime, q: TradeQuote & { options: TradeOption[] }, symbol: string, dir: "buy" | "sell"): void {
   const per = { num: q.collateral, den: q.qty };
   console.log(`  route ${q.route}: ${fmtPrice(q.collateral)} ${symbol} (${fmtPrice(per)} per token), ${fmtAda(q.lovelace)} left in outputs`);
   for (const f of q.fills) {
     const d = f.order.datum;
     console.log(`  fill ${refText(f.order)}: takes ${amountText(rt, d.offer, f.take)}, gives ${amountText(rt, d.ask, f.give)}`);
+  }
+  const ct = q.curveTrade;
+  if (ct) {
+    const [side, other] = q.side === "Yes" ? ["YES", "NO"] : ["NO", "YES"];
+    const u = ct.curve.utxo.input;
+    const what = dir === "buy" ? `gives it ${ct.paid} ${other}, takes ${ct.got} ${side}; ${ct.sets} set(s) minted` : `gives it ${ct.paid} ${side}, takes ${ct.got} ${other}; ${ct.sets} set(s) burned`;
+    console.log(`  curve ${u.txHash}#${u.outputIndex}: ${what}`);
   }
   for (const o of q.options) {
     if (o.route === q.route) continue;
@@ -904,6 +949,11 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
     await runDisputeCommand(rt, command, args, flags, { parseDuration, outcomeOf, roleOf });
     return;
   }
+  if ((LIQUIDITY_COMMANDS as readonly string[]).includes(command)) {
+    await runLiquidityCommand(rt, command, args, flags, { parseDuration, roleOf, parseOutRef, fmtPrice });
+    return;
+  }
+
   if ((COMBO_COMMANDS as readonly string[]).includes(command)) {
     await runComboCommand(rt, command, args, flags, { parseDuration, outcomeOf, roleOf });
     return;
@@ -1126,6 +1176,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const symbol = assetLabel(md.collateral);
       const mintFee = fee(k, md.unit, md.mintFeeBps);
       let action;
+      let ada: Action[] = [];
       if (command === "market-mint") {
         refuseOutOfPhase("mint", md, now);
         await needCollateral(
@@ -1138,6 +1189,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         const settings = await readConfig(rt.provider, rt.scripts);
         if (!settings) throw new Error("S_M is not on chain");
         action = mintSetParts(rt.ctx, { market: m, settings: settings.utxo, pools, k, now, ttlMs });
+        ada = await inAdaFor(rt, m.datum.collateral, { pay: quoteMint(m.datum, k).deposit });
       } else {
         refuseOutOfPhase("burn", md, now);
         // Checked before the build: with too few sets the pools' shortfall would be reported instead, which is not the cause.
@@ -1150,8 +1202,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           const plain = plainAmounts(msg, assetLabel(m.datum.collateral));
           throw plain === msg ? e : new Error(plain, { cause: e });
         }
+        ada = await inAdaFor(rt, m.datum.collateral, { receive: k * m.datum.unit });
       }
-      const built = await rt.send(who, action);
+      const built = await rt.send(who, withAda(action, ada));
       printTx(`${command === "market-mint" ? "Minted" : "Burned"} ${k} set(s) of ${md.marketId} as ${who}.`, built.txHash);
       console.log(
         command === "market-mint"
@@ -1218,7 +1271,7 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         now,
         ttlMs,
       });
-      const built = await rt.send(who, action);
+      const built = await rt.send(who, withAda(action, await inAdaFor(rt, m.datum.collateral, { receive: action.payout })));
       printTx(`Redeemed ${held.yes} YES + ${held.no} NO for ${amountText(rt, m.datum.collateral, action.payout)} as ${who}.`, built.txHash);
       return;
     }
@@ -1584,6 +1637,10 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         }
       }
       if (book.length === 0) console.log("  (no orders)");
+      for (const c of await listCurves(rt.provider, rt.scripts, { marketId: m.datum.marketId })) {
+        const at = (side: Side) => fmtPrice({ num: m.datum.unit * curvePrice(c, side).num, den: curvePrice(c, side).den });
+        console.log(`curve  YES ${at("Yes")} / NO ${at("No")} at the margin; ${c.yes} YES + ${c.no} NO, fee ${c.datum.feeBps / 100}%  ${c.utxo.input.txHash}#${c.utxo.input.outputIndex}`);
+      }
       return;
     }
 
@@ -1620,7 +1677,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
         kind === "ask"
           ? placeOrderParts(rt.ctx, { ...common, offer: token, amount: qty, ask: md.collateral, price: { num: price, den: 1n }, minFill })
           : placeOrderParts(rt.ctx, { ...common, offer: md.collateral, amount: qty * price, ask: token, price: { num: 1n, den: price }, minFill: minFill * price });
-      const built = await rt.send(who, expiring(rt.ctx, action, now, ttlMs));
+      // A bid on a wADA market locks wADA: wrap it from ADA in the same transaction.
+      const ada = kind === "bid" ? await inAdaFor(rt, md.collateral, { pay: qty * price }) : [];
+      const built = await rt.send(who, withAda(expiring(rt.ctx, action, now, ttlMs), ada));
       const ix = built.outputs.findIndex((o) => o.label === "order");
       printTx(`Placed a ${side} ${kind}: ${qty} at ${fmtPrice(price)} ${assetLabel(m.datum.collateral)} as ${who} (order ${built.txHash}#${ix}).`, built.txHash);
       console.log(`  min fill ${minFill} token(s); valid until ${action.datum.validUntil === null ? "cancelled" : fmtTime(action.datum.validUntil)}; ${fmtAda(action.lovelace)} locked`);
@@ -1636,8 +1695,18 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       if (order.datum.owner.kind !== "key" || order.datum.owner.hash !== rt.wallets[who].pkh) {
         throw new Error(`${args[0]} belongs to ${roleName(rt, order)}, not ${who}`);
       }
-      const built = await rt.send(who, expiring(rt.ctx, cancelOrderParts(rt.ctx, { orders: order }), await rt.now(), ttlMs));
       const d = order.datum;
+      // wADA coming back (a bid's remainder, an ask's proceeds) is unwrapped to ADA when the vault can pay it out.
+      const wadaBack = (isWada(d.offer) ? order.offered : 0n) + (isWada(d.ask) ? order.proceeds : 0n);
+      let ada: Action[] = [];
+      if (wadaBack > 0n) {
+        try {
+          ada = await inAdaFor(rt, wadaClass(), { receive: wadaBack });
+        } catch (e) {
+          console.log(`  (the wADA stays wADA: ${e instanceof Error ? e.message : String(e)}; unwrap it later)`);
+        }
+      }
+      const built = await rt.send(who, withAda(expiring(rt.ctx, cancelOrderParts(rt.ctx, { orders: order }), await rt.now(), ttlMs), ada));
       printTx(`Cancelled ${args[0]} as ${who}: ${amountText(rt, d.offer, order.offered)} offered and ${amountText(rt, d.ask, order.proceeds)} of proceeds returned.`, built.txHash);
       return;
     }
@@ -1670,18 +1739,20 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
       const pools = await canonicalPools(rt, m);
       const now = await rt.now();
       const settings = command === "buy" ? await readConfig(rt.provider, rt.scripts) : null;
+      const curves = await listCurves(rt.provider, rt.scripts, { marketId: m.datum.marketId });
       let action;
       try {
         action =
           command === "buy"
-            ? buyParts(rt.ctx, { market: m, side, qty, orders, settings: settings?.utxo, pools, maxPrice: limit, now, ttlMs })
-            : sellParts(rt.ctx, { market: m, side, qty, orders, pools, minPrice: limit, now, ttlMs });
+            ? buyParts(rt.ctx, { market: m, side, qty, orders, settings: settings?.utxo, pools, curves, maxPrice: limit, now, ttlMs })
+            : sellParts(rt.ctx, { market: m, side, qty, orders, pools, curves, minPrice: limit, now, ttlMs });
       } catch (e) {
         throw plainRouteError(e, symbol, floor ? floorText : undefined);
       }
-      const built = await rt.send(who, action);
+      const ada = await inAdaFor(rt, m.datum.collateral, command === "buy" ? { pay: action.collateral } : { receive: action.collateral });
+      const built = await rt.send(who, withAda(action, ada));
       printTx(`${command === "buy" ? "Bought" : "Sold"} ${qty} ${side} of ${m.datum.marketId} as ${who}.`, built.txHash);
-      printQuote(rt, action, symbol);
+      printQuote(rt, action, symbol, command);
       if (floor) console.log(`  (${floorText})`);
       return;
     }
@@ -1729,6 +1800,9 @@ export async function runVerdictCommand(command: string, argv: string[]): Promis
           placeOrderParts(rt.ctx, { owner, market: md, now, offer: md.collateral, amount: size * p.bid, ask: token, price: { num: 1n, den: p.bid }, label: `${side}-bid` }),
         );
       }
+      // On a wADA market, wrap what the bids lock and the sets cost, in the same transaction.
+      const bids = size * (prices.Yes.bid + prices.No.bid);
+      actions.push(...(await inAdaFor(rt, md.collateral, { pay: bids + (short > 0n ? quoteMint(md, short).deposit : 0n) })));
       const built = await rt.send(who, actions);
       printTx(`Quoted ${md.marketId} as ${who}${short > 0n ? ` (minted ${short} set(s))` : ""}:`, built.txHash);
       for (const side of ["Yes", "No"] as const) {

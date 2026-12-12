@@ -4,7 +4,7 @@ The off-chain package has a command line for the Verdict transactions and for th
 
 ## Setup
 
-Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](../off-chain/.env.example). Use a throwaway test wallet. Every command that submits a transaction needs the mnemonic. The commands that only read run without it: `markets`, `stats`, `orders`, `dao-polls`, `bonds`, `grants`, `events`, `smoke` without `--tx`, `guardian-watch` without `--veto` or `--arbitrate`, and `attestor-run` and `bond-settle` with `--dry-run`. `resolver-run --dry-run` still needs it, to know which markets the resolver key serves. With no provider set, the commands use keyless Koios, which is rate limited.
+Put `MNEMONIC` and a provider (`DEMETER_URL`, `KOIOS_TOKEN` or `BLOCKFROST_PROJECT_ID`) in `off-chain/.env.local`. See [`off-chain/.env.example`](../off-chain/.env.example). Use a throwaway test wallet. Every command that submits a transaction needs the mnemonic. The commands that only read run without it: `markets`, `stats`, `orders`, `dao-polls`, `bonds`, `grants`, `events`, `curves`, `vault`, `smoke` without `--tx`, `guardian-watch` without `--veto` or `--arbitrate`, and `attestor-run` and `bond-settle` with `--dry-run`. `resolver-run --dry-run` still needs it, to know which markets the resolver key serves. With no provider set, the commands use keyless Koios, which is rate limited.
 
 `npm start` in `off-chain/` needs no mnemonic: it prints the bundled blueprint, the environment and the deployment record, and submits nothing. Nor does help: `just help` lists every command with its arguments and default role, and `just help <command>` (or `npx tsx src/cli.ts <command> --help`, or `-h`) shows one in full.
 
@@ -27,7 +27,7 @@ Before building, the commands check the market's phase, the role's key and the r
 | Command | What it does | Role | Who |
 |---|---|---|---|
 | `just deploy [--vault]` | Deploy Verdict, or resume a deploy, and write `deployments/<network>.json`. Refuses a public network while `INDEXER_URL` is set. `--vault` publishes the reference scripts to `reference_vault`, where their ADA stays locked for good. On a deployment that exists, `--vault` publishes all six again and the old copies stay where they are; the command says so before it starts | deployer (fixed) | Deployment operator only |
-| `just collateral-allow usdcx\|<unit>` | The committee (c1 + c2) adds an asset to the market config's collateral list. One run proposes it; a rerun after the delay applies it | c1 + c2 sign, deployer pays (fixed) | Deployment operator only |
+| `just collateral-allow usdcx\|wada\|<unit>` | The committee (c1 + c2) adds an asset to the market config's collateral list (`wada`: wrapped ADA, for markets settled in ADA). One run proposes it; a rerun after the delay applies it | c1 + c2 sign, deployer pays (fixed) | Deployment operator only |
 | `just stage-demo` | Stage the demo markets (one per lifecycle phase, plus a pause episode) and record them in `deployments/<network>.stage.json`. A keeper: it waits for each deadline and resumes when rerun | each role in turn (fixed) | Deployment operator only |
 | `just smoke [--tx] [--site <url>]` | Check the deployment against the chain: reference scripts, market config, committee, DAO, markets and pools, the order venue. `--tx` also mints a set and burns it; `--site` also checks a hosted copy: its landing page at `/`, the app at `/app/` and its chain proxy. It fails while no market is trading, as on a fresh deployment: create one, then rerun | reads only; alice with `--tx` | Anyone |
 
@@ -38,7 +38,7 @@ Before building, the commands check the market's phase, the role's key and the r
 | `just markets` | List markets: each one's phase, question and resolver | reads only | Anyone |
 | `just stats [--json]` | Markets by phase and resolver, collateral locked (`lockedTusd` in `--json`), live orders, and expired orders that still hold funds | reads only | Anyone |
 | `just faucet [amount] [--to role\|addr]` | Mint tUSD test collateral to `--to`, or to the paying role. The amount is in base units (6 decimals: 1000000 is 1 tUSD); the default is 1000000000 (1000 tUSD). The tUSD policy lets anyone mint at most 10000 tUSD (10000000000) per transaction | deployer | Anyone |
-| `just market-create "<question>" [--trading d] [--resolution d] [--claim d] [--unit 2000000] [--resolver role]` | Open a market. Each window defaults to the market config's minimum (devnet 10s, 10s and 30s; preprod 5m, 5m and 7 days), and trading counts from when the transaction expires; a shorter window is raised to the minimum, with a warning. `--unit` is in base units, even and at least 1000000; the default is 2000000 (2 tUSD). The creator pays the 2 ADA creation fee; the creator and the resolver key (`--resolver`, default resolver) are accounts of your mnemonic, and both sign. `--doc <file.json>` takes a question document, JSON of the form `{"title", "description", "sources", "voidRule"}`; `--ada-usd <threshold>` the standard ADA/USD question; `--collateral usdcx\|<unit>` an allowed asset other than tUSD. The output gives the unit, the fee and each window's end | creator | Anyone |
+| `just market-create "<question>" [--trading d] [--resolution d] [--claim d] [--unit 2000000] [--resolver role]` | Open a market. Each window defaults to the market config's minimum (devnet 10s, 10s and 30s; preprod 5m, 5m and 7 days), and trading counts from when the transaction expires; a shorter window is raised to the minimum, with a warning. `--unit` is in base units, even and at least 1000000; the default is 2000000 (2 tUSD). The creator pays the 2 ADA creation fee; the creator and the resolver key (`--resolver`, default resolver) are accounts of your mnemonic, and both sign. `--doc <file.json>` takes a question document, JSON of the form `{"title", "description", "sources", "voidRule"}`; `--ada-usd <threshold>` the standard ADA/USD question; `--collateral usdcx\|wada\|<unit>` an allowed asset other than tUSD. On a `wada` market the trading commands below (mint, burn, redeem, buy, sell, bids and their cancels, `mm-quote`, `curve-open`) pay and are paid in ADA, wrapping and unwrapping in the same transaction; a sweep pays in wADA, and so does a keeper's collect profit. The output gives the unit, the fee and each window's end | creator | Anyone |
 | `just market-create ... --dao` | The market's resolver is the DAO (no resolver key signs) | creator | Anyone |
 | `just market-create ... --attestor` | The market's resolver is the attestor group (no resolver key signs) | creator | Anyone |
 | `just market-create --ada-usd <threshold> --resolver keeper` | The market's resolver is the hosted keeper's credential, a native script of the keeper's key (no resolver key signs). Only for the ADA/USD question. The credential comes from `deployments/<network>.keeper.json`, or from `KEEPER_MNEMONIC`; when both are there they must agree. The market is added to that record's `markets`, which the keeper serves ahead of strangers' markets once committed | creator | Anyone |
@@ -74,12 +74,43 @@ Prices are in the market's collateral per token (6 decimals). For a market whose
 
 | Command | What it does | Role | Who |
 |---|---|---|---|
-| `just orders <id>` | The YES and NO order books. For a retired market, the orders made on it that still hold funds, each with the ref to cancel it by | reads only | Anyone |
+| `just orders <id>` | The YES and NO order books, and the market's curves at their marginal prices. For a retired market, the orders made on it that still hold funds, each with the ref to cancel it by | reads only | Anyone |
 | `just order-place <id> yes\|no ask\|bid <qty> <price> [--min-fill n] [--until d]` | Place a limit order. `--min-fill` counts tokens. Without `--until` the order lasts until the market's cutoff | mm | Anyone |
 | `just order-cancel <txHash#ix>` | The owner cancels, taking back what is left and the proceeds. Works on a retired market's orders too | mm | Anyone |
-| `just buy <id> yes\|no <qty> [--max-price p]` | Buy by the cheaper route: the asks, or minting sets and selling the other side into its bids, in one transaction | alice | Anyone |
-| `just sell <id> yes\|no <qty> [--min-price p]` | Sell by the better route: the bids, or buying the other side and burning sets, in one transaction. Without `--min-price` it sells at no less than a twentieth of the unit per token (0.05 tUSD for a 1 tUSD unit), so a dust bid is refused; pass `--min-price` to sell lower | alice | Anyone |
+| `just buy <id> yes\|no <qty> [--max-price p]` | Buy by the cheapest route: the asks, minting sets and selling the other side into its bids, or minting sets and selling the other side to one of the market's curves, in one transaction | alice | Anyone |
+| `just sell <id> yes\|no <qty> [--min-price p]` | Sell by the best route: the bids, buying the other side and burning sets, or giving a curve part of the tokens for the other side and burning sets, in one transaction. Without `--min-price` it sells at no less than a twentieth of the unit per token (0.05 tUSD for a 1 tUSD unit), so a dust bid is refused; pass `--min-price` to sell lower | alice | Anyone |
 | `just mm-quote <id> [--mid <half the unit>] [--spread 0.04] [--size 10]` | Quote YES and NO bids and asks in one transaction, minting any missing sets. `--mid` defaults to half the unit: 0.5 for a 1 tUSD unit, 1 for the default 2 tUSD | mm | Anyone |
+
+### Curves
+
+Curves, wrapped ADA and collect orders are built and tested on the TxEmulator and are not on preprod yet: no curve, wADA market or collect order exists there, so on preprod these commands find nothing to read.
+
+A curve holds a maker's YES and NO of one market and quotes both at every size along a constant product with a fee; see `curve` in [spec/verdict.md](../spec/verdict.md) §5. `buy` and `sell` use curves on their own.
+
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just curves [id]` | Every curve, or one market's: prices, reserves, fee, owner | reads only | Anyone |
+| `just curve-open <id> <sets> [--price 0.5] [--fee 30] [--replace <txHash#ix>]` | Open a curve from `sets` complete sets, with YES at `--price` of the unit and a fee in basis points (at most 1000), minting any sets the role lacks in the same transaction. `--replace` closes one of the role's curves in the same transaction, which re-prices it | mm | Anyone |
+| `just curve-close <txHash#ix>` | The owner takes a curve back | mm | Anyone (the curve's owner) |
+
+### Wrapped ADA
+
+wADA is ADA as a native token, one for one; see `wrapped_ada` in [spec/verdict.md](../spec/verdict.md) §5. Trading commands on a wADA market wrap and unwrap on their own, so these are needed only to hold wADA itself or to unwrap what a sweep or a collect paid in wADA.
+
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just wrap <ada>` | Lock ADA at the vault and mint as much wADA | alice | Anyone |
+| `just unwrap <ada>` | Burn wADA and take as much ADA back. An amount that would leave less than the ledger's minimum in a vault UTxO is refused with the reason | alice | Anyone |
+| `just vault` | The ADA in the vault, which backs every wADA | reads only | Anyone |
+
+### Collect orders
+
+A collect order is an ask of a winning side at 0.99 of the unit (a 1% tip), valid until the claim deadline. Once the result is final a keeper fills it and redeems the tokens in the same transaction. The proceeds stay in the order until its owner cancels it with `order-cancel`. See "Collect orders" under `order` in [spec/verdict.md](../spec/verdict.md) §5.
+
+| Command | What it does | Role | Who |
+|---|---|---|---|
+| `just collect-order <id> yes\|no [qty] [--tip 100]` | Leave a collect order of `qty` tokens (default: all the role holds of that side) with a tip in basis points (default 100, 1%) | alice | Anyone |
+| `just collect-run [--dry-run] [--every 1m] [--min-profit n]` | In every market whose result is final, fill the collect orders whose tokens redeem for more than they ask, and redeem, one transaction per market; the payer keeps the difference. `--min-profit` is in the market's collateral base units | mm | Anyone |
 
 ### DAO-resolved markets (L2)
 
@@ -237,6 +268,17 @@ just event-create --ada-usd 0.12,0.125,0.13 --attestor   # three threshold marke
 just events                                     # outcomes, linked markets and result
 just event-mint <event-id> 5 --as alice
 just event-redeem <event-id> --as alice         # complete sets now; the rest once every linked market is final
+
+just curve-open <market-id> 100 --price 0.6 --fee 30   # market maker: a curve from 100 sets, YES at 0.6
+just curves <market-id>
+just buy <market-id> yes 5 --as alice           # takes the curve when it is the cheapest route
+
+just collateral-allow wada                      # the committee allows wrapped ADA: propose, then rerun to apply
+just market-create --ada-usd 0.13 --attestor --collateral wada --unit 2000000   # a market settled in ADA
+just market-mint <market-id> 5 --as alice       # pays in ADA: wraps it in the same transaction
+
+just collect-order <market-id> yes --as alice   # a keeper collects the winnings for 1%
+just collect-run --dry-run                      # what the keeper would collect
 ```
 
 ## Repository tasks

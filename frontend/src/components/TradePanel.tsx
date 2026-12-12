@@ -1,7 +1,7 @@
 // Trading on the L1 venue: buy or sell YES/NO by the cheaper route (the
-// book, or mint-and-sell / buy-and-burn), and placing limit orders. Each is
-// one transaction and one wallet signature, through the same path as the
-// position actions (useRunner -> client -> ChainClient.send).
+// book, mint-and-sell / buy-and-burn, or a maker's curve), and placing limit
+// orders. Each is one transaction and one wallet signature, through the same
+// path as the position actions (useRunner -> client -> ChainClient.send).
 
 import { useMemo, useState } from "react";
 import { useClient } from "../data/ClientContext";
@@ -15,6 +15,7 @@ import { defaultLimitPrice, formatImplied } from "../lib/price";
 import { routeNotice } from "../lib/quote";
 import { useActor } from "../wallet/useActor";
 import { LowBalance, NETWORK_FEE_ROW, Quote } from "./ActionPanel";
+import { WadaNote } from "./liquidity/Wada";
 import { LoadState } from "./LoadState";
 import { RadioChips, Tabs } from "./Tabs";
 import { UnitInput } from "./UnitInput";
@@ -120,6 +121,7 @@ function MarketTrade({
       {valid && !summary && <LoadState q={q} label="Quoting…" inline />}
       {summary && q.error && <p className="err small">{q.error}</p>}
       {rows.length > 0 && <Quote rows={rows} />}
+      <WadaNote asset={market.datum.collateral} for={action} />
       {notice && <p className="warn small">{notice.warning}</p>}
       {notice && notice.reasons.length > 0 && (
         <div className="alts small">
@@ -264,6 +266,7 @@ function LimitOrder({
           ]}
         />
       )}
+      <WadaNote asset={d.collateral} for={kind} />
       {errors.map((e) => (
         <p key={e} className="warn small">{e}</p>
       ))}

@@ -35,8 +35,10 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
         as: { none: "the deployer deploys" },
       },
       "collateral-allow": {
-        lines: ["collateral-allow usdcx|<unit>"],
-        about: "The committee (c1 + c2) adds an asset to the market config's collateral list. One run proposes it; a rerun after the delay applies it.",
+        lines: ["collateral-allow usdcx|wada|<unit>"],
+        about:
+          "The committee (c1 + c2) adds an asset to the market config's collateral list (wada: wrapped ADA, for markets settled in ADA). " +
+          "One run proposes it; a rerun after the delay applies it.",
         args: 1,
         as: { none: "the committee (c1 + c2) signs and the deployer pays" },
       },
@@ -85,7 +87,7 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
         lines: [
           'market-create "<question>" [--trading d] [--resolution d] [--claim d] [--unit 2000000] [--resolver role]',
           "market-create --doc <question.json> | --ada-usd <threshold>  [the same options]",
-          "market-create ... --dao | --attestor  [--collateral usdcx|<unit>]",
+          "market-create ... --dao | --attestor  [--collateral usdcx|wada|<unit>]",
           "market-create --ada-usd <threshold> --resolver keeper  [the same options]",
           "market-create --combo <id>[:yes|no],<id>[:yes|no],… | --range <lowId>,<highId> | --given <id>[:yes|no] --then <id>",
         ],
@@ -97,7 +99,8 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
           "at the cutoff. The creator pays the 2 ADA creation fee; the resolver key (--resolver, default resolver) signs too. " +
           "--resolver keeper names the hosted keeper's credential instead (no key signs) and records the market in deployments/<network>.keeper.json. " +
           "--combo, --range and --given make a derived market, resolved by other markets' final results: no resolver key signs, the question is written " +
-          "from the legs, and trading closes at the earliest leg's cutoff (or sooner with --trading).",
+          "from the legs, and trading closes at the earliest leg's cutoff (or sooner with --trading). " +
+          "--collateral wada settles the market in wrapped ADA: every trading command on it pays and is paid in ADA, wrapping and unwrapping in the same transaction.",
         args: 1,
         as: { role: "creator" },
       },
@@ -189,7 +192,7 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
     commands: {
       orders: {
         lines: ["orders <marketId>"],
-        about: "The YES and NO books. On a retired market, the orders that still hold funds, to cancel.",
+        about: "The YES and NO books, and the market's curves at their marginal prices. On a retired market, the orders that still hold funds, to cancel.",
         args: 1,
         as: ONLY_READS,
         readOnly: true,
@@ -210,14 +213,17 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
       },
       buy: {
         lines: ["buy <marketId> yes|no <qty> [--max-price p]"],
-        about: "Buy by the cheaper route: the asks, or minting sets and selling the other side into its bids. Without --max-price it pays at most the unit per token.",
+        about:
+          "Buy by the cheapest route: the asks, minting sets and selling the other side into its bids, or minting sets and selling the other side to one of the market's curves. " +
+          "Without --max-price it pays at most the unit per token.",
         args: 3,
         as: { role: "alice" },
       },
       sell: {
         lines: ["sell <marketId> yes|no <qty> [--min-price p]"],
         about:
-          "Sell by the better route: the bids, or buying the other side and burning sets. Without --min-price it takes at least a twentieth of the unit per token.",
+          "Sell by the best route: the bids, buying the other side and burning sets, or giving a curve part of the tokens for the other side and burning sets. " +
+          "Without --min-price it takes at least a twentieth of the unit per token.",
         args: 3,
         as: { role: "alice" },
       },
@@ -499,6 +505,68 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
           "transactions a round: anyone can pay a ticket-shaped output to the combo address, and each one settled costs the payer a fee. " +
           "An out ref settles that one ticket, whoever its parties are. --dry-run says what it would do.",
         args: 1,
+        as: { role: "mm" },
+      },
+    },
+  },
+  {
+    title: "Curves, wrapped ADA and collect orders (built and tested on the TxEmulator, not on preprod yet)",
+    commands: {
+      curves: {
+        lines: ["curves [marketId]"],
+        about: "Every curve, or one market's: YES and NO prices at the margin, reserves, fee, owner.",
+        args: 1,
+        as: ONLY_READS,
+        readOnly: true,
+      },
+      "curve-open": {
+        lines: ["curve-open <marketId> <sets> [--price 0.5] [--fee 30] [--replace <txHash#ix>]"],
+        about:
+          "Open a curve from <sets> complete sets with YES at --price of the unit and a fee in basis points (at most 1000), minting the sets " +
+          "the role lacks in the same transaction. --replace closes one of the role's curves in the same transaction, which re-prices it. " +
+          "Trading stops at the market's cutoff.",
+        args: 2,
+        as: { role: "mm" },
+      },
+      "curve-close": {
+        lines: ["curve-close <txHash#ix>"],
+        about: "The owner takes a curve back: its YES, NO and ADA.",
+        args: 1,
+        as: { role: "mm" },
+      },
+      wrap: {
+        lines: ["wrap <ada>"],
+        about: "Lock ADA at the wrapped_ada vault and mint as much wADA, one per lovelace.",
+        args: 1,
+        as: { role: "alice" },
+      },
+      unwrap: {
+        lines: ["unwrap <ada>"],
+        about: "Burn wADA and take as much ADA back. An amount that would leave less than the ledger's minimum in a vault UTxO is refused with the reason.",
+        args: 1,
+        as: { role: "alice" },
+      },
+      vault: {
+        lines: ["vault"],
+        about: "The ADA in the wrapped_ada vault, which backs every wADA.",
+        args: 0,
+        as: ONLY_READS,
+        readOnly: true,
+      },
+      "collect-order": {
+        lines: ["collect-order <marketId> yes|no [qty] [--tip 100]"],
+        about:
+          "Leave a collect order: an ask of qty tokens (default all the role holds of that side) at the unit less a tip in basis points " +
+          "(default 100, so 0.99 of the unit), valid until the claim deadline. The proceeds stay in the order: order-cancel takes them.",
+        args: 3,
+        as: { role: "alice" },
+      },
+      "collect-run": {
+        lines: ["collect-run [--dry-run] [--every 1m] [--min-profit n]"],
+        about:
+          "In every market whose result is final, fill the collect orders whose tokens redeem for more than they ask and redeem them, " +
+          "one transaction per market; the payer keeps the difference. --min-profit is in the collateral's base units. --dry-run says what it would do.",
+        args: 0,
         as: { role: "mm" },
       },
     },

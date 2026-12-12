@@ -2799,3 +2799,65 @@ html.route-transition::view-transition-new(market-question) {
     min-height: 44px;
   }
 }
+
+/* ------------------------------------------------------------------ liquidity: curves, wrapped ADA, collect orders */
+
+/* A market's curves: one receipt per curve, divided by hairlines; the maker and a Close on one line. */
+.curve-list,
+.collect-list {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-3) 0 0;
+}
+.curve-item + .curve-item,
+.collect-item + .collect-item {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: var(--hairline);
+}
+.curve-head,
+.collect-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+}
+.curve-head > span {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.curve-head .label {
+  display: inline;
+}
+.collect-head a {
+  overflow-wrap: anywhere;
+}
+/* The form to open a curve, set apart from the list above it. */
+.curve-list + .curve-open,
+.curves > p + .curve-open {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: var(--hairline);
+}
+/* The collect-order section closes the position panel. */
+details.collect-order {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: var(--hairline);
+}
+details.collect-order summary {
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+details.collect-order[open] summary {
+  margin-bottom: var(--space-2);
+}
+/* The portfolio's collect orders follow its orders. */
+.card + .card.collect-orders {
+  margin-top: var(--space-6);
+}

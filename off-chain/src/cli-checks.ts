@@ -11,6 +11,7 @@ import {
   assetLabel,
   assetUnit,
   effective,
+  isWada,
   listMarkets,
   listOrders,
   type MarketDatum,
@@ -193,6 +194,12 @@ async function balance(rt: VerdictRuntime, who: Role, unit: string): Promise<big
 
 /** Refuse when `who` holds less than `need` of the collateral `c`, for `what` ("minting 1 set"). */
 export async function needCollateral(rt: VerdictRuntime, who: Role, c: AssetClass, need: bigint, what: string): Promise<void> {
+  // On a wADA market the commands wrap the role's ADA in the same transaction (WR1), so it is ADA that must cover it.
+  if (isWada(c)) {
+    const ada = await balance(rt, who, "lovelace");
+    if (ada >= need) return;
+    throw new Error(`${who} has ${fmtUnits(ada)} ADA; ${what} needs ${fmtUnits(need)} ADA, wrapped to wADA in the same transaction, plus the fee.`);
+  }
   const have = await balance(rt, who, assetUnit(c));
   if (have >= need) return;
   const label = assetLabel(c);

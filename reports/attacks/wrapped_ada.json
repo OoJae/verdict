@@ -1,0 +1,155 @@
+{
+  "suite": "wrapped_ada",
+  "source": "off-chain/src/verdict/wrap.test.ts",
+  "cases": [
+    {
+      "group": "wrapped ADA on the TxEmulator",
+      "test": "minting wADA without a lock, or more than it locks, is rejected",
+      "id": "A101",
+      "rules": [
+        "WA2"
+      ],
+      "rejections": [
+        {
+          "note": "WA2: no lock",
+          "rules": [
+            "WA2"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · mint"
+          ]
+        },
+        {
+          "note": "WA2: one lovelace short",
+          "rules": [
+            "WA2"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · mint"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "wrapped ADA on the TxEmulator",
+      "test": "spending a vault UTxO without burning wADA, or beside another policy's mint only, is rejected",
+      "id": "A102",
+      "rules": [
+        "WA3"
+      ],
+      "rejections": [
+        {
+          "note": "WA3: no mint at all",
+          "rules": [
+            "WA3"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · spend"
+          ]
+        },
+        {
+          "note": "WA3: beside a tUSD mint",
+          "rules": [
+            "WA3"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · spend"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "wrapped ADA on the TxEmulator",
+      "test": "burning wADA and taking more lovelace than it burns is rejected, a staked vault UTxO included",
+      "id": "A103",
+      "rules": [
+        "WA2"
+      ],
+      "rejections": [
+        {
+          "note": "WA2: one lovelace past the burn",
+          "rules": [
+            "WA2"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · mint"
+          ]
+        },
+        {
+          "note": "WA2: a staked vault input taken on top",
+          "rules": [
+            "WA2"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · mint"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "wrapped ADA on the TxEmulator",
+      "test": "a vault UTxO spent and paid back as a fresh lock does not back a new mint",
+      "id": "A104",
+      "rules": [
+        "WA2"
+      ],
+      "rejections": [
+        {
+          "note": "WA2: the same lovelace counted twice",
+          "rules": [
+            "WA2"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · mint"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "wrapped ADA on the TxEmulator",
+      "test": "a lock with a datum, a stake part, a token or a reference script is not counted",
+      "id": "A105",
+      "rules": [
+        "WA2"
+      ],
+      "rejections": [
+        {
+          "note": "WA2: a lock with an inline datum",
+          "rules": [
+            "WA2"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · mint"
+          ]
+        },
+        {
+          "note": "WA2: a lock with a datum hash",
+          "rules": [
+            "WA2"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · mint"
+          ]
+        },
+        {
+          "note": "WA2: a lock at a staked vault address",
+          "rules": [
+            "WA2"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · mint"
+          ]
+        },
+        {
+          "note": "WA2: a lock carrying a token",
+          "rules": [
+            "WA2"
+          ],
+          "rejectedBy": [
+            "wrapped_ada · mint"
+          ]
+        }
+      ]
+    }
+  ]
+}
