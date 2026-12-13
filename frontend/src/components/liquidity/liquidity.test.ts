@@ -104,7 +104,7 @@ describe("the market's curves", () => {
     // At 0.5 the curve holds every token of the 10 sets.
     expect(t).toContain("The curve holds 10 YES · 10 NO");
     expect(t).toContain("You keep 0 YES · 0 NO");
-    expect(t).toContain("Curves are built and tested on the TxEmulator, not yet on preprod.");
+    expect(t).toContain("Curves need no deployment: each curve transaction carries the script whole. Not audited.");
   });
 
   it("refuse more sets than the wallet holds", () => {

@@ -149,5 +149,68 @@
       "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
     ],
     "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+  },
+  {
+    "title": "Will ADA/USD be at or above 0.12 USD at 2026-12-13 05:43 UTC?",
+    "description": "Resolves Yes if the ADA/USD price at 2026-12-13 05:43 UTC is at or above 0.12 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; within the challenge window anyone may dispute a wrong proposal by locking a bond, and the arbiter decides.",
+    "sources": [
+      "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+      "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+    ],
+    "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+  },
+  {
+    "title": "Will ADA/USD be at or above 0.125 USD at 2026-12-13 05:43 UTC?",
+    "description": "Resolves Yes if the ADA/USD price at 2026-12-13 05:43 UTC is at or above 0.125 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; within the challenge window anyone may dispute a wrong proposal by locking a bond, and the arbiter decides.",
+    "sources": [
+      "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+      "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+    ],
+    "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+  },
+  {
+    "title": "Will ADA/USD be at or above 0.13 USD at 2026-12-13 05:43 UTC?",
+    "description": "Resolves Yes if the ADA/USD price at 2026-12-13 05:43 UTC is at or above 0.13 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; within the challenge window anyone may dispute a wrong proposal by locking a bond, and the arbiter decides.",
+    "sources": [
+      "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+      "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+    ],
+    "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+  },
+  {
+    "title": "Where will ADA/USD be at 2026-12-13 05:43 UTC?",
+    "description": "One of 4 ranges wins: (0) below 0.12 USD; (1) 0.12 to below 0.125 USD; (2) 0.125 to below 0.13 USD; (3) 0.13 USD or above. It settles from the linked ADA/USD threshold markets at 2026-12-13 05:43 UTC, one per threshold, ascending: range k wins when the k lowest thresholds resolve Yes and the rest No. Any other pattern, or a linked market that is Void or times out, makes the event Void, and every token then pays the unit divided by 4, rounded down.",
+    "sources": [
+      "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+      "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+    ],
+    "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+  },
+  {
+    "title": "Will ADA/USD be at or above 0.125 and below 0.13 USD at 2026-12-13 05:43 UTC?",
+    "description": "Resolves from other Verdict markets, by rule. Leg 1: market 073a8223cfb186be9497059cf30bdc6d8de4a6efc0c91014f07531c5946c126d on Yes. Leg 2: market cb1d744ffc18c8bb235150f3664c2db12b06d4f92b8987aea0fe1243c8caf095 on No. Yes when every leg ends on its side; No as soon as one leg ends on the other side. The derived resolver script d65145abc11bf17157b6ab8168a19966394e21cc4cf0ca3618210518 accepts only the outcome this rule gives from the markets' final results; anyone may propose it, and the proposal still has the challenge window and the guardian. A market that times out counts as Void.",
+    "sources": [
+      "Verdict market 073a8223cfb186be9497059cf30bdc6d8de4a6efc0c91014f07531c5946c126d: Will ADA/USD be at or above 0.125 USD at 2026-12-13 05:43 UTC?",
+      "Verdict market cb1d744ffc18c8bb235150f3664c2db12b06d4f92b8987aea0fe1243c8caf095: Will ADA/USD be at or above 0.13 USD at 2026-12-13 05:43 UTC?"
+    ],
+    "voidRule": "Void when every leg has ended, none on the other side, and at least one ended Void."
+  },
+  {
+    "title": "Will ADA/USD be at or above 0.125 USD at 2026-12-13 05:48 UTC?",
+    "description": "Resolves Yes if the ADA/USD price at 2026-12-13 05:48 UTC is at or above 0.125 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; within the challenge window anyone may dispute a wrong proposal by locking a bond, and the arbiter decides.",
+    "sources": [
+      "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+      "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+    ],
+    "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
+  },
+  {
+    "title": "Will ADA/USD be at or above 0.13 USD at 2026-12-17 05:36 UTC?",
+    "description": "Resolves Yes if the ADA/USD price at 2026-12-17 05:36 UTC is at or above 0.13 USD, otherwise No. The price is the mean of the two sources' closes of their latest 1-minute candle that opens before the observation time and at most 10 minutes before it. The resolver proposes; within the challenge window anyone may dispute a wrong proposal by locking a bond, and the arbiter decides.",
+    "sources": [
+      "Kraken: GET https://api.kraken.com/0/public/OHLC?pair=ADAUSD&interval=1 (1-minute candles)",
+      "Coinbase Exchange: GET https://api.exchange.coinbase.com/products/ADA-USD/candles?granularity=60"
+    ],
+    "voidRule": "Void if either source has no such candle, or the two closes differ by more than 0.5% of the lower one."
   }
 ]

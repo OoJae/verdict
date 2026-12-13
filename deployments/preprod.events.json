@@ -1,0 +1,31 @@
+{
+  "network": "preprod",
+  "hash": "745900046af6f5a7ae2d383e3e3b67a336bd703786ba3a6223267a6e",
+  "address": "addr_test1wp69jqqydtm0tfaw95uru03mv73nd0tsx7rt5wnzyvn85ms43rtqe",
+  "txs": {
+    "ref": "a49051b47297121311602ac6b868f1cd25546d2f0a2e07eff7640eaf508c0f67"
+  },
+  "events": [
+    {
+      "eventId": "436958dc5757284164db4027509d9284b6a7f76685ce838e4465d229da7b67f4",
+      "kind": "Ranges",
+      "labels": [
+        "below 0.12 USD",
+        "0.12 to below 0.125 USD",
+        "0.125 to below 0.13 USD",
+        "0.13 USD or above"
+      ],
+      "title": "Where will ADA/USD be at 2026-12-13 05:43 UTC?",
+      "markets": [
+        "d0460a44f834a1df976e9930bbde74cc944c1757a7a2571ef6d1310f1132c3cd",
+        "073a8223cfb186be9497059cf30bdc6d8de4a6efc0c91014f07531c5946c126d",
+        "cb1d744ffc18c8bb235150f3664c2db12b06d4f92b8987aea0fe1243c8caf095"
+      ],
+      "tx": "41838956ded1772143f92a0bef0bae379dbb3fd3ffac91052f227b5f04cd3429"
+    }
+  ],
+  "ref": {
+    "txHash": "a49051b47297121311602ac6b868f1cd25546d2f0a2e07eff7640eaf508c0f67",
+    "outputIndex": 0
+  }
+}

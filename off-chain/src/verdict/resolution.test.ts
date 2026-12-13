@@ -16,6 +16,7 @@ import {
   observe,
   parseEvidence,
   questionInLines,
+  CHALLENGES,
   VOID_RULE,
 } from "./resolution.js";
 import { questionText } from "./question.js";
@@ -82,19 +83,24 @@ describe("question terms and evidence", () => {
     expect(adaUsdTerms({ ...dispute, description: dispute.description.replace("anyone may", "the guardian may") })).toBeNull();
   });
 
-  it("still reads every ADA/USD question of the preprod markets, which use the original version", () => {
+  it("still reads every ADA/USD question of the preprod markets, in the version each one hashed", () => {
     const listed = JSON.parse(readFileSync(new URL("../../../deployments/preprod.questions.json", import.meta.url), "utf-8")) as unknown[];
     const docs = listed.filter(
       (e): e is { title: string; description: string; sources: string[]; voidRule: string } =>
-        typeof e === "object" && e !== null && String((e as { title?: unknown }).title).startsWith("Will ADA/USD"),
+        typeof e === "object" && e !== null && /^Will ADA\/USD be at or above [0-9.]+ USD at /.test(String((e as { title?: unknown }).title)),
     );
     expect(docs.length).toBeGreaterThan(10);
+    let original = 0;
     for (const d of docs) {
       const terms = adaUsdTerms(d);
       expect(terms, d.title).not.toBeNull();
-      // The default text is still the one these markets hashed.
-      expect(questionText(adaUsdQuestion(terms!.threshold, terms!.observeAt))).toBe(questionText(d));
+      const text = questionText(d);
+      // Markets opened before open disputes hashed the default (original) text; later ones the dispute version.
+      const version = CHALLENGES.find((c) => questionText(adaUsdQuestion(terms!.threshold, terms!.observeAt, c)) === text);
+      expect(version, d.title).toBeDefined();
+      if (version === "veto") original++;
     }
+    expect(original).toBeGreaterThan(10);
   });
 
   it("round-trips a question's terms and a proposal's evidence", () => {

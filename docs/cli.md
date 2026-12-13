@@ -83,7 +83,7 @@ Prices are in the market's collateral per token (6 decimals). For a market whose
 
 ### Curves
 
-Curves, wrapped ADA and collect orders are built and tested on the TxEmulator and are not on preprod yet: no curve, wADA market or collect order exists there, so on preprod these commands find nothing to read.
+Curves, wrapped ADA and collect orders run on preprod since 2026-12-13: the committee allowed wADA as collateral, and curves, wADA markets and collect orders exist there ([evidence](preprod-evidence.md#curves-wrapped-ada-and-collect-orders)).
 
 A curve holds a maker's YES and NO of one market and quotes both at every size along a constant product with a fee; see `curve` in [spec/verdict.md](../spec/verdict.md) §5. `buy` and `sell` use curves on their own.
 

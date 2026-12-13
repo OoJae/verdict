@@ -1,0 +1,27 @@
+{
+  "network": "preprod",
+  "markets": [
+    {
+      "marketId": "3b160db46a325a641e43b05ec8023820f0d34ad7adac396288cfc8bc4927ae62",
+      "formula": {
+        "kind": "allOf",
+        "legs": [
+          {
+            "marketId": "073a8223cfb186be9497059cf30bdc6d8de4a6efc0c91014f07531c5946c126d",
+            "side": "Yes"
+          },
+          {
+            "marketId": "cb1d744ffc18c8bb235150f3664c2db12b06d4f92b8987aea0fe1243c8caf095",
+            "side": "No"
+          }
+        ]
+      },
+      "hash": "d65145abc11bf17157b6ab8168a19966394e21cc4cf0ca3618210518",
+      "rewardAddress": "stake_test17rt9z3dtcydlzu2hk64cz69pn9nrjn3pe3x0pj3krqss2xqxqu5ln",
+      "txs": {
+        "create": "cf5707b17db3415175f0d029cb39012f7c444161b6300f41426e936cda01fe1a",
+        "propose": "7ba8f2bf5a11fbecde0b24e6ab867cb9b66e9918d5cf94282af24c7faa0de328"
+      }
+    }
+  ]
+}

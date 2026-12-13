@@ -510,7 +510,7 @@ export const USAGE_GROUPS: { title: string; commands: Record<string, CommandUsag
     },
   },
   {
-    title: "Curves, wrapped ADA and collect orders (built and tested on the TxEmulator, not on preprod yet)",
+    title: "Curves, wrapped ADA and collect orders",
     commands: {
       curves: {
         lines: ["curves [marketId]"],

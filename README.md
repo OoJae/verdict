@@ -34,9 +34,10 @@ CreateMarket ──▶ Trading ──cutoff──▶ Closed ──Propose(resolv
 **On preprod** ([scripts](#preprod-deployment), [transactions](docs/preprod-evidence.md)):
 - the core protocol and Verdict's on-chain order book (the L1 venue; L1 is the project's label, not Cardano's layer 1), with three markets open for trading (one for each kind of resolver, each with a market maker's quotes) and a fourth in USDCx, a second collateral the committee allowed;
 - one staged market in each phase of the lifecycle, and exits while the protocol was paused;
-- markets resolved through to the winners' redemption by a resolver key with keepers, by a ContractsLibrary DAO poll (L2), and by a 3-of-5 attestor group signing with shares of one BLS12-381 key (L3), including a market opened through the app's Create page code.
+- markets resolved through to the winners' redemption by a resolver key with keepers, by a ContractsLibrary DAO poll (L2), and by a 3-of-5 attestor group signing with shares of one BLS12-381 key (L3), including a market opened through the app's Create page code;
+- since 2026-12-13, a range event, a combo ticket and a derived market run together over the same three markets from creation to payout, and curves, markets settled in ADA through wADA, and collect orders ([transactions](docs/preprod-evidence.md#range-events-combos-and-derived-markets-end-to-end)).
 
-**Added last:** [open disputes](#open-disputes), which let anyone veto a proposal by locking a bond, on markets whose guardian is `dispute`; [results as credentials](#results-as-credentials), which turn a market's final result into a `Credential` that other contracts can require; and [range events](#range-events), which split one question into up to eight ranges or options, settled by linked binary markets. All three are built and tested; their sections say what of each is on preprod. After them, [combo tickets](#combo-tickets): a maker's quote on several markets at once that anyone can take whole, settled by the legs' results with no claim step; built and tested on the TxEmulator, not on preprod yet. After those, [curves](#curves-always-on-quotes), one UTxO of a maker's YES and NO that quotes both sides at every size, [ADA-settled markets](#ada-settled-markets) through wADA, ADA wrapped one for one, and [collect orders](#collect-orders), which let a keeper collect a holder's winnings before the claim deadline; also built and tested on the TxEmulator, not on preprod yet. Last, three off-chain features that need no new script: [build for me, a trade tape and price cover](#build-for-me-trade-tape-and-price-cover).
+**Added last:** [open disputes](#open-disputes), which let anyone veto a proposal by locking a bond, on markets whose guardian is `dispute`; [results as credentials](#results-as-credentials), which turn a market's final result into a `Credential` that other contracts can require; and [range events](#range-events), which split one question into up to eight ranges or options, settled by linked binary markets. All three are built and tested; their sections say what of each is on preprod. After them, [combo tickets](#combo-tickets): a maker's quote on several markets at once that anyone can take whole, settled by the legs' results with no claim step; on preprod since 2026-12-13. After those, [curves](#curves-always-on-quotes), one UTxO of a maker's YES and NO that quotes both sides at every size, [ADA-settled markets](#ada-settled-markets) through wADA, ADA wrapped one for one, and [collect orders](#collect-orders), which let a keeper collect a holder's winnings before the claim deadline; all three on preprod since 2026-12-13. Last, three off-chain features that need no new script: [build for me, a trade tape and price cover](#build-for-me-trade-tape-and-price-cover).
 
 Verdict implements the conditional-token design that ContractsLibrary explored and planned to build (issues #7 and #26; the library team's `26-implement-conditional-token-settlement-prediction-market` branch holds validators whose bodies return `True`). It uses the library's Settings, authorization, withdraw-zero, smart-wallet M-of-N and DAO utilities; [How ContractsLibrary is used](#how-contractslibrary-is-used) lists where.
 
@@ -178,6 +179,9 @@ The extensions' scripts, from their records in [`deployments/`](deployments):
 | ContractsLibrary DAO Settings (governed by `A_ns`) | `41ef28116500c85f6eace66e1c927ef1fb8ed94dee967c91a95c4f4f` | [`addr_test1wpq772q3v5qvshmw4nnxu8yj0mclhrkefhhfvly349wy7ncwdm40r`](https://preprod.cardanoscan.io/address/addr_test1wpq772q3v5qvshmw4nnxu8yj0mclhrkefhhfvly349wy7ncwdm40r) |
 | `dispute` (open disputes: guardian credential and bond token policy; the bond address) | `2298c080be20a5d46b103d367327b400c9c5b4d100a24ee11f779be8` | [`addr_test1wq3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdn2w8y`](https://preprod.cardanoscan.io/address/addr_test1wq3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdn2w8y) |
 | `when_verdict` instance (market `a42638fd48…`, Yes; withdraw-0) | `3c200920bbe49784f6822346557bf98cf6128296fa372c5f31715aa1` | [`stake_test17q7zqzfqh0jf0p8ksg35v4tmlxx0vy5zjmarwtzlx9c44ggngutep`](https://preprod.cardanoscan.io/address/stake_test17q7zqzfqh0jf0p8ksg35v4tmlxx0vy5zjmarwtzlx9c44ggngutep) |
+| `derived` instance (a combo of 2 legs; resolves `3b160db46a…`; withdraw-0) | `d65145abc11bf17157b6ab8168a19966394e21cc4cf0ca3618210518` | [`stake_test17rt9z3dtcydlzu2hk64cz69pn9nrjn3pe3x0pj3krqss2xqxqu5ln`](https://preprod.cardanoscan.io/address/stake_test17rt9z3dtcydlzu2hk64cz69pn9nrjn3pe3x0pj3krqss2xqxqu5ln) |
+| `event` (range events: event vaults, beacon and position policy) | `745900046af6f5a7ae2d383e3e3b67a336bd703786ba3a6223267a6e` | [`addr_test1wp69jqqydtm0tfaw95uru03mv73nd0tsx7rt5wnzyvn85ms43rtqe`](https://preprod.cardanoscan.io/address/addr_test1wp69jqqydtm0tfaw95uru03mv73nd0tsx7rt5wnzyvn85ms43rtqe) |
+| `combo` (combo tickets: quotes and tickets sit at its address; settle window 3 days) | `734cdd0471212638afdf7e91782a135e7e290e7b6df72c77024891d5` | [`addr_test1wpe5ehgywysjvw90malfz7p2zd08u2gw0dklwtrhqfyfr4gtj95fp`](https://preprod.cardanoscan.io/address/addr_test1wpe5ehgywysjvw90malfz7p2zd08u2gw0dklwtrhqfyfr4gtj95fp) |
 <!-- extensions:end -->
 
 `resolve_effect` has one instance per side of each DAO-resolved market, registered in that market's creation transaction, so it has no single address. The full records of the [DAO](docs/preprod-evidence.md#resolution-by-a-dao-poll), the [attestor group](docs/preprod-evidence.md#resolution-by-an-attestor-group), [open disputes](docs/preprod-evidence.md#open-disputes) and [results as credentials](docs/preprod-evidence.md#results-as-credentials), and the transactions of the live runs, are in [docs/preprod-evidence.md](docs/preprod-evidence.md).
@@ -232,7 +236,7 @@ A group of `n` attestors, any `t` of whom must agree, can resolve a market throu
 ### Resolution by other markets
 
 <!-- derived-status:begin -->
-Built and tested; not yet on preprod.
+Built and tested. On preprod: 1 derived market, 1 proposed from its legs ([transactions](docs/preprod-evidence.md#resolution-by-other-markets)).
 <!-- derived-status:end -->
 
 [`derived`](on-chain/validators/derived.ak)`(outcome_policy, formula)` is a resolver credential whose only input is other markets' final results. Once the markets its formula names (its legs) decide a market that names it as resolver, anyone may propose that market, and only with the outcome the legs give (DV1–DV4). A formula is a combo or a conditional. A combo has up to 8 legs, each on Yes or No: it is No as soon as one leg ends on the other side, Yes when every leg ends on its side, and Void when all have ended, none on the other side, and one ended Void. A range such as "ADA/USD at or above 0.11 and below 0.13" is a combo of the 0.11 threshold market on Yes and the 0.13 one on No. A conditional, "if A ends Yes, as B ends; otherwise Void", takes B's outcome only when A ends on its side. A leg that times out counts as Void. Legs are read exactly as `when_verdict` reads a market: a reference input at the outcome address holding the market's beacon, final at the transaction's lower bound. A copied datum, a market of another deployment and a proposal still in its challenge window give no result. The derived proposal then has its own challenge window and guardian, like any other.
@@ -264,8 +268,10 @@ Spec: [`when_verdict`](spec/verdict.md#when_verdict-results-as-credentials). Tes
 ## Range events
 
 <!-- events-status:begin -->
-Built and tested; not yet deployed on preprod.
+Built and tested. On preprod 1 event has been created, and its reference script is published.
 <!-- events-status:end -->
+
+One run on preprod used an event, a combo ticket and a derived market over the same three markets, from creation to payout: [transactions](docs/preprod-evidence.md#range-events-combos-and-derived-markets-end-to-end).
 
 [`event`](on-chain/validators/event.ak) splits one question into 2 to 8 outcomes: ranges, such as where ADA/USD will be at a given minute (below 0.12, 0.12 to below 0.125, 0.125 to below 0.13, or 0.13 and above), or options of which exactly one should come true. One unit of collateral mints one token of every outcome, and a complete set burns back for the unit at any time until the claim deadline. Once the event has a result, each token of the winning outcome pays the whole unit and the others pay nothing. A Void event pays a floor of 1/N of the unit per token, so rounding never pays out more than was locked. Each event's collateral sits in one vault, marked by the event's beacon; mint fees and unclaimed collateral are swept after the claim deadline and split between the protocol and the creator, as for markets.
 
@@ -276,8 +282,10 @@ Rules EC1–EC11, EM1–EM2, EV1–EV5, ER1–ER5, EK1–EK9 and ES1–ES3 are i
 ## Combo tickets
 
 <!-- combo-status:begin -->
-Built and tested on the TxEmulator; not on preprod yet.
+Built and tested. On preprod the combo instance `734cdd0471…` is recorded with a settle window of 3 days; quotes and tickets sit at [`addr_test1wpe5ehgywysjvw90malfz7p2zd08u2gw0dklwtrhqfyfr4gtj95fp`](https://preprod.cardanoscan.io/address/addr_test1wpe5ehgywysjvw90malfz7p2zd08u2gw0dklwtrhqfyfr4gtj95fp), and its script is published as a reference script ([`7d2f9ec2fd…`](https://preprod.cardanoscan.io/transaction/7d2f9ec2fdc59173622af3a2e1dfcf1ea59a0d6ae1ab12d0b650e2f8cb31d043)).
 <!-- combo-status:end -->
+
+One run on preprod used an event, a combo ticket and a derived market over the same three markets, from creation to payout: [transactions](docs/preprod-evidence.md#range-events-combos-and-derived-markets-end-to-end).
 
 [`combo`](on-chain/validators/combo.ak) settles a two-party contract on several Verdict results at once. A maker quotes "every one of these legs ends on its side", say three markets, with 50 tUSD of its own against 10 from whoever takes it, and the maker's stake is locked with the quote. Anyone takes the whole quote with one signature, locking the 10 tUSD: the quote becomes a ticket that holds the 60 tUSD pot. When the legs are final, anyone submits the settlement, which pays both parties at the addresses in the ticket, so nobody claims. Every leg hit: the taker gets the pot. A leg missed: the maker gets the pot, as soon as that one leg is final. A Void or timed-out leg refunds both stakes, or, if the quote says `DropLeg`, is left out while the other legs decide. A ticket nobody settles by its `settle_by` goes back to both parties.
 
@@ -287,7 +295,7 @@ Tests: 106 Aiken tests and 9 properties of the settlement rule, plus a test of t
 
 ## Curves: always-on quotes
 
-Built and tested on the TxEmulator; not on preprod yet.
+On preprod since 2026-12-13: a curve on the attestor market `3893060c04…`, which a 12 YES buy went through, and one on each wADA market ([transactions](docs/preprod-evidence.md#curves-wrapped-ada-and-collect-orders)).
 
 [`curve.ak`](on-chain/validators/curve.ak) holds one maker's YES and NO of one market and quotes both at every size ([spec](spec/verdict.md#curve-always-on-quotes)). A trade moves the reserves from `x` YES and `y` NO to `x'` and `y'`, and is accepted when `(10⁴·x' − f·in_x)(10⁴·y' − f·in_y) ≥ 10⁸·x·y`, where `f` is the curve's fee in basis points (at most 10%) and `in_x`, `in_y` are what came in: a constant product with the fee kept in the curve, in exact integers with no division, so no rounding can drain it (CV5). YES costs `y / (x + y)` of the unit and NO `x / (x + y)`, and every trade moves the price. The continuation names the spent curve, so two curves can never share it, and only the market's own YES and NO may change (CV2, CV3). A trade reads the market by its beacon and must end by the cutoff, which is before any proposal can exist, so a curve stops trading when the market closes (CV4). The owner closes it whenever they like, or closes it and opens another at a new price in one transaction (CV1).
 
@@ -297,7 +305,7 @@ In the app, a market with curves lists them under its order book: each maker's s
 
 ## ADA-settled markets
 
-Built and tested on the TxEmulator; not on preprod yet.
+On preprod since 2026-12-13: the committee allowed wADA as collateral, market `c8c85fd10e…` ran from minting in ADA to a redemption paid in ADA, and `9cbb0ab893…` trades until 2026-12-17 ([transactions](docs/preprod-evidence.md#curves-wrapped-ada-and-collect-orders)).
 
 The market config lists native tokens only (CF2), so a market priced in ADA uses wADA: [`wrapped_ada.ak`](on-chain/validators/wrapped_ada.ak) mints N wADA only when the transaction locks N more lovelace at its vault than it takes out, and lets a vault UTxO be spent only in a transaction that mints or burns wADA, so the same check covers every vault input ([spec](spec/verdict.md#wrapped_ada-ada-as-a-native-token)). It takes no parameters and has no admin key and no fee. Lovelace sent to the vault with a datum, a stake part, a token or a reference script is not counted as locked. The committee adds wADA to the collateral list as it added USDCx (`just collateral-allow wada`). For a wADA market the SDK wraps what a mint or a buy pays and unwraps what a burn, a sell or a redeem receives, in the same transaction (`inAda`), so a holder of ADA alone trades and is paid in ADA. CLI: `just wrap 10`, `just unwrap 10`, `just vault`. On a wADA market the trading commands (mint, burn, redeem, buy, sell, bids and their cancels, `mm-quote`, `curve-open`) pay and are paid in ADA; a sweep pays the protocol and the creator in wADA, and a keeper's collect profit is wADA, which `just unwrap` turns into ADA.
 
@@ -305,7 +313,7 @@ In the app, a wADA market says what wADA is wherever its collateral is named (th
 
 ## Collect orders
 
-Built and tested on the TxEmulator; not on preprod yet.
+On preprod since 2026-12-13: a collect order on the derived market `3b160db46a…`, filled and redeemed by a collect round once the result was final, its proceeds paid to the holder ([transactions](docs/preprod-evidence.md#curves-wrapped-ada-and-collect-orders)).
 
 A holder who will not be around when a market resolves can leave a collect order: an ordinary ask of their YES or NO at 0.99 of the unit, valid until the claim deadline (`just collect-order <id> yes`). Once the result is final, the collect keeper (`just collect-run`) fills every collect order whose tokens redeem for more than it asks and redeems them in the same transaction, keeping the 1%. It uses the order validator unchanged, which keeps a fill's proceeds in the order's own continuation, so the holder still cancels the order once to receive them; what the keeper changes is that the payout leaves the pools before the claim deadline, after which it would be swept. A collect order is never filled on a Void market, where a token redeems for half the unit, and can be filled before the result by anyone who pays its price. Spec: [Collect orders](spec/verdict.md#order-l1-venue) (CO1–CO3).
 

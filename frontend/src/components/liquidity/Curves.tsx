@@ -214,7 +214,7 @@ export function CurvesCard({ market, info, position }: { market: Market; info: P
           onOpen={(req) => (actor.ctx ? run(`Opened a curve of ${req.sets} set(s)`, () => lc.openCurve(actor.ctx!, { marketId: id, ...req })) : undefined)}
         />
       )}
-      <p className="muted small">Curves are built and tested on the TxEmulator, not yet on preprod.</p>
+      <p className="muted small">Curves need no deployment: each curve transaction carries the script whole. Not audited.</p>
     </div>
   );
 }

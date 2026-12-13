@@ -1,0 +1,13 @@
+{
+  "network": "preprod",
+  "settleWindow": 259200000,
+  "hash": "734cdd0471212638afdf7e91782a135e7e290e7b6df72c77024891d5",
+  "address": "addr_test1wpe5ehgywysjvw90malfz7p2zd08u2gw0dklwtrhqfyfr4gtj95fp",
+  "txs": {
+    "ref": "7d2f9ec2fdc59173622af3a2e1dfcf1ea59a0d6ae1ab12d0b650e2f8cb31d043"
+  },
+  "ref": {
+    "txHash": "7d2f9ec2fdc59173622af3a2e1dfcf1ea59a0d6ae1ab12d0b650e2f8cb31d043",
+    "outputIndex": 0
+  }
+}
