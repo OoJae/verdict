@@ -64,6 +64,15 @@ describe("chain proxy", () => {
     expect(route("GET", "/chain/api/v0/genesis", ENV, { koios: false })).toMatchObject({ url: `${BASE}/genesis` });
   });
 
+  it("lets only a POST to Koios's Ogmios evaluator through in its ogmios mode (the Vercel build)", () => {
+    expect(route("POST", "/koios/preprod/api/v1/ogmios", ENV, { koios: "ogmios" })).toEqual({ url: "https://preprod.koios.rest/api/v1/ogmios" });
+    expect(route("GET", "/koios/preprod/api/v1/ogmios", ENV, { koios: "ogmios" })).toEqual({ status: 404, message: "Not found" });
+    expect(route("POST", "/koios/preprod/api/v1/address_info", ENV, { koios: "ogmios" })).toEqual({ status: 404, message: "Not found" });
+    expect(route("GET", "/koios/preprod/api/v1/tip", ENV, { koios: "ogmios" })).toEqual({ status: 404, message: "Not found" });
+    expect(route("POST", "/koios/api/api/v1/ogmios", ENV, { koios: "ogmios" })).toEqual({ status: 404, message: "Not found" });
+    expect(route("GET", "/chain/api/v0/genesis", ENV, { koios: "ogmios" })).toMatchObject({ url: `${BASE}/genesis` });
+  });
+
   it("forwards only page, count and order, and sends a read with anything else to its clean URL", () => {
     const q = (s) => cleanQuery(new URLSearchParams(s));
     expect(q("")).toBe("");

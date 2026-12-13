@@ -242,13 +242,15 @@ describe("Vercel routes (scripts/vercel-output.mjs)", () => {
     }
   });
 
-  it("send /chain to the proxy and nothing else, with no Koios route", () => {
+  it("send /chain to the proxy, and of Koios only its Ogmios evaluator", () => {
     expect(vercel("/chain/api/v0/genesis", files)).toMatchObject({ fn: "/proxy" });
     expect(vercel("/chain", files)).toMatchObject({ fn: "/proxy" });
     expect(vercel("/chainx", files)).toMatchObject({ file: "/index.html" });
     expect(vercel("/app/chain/api/v0/genesis", files)).toMatchObject({ file: "/app/index.html" });
     expect(vercel("/koios/preprod/api/v1/tip", files)).toMatchObject({ file: "/index.html" });
-    expect(JSON.stringify(vercelRoutes())).not.toContain("koios");
+    expect(vercel("/koios/preprod/api/v1/ogmios", files)).toMatchObject({ fn: "/proxy" });
+    expect(vercel("/koios/preprod/api/v1/ogmiosx", files)).toMatchObject({ file: "/index.html" });
+    expect(vercel("/koios/mainnet/api/v1/ogmios", files)).toMatchObject({ file: "/index.html" });
   });
 
   it("send /api/build to the build function, and nothing else under /api", () => {

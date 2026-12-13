@@ -732,6 +732,22 @@ export type ScriptVerdict =
 
 export type AttackEvaluator = (tx: string, additional: UTxO[]) => Promise<ScriptVerdict>;
 
+/** Why a verdict is inconclusive when the evaluator refused the transaction but named no script (Demeter's Ogmios v5 answer). */
+export const NO_SCRIPT_NAMED = "the evaluator refused the transaction without naming a script";
+
+/**
+ * Ask `primary`; when it refuses without naming a script, ask `detail` for the
+ * same transaction, and keep `primary`'s answer if `detail` cannot judge it either.
+ */
+export function withDetail(primary: AttackEvaluator, detail: AttackEvaluator): AttackEvaluator {
+  return async (tx, additional) => {
+    const v = await primary(tx, additional);
+    if (v.kind !== "inconclusive" || v.reason !== NO_SCRIPT_NAMED) return v;
+    const d = await detail(tx, additional).catch((): ScriptVerdict => v);
+    return d.kind === "inconclusive" ? v : d;
+  };
+}
+
 const V5_TAGS: Record<string, string> = { spend: "SPEND", mint: "MINT", certificate: "CERT", withdrawal: "REWARD", publish: "CERT", withdraw: "REWARD", vote: "VOTE", propose: "PROPOSE" };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -788,6 +804,7 @@ export function parseEvaluation(body: unknown): ScriptVerdict {
         });
       }
       if (failures.length > 0) return { kind: "refused", failures };
+      return { kind: "inconclusive", reason: NO_SCRIPT_NAMED };
     }
     return { kind: "inconclusive", reason: short(f) };
   }

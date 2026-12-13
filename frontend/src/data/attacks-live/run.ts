@@ -22,6 +22,7 @@ import {
   type LiveAttackRow,
   ogmiosEvaluator,
   onePerAttack,
+  withDetail,
   refsFromRecord,
   runLiveAttacks,
   scriptsFromRecord,
@@ -72,12 +73,23 @@ export const LIVE_ATTACK_KEYS: string[] = LIVE_ATTACKS.map((a) => a.key);
  */
 export function evaluatorFor(
   choice: ProviderChoice,
-  opts: { fetch?: Fetch; koiosProxyBase?: string | null } = {},
+  opts: { fetch?: Fetch; koiosProxyBase?: string | null; origin?: string } = {},
 ): { evaluate: AttackEvaluator; label: string } {
   const f = opts.fetch ?? (globalThis.fetch.bind(globalThis) as unknown as Fetch);
   switch (choice.kind) {
-    case "blockfrost-url":
-      return { evaluate: blockfrostEvaluator(choice.url, f), label: `${new URL(choice.url).pathname.startsWith("/chain") ? "this site's /chain proxy" : "the Blockfrost-compatible API"} (utils/txs/evaluate)` };
+    case "blockfrost-url": {
+      const at = new URL(choice.url, opts.origin ?? globalThis.location?.origin ?? "http://localhost");
+      const own = at.pathname.startsWith("/chain");
+      const primary = blockfrostEvaluator(choice.url, f);
+      if (!own) return { evaluate: primary, label: "the Blockfrost-compatible API (utils/txs/evaluate)" };
+      // This site's provider may refuse without naming a script (Demeter does): then ask Koios's Ogmios, through this site.
+      const net = choice.network === "mainnet" ? "api" : choice.network;
+      const koios = opts.koiosProxyBase ? `${opts.koiosProxyBase}/${net}/api/v1/ogmios` : `${at.origin}/koios/${net}/api/v1/ogmios`;
+      return {
+        evaluate: withDetail(primary, ogmiosEvaluator(koios, f)),
+        label: "this site's /chain proxy (utils/txs/evaluate), and Ogmios through Koios when it names no script",
+      };
+    }
     case "blockfrost":
       return {
         evaluate: blockfrostEvaluator(`https://cardano-${choice.network}.blockfrost.io/api/v0`, f, { project_id: choice.projectId }),

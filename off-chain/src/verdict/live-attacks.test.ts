@@ -6,7 +6,7 @@ import type { UTxO } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { limited, mergeRows, type StampedRow } from "../live-attacks-node.js";
-import { attackLine, blockfrostUtxoSet, LIVE_ATTACKS, mutationOf, ogmiosUtxoSet, onePerAttack, parseEvaluation, refusedBy, sameScripts, scriptOf } from "./live-attacks.js";
+import { attackLine, blockfrostUtxoSet, LIVE_ATTACKS, mutationOf, NO_SCRIPT_NAMED, ogmiosUtxoSet, onePerAttack, parseEvaluation, refusedBy, sameScripts, scriptOf, withDetail, type ScriptVerdict } from "./live-attacks.js";
 import type { Action } from "./parts.js";
 
 const UTXO: UTxO = {
@@ -62,6 +62,26 @@ describe("live attack runner", () => {
     expect(other.kind).toBe("inconclusive");
     expect(parseEvaluation({ status_code: 403, error: "Forbidden", message: "Invalid project token." })).toEqual({ kind: "inconclusive", reason: "403 Invalid project token." });
     expect(parseEvaluation("<html>").kind).toBe("inconclusive");
+    // Demeter's answer to a failing transaction: a refusal that names no script.
+    expect(parseEvaluation({ type: "jsonwsp/response", result: { EvaluationFailure: { ScriptFailures: {} } } })).toEqual({ kind: "inconclusive", reason: NO_SCRIPT_NAMED });
+  });
+
+  it("asks a second evaluator only when the first refuses without naming a script", async () => {
+    const named: ScriptVerdict = { kind: "refused", failures: [{ tag: "REWARD", index: 0, message: "accountant", logs: [] }] };
+    const silent: ScriptVerdict = { kind: "inconclusive", reason: NO_SCRIPT_NAMED };
+    const calls: string[] = [];
+    const ev = (name: string, v: ScriptVerdict | Error) => async () => { calls.push(name); if (v instanceof Error) throw v; return v; };
+    expect(await withDetail(ev("a", silent), ev("b", named))("tx", [])).toEqual(named);
+    expect(calls).toEqual(["a", "b"]);
+    calls.length = 0;
+    // An accepted twin, a named refusal or another inconclusive answer is kept, and the second is not asked.
+    for (const v of [{ kind: "accepted" } as ScriptVerdict, named, { kind: "inconclusive", reason: "HTTP 502" } as ScriptVerdict]) {
+      expect(await withDetail(ev("a", v), ev("b", named))("tx", [])).toEqual(v);
+    }
+    expect(calls).toEqual(["a", "a", "a"]);
+    // When the second cannot judge either, or fails, the first answer stands.
+    expect(await withDetail(ev("a", silent), ev("b", { kind: "inconclusive", reason: "rate limited" }))("tx", [])).toEqual(silent);
+    expect(await withDetail(ev("a", silent), ev("b", new Error("network")))("tx", [])).toEqual(silent);
   });
 
   it("names a refusal by the part whose redeemer failed, as the attack report does", () => {

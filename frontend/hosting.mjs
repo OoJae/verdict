@@ -56,8 +56,10 @@ export const IMMUTABLE = "public, max-age=31536000, immutable";
  * files that exist are cached for a year ("hit" runs after a file is found).
  * Any other path under /app/ is the app (its routes are hash routes, so this
  * only catches a reload of a stale or mistyped URL), /brand is the brand
- * sheet, and every other path is the landing page. There is no /koios route:
- * the hosted build reads through /chain only.
+ * sheet, and every other path is the landing page. Of /koios, only Koios's
+ * Ogmios evaluator goes to the proxy (for the live attack checks, when the
+ * provider refuses a transaction without naming a script); every read goes
+ * through /chain.
  *
  * The Node server (createHandler) runs these same routes through route().
  */
@@ -65,6 +67,7 @@ export function vercelRoutes() {
   return [
     { src: "/(.*)", headers: SECURITY_HEADERS, continue: true },
     { src: "/chain(?:/.*)?", dest: "/proxy" },
+    { src: "/koios/(?:preprod|preview)/api/v1/ogmios", dest: "/proxy" },
     { src: "/api/build", dest: "/build" },
     { src: "/app", status: 308, headers: { Location: "/app/" } },
     { handle: "filesystem" },

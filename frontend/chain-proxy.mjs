@@ -4,8 +4,8 @@
 //   /chain/api/v0/*            -> DEMETER_URL (or BLOCKFROST_URL), a
 //                                 Blockfrost-compatible URL with its key
 //   /koios/<network>/api/v1/*  -> keyless public Koios, which sends no CORS
-//                                 headers to browsers (server.mjs only; the
-//                                 Vercel build does not route it)
+//                                 headers to browsers (server.mjs; the Vercel
+//                                 build routes only POST .../api/v1/ogmios)
 //
 // Used by server.mjs and by the Vercel function (scripts/vercel-output.mjs).
 // Only the endpoints the app and Mesh's providers use pass, with only the
@@ -96,13 +96,16 @@ export function cleanQuery(params) {
  * Where a request goes: `{ url, shared, projectId? }`; `{ status, location }`
  * to send a read to its clean query instead; or `{ status, message }` when it is
  * refused. `target` is the path and query as requested. Null when the path is
- * not the proxy's. `koios: false` refuses the Koios route.
+ * not the proxy's. `koios: false` refuses the Koios route; `koios: "ogmios"`
+ * lets through only a POST to Koios's Ogmios evaluator (the Vercel build: the
+ * live attack checks ask it when the provider refuses without naming a script).
  */
 export function route(method, target, env, { koios = true } = {}) {
   const url = new URL(target, "http://localhost");
   const k = /^\/koios\/([a-z]+)(\/.*)$/.exec(url.pathname);
   if (k) {
-    if (!koios || !KOIOS_NETWORKS.has(k[1]) || !KOIOS_PATH.test(k[2]) || !["GET", "POST"].includes(method)) {
+    const ogmiosOnly = koios === "ogmios" && (k[2] !== "/api/v1/ogmios" || method !== "POST");
+    if (!koios || ogmiosOnly || !KOIOS_NETWORKS.has(k[1]) || !KOIOS_PATH.test(k[2]) || !["GET", "POST"].includes(method)) {
       return { status: 404, message: "Not found" };
     }
     return { url: `https://${k[1]}.koios.rest${k[2]}${url.search}` };
@@ -210,7 +213,8 @@ async function readBody(req) {
 /**
  * Answer a proxied request; false when the path is not the proxy's.
  * `trustForwarded`: count clients by X-Forwarded-For (only behind a proxy
- * that sets it). `koios: false` refuses the Koios route.
+ * that sets it). `koios: false` refuses the Koios route; `"ogmios"` keeps
+ * only its Ogmios evaluator.
  */
 export async function handleChain(
   req,

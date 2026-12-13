@@ -45,7 +45,7 @@ writeFileSync(
   join(fn, "index.mjs"),
   `import { handleChain } from "./chain-proxy.mjs";
 export default async (req, res) => {
-  if (!(await handleChain(req, res, { trustForwarded: true, koios: false }))) res.writeHead(404).end();
+  if (!(await handleChain(req, res, { trustForwarded: true, koios: "ogmios" }))) res.writeHead(404).end();
 };
 `,
 );
