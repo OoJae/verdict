@@ -476,6 +476,13 @@ export function curveScript(
 /** wADA asset name, hex of "wADA". */
 export const WADA_NAME = "77414441";
 
+/**
+ * The wADA policy. `wrapped_ada` takes no parameters, so its hash is fixed and
+ * known without a blueprint (scripts.test.ts checks it against the blueprint):
+ * the app tells a wADA market apart even when no blueprint was bundled.
+ */
+export const WADA_POLICY = "06413c6a5588b9b88d0871a8ea069b014af3804f865b08dd1303631f";
+
 // Computed once per network: the order owner check asks for its hash on every order.
 const wrappedAdaByNetwork = new Map<number, ScriptInfo & { address: string; unit: string }>();
 

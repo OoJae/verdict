@@ -11,7 +11,10 @@ The tables between `<!-- name:begin -->` and `<!-- name:end -->` markers are gen
 - [Resolution by a DAO poll](#resolution-by-a-dao-poll)
 - [Resolution by an attestor group](#resolution-by-an-attestor-group)
 - [Open disputes](#open-disputes)
+- [Resolution by other markets](#resolution-by-other-markets)
 - [Results as credentials](#results-as-credentials)
+- [Range events, combos and derived markets, end to end](#range-events-combos-and-derived-markets-end-to-end)
+- [Curves, wrapped ADA and collect orders](#curves-wrapped-ada-and-collect-orders)
 
 ## Staged markets on preprod
 
@@ -42,7 +45,7 @@ The tables between `<!-- name:begin -->` and `<!-- name:end -->` markers are gen
 
 ## Markets to trade now
 
-Three markets stay open for trading past 15 December, one for each kind of resolver. Each has a market maker's YES and NO bids and asks, up to 10 tokens each, good until its cutoff unless filled. A fourth takes USDCx instead of tUSD; its book is empty.
+Three markets stay open for trading past 15 December, one for each kind of resolver. Each has a market maker's YES and NO bids and asks, up to 10 tokens each, good until its cutoff unless filled. A fourth takes USDCx instead of tUSD; its book is empty. A fifth is settled in ADA through wADA, with a book and a curve.
 
 | Market | Resolver | Question | Trading until (UTC) | Transactions |
 |---|---|---|---|---|
@@ -50,6 +53,7 @@ Three markets stay open for trading past 15 December, one for each kind of resol
 | `3893060c04…` | the 3-of-5 attestor group | Will ADA/USD be at or above 0.1250 USD at 2026-12-17 00:54 UTC? | 2026-12-17 00:54 | [create](https://preprod.cardanoscan.io/transaction/0372c1be5d8580e17c4f626c43eb61a0930a3c0aef160c823af3ebf42dc94614) · [quote](https://preprod.cardanoscan.io/transaction/fda97db286c9edb77e8d50d8265b6f74175660f627a3502987d627485b9800ef) |
 | `cb93b7463a…` | a DAO poll | Will ADA/USD be at or above 0.1300 USD at 2026-12-17 00:56 UTC? | 2026-12-17 00:56 | [create](https://preprod.cardanoscan.io/transaction/9504c7d1c72567cea0e5576cf5b215710b11925859fede9d072ecdd6e607bf6b) · [quote](https://preprod.cardanoscan.io/transaction/67400b443551d7f8c81dcc6a8ec4478944d8009f2a05f9a825bf88b6186308d0) |
 | `cfe756cebe…`, in USDCx | the 3-of-5 attestor group | Will ADA/USD be at or above 0.1270 USD at 2026-12-17 01:55 UTC? | 2026-12-17 01:55 | [create](https://preprod.cardanoscan.io/transaction/abeaa91d9a1e15a6610c909196aa8ec2bb222975db1ab2059a6f3773c704ee0f) |
+| `9cbb0ab893…`, in wADA | a resolver key | Will ADA/USD be at or above 0.13 USD at 2026-12-17 05:36 UTC? | 2026-12-17 05:36 | [create](https://preprod.cardanoscan.io/transaction/83cc504505a91bff15e505b5ce1a9b1e43a0bdcf0631b20fa32ebf1ac5841336) · [quotes](https://preprod.cardanoscan.io/transaction/96aa6b788b0b2b3f846ff0d9e401db9b70165508e8baa5fa8deb50cdf9be3705) · [curve](https://preprod.cardanoscan.io/transaction/f54e7460effbc70b46962a8165045f5b2d4d45150e65ef8872ddd733a21d417a) |
 
 ## A second stablecoin
 
@@ -222,7 +226,7 @@ How they work: [README, Range events](../README.md#range-events), [Combo tickets
 
 ## Curves, wrapped ADA and collect orders
 
-How they work: [README, Curves](../README.md#curves-always-on-quotes), [ADA-settled markets](../README.md#ada-settled-markets) and [Collect orders](../README.md#collect-orders). None needs a deployment: each curve, wrap and unwrap carries its script whole. wADA needed the committee, which allowed it as collateral on 2026-12-13 ([proposal](https://preprod.cardanoscan.io/transaction/3cea48fb6da5aacd0db2c1a419d2222cdd3f05dc229e4879700e8780294d50b4) · [applied](https://preprod.cardanoscan.io/transaction/6b85e05d37497082810748022455e3b0c71f1c0f4477dc380e32d410fb7e38ca)).
+How they work: [README, Curves](../README.md#curves-always-on-quotes), [ADA-settled markets](../README.md#ada-settled-markets) and [Collect orders](../README.md#collect-orders). None needs a deployment: each curve, wrap and unwrap carries its script whole. Their hashes and addresses are in the README's [Preprod deployment](../README.md#preprod-deployment) section. wADA needed the committee, which allowed it as collateral on 2026-12-13 ([proposal](https://preprod.cardanoscan.io/transaction/3cea48fb6da5aacd0db2c1a419d2222cdd3f05dc229e4879700e8780294d50b4) · [applied](https://preprod.cardanoscan.io/transaction/6b85e05d37497082810748022455e3b0c71f1c0f4477dc380e32d410fb7e38ca)).
 
 | Step | What happened | Transaction |
 |---|---|---|

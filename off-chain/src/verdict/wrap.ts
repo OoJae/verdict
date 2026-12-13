@@ -11,7 +11,7 @@ import { type IFetcher, mConStr0, minCoin, mint, output, type PartEntry, spend, 
 
 import { type Action, DEFAULT_COINS_PER_UTXO_SIZE, type VerdictContext } from "./parts.js";
 import { isUnseen, quantityOf } from "./readers.js";
-import { type ScriptInfo, WADA_NAME, wrappedAdaScript } from "./scripts.js";
+import { type ScriptInfo, WADA_NAME, WADA_POLICY, wrappedAdaScript } from "./scripts.js";
 import type { AssetClass } from "./types.js";
 
 export type WrappedAda = ScriptInfo & { address: string; unit: string };
@@ -30,12 +30,12 @@ export function wrappedAdaOf(networkId: 0 | 1): WrappedAda {
 
 /** wADA as an asset class. */
 export function wadaClass(): AssetClass {
-  return { policy: wrappedAdaOf(0).hash, name: WADA_NAME };
+  return { policy: WADA_POLICY, name: WADA_NAME };
 }
 
 /** Whether a market's collateral is wADA. */
 export function isWada(c: AssetClass): boolean {
-  return c.policy.toLowerCase() === wrappedAdaOf(0).hash && c.name.toLowerCase() === WADA_NAME;
+  return c.policy.toLowerCase() === WADA_POLICY && c.name.toLowerCase() === WADA_NAME;
 }
 
 /** A vault output: anyone who burns wADA may spend it. */

@@ -86,7 +86,7 @@ import {
   sweepSplit,
 } from "./readers.js";
 import { asCurve, curveAccepts, curveBuy, curveOf, curveSell, type CurveUtxo, MAX_CURVE_FEE_BPS } from "./curve.js";
-import { noName, TUSD_NAME, type VerdictScripts, wrappedAdaScript, yesName } from "./scripts.js";
+import { hasBundledBlueprint, noName, TUSD_NAME, type VerdictScripts, WADA_POLICY, wrappedAdaScript, yesName } from "./scripts.js";
 import type {
   AssetClass,
   Credential,
@@ -924,9 +924,10 @@ export function refusedOrderOwners(
     [s.sc.hash, `S_C may not own an order: ${never}`],
     [s.testUsd.hash, `The test_usd policy may not own an order: ${never}`],
     [s.referenceVault.hash, `reference_vault may not own an order: it always fails, so the order could never cancel`],
-    [curveOf(s).hash, `The curve script may not own an order: ${never}`],
-    [wrappedAdaScript(s.params.networkId).hash, `The wrapped_ada script may not own an order: ${never}`],
+    [WADA_POLICY, `The wrapped_ada script may not own an order: ${never}`],
   ]);
+  // The curve's hash needs its compiled code; with no blueprint bundled the app still builds orders.
+  if (hasBundledBlueprint()) refused.set(curveOf(s).hash, `The curve script may not own an order: ${never}`);
   const signed = new Set([s.committee.hash, s.aNs.hash, s.gNs.hash]);
   // Keys are lowercase, as checkOrderOwner looks them up: a hand-built datum may spell a hash in capitals.
   const role = (c: Credential, why: (hash: string) => string) => {

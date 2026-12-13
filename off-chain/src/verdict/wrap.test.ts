@@ -25,10 +25,21 @@ import {
 } from "./parts.js";
 import { listOrders, quantityOf, quoteMint } from "./readers.js";
 import { createMarket, keyCred, market, pools, positions, sides, TTL, UNIT, walletUtxos } from "./scenario.testkit.js";
-import { WADA_NAME } from "./scripts.js";
-import { inAda, listVault, selectVault, unwrapParts, vaultInLabel, vaultMinimum, vaultTotal, wadaClass, wrapParts, wrappedAdaOf } from "./wrap.js";
+import { WADA_NAME, WADA_POLICY } from "./scripts.js";
+import { inAda, isWada, listVault, selectVault, unwrapParts, vaultInLabel, vaultMinimum, vaultTotal, wadaClass, wrapParts, wrappedAdaOf } from "./wrap.js";
 
 const ANY = mConStr0([]);
+
+describe("the wADA policy without a blueprint", () => {
+  it("is the blueprint's wrapped_ada hash, on every network", () => {
+    // The app tells wADA markets apart by this constant when no blueprint is bundled.
+    expect(wrappedAdaOf(0).hash).toBe(WADA_POLICY);
+    expect(wrappedAdaOf(1).hash).toBe(WADA_POLICY);
+    expect(wadaClass()).toEqual({ policy: WADA_POLICY, name: WADA_NAME });
+    expect(isWada({ policy: WADA_POLICY.toUpperCase(), name: WADA_NAME })).toBe(true);
+    expect(isWada({ policy: WADA_POLICY, name: "74555344" })).toBe(false);
+  });
+});
 
 describe("wrapped ADA on the TxEmulator", () => {
   let base: World;

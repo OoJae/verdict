@@ -14,7 +14,7 @@ import type { IFetcher, UTxO } from "@meshsdk/core";
 
 import { decodeCurveDatum, sameCredential } from "./codec.js";
 import { isUnseen, quantityOf, type Rational, type Side } from "./readers.js";
-import { curveScript, noName, type ScriptInfo, type VerdictScripts, yesName } from "./scripts.js";
+import { curveScript, hasBundledBlueprint, noName, type ScriptInfo, type VerdictScripts, yesName } from "./scripts.js";
 import type { Credential, CurveDatum } from "./types.js";
 
 /** CV5: the highest fee a curve may charge, in basis points of what a trade pays in. */
@@ -67,6 +67,8 @@ export function curveAccepts(x: bigint, y: bigint, x2: bigint, y2: bigint, feeBp
  * and NO. `marketId` also requires that market.
  */
 export function asCurve(utxo: UTxO, scripts: VerdictScripts, marketId?: string): CurveUtxo | null {
+  // The curve's address needs its compiled code: with no blueprint bundled there are no curves to read.
+  if (!hasBundledBlueprint()) return null;
   const c = curveOf(scripts);
   if (utxo.output.address !== c.address || !utxo.output.plutusData || utxo.output.scriptRef) return null;
   let datum: CurveDatum;
@@ -90,6 +92,7 @@ export type CurveFilter = { marketId?: string; owner?: Credential };
 
 /** Every curve at the deployment's curve address that CR1 accepts, optionally one market's or one owner's. */
 export async function listCurves(fetcher: IFetcher, scripts: VerdictScripts, filter: CurveFilter = {}): Promise<CurveUtxo[]> {
+  if (!hasBundledBlueprint()) return [];
   let utxos: UTxO[];
   try {
     utxos = await fetcher.fetchAddressUTxOs(curveOf(scripts).address);

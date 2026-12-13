@@ -7,7 +7,9 @@
 // when the file is missing or older than its inputs. It only needs Node, not
 // the off-chain package's dependencies. Without a blueprint it writes a null
 // placeholder; the app then derives script addresses from the deployment
-// record and the reference scripts on chain.
+// record and the reference scripts on chain. Curves and wADA have no
+// reference script, so without a blueprint the app reads no curves and
+// cannot build a wADA transaction (the root `just frontend` builds one first).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
@@ -35,4 +37,8 @@ if (stale) {
   }
   const r = spawnSync(process.execPath, [generator], { stdio: "inherit" });
   if (r.status !== 0) process.exit(r.status ?? 1);
+}
+
+if (!existsSync(blueprint)) {
+  console.warn("prepare-sdk: no blueprint/plutus.json: curves and wADA markets will not work. Run `just build` from the repository root.");
 }
