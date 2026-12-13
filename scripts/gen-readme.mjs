@@ -41,7 +41,8 @@ const attacksDir = root + "reports/attacks/";
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 
 const tx = (h) => `[\`${h.slice(0, 10)}…\`](https://preprod.cardanoscan.io/transaction/${h})`;
-const addr = (a) => `[\`${a}\`](https://preprod.cardanoscan.io/address/${a})`;
+// Cardanoscan shows a stake address under /stakekey/, a payment address under /address/.
+const addr = (a) => `[\`${a}\`](https://preprod.cardanoscan.io/${a.startsWith("stake") ? "stakekey" : "address"}/${a})`;
 
 function table(d) {
   const rows = [];

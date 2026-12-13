@@ -134,7 +134,7 @@ How it works: [README, Resolution by an attestor group](../README.md#resolution-
 | Item | Value |
 |---|---|
 | `bls_attestor` credential (withdraw-0) | `3142879605381c067707e109baed88caefa422014c6033bd0989fe9b` |
-| Reward address | [`stake_test17qc59pukq5upcpnhqlssnwhd3r9wlfpzq9xxqvaapxylaxck4j3h0`](https://preprod.cardanoscan.io/address/stake_test17qc59pukq5upcpnhqlssnwhd3r9wlfpzq9xxqvaapxylaxck4j3h0) |
+| Reward address | [`stake_test17qc59pukq5upcpnhqlssnwhd3r9wlfpzq9xxqvaapxylaxck4j3h0`](https://preprod.cardanoscan.io/stakekey/stake_test17qc59pukq5upcpnhqlssnwhd3r9wlfpzq9xxqvaapxylaxck4j3h0) |
 | Group | 3 of 5 attestors |
 | Network tag (in every signed message) | `verdict-preprod` |
 | Group key (96-byte compressed G2) | `a0835d40fa14f4d37839722433594272f69b48ad38a38fd5ad1b4215aecd2ea0c5d6105eda69e9cad651e6b5a836cdbd08258869f4d575d66bb28eb693ae096c89cadd5def2aee2a5fe6013fd0e4b750158c591e43bb821d16167a41150ae574` |
@@ -176,7 +176,7 @@ How it works: [README, Open disputes](../README.md#open-disputes) and `dispute` 
 |---|---|
 | `dispute` script hash (guardian credential and bond token policy) | `2298c080be20a5d46b103d367327b400c9c5b4d100a24ee11f779be8` |
 | Bond address | [`addr_test1wq3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdn2w8y`](https://preprod.cardanoscan.io/address/addr_test1wq3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdn2w8y) |
-| Reward address (withdraw-0) | [`stake_test17q3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdm5ksw`](https://preprod.cardanoscan.io/address/stake_test17q3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdm5ksw) |
+| Reward address (withdraw-0) | [`stake_test17q3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdm5ksw`](https://preprod.cardanoscan.io/stakekey/stake_test17q3f3syqhcs2t4rtzq7nvue8ksqvn3d56yq2ynhprameh6qdm5ksw) |
 | Arbiter | the guardian native script `G_ns` (`09d55433a09fbcfda2920b20f75cba1511708dd7f354c45db4ae2862`) |
 | Bond | 50 tADA |
 | Credential registration | [`351a1afc7e…`](https://preprod.cardanoscan.io/transaction/351a1afc7e8be71c51cb8e9a397e3a7880f1eba4bdb2f705dc960f03ca62ccd5) |
