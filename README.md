@@ -8,7 +8,7 @@
 
 ## Team
 
-Team **OoJae**, one member:
+Team **Verdict**, one member:
 
 - **OoJae** ([github.com/OoJae](https://github.com/OoJae)): design, on-chain, off-chain, frontend.
 
