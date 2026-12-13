@@ -182,7 +182,8 @@ function BuyCover({ initial }: { initial: Partial<CoverForm> }) {
           holding.
         </p>
       )}
-      {req && found.data === undefined && <LoadState q={found} label="Looking for markets…" inline />}
+      {/* Before the first answer for a request the query still holds its earlier null: show loading or the error. */}
+      {req && !found.data && <LoadState q={found} label="Looking for markets…" inline />}
       {req && found.data && list.length === 0 && (
         <p className="tape-none">
           No verified ADA/USD market still trading reads a price within {COVER_PRICE_SPAN} of {req.worry} USD within{" "}
