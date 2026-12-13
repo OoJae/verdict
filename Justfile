@@ -46,10 +46,13 @@ test-frontend:
     @just -f frontend/Justfile test
 
 # Long-running dev servers; not part of the aggregated build/test.
-# Curve and wADA transactions carry their scripts whole, so the app needs the
-# blueprint: on a fresh clone this builds it first (Aiken only).
+# The app compiles the SDK from off-chain/src, so it installs the off-chain
+# dependencies when they are missing. Curve and wADA transactions carry their
+# scripts whole, so the app also needs the blueprint: on a fresh clone this
+# builds it first (Aiken only).
 # Start the app's dev server.
 frontend:
+    @just -f off-chain/Justfile _install
     @if [ ! -f blueprint/plutus.json ]; then \
       echo '{{BOLD + CYAN}}▶ on-chain · building the blueprint the app needs · Aiken{{NORMAL}}'; \
       just -f on-chain/Justfile build || echo '{{BOLD + YELLOW}}No blueprint: install Aiken and run `just build`, or curves and wADA markets will not work in the app.{{NORMAL}}'; \

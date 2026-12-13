@@ -9,9 +9,9 @@
 # Reads chain data through a provider chosen at runtime: a key saved in the
 # app's Settings, then VITE_* variables in frontend/.env (see .env.example),
 # then public keyless Koios. Markets are read and transactions built with the
-# Verdict SDK, compiled from ../off-chain/src/verdict (no off-chain install
-# needed). Curves and wADA need ../blueprint/plutus.json, which the root
-# `just frontend` builds when it is missing. With deployments/<network>.json
+# Verdict SDK, compiled from ../off-chain/src/verdict with the dependencies in
+# ../off-chain/node_modules. Curves and wADA need ../blueprint/plutus.json. The
+# root `just frontend` installs the first and builds the second when missing. With deployments/<network>.json
 # present the app reads the chain; otherwise, or with VITE_DATA=mock, it serves
 # demo fixtures.
 #
