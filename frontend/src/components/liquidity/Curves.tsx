@@ -20,25 +20,24 @@ import { Copy } from "../Copy";
 import { UnitInput } from "../UnitInput";
 import { useRunner } from "../useRunner";
 
-/** "0.62 tUSD (62%)": a YES price in collateral per token, with the share of the unit it implies. */
-function yesPriceText(c: CurveView, m: Market): string {
-  const pct = formatImplied(c.yesPrice, m.datum.unit);
-  return `${formatPrice(c.yesPrice)} ${collateralSymbol(m.datum.collateral)}${pct ? ` (${pct})` : ""}`;
-}
-
 /**
- * "about 1.20 tUSD (60%)": the YES price a new curve starts at. Whole sets
- * rarely split into reserves at exactly the typed price, so it is rounded to
- * a cent of the collateral, as the other prices on the page are shown.
+ * "about 1.19 tUSD (59%)": a YES price in collateral per token, rounded to a
+ * cent of the collateral as the other prices on the page are shown, with the
+ * share of the unit it implies. "about" marks a price that was rounded.
  */
-function startingPriceText(m: Market, yes: bigint, no: bigint): string {
-  const exact = { num: m.datum.unit * no, den: yes + no };
+function centsText(exact: { num: bigint; den: bigint }, m: Market): string {
   const cent = 10_000n;
   const rounded = ((exact.num + (exact.den * cent) / 2n) / (exact.den * cent)) * cent;
   const pct = formatImplied(exact, m.datum.unit);
   const approx = rounded * exact.den === exact.num ? "" : "about ";
   return `${approx}${formatPrice(rounded)} ${collateralSymbol(m.datum.collateral)}${pct ? ` (${pct})` : ""}`;
 }
+
+/** A curve's YES price now. */
+const yesPriceText = (c: CurveView, m: Market): string => centsText(c.yesPrice, m);
+
+/** The YES price a new curve starts at: whole sets rarely split into reserves at exactly the typed price. */
+const startingPriceText = (m: Market, yes: bigint, no: bigint): string => centsText({ num: m.datum.unit * no, den: yes + no }, m);
 
 /** The market's curves as a list: one receipt per curve, the viewer's own with a Close button. */
 export function CurveList({
