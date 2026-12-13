@@ -4,7 +4,7 @@
 
 > **Status:** not audited. ContractsLibrary is a 0.x preview and is not audited either. Verdict runs on preprod and on a local devnet only. `tUSD` is a test token.
 
-**Evidence:** [preprod transactions](docs/preprod-evidence.md) · [command line](docs/cli.md) · [tests](docs/tests.md) · [specification](spec/verdict.md) · [attack report](reports/attacks) · [solvency proof](formal/README.md) · the author's reviews of [11 December](reports/review/2026-12-11.md) and [12 December](reports/review/2026-12-12.md)
+**Pitch:** [the deck (PDF)](docs/verdict-pitch.pdf) · **Evidence:** [preprod transactions](docs/preprod-evidence.md) · [command line](docs/cli.md) · [tests](docs/tests.md) · [specification](spec/verdict.md) · [attack report](reports/attacks) · [solvency proof](formal/README.md) · the author's reviews of [11 December](reports/review/2026-12-11.md) and [12 December](reports/review/2026-12-12.md)
 
 ## Team
 
@@ -493,6 +493,8 @@ Verdict's own work is the validators, the SDK, the command line, the keepers, th
 
 ## Business model
 
+The pitch deck sets out the business case: [`docs/verdict-pitch.pdf`](docs/verdict-pitch.pdf).
+
 Verdict earns from use, at rates its validators enforce. When it is paid depends on the claim deadline each creator sets, which has no ceiling (spec §7, R-4); markets opened in the app give winners 30 days.
 
 | Source | Rule | Preprod setting | Bound in the config |
@@ -540,7 +542,7 @@ spec/verdict.md        protocol specification: rules, case table, invariants, li
 formal/                SMT model of the accountant's arithmetic and its z3 proofs (just prove)
 deployments/           preprod records (the generated tables are built from them) and practice mode's snapshot
 reports/               attack report, live attack checks, transaction budgets, the 2026-12-11 review and its proofs, the 2026-12-12 review
-docs/                  preprod evidence, command line, tests, the hosted keeper, the build API
+docs/                  preprod evidence, command line, tests, the hosted keeper, the build API, the pitch deck (PDF)
 scripts/               table and report generators, the review-proof runner
 ```
 
