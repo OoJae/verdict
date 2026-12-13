@@ -4,7 +4,7 @@
 
 > **Status:** not audited. ContractsLibrary is a 0.x preview and is not audited either. Verdict runs on preprod and on a local devnet only. `tUSD` is a test token.
 
-**Pitch:** [the deck (PDF)](docs/verdict-pitch.pdf) · **Evidence:** [preprod transactions](docs/preprod-evidence.md) · [command line](docs/cli.md) · [tests](docs/tests.md) · [specification](spec/verdict.md) · [attack report](reports/attacks) · [solvency proof](formal/README.md) · the author's reviews of [11 December](reports/review/2026-12-11.md) and [12 December](reports/review/2026-12-12.md)
+**Demo:** [a 2½-minute film of the live app (YouTube)](https://youtu.be/kp-ywo6uD5o) · **Pitch:** [the deck (PDF)](docs/verdict-pitch.pdf) · **Evidence:** [preprod transactions](docs/preprod-evidence.md) · [command line](docs/cli.md) · [tests](docs/tests.md) · [specification](spec/verdict.md) · [attack report](reports/attacks) · [solvency proof](formal/README.md) · the author's reviews of [11 December](reports/review/2026-12-11.md) and [12 December](reports/review/2026-12-12.md)
 
 ## Team
 
